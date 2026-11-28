@@ -1,0 +1,63 @@
+"""Regression coverage for web-fetch meta description extraction."""
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from kollabor_agent.tool_executor import ToolExecutor
+
+
+class _Response:
+    status = 200
+    reason = "OK"
+    url = "https://example.com"
+    headers = {}
+    charset = "utf-8"
+
+    def __init__(self, body):
+        self.content = _Content(body.encode())
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+
+class _Content:
+    def __init__(self, body):
+        self.body = body
+
+    async def read(self, size):
+        chunk, self.body = self.body[:size], self.body[size:]
+        return chunk
+
+
+def test_web_fetch_returns_meta_description_before_semantic_article():
+    meta_description = "Meta description selected by web-fetch."
+    article = "Semantic article should be lower priority. " * 12
+    response = _Response(
+        f'<meta name="description" content="{meta_description}">'
+        f"<article><p>{article}</p></article>"
+    )
+    session = MagicMock()
+    session.get.return_value = response
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    executor = ToolExecutor(
+        mcp_integration=MagicMock(), event_bus=MagicMock(), terminal_timeout=10,
+        mcp_timeout=20,
+    )
+
+    with (
+        patch("aiohttp.ClientSession", return_value=session),
+        patch.object(executor, "_playwright_fetch", new=AsyncMock(return_value="")),
+    ):
+        result = asyncio.run(
+            executor._execute_web_fetch(
+                {"type": "web_fetch", "url": "https://example.com"}
+            )
+        )
+
+    assert result.success, result.error
+    assert meta_description in result.output
+    assert "Semantic article should be lower priority." not in result.output
