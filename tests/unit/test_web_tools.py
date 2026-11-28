@@ -665,6 +665,41 @@ class TestWebFetchExecution(unittest.TestCase):
         self.assertNotIn("code marker", text)
         self.assertNotIn("inline code marker", text)
 
+    def test_web_fetch_extracts_meta_description_when_page_has_no_prose(self):
+        """Useful meta descriptions survive extraction from sparse pages."""
+        from kollabor_agent.tool_executor import ToolExecutor
+
+        description = "A useful page summary with relevant details. " * 4
+        html = (
+            '<html><head><meta property="og:description" '
+            f'content="{description}"></head><body></body></html>'
+        )
+
+        text = ToolExecutor._extract_main_content(html)
+
+        self.assertIn(description.strip(), text)
+
+    def test_web_fetch_regex_fallback_extracts_meta_description(self):
+        """Meta descriptions remain available when BeautifulSoup is absent."""
+        from kollabor_agent.tool_executor import ToolExecutor
+
+        description = "A useful page summary with relevant details. " * 4
+        html = (
+            '<html><head><meta name="description" '
+            f'content="{description}"></head><body></body></html>'
+        )
+        real_import = builtins.__import__
+
+        def import_without_bs4(name, *args, **kwargs):
+            if name == "bs4" or name.startswith("bs4."):
+                raise ImportError("BeautifulSoup intentionally unavailable in this test")
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=import_without_bs4):
+            text = ToolExecutor._extract_main_content(html)
+
+        self.assertIn(description.strip(), text)
+
     def test_web_fetch_keeps_code_inside_semantic_article(self):
         """Recognized article content retains code examples before fallback."""
         from kollabor_agent.tool_executor import ToolExecutor
