@@ -43,6 +43,14 @@ from .yes_approval import NEEDS_YES, NOT_IN_HIDDEN_TURN, YesApprovals, call_appr
 logger = logging.getLogger(__name__)
 
 
+# Programs that only print or read their arguments and never run another
+# program, so a ``find`` word among their arguments is plain text.
+_TERMINAL_FIND_TEXT_PROGRAMS = frozenset(
+    "basename cat cut date dirname echo false file grep head ls nl printf ps pwd "
+    "seq stat tail tee tr true uniq wc".split()
+)
+
+
 def _terminal_find_workspace_error(
     command: str, *, cwd: Path, workspace: Path
 ) -> Optional[str]:
@@ -64,6 +72,11 @@ def _terminal_find_workspace_error(
     workspace_root = workspace.resolve()
     current_cwd: Optional[Path] = cwd
     command_tokens: list[str] = []
+    # A command that names find is refused when it also runs a program outside
+    # _TERMINAL_FIND_TEXT_PROGRAMS, which may run the find text. Find invocations
+    # are checked by their roots and do not count as text.
+    other_program_seen = False
+    find_word_seen = False
 
     def validate_find(argv: list[str], search_cwd: Optional[Path]) -> Optional[str]:
         if any(argument in {"-L", "-follow"} for argument in argv[1:]):
@@ -105,14 +118,14 @@ def _terminal_find_workspace_error(
         return None
 
     def inspect_segment(argv: list[str]) -> Optional[str]:
-        nonlocal current_cwd
+        nonlocal current_cwd, other_program_seen, find_word_seen
+        names_find = any(re.search(r"\bfind\b", word, re.IGNORECASE) for word in argv)
         while argv and argv[0] in {"then", "else", "do", "!", "{"}:
             argv = argv[1:]
         while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
-            if re.search(r"\bfind\b", argv[0], re.IGNORECASE):
-                return "Terminal find command prefix could not be resolved safely."
             argv = argv[1:]
         if not argv:
+            find_word_seen = find_word_seen or names_find
             return None
 
         # These shell command prefixes still invoke the following executable.
@@ -125,6 +138,7 @@ def _terminal_find_workspace_error(
                     argv = argv[1:]
                 continue
             if prefix == "env":
+                other_program_seen = True
                 index = 1
                 while index < len(argv):
                     argument = argv[index]
@@ -177,11 +191,13 @@ def _terminal_find_workspace_error(
                         remainder = " ".join(argv[index + 1 :])
                         if re.search(r"\bfind\b", remainder, re.IGNORECASE):
                             return "Terminal find cannot run through env split-string."
+                        find_word_seen = find_word_seen or names_find
                         return None
                     if argument.startswith("-"):
                         remainder = " ".join(argv[index + 1 :])
                         if re.search(r"\bfind\b", remainder, re.IGNORECASE):
                             return "Terminal find command prefix could not be resolved safely."
+                        find_word_seen = find_word_seen or names_find
                         return None
                     if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argument):
                         index += 1
@@ -221,8 +237,9 @@ def _terminal_find_workspace_error(
             return None
         if Path(argv[0]).name.lower() == "find":
             return validate_find(argv, current_cwd)
-        if re.search(r"\bfind\b", " ".join(argv), re.IGNORECASE):
-            return "Terminal find command could not be resolved safely."
+        find_word_seen = find_word_seen or names_find
+        if argv[0].lower() not in _TERMINAL_FIND_TEXT_PROGRAMS:
+            other_program_seen = True
         return None
 
     for token in tokens:
@@ -236,6 +253,8 @@ def _terminal_find_workspace_error(
     error = inspect_segment(command_tokens)
     if error:
         return error
+    if other_program_seen and find_word_seen:
+        return "Terminal find command could not be resolved safely."
     return None
 
 

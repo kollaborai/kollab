@@ -58,9 +58,11 @@ they grant that folder. Do not start exploratory terminal searches at home,
 `/Users`, `/`, or a parent directory. Direct `find` commands, including those
 in shell command sequences, are restricted to the active workspace; searches
 rooted outside it, symlink-following searches, and roots loaded from a file are
-refused. Other `terminal` commands and
-`terminal-send` input run with the user's filesystem access and do not enforce
-a workspace sandbox. Commands wrapped in interpreters or scripts are not
+refused. A command that names `find` only as text, such as `echo find` or
+`grep -c find notes.txt`, runs normally; a command that names `find` and also
+runs another program, such as `sh` or `xargs`, is refused. Other `terminal`
+commands and `terminal-send` input run with the user's filesystem access and do
+not enforce a workspace sandbox. Commands wrapped in interpreters or scripts are not
 restricted by the `find` check when the search is hidden in a script file or
 constructed dynamically.
 
