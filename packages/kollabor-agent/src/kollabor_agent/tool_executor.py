@@ -4664,6 +4664,15 @@ class ToolExecutor:
             )
             html = unclosed_code_blocks.sub("", html)
 
+        # Remove self-closing non-content tags before matching paired tags. A
+        # self-closing tag has no corresponding close tag, so pairing it with a
+        # later element of the same name would consume the intervening page text.
+        self_closing_non_content = re.compile(
+            r"<(?:nav|footer|aside|header|noscript|svg|form|iframe)\b[^>]*?/\s*>",
+            re.IGNORECASE,
+        )
+        html = self_closing_non_content.sub("", html)
+
         # Remove structural non-content elements only when their closing tag
         # is present, so a malformed navigation tag cannot consume the page.
         non_content = re.compile(
