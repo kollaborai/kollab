@@ -4401,9 +4401,10 @@ class ToolExecutor:
 
         Priority order:
         1. JSON-LD articleBody
-        2. Semantic HTML5 (<article>, <main>, <section>)
-        3. Readability heuristic (highest text-to-tag ratio element)
-        4. Longer JSON-LD description, then stripped page text
+        2. Meta description
+        3. Semantic HTML5 (<article>, <main>, <section>)
+        4. Readability heuristic (highest text-to-tag ratio element)
+        5. Longer JSON-LD description, then stripped page text
 
         Uses beautifulsoup4 with lxml when available and Python's built-in
         html.parser otherwise. Falls back to regex-based extraction if bs4 is
@@ -4425,6 +4426,26 @@ class ToolExecutor:
         if extract_main:
             # JSON-LD lives in script tags, so read it before removing scripts.
             article_body, description = ToolExecutor._extract_json_ld(soup)
+            meta_descriptions = []
+            for tag in soup.find_all("meta"):
+                attrs = tag.attrs
+                name = str(attrs.get("name", "")).strip().lower()
+                property_name = str(attrs.get("property", "")).strip().lower()
+                content = attrs.get("content", "")
+                if isinstance(content, str) and content.strip():
+                    if name == "description":
+                        meta_descriptions.append((0, content.strip()))
+                    elif property_name == "og:description":
+                        meta_descriptions.append((1, content.strip()))
+                    elif name == "twitter:description":
+                        meta_descriptions.append((2, content.strip()))
+            meta_description = (
+                min(meta_descriptions, key=lambda candidate: candidate[0])[1]
+                if meta_descriptions
+                else ""
+            )
+        else:
+            article_body = description = meta_description = ""
 
         # Remove non-content elements entirely
         for tag in soup.find_all(["script", "style", "nav", "footer",
@@ -4433,7 +4454,10 @@ class ToolExecutor:
             tag.decompose()
 
         if extract_main:
-            # Priority 2: Semantic HTML5 — <article>, <main>
+            if meta_description and not article_body:
+                return meta_description
+
+            # Priority 3: Semantic HTML5 — <article>, <main>
             for selector in ["article", "main", "[role='main']"]:
                 element = soup.select_one(selector)
                 if element:
@@ -4637,6 +4661,28 @@ class ToolExecutor:
         """
         import html as html_mod
         import re
+
+        if extract_main:
+            meta_tags = re.findall(r"<meta\b[^>]*>", html, flags=re.IGNORECASE)
+            for preferred_name in ("description", "og:description", "twitter:description"):
+                for tag in meta_tags:
+                    name_match = re.search(
+                        r"(?:name|property)\s*=\s*(['\"]?)([^\s'\">]+)\1",
+                        tag,
+                        flags=re.IGNORECASE,
+                    )
+                    if not name_match or name_match.group(2).lower() != preferred_name:
+                        continue
+                    content_match = re.search(
+                        r"content\s*=\s*(['\"])(.*?)\1|content\s*=\s*([^\s>]+)",
+                        tag,
+                        flags=re.IGNORECASE,
+                    )
+                    if content_match:
+                        content = content_match.group(2) or content_match.group(3) or ""
+                        content = html_mod.unescape(content).strip()
+                        if content:
+                            return content
 
         # Unterminated script/style content runs to the end; other malformed
         # non-content tags should not erase the rest of the page.
