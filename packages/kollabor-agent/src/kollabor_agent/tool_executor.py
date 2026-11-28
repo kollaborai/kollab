@@ -55,6 +55,9 @@ def _terminal_find_workspace_error(
     command: str, *, cwd: Path, workspace: Path
 ) -> Optional[str]:
     """Reject ``find`` searches that cannot be safely checked against workspace."""
+    # POSIX shells remove a backslash-newline pair before tokenization, so make
+    # the scanner see the same command word the shell will execute.
+    command = re.sub(r"\\\r?\n", "", command)
     if re.search(r"\bfind\b", command, re.IGNORECASE) and re.search(
         r"\$\(|`|[<>]\(|(?:^|[;&|]\s*)\(", command
     ):
