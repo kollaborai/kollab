@@ -33,9 +33,10 @@ def test_profile_snapshot_names_only_environment_overrides(monkeypatch):
 
 
 def test_session_response_carries_the_daemons_override_source(monkeypatch):
-    import kollabor_ai
     from kollabor_engine.routes.sessions import apply_profile_mirror
     from kollabor_engine.session import EngineSession
+
+    import kollabor_ai
     from kollabor.state.snapshots import ProfileSnapshot
 
     profile = SimpleNamespace(
@@ -67,3 +68,21 @@ def test_session_response_carries_the_daemons_override_source(monkeypatch):
     reported = session.to_dict()
     assert reported["model_override_env"] == "KOLLAB_OPENAI_OAUTH_MODEL"
     assert reported["effort_override_env"] == "KOLLAB_EFFORT"
+
+
+def test_unusable_environment_effort_is_not_reported_as_the_effective_source(
+    monkeypatch,
+):
+    profile = LLMProfile(
+        name="openai-oauth",
+        provider="openai_responses",
+        model="gpt-6-luna",
+        effort="high",
+    )
+    state = LocalStateService(llm_service=None, profile_manager=None)
+    monkeypatch.setenv("KOLLAB_EFFORT", "not-an-effort")
+
+    snapshot = state._profile_to_snapshot(profile)
+
+    assert snapshot.effort == ""
+    assert snapshot.effort_override_env == ""
