@@ -73,6 +73,27 @@ def test_next_admitted_input_runs_after_idle_external_cancellation(caplog):
         loop.close()
 
 
+def test_cancellation_log_names_remote_task_origin_and_generation(caplog):
+    processor = _processor()
+    generation = processor.request_cancellation(origin="remote_task")
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(processor.enqueue(TaggedInput("queued", ())))
+
+        async def process_batch(_messages):
+            return None
+
+        with caplog.at_level(logging.INFO, logger="kollabor_agent.queue_processor"):
+            loop.run_until_complete(
+                processor.process_queue(MagicMock(), process_batch, lambda: None)
+            )
+
+        assert "Processing cancelled; origin=remote_task" in caplog.text
+        assert f"generation={generation}" in caplog.text
+    finally:
+        loop.close()
+
+
 def _handoff_service(processor: QueueProcessor) -> LLMService:
     service = object.__new__(LLMService)
     service._queue_processor = processor
