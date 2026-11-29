@@ -242,8 +242,12 @@ class MCPServerConnection:
                 if self._stderr_task:
                     try:
                         await asyncio.wait_for(asyncio.shield(self._stderr_task), timeout=1)
-                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                    except asyncio.TimeoutError:
                         pass
+                    except asyncio.CancelledError:
+                        current_task = asyncio.current_task()
+                        if current_task is not None and current_task.cancelling():
+                            raise
                 logger.error(
                     "MCP server %s emitted %d diagnostic bytes (content omitted)",
                     self.server_name,
