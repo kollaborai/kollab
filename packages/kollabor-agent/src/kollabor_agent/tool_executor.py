@@ -4604,7 +4604,13 @@ class ToolExecutor:
 
         article_body = ""
         description = ""
-        for script in soup.find_all("script", type="application/ld+json"):
+        for script in soup.find_all("script"):
+            script_type = script.get("type")
+            if not isinstance(script_type, str) or (
+                script_type.split(";", 1)[0].strip().lower()
+                != "application/ld+json"
+            ):
+                continue
             try:
                 data = json.loads(script.string or "")
                 # Handle top-level arrays and graph-wrapped JSON-LD nodes.
@@ -4751,6 +4757,15 @@ class ToolExecutor:
                 re.DOTALL | re.IGNORECASE,
             )
             html = unclosed_code_blocks.sub("", html)
+
+        # Remove self-closing non-content tags before matching paired tags. A
+        # self-closing tag has no corresponding close tag, so pairing it with a
+        # later element of the same name would consume the intervening page text.
+        self_closing_non_content = re.compile(
+            r"<(?:nav|footer|aside|header|noscript|svg|form|iframe)\b[^>]*?/\s*>",
+            re.IGNORECASE,
+        )
+        html = self_closing_non_content.sub("", html)
 
         # Remove structural non-content elements only when their closing tag
         # is present, so a malformed navigation tag cannot consume the page.
