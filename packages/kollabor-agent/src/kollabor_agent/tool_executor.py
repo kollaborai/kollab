@@ -4401,9 +4401,10 @@ class ToolExecutor:
 
         Priority order:
         1. JSON-LD articleBody
-        2. Semantic HTML5 (<article>, <main>, <section>)
-        3. Readability heuristic (highest text-to-tag ratio element)
-        4. Longer JSON-LD description, then stripped page text
+        2. Meta descriptions longer than the JSON-LD description and the extracted page text
+        3. Semantic HTML5 (<article>, <main>, <section>)
+        4. Readability heuristic (highest text-to-tag ratio element)
+        5. Longer JSON-LD description, then stripped page text
 
         Uses beautifulsoup4 with lxml when available and Python's built-in
         html.parser otherwise. Falls back to regex-based extraction if bs4 is
@@ -4425,6 +4426,11 @@ class ToolExecutor:
         if extract_main:
             # JSON-LD lives in script tags, so read it before removing scripts.
             article_body, description = ToolExecutor._extract_json_ld(soup)
+            meta_description = ToolExecutor._extract_meta_description(soup)
+            if len(description) >= len(meta_description):
+                # Only a meta description longer than the JSON-LD description may
+                # compete; otherwise the JSON-LD description keeps its place.
+                meta_description = ""
 
         # Remove non-content elements entirely
         for tag in soup.find_all(["script", "style", "nav", "footer",
@@ -4439,7 +4445,8 @@ class ToolExecutor:
                 if element:
                     text = ToolExecutor._soup_to_text(element)
                     if len(text) > 200:
-                        return article_body if len(article_body) > len(text) else text
+                        structured = max(article_body, meta_description, key=len)
+                        return structured if len(structured) > len(text) else text
 
             # Preformatted samples and inline code are not page prose. A
             # malformed inline code wrapper with block children must not hide
@@ -4507,7 +4514,8 @@ class ToolExecutor:
             # Priority 3: Readability heuristic — find densest content block
             text = ToolExecutor._readability_extract(soup)
             if text and len(text) > 200:
-                return article_body if len(article_body) > len(text) else text
+                structured = max(article_body, meta_description, key=len)
+                return structured if len(structured) > len(text) else text
 
         # Prefer shorter structured candidates only when they add more than
         # the semantic, readability, and plain-text fallbacks already found.
@@ -4515,6 +4523,8 @@ class ToolExecutor:
         if extract_main:
             if len(article_body) > len(text):
                 return article_body
+            if len(meta_description) > len(text):
+                return meta_description
             if len(description) > len(text):
                 return description
         return text
@@ -4585,6 +4595,22 @@ class ToolExecutor:
         return article_body, description
 
     @staticmethod
+    def _extract_meta_description(soup) -> str:
+        """Return the longest usable standard or social meta description."""
+        descriptions = []
+        for tag in soup.find_all("meta"):
+            kind = (tag.get("name") or tag.get("property") or "").strip().lower()
+            content = tag.get("content")
+            if (
+                kind in {"description", "og:description", "twitter:description"}
+                and isinstance(content, str)
+            ):
+                normalized = " ".join(content.split())
+                if normalized:
+                    descriptions.append(normalized)
+        return max(descriptions, key=len, default="")
+
+    @staticmethod
     def _readability_extract(soup) -> str:
         """Find the element with the highest text-to-tag ratio.
 
@@ -4643,6 +4669,25 @@ class ToolExecutor:
         """
         import html as html_mod
         import re
+
+        meta_description = ""
+        if extract_main:
+            descriptions = []
+            attribute = re.compile(
+                r"([^\s=/>]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))",
+                re.IGNORECASE,
+            )
+            for tag in re.findall(r"<meta\b[^>]*>", html, re.IGNORECASE):
+                attrs = {
+                    key.lower(): next(value for value in values if value is not None)
+                    for key, *values in attribute.findall(tag)
+                }
+                kind = (attrs.get("name") or attrs.get("property") or "").lower()
+                if kind in {"description", "og:description", "twitter:description"}:
+                    content = " ".join(html_mod.unescape(attrs.get("content", "")).split())
+                    if content:
+                        descriptions.append(content)
+            meta_description = max(descriptions, key=len, default="")
 
         # Unterminated script/style content runs to the end; other malformed
         # non-content tags should not erase the rest of the page.
@@ -4707,7 +4752,10 @@ class ToolExecutor:
         lines = [line.strip() for line in html.split("\n")]
         lines = [line for line in lines if line]
 
-        return "\n".join(lines)
+        text = "\n".join(lines)
+        if extract_main and len(meta_description) > len(text):
+            return meta_description
+        return text
 
     async def _playwright_fetch(
         self,
