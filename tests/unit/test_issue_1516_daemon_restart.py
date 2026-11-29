@@ -82,3 +82,37 @@ async def test_restart_resumes_after_profile_and_acp_startup(monkeypatch):
     assert calls == [state_service]
     assert plugin._identity.session_log == "saved-conversation.jsonl"
     assert published == [True]
+
+
+@pytest.mark.asyncio
+async def test_restart_without_state_service_reports_failure_to_attached_chat(monkeypatch):
+    from plugins.hub.plugin import HubPlugin
+
+    monkeypatch.setenv("KOLLAB_RESUME_SESSION", "saved-conversation")
+    events = []
+    monkeypatch.setattr(
+        "kollabor.daemon.publish_restart_resume_failure",
+        lambda *args: events.append(args),
+    )
+    plugin = HubPlugin.__new__(HubPlugin)
+    plugin._identity = SimpleNamespace(identity="koordinator")
+    plugin.event_bus = SimpleNamespace(get_service=lambda name: None)
+
+    assert await plugin.resume_after_startup() is False
+    assert events == [(plugin.event_bus, "koordinator")]
+
+
+@pytest.mark.asyncio
+async def test_restart_without_state_service_drops_the_resume_request(monkeypatch):
+    import os
+
+    from plugins.hub.plugin import HubPlugin
+
+    monkeypatch.setenv("KOLLAB_RESUME_SESSION", "saved-conversation")
+    monkeypatch.setattr("kollabor.daemon.publish_restart_resume_failure", lambda *args: True)
+    plugin = HubPlugin.__new__(HubPlugin)
+    plugin._identity = SimpleNamespace(identity="koordinator")
+    plugin.event_bus = SimpleNamespace(get_service=lambda name: None)
+
+    assert await plugin.resume_after_startup() is False
+    assert "KOLLAB_RESUME_SESSION" not in os.environ  # read once at boot, then dropped
