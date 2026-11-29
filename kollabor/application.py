@@ -1743,6 +1743,12 @@ class TerminalLLMChat:
                 }.values():
                     await hub_plugin.wait_until_ready(timeout=30.0)
             await self._initialize_acp_orchestrator()
+            resumed_plugins = set()
+            for plugin in getattr(self, "plugin_instances", {}).values():
+                resume = getattr(plugin, "resume_after_startup", None)
+                if callable(resume) and id(plugin) not in resumed_plugins:
+                    resumed_plugins.add(id(plugin))
+                    await resume()
 
             # Process CLI command if provided (after plugins so all commands are registered)
             cli_command = await self._process_cli_command()
