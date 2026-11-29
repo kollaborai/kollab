@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 VISUAL_TESTS = (
     ROOT / "tests/visual/test_text_wrapping_indentation.py",
