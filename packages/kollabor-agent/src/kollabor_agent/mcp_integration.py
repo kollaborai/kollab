@@ -233,6 +233,18 @@ class MCPServerConnection:
                 f"MCP server {self.server_name} initialization failed: "
                 f"No response (timeout, connection lost, or process crashed)"
             )
+            # A dropped connection can be seen before the child is reaped. Give the
+            # exit a moment so its status is reported, unless close() is already
+            # ending the connection.
+            if (
+                self.process
+                and self.process.returncode is None
+                and not self._close_lock.locked()
+            ):
+                try:
+                    await asyncio.wait_for(self.process.wait(), timeout=1)
+                except asyncio.TimeoutError:
+                    pass
             # Check if process is still running
             if self.process and self.process.returncode is not None:
                 logger.error(
