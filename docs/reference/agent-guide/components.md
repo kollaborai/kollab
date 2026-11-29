@@ -39,8 +39,12 @@ this page holds the reference for one area. Read it before you change that area.
 Workspace filename discovery uses the agent package's `file-find` tool and
 `FileOperationsExecutor._execute_find`: a basename glob, a pinned workspace
 directory, and no subprocess or symlink traversal. Its result explicitly reports
-truncation. General terminal commands and session input remain unrestricted;
-see [File Operations](../../features/tools/built-in-tools.md#file-operations)
+truncation. This is the only capability that confines filename discovery to the
+workspace. General terminal commands (including `find`, wrappers and scripts)
+and session input retain the user's filesystem access; a command-text check
+cannot provide filesystem isolation. Keep general terminal confinement separate
+from the bounded search contract. See
+[File Operations](../../features/tools/built-in-tools.md#file-operations)
 for the search contract and platform limits.
 
 ### Terminal UI Package (`kollabor_tui`)
