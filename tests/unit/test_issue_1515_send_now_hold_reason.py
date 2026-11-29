@@ -9,7 +9,7 @@ import pytest
 
 from kollabor.state.web_message_queue_runtime import register_web_message_queue_runtime
 from kollabor_rpc import RpcServer
-from tests.unit.test_web_message_queue_runtime_rpc import _DispatchState, _call
+from tests.unit.test_web_message_queue_runtime_rpc import _call, _DispatchState
 
 
 @pytest.mark.asyncio
