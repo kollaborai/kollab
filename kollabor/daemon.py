@@ -231,11 +231,16 @@ async def resume_after_restart(state_service, environ: dict[str, str] | None = N
             return False
 
 
-def publish_restart_resume_failure(source, identity: str) -> bool:
+def publish_restart_resume_failure(
+    source, identity: str, session_id: str | None = None
+) -> bool:
     """Tell attached clients that the conversation could not be restored."""
     from kollabor_tui.display_tap import publish_semantic
 
-    publish_semantic(source, "agent_restart_failed", identity=identity)
+    fields = {"identity": identity}
+    if session_id:
+        fields["session_id"] = session_id
+    publish_semantic(source, "agent_restart_failed", **fields)
     return True
 
 

@@ -4669,7 +4669,7 @@ class HubPlugin(BasePlugin):
             resume_after_restart,
         )
 
-        requested = bool(os.environ.get(RESUME_SESSION_ENV))
+        requested_session = os.environ.get(RESUME_SESSION_ENV, "")
         state_service = self.event_bus.get_service("state_service") if self.event_bus else None
         resumed = await resume_after_restart(state_service)
         if resumed:
@@ -4679,8 +4679,10 @@ class HubPlugin(BasePlugin):
             if session_file:
                 self._identity.session_log = str(session_file)
                 self._presence.publish()
-        if requested and not resumed:
-            publish_restart_resume_failure(self.event_bus, self._identity.identity)
+        if requested_session and not resumed:
+            publish_restart_resume_failure(
+                self.event_bus, self._identity.identity, requested_session
+            )
         return resumed
 
     async def _self_restart_watchdog(self, exec_argv, identity: str) -> None:
