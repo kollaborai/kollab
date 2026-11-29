@@ -209,6 +209,12 @@ def test_has_meta_description_ignores_data_attributes_without_bs4():
         )
 
 
+def test_regex_fallback_keeps_unquoted_meta_content_containing_equals():
+    html = "<meta name=description content=a=b><article>Actual article text.</article>"
+
+    assert ToolExecutor._html_to_text_regex(html) == "a=b"
+
+
 def test_web_fetch_preserves_greater_than_in_regex_fallback_meta_description():
     meta_description = "A > B is the title."
     response = _Response(
