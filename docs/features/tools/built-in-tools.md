@@ -13,16 +13,18 @@ note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
 
 `web-fetch` reads JSON-LD scripts whose media type is
 `application/ld+json`, including types with MIME parameters. It compares
-supported JSON-LD article bodies with semantic HTML and readable page text
-before selecting the fullest candidate. It uses a JSON-LD description only
-when that description is longer than the extracted page text, so metadata does
-not mask fuller article content.
+supported JSON-LD article bodies, standard and social meta descriptions,
+semantic HTML and readable page text before selecting the fullest candidate.
+A meta description or JSON-LD description is used only when it is longer than
+the extracted page text, so metadata does not mask fuller article content. A
+meta description that is no longer than the JSON-LD description is ignored.
 Fallback text extraction removes script, style, `pre`, and `code` bodies. The
 agent package installs
 Beautiful Soup and uses Python's built-in HTML parser; lxml is not required. If
-Beautiful Soup is unavailable, the regex fallback strips script, style, `pre`,
-and `code` contents but does not extract JSON-LD. Self-closing non-content tags
-such as SVG icons do not remove text that follows them.
+Beautiful Soup is unavailable, the regex fallback can extract meta descriptions
+and strips script, style, `pre`, and `code` contents, but does not extract
+JSON-LD. Self-closing non-content tags such as SVG icons do not remove text that
+follows them.
 
 ### Terminal Commands
 
