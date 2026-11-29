@@ -200,9 +200,16 @@ function composerRevisionSignature(text: string, attachments: readonly { id: str
 
 const EMPTY_COMPONENTS: ThreadComponents = {};
 
-// Draft text per draft key whose send has not been answered yet. Outlives a
-// thread, so a chat reopened mid-send does not refill its box.
-const sendingDrafts = new Map<string, string>();
+// The send per draft key that has not been answered yet. Outlives a thread, so
+// a chat reopened mid-send keeps its box empty and gets the draft if it fails.
+type SendingDraft = {
+  text: string;
+  attachments: Parameters<typeof collectImageAttachments>[0];
+  retry: { fingerprint: string; input: InputRequest } | null;
+  ok: Promise<boolean>;
+};
+const sendingDrafts = new Map<string, SendingDraft>();
+const SEND_FAILED = "Could not send this message. Keep it in the composer and retry.";
 
 /** Pending attachments restore as a manual attach does; complete ones come back as descriptors. */
 async function attachKeptImage(
@@ -612,9 +619,16 @@ const Composer: FC<{
     let draftText = loadComposerDraft(key) ?? "";
     // A draft that is being sent already shows as a row in the thread. Keep the
     // saved copy, but do not put it in the box a second time (#1617).
-    if (key && sendingDrafts.get(key) === draftText) {
+    const sending = key ? sendingDrafts.get(key) : undefined;
+    if (key && sending && sending.text === draftText) {
       skipEmptyDraftPersist.current = { key };
       draftText = "";
+      void sending.ok.then(async (ok) => {
+        if (ok || !mounted.current || currentDraftKeyRef.current !== key) return;
+        retryInput.current = sending.retry;
+        await putDraftBackRef.current?.(key, sending.text, sending.attachments);
+        setBusySubmitError(SEND_FAILED);
+      });
     }
     const restored = stripImageTokens(draftText);
     setDraftRestoreSnapshot({ key, text: draftText });
@@ -993,7 +1007,12 @@ const Composer: FC<{
       if (clears) {
         if (key) {
           // The saved draft stays until the send is confirmed.
-          sendingDrafts.set(key, state.text);
+          sendingDrafts.set(key, {
+            text: state.text,
+            attachments: state.attachments,
+            retry: retryInput.current && { ...retryInput.current },
+            ok: posted.then(() => true, () => false),
+          });
           skipEmptyDraftPersist.current = { key };
         }
         void aui.composer.reset();
@@ -1016,7 +1035,7 @@ const Composer: FC<{
         });
       }
     } catch {
-      setBusySubmitError("Could not send this message. Keep it in the composer and retry.");
+      setBusySubmitError(SEND_FAILED);
     } finally {
       sendInFlight.current = false;
     }
@@ -1054,6 +1073,10 @@ const Composer: FC<{
       });
     }
   };
+
+  // The restore effect above runs before this render's callbacks exist.
+  const putDraftBackRef = useRef<typeof putDraftBack | null>(null);
+  putDraftBackRef.current = putDraftBack;
 
   // A panel command or /welcome opens its panel and is not sent. Anything else is
   // sent through the store; assistant-ui's own send must not also run, so the event is prevented.
