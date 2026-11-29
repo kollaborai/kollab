@@ -1955,10 +1955,11 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
 };
 
 // The row under a message that waits for the running turn to end. The thread's
-// rows clip what hangs outside them, so the note has a row of its own. On a
-// touch screen the row is taller: Send Now's 44px target reaches 14px above
-// the line and 14px under it.
-const QUEUED_NOTE_ROW = "col-start-2 h-4 any-pointer-coarse:h-[30px]";
+// rows clip what hangs outside them, so the note has a row of its own, and the
+// row grows to hold a refused Send Now's reason when it wraps on a narrow screen.
+// On a touch screen the row is at least 30px: Send Now's 44px target reaches 14px
+// above the line and 14px under it.
+const QUEUED_NOTE_ROW = "col-start-2 min-h-4 any-pointer-coarse:min-h-[30px]";
 
 // What the message is waiting for, and the way to send it into the turn at
 // once (#1102). A session that cannot take a message that way (a harness
