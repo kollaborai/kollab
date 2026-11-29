@@ -4217,15 +4217,21 @@ class ToolExecutor:
 
             # Playwright fallback: if aiohttp got suspiciously little text
             # from a valid response, render the bounded source and its
-            # byte-budgeted script subresources.
+            # byte-budgeted script subresources. A JSON-LD article body or a
+            # meta description that is the returned text is kept as it is.
             json_ld_body = (
                 self._extract_json_ld_article_body(raw)
                 if extract_main and 0 < len(text) < 500
                 else ""
             )
+            meta_description = (
+                self._page_meta_description(raw)
+                if extract_main and 0 < len(text) < 500
+                else ""
+            )
             if (
                 len(text) < 500
-                and not (extract_main and self._has_meta_description(raw))
+                and not (meta_description and text == meta_description)
                 and (not json_ld_body or text != json_ld_body)
             ):
                 pw_text = await self._playwright_fetch(
@@ -4555,33 +4561,40 @@ class ToolExecutor:
     @staticmethod
     def _has_meta_description(html: str) -> bool:
         """Whether HTML has a supported non-empty meta description."""
+        return bool(ToolExecutor._page_meta_description(html))
+
+    @staticmethod
+    def _page_meta_description(html: str) -> str:
+        """Return the longest supported meta description in HTML, or "".
+
+        This is the text `_extract_main_content` returns when it picks the meta
+        description, so a fetch can tell that result from other text. It reads
+        with bs4 when installed and with the regex fallback otherwise.
+        """
         try:
             from bs4 import BeautifulSoup
             from bs4.exceptions import FeatureNotFound
         except ImportError:
-            return any(
-                name in {"description", "og:description", "twitter:description"}
-                and content
-                for name, content in ToolExecutor._regex_meta_name_content(html)
-            )
+            return ToolExecutor._regex_meta_description(html)
 
         try:
             soup = BeautifulSoup(html, "lxml")
         except FeatureNotFound:
             soup = BeautifulSoup(html, "html.parser")
-        for tag in soup.find_all("meta"):
-            attrs = tag.attrs
-            name = str(attrs.get("name", "")).strip().lower()
-            property_name = str(attrs.get("property", "")).strip().lower()
-            content = attrs.get("content", "")
-            if not isinstance(content, str) or not content.strip():
-                continue
-            if (
-                name in {"description", "twitter:description"}
-                or property_name == "og:description"
-            ):
-                return True
-        return False
+        return ToolExecutor._extract_meta_description(soup)
+
+    @staticmethod
+    def _regex_meta_description(html: str) -> str:
+        """Longest standard or social meta description, for the no-bs4 fallback."""
+        return max(
+            (
+                " ".join(content.split())
+                for name, content in ToolExecutor._regex_meta_name_content(html)
+                if name in {"description", "og:description", "twitter:description"}
+            ),
+            key=len,
+            default="",
+        )
 
     @staticmethod
     def _extract_json_ld(soup) -> tuple[str, str]:
@@ -4743,15 +4756,7 @@ class ToolExecutor:
         if extract_main:
             # The regex fallback reads no JSON-LD, so the longest standard or
             # social meta description is returned ahead of semantic content.
-            meta_description = max(
-                (
-                    " ".join(content.split())
-                    for name, content in ToolExecutor._regex_meta_name_content(html)
-                    if name in {"description", "og:description", "twitter:description"}
-                ),
-                key=len,
-                default="",
-            )
+            meta_description = ToolExecutor._regex_meta_description(html)
             if meta_description:
                 return meta_description
 
