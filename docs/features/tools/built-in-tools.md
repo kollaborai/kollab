@@ -59,9 +59,13 @@ without safe directory descriptor traversal refuse the search.
 
 Ask the user before searching another folder and switch workspaces only after
 they grant that folder. Do not start exploratory terminal searches at home,
-`/Users`, `/`, or a parent directory. General `terminal` commands and
-`terminal-send` input run with the user's filesystem access and do not enforce
-a workspace sandbox. This includes commands wrapped in interpreters or scripts.
+`/Users`, `/`, or a parent directory. Only `file-find` enforces the workspace
+boundary for filename discovery. General `terminal` commands, including direct
+`find`, shell sequences, wrappers and scripts, and `terminal-send` input run
+with the user's filesystem access. They do not enforce a workspace sandbox.
+Tool permission approval authorizes execution; it does not confine filesystem
+access. Confining arbitrary shell programs requires isolation at the execution
+boundary, rather than checking command text.
 
 With working directory:
 ```
