@@ -7,6 +7,7 @@ import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from kollabor.llm.llm_coordinator import LLMService
 from kollabor_agent.queue_processor import QueueProcessor, TaggedInput
 
 
@@ -70,3 +71,79 @@ def test_next_admitted_input_runs_after_idle_external_cancellation(caplog):
         assert "Processing cancelled by user" not in caplog.text
     finally:
         loop.close()
+
+
+def _handoff_service(processor: QueueProcessor) -> LLMService:
+    service = object.__new__(LLMService)
+    service._queue_processor = processor
+    service._queue_handoff_batch_lease = None
+    service._acp_queue_handoff_batch_lease = None
+    service.conversation_manager = SimpleNamespace(conversation_uid="conversation")
+    service._conversation_revision = 0
+    service.event_bus = SimpleNamespace(get_service=lambda _name: None)
+    service._active_acp = lambda: None
+    service._profile_selects_acp = lambda: (False, None)
+    return service
+
+
+def test_send_now_admission_retires_idle_external_cancellation():
+    processor = _processor()
+    processor.request_cancellation(origin="external")
+    service = _handoff_service(processor)
+
+    async def scenario():
+        lease = await service.begin_queue_handoff_batch(
+            conversation_uid="conversation",
+            conversation_revision=0,
+            queue_scope_id="scope",
+            queue_incarnation="incarnation",
+            batch_id="batch",
+            claim_id="claim",
+            request_ids=("request",),
+        )
+        assert lease is not None
+        assert processor.cancel_processing is False
+        assert processor.cancel_origin is None
+        for reservation in lease.reservations:
+            if reservation is not None:
+                processor.release_admission_slot(reservation)
+        processor.end_forced_send(lease.gate_token)
+
+    asyncio.run(scenario())
+
+
+def test_send_now_waits_for_remote_cancellation_cleanup_before_admission():
+    processor = _processor()
+    generation = processor.request_cancellation(origin="remote_task")
+    service = _handoff_service(processor)
+    cleanup_ready = False
+    service.remote_task_cancellation_ready = lambda current, *, task_id=None: (
+        current == generation and cleanup_ready
+    )
+
+    async def scenario():
+        nonlocal cleanup_ready
+        arguments = {
+            "conversation_uid": "conversation",
+            "conversation_revision": 0,
+            "queue_scope_id": "scope",
+            "queue_incarnation": "incarnation",
+            "batch_id": "batch",
+            "claim_id": "claim",
+            "request_ids": ("request",),
+        }
+        assert await service.begin_queue_handoff_batch(**arguments) is None
+        assert processor.cancel_processing is True
+        assert processor.cancel_origin == "remote_task"
+
+        cleanup_ready = True
+        lease = await service.begin_queue_handoff_batch(**arguments)
+        assert lease is not None
+        assert processor.cancel_processing is False
+        assert processor.cancel_origin is None
+        for reservation in lease.reservations:
+            if reservation is not None:
+                processor.release_admission_slot(reservation)
+        processor.end_forced_send(lease.gate_token)
+
+    asyncio.run(scenario())
