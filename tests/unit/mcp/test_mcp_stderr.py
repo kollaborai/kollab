@@ -106,6 +106,51 @@ def test_noisy_startup_failure_does_not_log_payload(tmp_path, caplog):
     assert "emitted 1048593 diagnostic bytes (content omitted)" in caplog.text
 
 
+def test_failed_startup_logs_exit_when_connection_drops_before_reap(
+    tmp_path, caplog, monkeypatch
+):
+    server = tmp_path / "late_exit_server.py"
+    server.write_text(
+        "import sys\n"
+        "sys.stdin.read()\n"
+        "sys.stderr.buffer.write(b'x' * 1048576 + b'SECRET-DIAGNOSTIC')\n"
+        "sys.stderr.buffer.flush()\n",
+        encoding="utf-8",
+    )
+    connection = None
+
+    async def connection_dropped(_request, *, timeout):
+        assert timeout == 5
+        assert connection is not None and connection.process is not None
+        # The server exits only after its stdin closes. Closing it on the next loop
+        # turn means the connection drops before the child is reaped.
+        asyncio.get_running_loop().call_soon(connection.process.stdin.close)
+        raise MCPRequestInterruptedError("the MCP server closed its output stream")
+
+    async def run():
+        nonlocal connection
+        connection = MCPServerConnection(
+            "late-exit",
+            subprocess.list2cmdline([sys.executable, "-u", str(server)]),
+            startup_timeout=5,
+        )
+        monkeypatch.setattr(connection, "_send_request", connection_dropped)
+        assert await connection.connect()
+        process = connection.process
+        try:
+            assert not await connection.initialize()
+            assert process is not None
+            await asyncio.wait_for(process.wait(), timeout=5)
+        finally:
+            await connection.close()
+        assert process.returncode is not None
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(run())
+    assert "SECRET-DIAGNOSTIC" not in caplog.text
+    assert "emitted 1048593 diagnostic bytes (content omitted)" in caplog.text
+
+
 def test_startup_failure_survives_close_cancelling_stderr_drain(tmp_path, monkeypatch):
     server = tmp_path / "failed_startup.py"
     server.write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
