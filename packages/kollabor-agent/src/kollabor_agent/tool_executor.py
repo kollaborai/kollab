@@ -4568,16 +4568,28 @@ class ToolExecutor:
         except ImportError:
             import re
 
-            return bool(
-                re.search(
-                    r"<meta\b(?=[^>]*(?:name\s*=\s*['\"]?description|"
-                    r"property\s*=\s*['\"]?og:description|"
-                    r"name\s*=\s*['\"]?twitter:description))"
-                    r"(?=[^>]*content\s*=\s*['\"]?\S)[^>]*>",
-                    html,
+            for tag in re.findall(r"<meta\b[^>]*>", html, flags=re.IGNORECASE):
+                name_match = re.search(
+                    r"(?:name|property)\s*=\s*(['\"]?)([^\s'\">]+)\1",
+                    tag,
                     flags=re.IGNORECASE,
                 )
-            )
+                content_match = re.search(
+                    r"content\s*=\s*(['\"])(.*?)\1|content\s*=\s*([^\s>]+)",
+                    tag,
+                    flags=re.IGNORECASE,
+                )
+                if not name_match or not content_match:
+                    continue
+                name = name_match.group(2).lower()
+                content = content_match.group(2) or content_match.group(3) or ""
+                if content.strip() and name in {
+                    "description",
+                    "og:description",
+                    "twitter:description",
+                }:
+                    return True
+            return False
 
         try:
             soup = BeautifulSoup(html, "lxml")
