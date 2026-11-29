@@ -34,6 +34,23 @@ MAX_OVERRIDE_BYTES = 1_048_576
 
 _ENV_OVERRIDE_DIR = "KOLLAB_PROMPT_OVERRIDES_DIR"
 
+SHARED_HEADER_KEY = "shared-header"
+SAVED_HEADER_KEY = "00-header"
+
+
+def defaults_section_key(key: str) -> str:
+    """Normalize the old saved shared-header name to its Settings key."""
+    return SHARED_HEADER_KEY if key == SAVED_HEADER_KEY else key
+
+
+def is_shared_header_path(path: Path) -> bool:
+    path = Path(path)
+    return (
+        path.name in {"00-header.md", "shared-header.md"}
+        and path.parent.name == "sections"
+        and path.parent.parent.name == "_base"
+    )
+
 
 def get_overrides_dir() -> Path:
     """Root directory for user prompt overrides.
@@ -191,7 +208,10 @@ class PromptOverrideStore:
         (00-header, 10-practices, hub-context, ...); the bundle namespace
         separates agents. Traversal-unsafe stems just never match overrides.
         """
-        return Path(path).stem
+        path = Path(path)
+        if is_shared_header_path(path):
+            return SHARED_HEADER_KEY
+        return path.stem
 
 
 _default_store: Optional[PromptOverrideStore] = None
