@@ -7,7 +7,11 @@ import sys
 
 import pytest
 
-from kollabor_agent.mcp_integration import MCPRequestTimeoutError, MCPServerConnection
+from kollabor_agent.mcp_integration import (
+    MCPRequestInterruptedError,
+    MCPRequestTimeoutError,
+    MCPServerConnection,
+)
 
 
 async def _wait_for_diagnostic_bytes(connection, count):
@@ -131,6 +135,44 @@ def test_noisy_startup_failure_does_not_log_payload(tmp_path, caplog):
     with caplog.at_level(logging.DEBUG):
         asyncio.run(run())
     assert "SECRET-DIAGNOSTIC" not in caplog.text
+
+
+def test_startup_failure_survives_close_cancelling_stderr_drain(tmp_path, monkeypatch):
+    server = tmp_path / "failed_startup.py"
+    server.write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
+    drain_started = asyncio.Event()
+
+    async def blocked_drain(_stream):
+        drain_started.set()
+        await asyncio.Event().wait()
+
+    async def interrupted_request(_request, *, timeout):
+        assert timeout == 5
+        assert connection.process is not None
+        await connection.process.wait()
+        raise MCPRequestInterruptedError("server exited during startup")
+
+    async def run():
+        nonlocal connection
+        connection = MCPServerConnection(
+            "failed-startup", subprocess.list2cmdline([sys.executable, "-u", str(server)]), startup_timeout=5
+        )
+        monkeypatch.setattr(connection, "_drain_stderr", blocked_drain)
+        monkeypatch.setattr(connection, "_send_request", interrupted_request)
+        assert await connection.connect()
+        await drain_started.wait()
+        initializing = asyncio.create_task(connection.initialize())
+        await connection.process.wait()
+        await asyncio.sleep(0)
+        closing = asyncio.create_task(connection.close())
+        try:
+            assert await initializing is False
+            await closing
+        finally:
+            await asyncio.gather(initializing, closing, return_exceptions=True)
+
+    connection = None
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("cancel", [False, True])
