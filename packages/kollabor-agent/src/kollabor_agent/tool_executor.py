@@ -4568,7 +4568,11 @@ class ToolExecutor:
         except ImportError:
             import re
 
-            for tag in re.findall(r"<meta\b[^>]*>", html, flags=re.IGNORECASE):
+            for tag in re.findall(
+                r"<meta\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*?>",
+                html,
+                flags=re.IGNORECASE,
+            ):
                 name_match = re.search(
                     r"(?:name|property)\s*=\s*(['\"]?)([^\s'\">]+)\1",
                     tag,
@@ -4723,7 +4727,11 @@ class ToolExecutor:
         import re
 
         if extract_main:
-            meta_tags = re.findall(r"<meta\b[^>]*>", html, flags=re.IGNORECASE)
+            meta_tags = re.findall(
+                r"<meta\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*?>",
+                html,
+                flags=re.IGNORECASE,
+            )
             for preferred_name in ("description", "og:description", "twitter:description"):
                 for tag in meta_tags:
                     name_match = re.search(
