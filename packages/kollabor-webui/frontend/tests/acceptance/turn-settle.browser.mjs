@@ -10,7 +10,7 @@ import {
   waitForHarnessValue,
 } from "./chat-store-browser.mjs";
 
-const harness = await openChatStoreHarness("turn-settle");
+const harness = await openChatStoreHarness("turn-settle", { search: "harness" });
 const { page } = harness;
 try {
   const composer = page.getByRole("textbox", { name: "Message input" });

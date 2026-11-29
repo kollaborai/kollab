@@ -220,7 +220,7 @@ function RuntimeRoot() {
           sessionId="s1"
           identity="acceptance"
           queuePanel={<WebQueuePanelMount />}
-          harness
+          harness={new URLSearchParams(window.location.search).has("harness")}
         />
       </PermissionResponseContext.Provider>
     </AssistantRuntimeProvider>
