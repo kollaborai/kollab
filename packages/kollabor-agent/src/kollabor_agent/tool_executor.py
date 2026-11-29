@@ -4405,7 +4405,9 @@ class ToolExecutor:
 
         Priority order:
         1. JSON-LD articleBody
-        2. Meta description
+        2. Meta description, when longer than the JSON-LD description. It is
+           returned ahead of semantic HTML when no JSON-LD articleBody exists;
+           otherwise it competes with the articleBody by length.
         3. Semantic HTML5 (<article>, <main>, <section>)
         4. Readability heuristic (highest text-to-tag ratio element)
         5. Longer JSON-LD description, then stripped page text
@@ -4430,24 +4432,11 @@ class ToolExecutor:
         if extract_main:
             # JSON-LD lives in script tags, so read it before removing scripts.
             article_body, description = ToolExecutor._extract_json_ld(soup)
-            meta_descriptions = []
-            for tag in soup.find_all("meta"):
-                attrs = tag.attrs
-                name = str(attrs.get("name", "")).strip().lower()
-                property_name = str(attrs.get("property", "")).strip().lower()
-                content = attrs.get("content", "")
-                if isinstance(content, str) and content.strip():
-                    if name == "description":
-                        meta_descriptions.append((0, content.strip()))
-                    elif property_name == "og:description":
-                        meta_descriptions.append((1, content.strip()))
-                    elif name == "twitter:description":
-                        meta_descriptions.append((2, content.strip()))
-            meta_description = (
-                min(meta_descriptions, key=lambda candidate: candidate[0])[1]
-                if meta_descriptions
-                else ""
-            )
+            meta_description = ToolExecutor._extract_meta_description(soup)
+            if len(description) >= len(meta_description):
+                # Only a meta description longer than the JSON-LD description may
+                # compete; otherwise the JSON-LD description keeps its place.
+                meta_description = ""
         else:
             article_body = description = meta_description = ""
 
@@ -4467,7 +4456,8 @@ class ToolExecutor:
                 if element:
                     text = ToolExecutor._soup_to_text(element)
                     if len(text) > 200:
-                        return article_body if len(article_body) > len(text) else text
+                        structured = max(article_body, meta_description, key=len)
+                        return structured if len(structured) > len(text) else text
 
             # Preformatted samples and inline code are not page prose. A
             # malformed inline code wrapper with block children must not hide
@@ -4535,7 +4525,8 @@ class ToolExecutor:
             # Priority 3: Readability heuristic — find densest content block
             text = ToolExecutor._readability_extract(soup)
             if text and len(text) > 200:
-                return article_body if len(article_body) > len(text) else text
+                structured = max(article_body, meta_description, key=len)
+                return structured if len(structured) > len(text) else text
 
         # Prefer shorter structured candidates only when they add more than
         # the semantic, readability, and plain-text fallbacks already found.
@@ -4543,6 +4534,8 @@ class ToolExecutor:
         if extract_main:
             if len(article_body) > len(text):
                 return article_body
+            if len(meta_description) > len(text):
+                return meta_description
             if len(description) > len(text):
                 return description
         return text
@@ -4644,6 +4637,22 @@ class ToolExecutor:
         return article_body, description
 
     @staticmethod
+    def _extract_meta_description(soup) -> str:
+        """Return the longest usable standard or social meta description."""
+        descriptions = []
+        for tag in soup.find_all("meta"):
+            kind = (tag.get("name") or tag.get("property") or "").strip().lower()
+            content = tag.get("content")
+            if (
+                kind in {"description", "og:description", "twitter:description"}
+                and isinstance(content, str)
+            ):
+                normalized = " ".join(content.split())
+                if normalized:
+                    descriptions.append(normalized)
+        return max(descriptions, key=len, default="")
+
+    @staticmethod
     def _readability_extract(soup) -> str:
         """Find the element with the highest text-to-tag ratio.
 
@@ -4732,11 +4741,19 @@ class ToolExecutor:
         import re
 
         if extract_main:
-            meta_pairs = ToolExecutor._regex_meta_name_content(html)
-            for preferred_name in ("description", "og:description", "twitter:description"):
-                for name, content in meta_pairs:
-                    if name == preferred_name and content:
-                        return content
+            # The regex fallback reads no JSON-LD, so the longest standard or
+            # social meta description is returned ahead of semantic content.
+            meta_description = max(
+                (
+                    " ".join(content.split())
+                    for name, content in ToolExecutor._regex_meta_name_content(html)
+                    if name in {"description", "og:description", "twitter:description"}
+                ),
+                key=len,
+                default="",
+            )
+            if meta_description:
+                return meta_description
 
         # Unterminated script/style content runs to the end; other malformed
         # non-content tags should not erase the rest of the page.
@@ -4801,7 +4818,8 @@ class ToolExecutor:
         lines = [line.strip() for line in html.split("\n")]
         lines = [line for line in lines if line]
 
-        return "\n".join(lines)
+        text = "\n".join(lines)
+        return text
 
     async def _playwright_fetch(
         self,
