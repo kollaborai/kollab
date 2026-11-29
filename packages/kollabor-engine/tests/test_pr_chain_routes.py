@@ -619,18 +619,21 @@ async def test_on_windows_the_liveness_probe_never_sends_a_signal(client, root, 
 async def test_files_are_opened_in_binary_mode_where_the_platform_has_one(client, root, monkeypatch):
     """Windows text mode stops a read at a 0x1a byte, which would hide the ledger lines after it."""
     import os
+    from types import SimpleNamespace
 
     fake_binary = 0x40000000
     real_open = os.open
     seen = {}
+    os_proxy = SimpleNamespace(**vars(pr_chain.os))
+    os_proxy.O_BINARY = fake_binary
 
     def record_flags(path, flags, *args, **kwargs):
         if str(path) in ("ledger.jsonl", "STATE.json") or str(path).endswith(("ledger.jsonl", "STATE.json")):
             seen[os.path.basename(str(path))] = bool(flags & fake_binary)
         return real_open(path, flags & ~fake_binary, *args, **kwargs)
 
-    monkeypatch.setattr(os, "O_BINARY", fake_binary, raising=False)
-    monkeypatch.setattr(os, "open", record_flags)
+    os_proxy.open = record_flags
+    monkeypatch.setattr(pr_chain, "os", os_proxy)
     write_state(root, "prs", 1, status="READY", updated="a")
     (root / "ledger.jsonl").write_text(json.dumps({"pr": 1, "stage": "review"}) + "\n")
     assert (await client.get("/pr-chain")).status_code == 200
