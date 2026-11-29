@@ -59,8 +59,8 @@ describe("issue 1444 renderer follow-ups", () => {
   });
 
   it("warns which plugin loses a duplicate renderer claim", () => {
-    const first = plugin("first", { tool: "shell", render: Render }, 1);
-    const second = plugin("second", { tool: "shell", render: Render }, 2);
+    const first = plugin("first", { tool: "shell", render: Render as RendererSpec["render"] }, 1);
+    const second = plugin("second", { tool: "shell", render: Render as RendererSpec["render"] }, 2);
     const conflicts = rendererConflicts([first, second]);
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
 
