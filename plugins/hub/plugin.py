@@ -4671,8 +4671,6 @@ class HubPlugin(BasePlugin):
 
         requested = bool(os.environ.get(RESUME_SESSION_ENV))
         state_service = self.event_bus.get_service("state_service") if self.event_bus else None
-        if state_service is None:
-            return False
         resumed = await resume_after_restart(state_service)
         if resumed:
             llm_service = self.event_bus.get_service("llm_service")

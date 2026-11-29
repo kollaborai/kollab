@@ -212,6 +212,9 @@ async def resume_after_restart(state_service, environ: dict[str, str] | None = N
     session_id = env.pop(RESUME_SESSION_ENV, "")
     if not session_id:
         return False
+    if state_service is None:
+        logger.warning(f"restart: could not resume conversation {session_id!r}: no state service")
+        return False
     from .state.interface import ACP_CONVERSATION_BUSY, ACP_HARNESS_UNAVAILABLE
 
     retryable = {ACP_CONVERSATION_BUSY, ACP_HARNESS_UNAVAILABLE}
