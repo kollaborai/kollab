@@ -26,8 +26,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .prompt_overrides import (
+    SAVED_HEADER_KEY,
+    SHARED_HEADER_KEY,
     PromptOverrideError,
     PromptOverrideStore,
+    defaults_section_key,
+    is_shared_header_path,
     is_valid_bundle,
     is_valid_section_key,
 )
@@ -41,6 +45,8 @@ ALL_VARIANT = "all"
 UNEXCLUDABLE_KEYS = frozenset({"01-session-context", "base_prompt"})
 
 PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+INCLUDE_RE = re.compile(r"""<trender\s+type=["']include["']\s+path=["']([^"']+)["']\s*/?>""", re.DOTALL)
+FALLBACK_HEADER_MARKER = "\x00kollab-shared-header\x00"
 
 _ENV_LIBRARIES_DIR = "KOLLAB_PROMPT_LIBRARIES_DIR"
 _ENV_ROLES_DIR = "KOLLAB_PROMPT_ROLES_DIR"
@@ -64,9 +70,33 @@ def get_roles_dir() -> Path:
     return Path.home() / ".kollab" / "prompt-roles"
 
 
+class _LibraryStore(PromptOverrideStore):
+    def _section_path(self, bundle: str, section_key: str) -> Path:
+        if bundle == DEFAULTS_LIBRARY and section_key == SHARED_HEADER_KEY:
+            section_key = SAVED_HEADER_KEY
+        return super()._section_path(bundle, section_key)
+
+
 def library_store() -> PromptOverrideStore:
     """Library sections share the override store's layout: <root>/<library>/<key>.md."""
-    return PromptOverrideStore(root=get_libraries_dir())
+    return _LibraryStore(root=get_libraries_dir())
+
+
+def compose_base_wrapper(path: Path, content: str) -> str:
+    """Add the shared header to preserved wrappers that predate the section."""
+    if path.name != "base_prompt.md" or path.parent.name != "_base":
+        return content
+    section = Path("sections/shared-header.md")
+    if not (path.parent / section).is_file():
+        return content
+    for match in INCLUDE_RE.finditer(content):
+        included = path.parent / match.group(1).strip()
+        if is_shared_header_path(included) and included.is_file():
+            return content
+    return (
+        f'{content.rstrip()}\n{FALLBACK_HEADER_MARKER}'
+        f'<trender type="include" path="{section.as_posix()}" />\n'
+    )
 
 
 def is_base_section(path: Any) -> bool:
@@ -140,7 +170,7 @@ def _clean_variant(name: str, raw: Any) -> Dict[str, Any]:
     ):
         raise CompositionError(f"variant {name!r}: providers must be provider names")
     cleaned: Dict[str, Any] = {
-        "exclude": list(dict.fromkeys(exclude)),
+        "exclude": list(dict.fromkeys(defaults_section_key(key) for key in exclude)),
         "add": list(dict.fromkeys(add)),
     }
     if name != ALL_VARIANT:
