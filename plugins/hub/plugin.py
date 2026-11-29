@@ -4520,8 +4520,9 @@ class HubPlugin(BasePlugin):
         reconnects automatically once the new process registers on the
         hub socket.
 
-        Strips --detached from argv before re-exec so we don't fork
-        again (the detach was already consumed at original boot).
+        Detached agents use restart_in_place() so the daemon remains detached
+        and resumes its current conversation after the turn ends. Interactive
+        windows keep the original direct restart path.
         """
         from kollabor_agent.tool_executor import ToolExecutionResult
 
@@ -4536,10 +4537,21 @@ class HubPlugin(BasePlugin):
         identity = self._identity
         logger.info(f"{identity.identity} requested self-restart via hub_restart")
 
-        # Build the re-exec command. sys.argv[0] is main.py or the kollab
-        # entry point; anything after is user-supplied flags. Drop --detached
-        # so we don't fork a second daemon layer.
         import sys
+
+        from kollabor.daemon import DETACHED_CHILD_ENV
+
+        if {"--detached", "-d"} & set(sys.argv) or os.environ.get(DETACHED_CHILD_ENV) == "1":
+            await self.restart_in_place()
+            return ToolExecutionResult(
+                tool_id=tool_data.get("id", "unknown"),
+                tool_type="hub_restart",
+                success=True,
+                output=f"{self._identity.identity} restarting...",
+            )
+
+        # Build the re-exec command. sys.argv[0] is main.py or the kollab
+        # entry point; anything after is user-supplied flags.
 
         from kollabor.binary import own_launcher
 
