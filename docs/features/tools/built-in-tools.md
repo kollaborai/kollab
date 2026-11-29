@@ -18,7 +18,9 @@ text, so it does not mask fuller article content. Fallback text extraction
 removes script, style, `pre`, and `code` bodies. The agent package installs
 Beautiful Soup and uses Python's built-in HTML parser; lxml is not required. If
 Beautiful Soup is unavailable, the regex fallback can extract meta descriptions
-but does not extract JSON-LD.
+and strips script, style, `pre`, and `code` contents, but does not extract
+JSON-LD. Self-closing non-content tags such as SVG icons do not remove text that
+follows them.
 
 ### Terminal Commands
 
