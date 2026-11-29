@@ -448,10 +448,13 @@ class ResumeConversationPlugin:
             first_user_msg = ""
             for msg in current_messages:
                 role = msg.role if hasattr(msg, "role") else msg.get("role", "")
+                metadata = (
+                    msg.metadata if hasattr(msg, "metadata") else msg.get("metadata", {})
+                ) or {}
                 content = (
                     msg.content if hasattr(msg, "content") else msg.get("content", "")
                 )
-                if role == "user" and content:
+                if role == "user" and content and not metadata.get("hidden"):
                     first_user_msg = content[:45].split("\n")[0]
                     if len(content) > 45:
                         first_user_msg += "..."
@@ -576,11 +579,20 @@ class ResumeConversationPlugin:
                     role = (
                         msg.role if hasattr(msg, "role") else msg.get("role", "unknown")
                     )
+                    metadata = (
+                        msg.metadata
+                        if hasattr(msg, "metadata")
+                        else msg.get("metadata", {})
+                    ) or {}
+                    if metadata.get("hidden"):
+                        continue
                     content = (
                         msg.content
                         if hasattr(msg, "content")
                         else msg.get("content", "")
                     )
+                    if not isinstance(content, str):
+                        content = "[image or structured content]"
                     preview = content[:50].replace("\n", " ")
                     if len(content) > 50:
                         preview += "..."
@@ -1850,16 +1862,60 @@ class ResumeConversationPlugin:
                     f"[BRANCH] Executing branch: {session_id} at {message_index}"
                 )
                 try:
-                    result = await self._branch_saved_session(
-                        session_id, message_index
-                    )
-                    from kollabor.llm.session_resume import resume_display_sequence
+                    if session_id == "current":
+                        branch_result = await self._execute_branch_from_session(
+                            session_id, message_index
+                        )
+                        if not branch_result.success:
+                            raise ValueError(branch_result.message)
+                        data["display_messages"] = self._current_branch_display_sequence(
+                            message_index, branch_result.message
+                        )
+                    else:
+                        result = await self._branch_saved_session(
+                            session_id, message_index
+                        )
+                        from kollabor.llm.session_resume import resume_display_sequence
 
-                    # The controller displays this only after leaving the modal.
-                    data["display_messages"] = resume_display_sequence(result)
+                        # The controller displays this only after leaving the modal.
+                        data["display_messages"] = resume_display_sequence(result)
                 except Exception as exc:
                     data["display_messages"] = [
                         ("system", f"[error] Failed to branch: {exc}", {})
                     ]
 
         return data
+
+    def _current_branch_display_sequence(
+        self, branch_index: int, success_message: str
+    ) -> List[tuple]:
+        """Format the active branch for display without exposing hidden metadata."""
+        from kollabor_ai.response_channels import turn_display_texts
+
+        history = self.llm_service.conversation_history
+        messages = []
+        for message in history:
+            if isinstance(message, dict):
+                messages.append(message)
+            else:
+                messages.append(
+                    {
+                        "role": getattr(message, "role", "user"),
+                        "content": getattr(message, "content", ""),
+                        "metadata": getattr(message, "metadata", {}) or {},
+                    }
+                )
+
+        display = [("system", f"--- Branched at message {branch_index} ---", {})]
+        for message, shown in zip(messages, turn_display_texts(messages)):
+            if (message.get("metadata") or {}).get("hidden"):
+                continue
+            role = message.get("role", "user")
+            content = message.get("content", "")
+            if role not in ("user", "assistant") or shown == "":
+                continue
+            visible = content if shown is None else shown
+            if isinstance(visible, str):
+                display.append((role, visible, {}))
+        display.append(("system", success_message, {}))
+        return display
