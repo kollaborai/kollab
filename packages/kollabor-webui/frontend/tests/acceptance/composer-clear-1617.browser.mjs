@@ -65,6 +65,26 @@ try {
   assert.equal(returned.length, 2);
   assert.equal(returned[0].body.id, returned[1].body.id, "a retry after a chat switch keeps the input id");
 
+  await send("slow first concurrent");
+  await boxHolds("");
+  await page.evaluate(() => { window.firstConcurrentRelease = window.chatHarness.release; });
+  await page.evaluate(() => window.chatHarness.remount());
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 4);
+  await boxHolds("");
+  await send("slow second concurrent");
+  await boxHolds("");
+  await page.evaluate(() => { window.secondConcurrentRelease = window.chatHarness.release; });
+  await page.evaluate(() => window.firstConcurrentRelease(true));
+  await page.waitForFunction(() => {
+    const request = window.chatHarness.requests.find((item) => item.body?.text === "slow first concurrent");
+    return request && window.chatHarness.acceptedInputIds.includes(request.body.id);
+  });
+  await page.evaluate(() => window.chatHarness.remount());
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 5);
+  await boxHolds("");
+  await page.evaluate(() => window.secondConcurrentRelease(true));
+  await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
+
   const thumbs = page.locator(".aui-composer-attachments img[alt='Attachment preview']");
   const thumbCount = (n) => page.waitForFunction(
     (expected) => document.querySelectorAll(".aui-composer-attachments img[alt='Attachment preview']").length === expected,
