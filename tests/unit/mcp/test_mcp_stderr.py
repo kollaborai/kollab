@@ -151,6 +151,28 @@ def test_failed_startup_logs_exit_when_connection_drops_before_reap(
     assert "emitted 1048593 diagnostic bytes (content omitted)" in caplog.text
 
 
+def test_close_during_startup_does_not_report_its_own_exit(tmp_path, caplog):
+    server = tmp_path / "hung_server.py"
+    server.write_text(
+        "import sys, time\nsys.stdin.readline()\ntime.sleep(60)\n",
+        encoding="utf-8",
+    )
+
+    async def run():
+        command = subprocess.list2cmdline([sys.executable, "-u", str(server)])
+        connection = MCPServerConnection("closed-startup", command, startup_timeout=5)
+        assert await connection.connect()
+        initializing = asyncio.create_task(connection.initialize())
+        await asyncio.sleep(0)
+        await connection.close()
+        assert await initializing is False
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(run())
+    assert "process exited" not in caplog.text
+    assert "diagnostic bytes" not in caplog.text
+
+
 def test_startup_failure_survives_close_cancelling_stderr_drain(tmp_path, monkeypatch):
     server = tmp_path / "failed_startup.py"
     server.write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
