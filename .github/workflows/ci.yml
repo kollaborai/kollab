@@ -344,7 +344,7 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome
+            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
@@ -390,7 +390,7 @@ jobs:
       - name: Run web UI browser acceptance
         working-directory: packages/kollabor-webui/frontend
         env:
-          # The core lane has seven suites; cap its concurrent Chromium load.
+          # The core lane has eleven suites; cap its concurrent Chromium load.
           KOLLAB_BROWSER_WORKERS: ${{ matrix.lane == 'core' && '2' || '4' }}
           KOLLAB_BROWSER_SUITES: ${{ matrix.suites }}
           KOLLAB_BROWSER_RESULTS_DIR: ${{ runner.temp }}/kollab-browser-results

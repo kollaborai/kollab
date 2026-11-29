@@ -295,18 +295,36 @@ async def test_a_checkout_starts_its_own_interpreter_whatever_kollab_path_finds(
 
 @pytest.mark.asyncio
 async def test_hub_restart_execs_the_binary(binary, monkeypatch):
+    from kollabor import daemon
     from plugins.hub.plugin import HubPlugin
 
+    monkeypatch.delenv(daemon.DETACHED_CHILD_ENV, raising=False)
     plugin = object.__new__(HubPlugin)
     plugin._identity = SimpleNamespace(identity="koordinator")
     plugin._perform_self_restart = AsyncMock()
     plugin._self_restart_watchdog = AsyncMock()
-    monkeypatch.setattr(sys, "argv", ["kollab", "--agent", "koordinator", "--detached"])
+    monkeypatch.setattr(sys, "argv", ["kollab", "--agent", "koordinator"])
 
     await plugin._handle_hub_restart_tool({"id": "t1"})
     await asyncio.sleep(0)
 
     assert plugin._self_restart_cmd == [str(binary), "--agent", "koordinator"]
+
+
+@pytest.mark.asyncio
+async def test_hub_restart_of_a_detached_binary_restarts_in_place(binary, monkeypatch):
+    # A detached agent restarts like /restart (#1621): restart_in_place() re-execs kollab_argv(), the binary here.
+    from plugins.hub.plugin import HubPlugin
+
+    plugin = object.__new__(HubPlugin)
+    plugin._identity = SimpleNamespace(identity="koordinator")
+    plugin.restart_in_place = AsyncMock()
+    monkeypatch.setattr(sys, "argv", ["kollab", "--agent", "koordinator", "--detached"])
+
+    result = await plugin._handle_hub_restart_tool({"id": "t1"})
+
+    plugin.restart_in_place.assert_awaited_once_with()
+    assert result.success and kollab_argv() == [str(binary)]
 
 
 @pytest.fixture

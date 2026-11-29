@@ -21,8 +21,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .prompt_composition import DEFAULTS_LIBRARY, is_base_section, library_store
-from .prompt_overrides import DEFAULT_BUNDLE, PromptOverrideStore
+from .prompt_composition import (
+    DEFAULTS_LIBRARY,
+    compose_base_wrapper,
+    is_base_section,
+    library_store,
+)
+from .prompt_overrides import (
+    DEFAULT_BUNDLE,
+    PromptOverrideStore,
+    is_shared_header_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -225,11 +234,16 @@ class PromptSectionWalker:
         base_prompt, base_dir = self.base_prompt_info(bundle)
         sections: List[SectionInfo] = []
         seen_paths: set = set()
+        shared_header_seen = False
         order = 0
 
         def add_section(content: str, source: Optional[Path]) -> None:
             nonlocal order
-            key = source.stem if source is not None else f"inline-{order}"
+            key = (
+                self.store.section_key_for_path(source)
+                if source is not None
+                else f"inline-{order}"
+            )
             kind = _classify(content, source)
             stable = True
             stage = None
@@ -259,6 +273,7 @@ class PromptSectionWalker:
             order += 1
 
         def walk_text(text: str, current_dir: Path, depth: int) -> None:
+            nonlocal shared_header_seen
             if depth > max_depth:
                 logger.warning(
                     f"Prompt section walk hit max depth ({max_depth}) for {bundle}"
@@ -280,12 +295,22 @@ class PromptSectionWalker:
                     resolved = resolved.resolve()
                 except OSError:
                     resolved = current_dir / path
+                if is_shared_header_path(resolved):
+                    if not resolved.is_file():
+                        pos = match.end()
+                        continue
+                    if shared_header_seen:
+                        pos = match.end()
+                        continue
+                    shared_header_seen = True
                 if resolved in seen_paths:
                     pos = match.end()
                     continue
                 seen_paths.add(resolved)
                 try:
-                    content = resolved.read_text(encoding="utf-8")
+                    content = compose_base_wrapper(
+                        resolved, resolved.read_text(encoding="utf-8")
+                    )
                 except OSError as exc:
                     logger.warning(f"Section walk could not read {resolved}: {exc}")
                     content = ""

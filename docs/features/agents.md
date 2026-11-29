@@ -96,6 +96,11 @@ a PR automatically.
 
 ## Agent Configuration
 
+In the TUI, `/agent` can edit project-local agents. Global and bundled agents
+open in a read-only view because those files are not writable from the project
+editor. Use the Web UI's System Prompts page to edit their prompt sections, or
+create a project-local agent to change an agent's settings.
+
 ### agent.json (Optional)
 
 ```json
@@ -393,9 +398,14 @@ the state RPC `state.restart_agent`) restarts the agent in place:
    so a running tool is never cut.
 2. It saves the conversation and runs its normal graceful shutdown.
 3. It replaces its own process image with `kollab --detached ...` (same pid,
-   folder, identity and flags; the command comes from `kollabor.binary.kollab_argv()`,
-   so a binary install starts the file on disk, which holds the upgrade).
-4. The new image resumes the conversation it was told to pick back up. The hub
+   folder and identity; the command comes from `kollabor.binary.kollab_argv()`,
+   so a binary install starts the file on disk, which holds the upgrade). The
+   active provider profile, model and effort replace any launch-time `--llm`,
+   `--model` and `--effort` values. When no active profile can be read, the
+   launch-time values are kept.
+4. After the new image starts its provider harness, it resumes the conversation
+   it was told to pick back up. Transient ACP startup errors are retried; if
+   resuming still fails, attached chats show a restart failure message. The hub
    socket path is named by the identity, so the web UI reattaches to the same
    path on its own and the open chat needs no reload.
 

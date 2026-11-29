@@ -522,6 +522,8 @@ View, page-tab, modal-tab, and settings render components receive `{ k, session?
 provided for a `view`. A chat renderer registered with `k.renderer` receives `{ k, toolCall }` for a
 tool renderer or `{ k, tag }` for a tag renderer, never `session`. `toolCall` has `name`, `args`,
 `result`, and `status`; `tag` has `name` and `content`. The `/badge` route answers `{text, hint}`.
+Live tool-call `args` include native call arguments even when the executor receives them as
+top-level fields; call-envelope metadata is excluded.
 Paths in `k.api`, `k.useApi` and `count.path` are relative to `/plugins/{id}/api/`.
 
 Contribution points. Each is one existing component that also reads the plugin registry:
