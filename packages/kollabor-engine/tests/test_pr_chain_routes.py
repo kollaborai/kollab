@@ -634,6 +634,11 @@ async def test_files_are_opened_in_binary_mode_where_the_platform_has_one(client
     write_state(root, "prs", 1, status="READY", updated="a")
     (root / "ledger.jsonl").write_text(json.dumps({"pr": 1, "stage": "review"}) + "\n")
     assert (await client.get("/pr-chain")).status_code == 200
+    unrelated = root / "unrelated" / "STATE.json"
+    unrelated.parent.mkdir()
+    unrelated.write_text("{}")
+    fd = os.open(unrelated, os.O_RDONLY)
+    os.close(fd)
     assert seen == {"STATE.json": True, "ledger.jsonl": True}
 
 
