@@ -40,12 +40,17 @@ async def test_restart_resume_retries_until_acp_harness_is_ready():
     assert resumed == ["saved-conversation", "saved-conversation"]
 
 
-def test_failed_restart_resume_is_reported_to_attached_chat():
+def test_failed_restart_resume_is_reported_to_attached_chat(monkeypatch):
     from kollabor.daemon import publish_restart_resume_failure
 
-    event_bus = SimpleNamespace()
-    # The helper publishes through the same semantic event handled by the TUI.
-    assert publish_restart_resume_failure(event_bus, "koordinator") is not None
+    published = []
+    monkeypatch.setattr(
+        "kollabor_tui.display_tap.publish_semantic",
+        lambda *args, **kwargs: published.append((args, kwargs)),
+    )
+
+    assert publish_restart_resume_failure(object(), "koordinator") is True
+    assert published == [((published[0][0][0], "agent_restart_failed"), {"identity": "koordinator"})]
 
 
 @pytest.mark.asyncio
@@ -54,7 +59,19 @@ async def test_restart_resumes_after_profile_and_acp_startup(monkeypatch):
 
     plugin = HubPlugin.__new__(HubPlugin)
     plugin._identity = SimpleNamespace(identity="koordinator")
-    plugin.event_bus = SimpleNamespace(get_service=lambda name: object() if name == "state_service" else None)
+    monkeypatch.setenv("KOLLAB_RESUME_SESSION", "saved-conversation")
+    state_service = object()
+    llm_service = SimpleNamespace(
+        conversation_logger=SimpleNamespace(session_file="saved-conversation.jsonl")
+    )
+    plugin.event_bus = SimpleNamespace(
+        get_service=lambda name: {
+            "state_service": state_service,
+            "llm_service": llm_service,
+        }.get(name)
+    )
+    published = []
+    plugin._presence = SimpleNamespace(publish=lambda: published.append(True))
     calls = []
     async def resume(state_service):
         calls.append(state_service)
@@ -62,4 +79,6 @@ async def test_restart_resumes_after_profile_and_acp_startup(monkeypatch):
     monkeypatch.setattr("kollabor.daemon.resume_after_restart", resume)
 
     assert await plugin.resume_after_startup() is True
-    assert len(calls) == 1
+    assert calls == [state_service]
+    assert plugin._identity.session_log == "saved-conversation.jsonl"
+    assert published == [True]
