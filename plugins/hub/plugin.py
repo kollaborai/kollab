@@ -18341,26 +18341,22 @@ class HubPlugin(BasePlugin):
                 return ["(no recent output)"]
             return [str(e.get("rendered", "")) for e in rendered_events[-limit:]]
 
-        semantic = [
-            e for e in raw_events if isinstance(e, dict) and e.get("type") != "output"
-        ]
-        hub_displays = {
-            normalize_text(str(event.get("text") or event.get("content") or ""))
-            for event in semantic
-            if event.get("type") == "hub_display"
-        }
-        if hub_displays:
-            semantic = [
-                event
-                for event in semantic
-                if not (
-                    event.get("type") == "message"
-                    and normalize_text(
+        semantic = []
+        for index, event in enumerate(raw_events):
+            if not isinstance(event, dict) or event.get("type") == "output":
+                continue
+            if event.get("type") == "message" and index > 0:
+                previous = raw_events[index - 1]
+                if isinstance(previous, dict) and previous.get("type") == "hub_display":
+                    hub_text = normalize_text(
+                        str(previous.get("text") or previous.get("content") or "")
+                    )
+                    message_text = normalize_text(
                         str(event.get("text") or event.get("content") or "")
                     )
-                    in hub_displays
-                )
-            ]
+                    if hub_text == message_text:
+                        continue
+            semantic.append(event)
         records = normalize_records(semantic)
         if not records:
             rendered = [
