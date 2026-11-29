@@ -16,7 +16,7 @@ import uuid
 import weakref
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NotRequired, Optional, TypedDict
 
 import anyio
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
@@ -40,6 +40,14 @@ from ..session_context import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["messages"])
+
+
+class MediaSlot(TypedDict):
+    """A stored image ref or a failed image slot in a history row."""
+
+    ref: str
+    mime: str
+    failed: NotRequired[bool]
 
 
 
@@ -940,7 +948,7 @@ def _assistant_update_message_state(
     submitted_contents: List[MessageContent],
     parts: List[Dict[str, Any]],
     status: Optional[Dict[str, str]],
-    submitted_media: Optional[List[List[Dict[str, str]]]] = None,
+    submitted_media: Optional[List[List[MediaSlot]]] = None,
     submitted_request_ids: Optional[List[str]] = None,
     submitted_row_ids: Optional[List[Optional[str]]] = None,
 ) -> List[Dict[str, Any]]:
@@ -1817,7 +1825,7 @@ async def assistant_transport(
         submitted_contents: List[MessageContent] = []
         # Per-submission stored-image refs (#1088), parallel to
         # submitted_contents: saved at send time so the bytes outlive the turn.
-        submitted_media: List[List[Dict[str, str]]] = []
+        submitted_media: List[List[MediaSlot]] = []
         # The request id of each submission, parallel to submitted_contents (#1359).
         submitted_request_ids: List[str] = []
         # The request ID the daemon says owns each submitted user row.

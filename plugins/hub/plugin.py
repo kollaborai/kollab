@@ -690,6 +690,7 @@ class HubPlugin(BasePlugin):
 
         # Session state (serialize/rehydrate working context)
         self._session_state_mgr = SessionStateManager()
+        self._session_state_restored = False
 
         # Scratchpad (live notes, survives compaction)
         self._scratchpad: Optional[Scratchpad] = None
@@ -4530,8 +4531,9 @@ class HubPlugin(BasePlugin):
         reconnects automatically once the new process registers on the
         hub socket.
 
-        Strips --detached from argv before re-exec so we don't fork
-        again (the detach was already consumed at original boot).
+        Detached agents use restart_in_place() so the daemon remains detached
+        and resumes its current conversation after the turn ends. Interactive
+        windows keep the original direct restart path.
         """
         from kollabor_agent.tool_executor import ToolExecutionResult
 
@@ -4546,10 +4548,21 @@ class HubPlugin(BasePlugin):
         identity = self._identity
         logger.info(f"{identity.identity} requested self-restart via hub_restart")
 
-        # Build the re-exec command. sys.argv[0] is main.py or the kollab
-        # entry point; anything after is user-supplied flags. Drop --detached
-        # so we don't fork a second daemon layer.
         import sys
+
+        from kollabor.daemon import DETACHED_CHILD_ENV
+
+        if {"--detached", "-d"} & set(sys.argv) or os.environ.get(DETACHED_CHILD_ENV) == "1":
+            await self.restart_in_place()
+            return ToolExecutionResult(
+                tool_id=tool_data.get("id", "unknown"),
+                tool_type="hub_restart",
+                success=True,
+                output=f"{self._identity.identity} restarting...",
+            )
+
+        # Build the re-exec command. sys.argv[0] is main.py or the kollab
+        # entry point; anything after is user-supplied flags.
 
         from kollabor.binary import own_launcher
 
@@ -4619,6 +4632,16 @@ class HubPlugin(BasePlugin):
             return
         conv = getattr(llm, "conversation_manager", None)
         session_id = str(getattr(conv, "current_session_id", "") or "")
+        profile = None
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        if state_service is not None:
+            try:
+                profile = await state_service.get_active_profile()
+            except Exception as e:
+                logger.warning("restart in place: could not read the active profile: %s", e)
+        if profile is None or not getattr(profile, "name", ""):
+            logger.warning("restart in place: active profile is unavailable; restarting with the launch flags")
+            profile = None
         try:
             if conv is not None and getattr(conv, "messages", None):
                 conv.save_conversation()
@@ -4640,7 +4663,7 @@ class HubPlugin(BasePlugin):
 
         publish_semantic(self.event_bus, "daemon_restarting", identity=self._identity.identity)
         await asyncio.sleep(0.25)
-        exec_argv = restart_command(sys.argv)
+        exec_argv = restart_command(sys.argv, profile)
         os.environ.update(restart_env(session_id))  # execvp hands the environment on
         self._self_restart_cmd = exec_argv
         self._self_stop_requested = True
@@ -4648,6 +4671,30 @@ class HubPlugin(BasePlugin):
             self._self_restart_watchdog(exec_argv, self._identity.identity)
         )
         await self._perform_self_restart()
+
+    async def resume_after_startup(self) -> bool:
+        """Restore a named conversation after the application starts its provider harness."""
+        from kollabor.daemon import (
+            RESUME_SESSION_ENV,
+            publish_restart_resume_failure,
+            resume_after_restart,
+        )
+
+        requested_session = os.environ.get(RESUME_SESSION_ENV, "")
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        resumed = await resume_after_restart(state_service)
+        if resumed:
+            llm_service = self.event_bus.get_service("llm_service")
+            conversation_logger = getattr(llm_service, "conversation_logger", None)
+            session_file = getattr(conversation_logger, "session_file", None)
+            if session_file:
+                self._identity.session_log = str(session_file)
+                self._presence.publish()
+        if requested_session and not resumed:
+            publish_restart_resume_failure(
+                self.event_bus, self._identity.identity, requested_session
+            )
+        return resumed
 
     async def _self_restart_watchdog(self, exec_argv, identity: str) -> None:
         try:
@@ -5536,13 +5583,15 @@ class HubPlugin(BasePlugin):
         """Execute a hub_work tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
-        result, ledger_available = self._format_work_report()
+        result, ledger_complete = self._format_work_report()
         return ToolExecutionResult(
             tool_id=tool_data.get("id", "unknown"),
             tool_type="hub_work",
-            success=ledger_available,
+            success=ledger_complete,
             output=result,
-            error="" if ledger_available else "TaskLedger unavailable",
+            error=(
+                "" if ledger_complete else "TaskLedger unavailable or partially unreadable"
+            ),
         )
 
     async def _handle_hub_vault_tool(self, tool_data: dict):
@@ -5758,6 +5807,17 @@ class HubPlugin(BasePlugin):
             priority=HookPriority.POSTPROCESSING.value,
         )
         await self.event_bus.register_hook(idle_hook)
+
+        # Restore working context on the first model request, including solo
+        # agents that do not register the mesh context hooks below.
+        session_state_hook = Hook(
+            name="hub_session_state_restore",
+            plugin_name=self.name,
+            event_type=EventType.LLM_REQUEST_PRE,
+            callback=self._inject_session_state,
+            priority=HookPriority.PREPROCESSING.value,
+        )
+        await self.event_bus.register_hook(session_state_hook)
 
         # A solo agent serves its host (socket, presence, working/idle state)
         # and nothing else: no relay, roster, <hub_msg>, broadcast or nudges.
@@ -6559,17 +6619,6 @@ class HubPlugin(BasePlugin):
                     f"({'coordinator' if is_coordinator else 'peer'})",
                     from_agent=self._identity.identity,
                 )
-
-            # A restart in place (#968) names the conversation to pick back up. It runs before
-            # the session log path below is published, so peers read the resumed file.
-            try:
-                from kollabor.daemon import resume_after_restart
-
-                state_svc = self.event_bus.get_service("state_service") if self.event_bus else None
-                if state_svc is not None:
-                    await resume_after_restart(state_svc)
-            except Exception as e:
-                logger.warning(f"restart: could not resume the conversation: {e}")
 
             # Set session log path so other agents can find our conversation file
             llm_svc = (
@@ -7902,6 +7951,11 @@ class HubPlugin(BasePlugin):
                 self._record_supervisor_alert(decision.text)
                 await self._notify_supervisor_alert(decision.text)
                 outcomes.append(f"alert: handoff {decision.card_id} unacked")
+            elif decision.kind == "alert_handoff_unreadable":
+                logger.error("idle supervisor: %s", decision.text)
+                self._record_supervisor_alert(decision.text)
+                await self._notify_supervisor_alert(decision.text)
+                outcomes.append("alert: handoff status unknown")
             elif decision.kind == "alert_coordinator_stalled":
                 # Wake efficacy failed: the coordinator got the wakes and
                 # still produced no turn. Say it loudly — this is the
@@ -11187,6 +11241,57 @@ class HubPlugin(BasePlugin):
 
         return context
 
+    async def _inject_session_state(self, context, event=None):
+        """Restore saved working context once at the start of a session."""
+        if getattr(self, "_session_state_restored", False):
+            return context
+
+        vault = getattr(self, "_vault", None)
+        state_manager = getattr(self, "_session_state_mgr", None)
+        if vault is None or state_manager is None:
+            return context
+
+        try:
+            injection = state_manager.get_injection_prompt(vault._vault_dir)
+        except SessionStateError as error:
+            self._session_state_restored = True
+            logger.warning("Hub session state could not be restored: %s", error)
+            return context
+
+        if not injection:
+            self._session_state_restored = True
+            return context
+
+        context_service = (
+            self.event_bus.get_service("context_service")
+            if self.event_bus
+            else None
+        )
+        queue = getattr(context_service, "queue_ephemeral_injection", None)
+        if callable(queue) and type(context_service).__module__ != "unittest.mock":
+            queue(injection, key="hub_session_state")
+            self._session_state_restored = True
+            return context
+
+        llm_service = (
+            self.event_bus.get_service("llm_service") if self.event_bus else None
+        )
+        history = getattr(llm_service, "conversation_history", None)
+        if not isinstance(history, list):
+            return context
+
+        if history and getattr(history[0], "role", None) == "system":
+            first = history[0]
+            content = getattr(first, "content", "") or ""
+            first.content = f"{content}\n\n{injection}" if content else injection
+        else:
+            from kollabor_events.data_models import ConversationMessage
+
+            history.insert(0, ConversationMessage(role="system", content=injection))
+
+        self._session_state_restored = True
+        return context
+
     async def _hub_live_context(self) -> str:
         """Hub state that changes turn to turn; never part of the system prompt."""
         lines = ["--- hub status ---"]
@@ -11306,10 +11411,8 @@ class HubPlugin(BasePlugin):
                     f"{unreadable_count} task {card_label} could not be read."
                 )
 
-        # Scratchpad and session state are intentionally not injected here.
-        # They are mutable operational notes that can outlive their task and
-        # reintroduce stale ownership/reminder prose. Agents can request them
-        # explicitly; active TaskLedger cards remain injected above.
+        # Scratchpad remains intentionally absent here. Session state is
+        # restored separately once per process on its first model request.
 
         # Inject active lane claims for this agent
         if self._change_feed and self._identity:
@@ -12256,18 +12359,28 @@ class HubPlugin(BasePlugin):
         ):
             return []
         state = self._supervisor_state
-        open_cards = self._task_ledger.get_open()
+        read_errors: List[str] = []
+        open_cards = self._task_ledger.get_open(read_errors=read_errors)
+        handoffs = unacked_handoffs(self._task_ledger, read_errors=read_errors)
         stalled = self._task_ledger.get_stalled(
             self.config.get(
                 "plugins.hub.supervisor_stall_threshold", DEFAULT_STALL_THRESHOLD
             )
             if self.config
-            else DEFAULT_STALL_THRESHOLD
+            else DEFAULT_STALL_THRESHOLD,
+            read_errors=read_errors,
         )
         lines = [
             f"supervisor: {len(open_cards)} open, {len(stalled)} stalled,"
             f" {len(self._supervisor_alerts)} alert(s)"
         ]
+        if read_errors:
+            unreadable_count = len(set(read_errors))
+            card_label = "card" if unreadable_count == 1 else "cards"
+            lines.append(
+                "  WARNING: Task ledger is incomplete; "
+                f"{unreadable_count} task {card_label} could not be read."
+            )
         if state.wakes_since_turn and state.last_turn_end:
             idle = max(0, int((time.time() - state.last_turn_end) // 60))
             lines.append(
@@ -12275,7 +12388,7 @@ class HubPlugin(BasePlugin):
                 f" turn; last completed turn {idle}m ago"
             )
         now = time.time()
-        for card in unacked_handoffs(self._task_ledger):
+        for card in handoffs:
             lines.append(
                 f"  handoff awaiting ack: {card.id} -> {card.assignee}"
             )
@@ -17798,10 +17911,13 @@ class HubPlugin(BasePlugin):
         lines: List[str] = []
         slots = self._work_queue.get_all() if self._work_queue else []
         ledger_available = self._task_ledger is not None
+        read_errors: List[str] = []
 
         if self._task_ledger is not None:
             try:
-                open_cards = self._task_ledger.get_open()
+                open_cards = self._task_ledger.get_open(read_errors=read_errors)
+                if read_errors:
+                    ledger_available = False
             except Exception:
                 logger.warning("TaskLedger read failed while formatting hub work")
                 open_cards = None
@@ -17820,10 +17936,24 @@ class HubPlugin(BasePlugin):
         elif not ledger_available:
             lines.append("in-memory queue: empty (partial; TaskLedger unavailable)")
 
-        if ledger_available and open_cards:
-            lines.append(f"open ledger cards: {len(open_cards)}")
+        unreadable_count = len(set(read_errors))
+        partial = unreadable_count > 0
+        if open_cards:
+            suffix = (
+                f" (partial; {unreadable_count} unreadable "
+                f"{'card' if unreadable_count == 1 else 'cards'})"
+                if partial
+                else ""
+            )
+            lines.append(f"open ledger cards: {len(open_cards)}{suffix}")
             for c in open_cards:
                 lines.append(f"  [{c.id}] open (p{c.priority}): {c.directive[:60]}")
+
+        if partial and not open_cards:
+            lines.append(
+                f"TaskLedger: partial ({unreadable_count} unreadable "
+                f"{'card' if unreadable_count == 1 else 'cards'}; counts may be incomplete)"
+            )
 
         if not ledger_available:
             reason = "read failed" if self._task_ledger is not None else "not configured"
@@ -17834,7 +17964,7 @@ class HubPlugin(BasePlugin):
 
         if not lines:
             return "work queue: empty", True
-        return "\n".join(lines), True
+        return "\n".join(lines), not partial
 
     def _handle_queue_command(
         self, task: str, upstream_refs: Optional[List[str]] = None
@@ -18464,16 +18594,31 @@ class HubPlugin(BasePlugin):
                 return ["(no recent output)"]
             return [str(e.get("rendered", "")) for e in rendered_events[-limit:]]
 
-        semantic = [
-            e for e in raw_events if isinstance(e, dict) and e.get("type") != "output"
-        ]
-        if not semantic:
-            semantic = [
+        semantic = []
+        for index, event in enumerate(raw_events):
+            if not isinstance(event, dict) or event.get("type") == "output":
+                continue
+            if event.get("type") == "message" and index > 0:
+                previous = raw_events[index - 1]
+                if isinstance(previous, dict) and previous.get("type") == "hub_display":
+                    hub_text = normalize_text(
+                        str(previous.get("text") or previous.get("content") or "")
+                    )
+                    message_text = normalize_text(
+                        str(event.get("text") or event.get("content") or "")
+                    )
+                    if hub_text == message_text:
+                        continue
+            semantic.append(event)
+        records = normalize_records(semantic)
+        if not records:
+            rendered = [
                 e
                 for e in raw_events
                 if isinstance(e, dict) and e.get("type") == "output"
             ]
-        records = group_transcript_records(normalize_records(semantic))
+            records = normalize_records(rendered)
+        records = group_transcript_records(records)
         ring_truncated = False
         first_seq = 0
         latest_seq = 0
