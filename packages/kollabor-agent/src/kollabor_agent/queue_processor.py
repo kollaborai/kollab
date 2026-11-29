@@ -1935,6 +1935,20 @@ class QueueProcessor:
         continue_conversation_fn: Callable,
     ):
         """Drain local input without inheriting a scheduling peer's authority."""
+        if (
+            not self.is_processing
+            and not self.processing_queue.empty()
+            and self.cancel_processing
+            and self.cancel_origin == "external"
+        ):
+            generation = self.cancel_generation
+            self._cancel_processing = False
+            self._cancel_origin = None
+            logger.info(
+                "Cleared stale cancellation latch before queue drain "
+                "(origin=external generation=%d)",
+                generation,
+            )
         token = remote_task_id.set(None)
         try:
             return await self._drain_queue(task_manager, process_message_batch_fn, continue_conversation_fn)
@@ -2229,7 +2243,11 @@ class QueueProcessor:
             self.processing_start_time = None
 
             if self.cancel_processing:
-                logger.info("Processing cancelled by user")
+                logger.info(
+                    "Processing cancelled; origin=%s generation=%d",
+                    self.cancel_origin or "unknown",
+                    self.cancel_generation,
+                )
                 if not self.cancellation_message_shown:
                     self.cancellation_message_shown = True
                     self.message_display_service.display_cancellation_message()

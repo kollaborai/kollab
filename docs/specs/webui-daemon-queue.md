@@ -34,7 +34,9 @@ reloaded page or second engine client reads the daemon snapshot. A Send Now
 batch moves ahead of older queued batches as one envelope while preserving its
 internal message order. An item that is already claimed cannot be removed.
 An ambiguous provider steer is shown as in doubt and is never retried
-automatically.
+automatically. A cancellation latch from a settled turn cannot hold the next
+admitted message; a remote cancellation remains in force until its cleanup is
+confirmed, and queue logs identify the cancellation origin and generation.
 
 ## Contract
 

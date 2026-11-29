@@ -951,6 +951,7 @@ class LLMService:
             return lease
 
         processor = getattr(self, "_queue_processor", None)
+        self._clear_settled_queue_cancellation(processor)
         begin = getattr(processor, "begin_forced_send", None)
         end = getattr(processor, "end_forced_send", None)
         reserve = getattr(processor, "reserve_admission_slot", None)
@@ -2834,6 +2835,7 @@ class LLMService:
         wait_force = getattr(self._queue_processor, "wait_for_forced_send", None)
         if callable(wait_force):
             await wait_force()
+        self._clear_settled_queue_cancellation(self._queue_processor)
         # Several input paths can schedule a drain while an earlier task is
         # waking. Only one consumer may own the queue; in particular, a queued
         # drain must wait behind a forced-send reservation.
@@ -2850,6 +2852,39 @@ class LLMService:
             # This wake happens after QueueProcessor clears its active state,
             # so the runtime can re-read the queue and dispatch the next batch.
             self._wake_web_queue_runtime()
+
+    def _clear_settled_queue_cancellation(self, processor) -> bool:
+        """Retire an idle cancellation only after its owner has settled."""
+        if (
+            processor is None
+            or getattr(processor, "is_processing", False)
+            or not getattr(processor, "cancel_processing", False)
+        ):
+            return False
+        origin = getattr(processor, "cancel_origin", None)
+        generation = getattr(processor, "cancel_generation", None)
+        if origin == "external":
+            processor.cancel_processing = False
+            logger.info(
+                "Cleared stale cancellation latch before queue admission "
+                "(origin=external generation=%s)",
+                generation,
+            )
+            return True
+        if origin == "remote_task":
+            if (
+                isinstance(generation, int)
+                and not isinstance(generation, bool)
+                and self.remote_task_cancellation_ready(generation)
+                and self.clear_remote_task_cancellation(generation)
+            ):
+                logger.info(
+                    "Cleared settled cancellation latch before queue admission "
+                    "(origin=remote_task generation=%d)",
+                    generation,
+                )
+                return True
+        return False
 
     async def _process_message_batch(self, messages: List[MessageContent]):
         """Process a batch of messages. Delegates to QueueProcessor."""
