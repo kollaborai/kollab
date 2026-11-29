@@ -30,9 +30,18 @@ export function QueuePanel({ canSendNow = true }: { canSendNow?: boolean }) {
     setActionError(null);
     try {
       await action();
-    } catch {
-      // Do not echo backend detail that could contain message text.
-      setActionError("Could not update the queue. Try again.");
+    } catch (reason) {
+      // This exact message is a safe client mapping for the dispatch-unavailable code.
+      if (
+        key.startsWith("send:") &&
+        reason instanceof Error &&
+        reason.message === "Queue dispatch is unavailable; the message remains queued."
+      ) {
+        setActionError(reason.message);
+      } else {
+        // Do not echo other backend detail that could contain message text.
+        setActionError("Could not update the queue. Try again.");
+      }
     } finally {
       if (pendingRef.current === key) {
         pendingRef.current = null;
