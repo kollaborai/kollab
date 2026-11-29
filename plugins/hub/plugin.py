@@ -4629,12 +4629,8 @@ class HubPlugin(BasePlugin):
             except Exception as e:
                 logger.warning("restart in place: could not read the active profile: %s", e)
         if profile is None or not getattr(profile, "name", ""):
-            logger.warning("restart in place: active profile is unavailable; keeping the agent running")
-            self._self_restart_requested = False
-            from kollabor_tui.display_tap import publish_semantic
-
-            publish_semantic(self.event_bus, "agent_restart_failed", identity=self._identity.identity)
-            return
+            logger.warning("restart in place: active profile is unavailable; restarting with the launch flags")
+            profile = None
         try:
             if conv is not None and getattr(conv, "messages", None):
                 conv.save_conversation()

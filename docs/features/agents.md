@@ -401,7 +401,8 @@ the state RPC `state.restart_agent`) restarts the agent in place:
    folder and identity; the command comes from `kollabor.binary.kollab_argv()`,
    so a binary install starts the file on disk, which holds the upgrade). The
    active provider profile, model and effort replace any launch-time `--llm`,
-   `--model` and `--effort` values.
+   `--model` and `--effort` values. When no active profile can be read, the
+   launch-time values are kept.
 4. After the new image starts its provider harness, it resumes the conversation
    it was told to pick back up. Transient ACP startup errors are retried; if
    resuming still fails, attached chats show a restart failure message. The hub
