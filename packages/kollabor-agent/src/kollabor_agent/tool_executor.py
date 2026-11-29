@@ -1821,13 +1821,27 @@ class ToolExecutor:
             begin=True,
         )
 
+        tool_input = (
+            tool_data.get("input")
+            or tool_data.get("arguments")
+            or tool_data.get("params")
+        )
+        if not isinstance(tool_input, dict) or not tool_input:
+            tool_input = {
+                key: value
+                for key, value in tool_data.items()
+                if key
+                not in {"id", "raw", "name", "type", "arguments", "input", "params"}
+                and not str(key).startswith("_")
+            }
+
         publish_semantic(
             self.event_bus,
             "tool_start",
             tool_id=tool_id,
             tool_name=tool_name,
             tool_type=tool_data.get("type", "unknown"),
-            input=tool_data.get("input", tool_data.get("params", {})),
+            input=tool_input,
         )
 
         try:
