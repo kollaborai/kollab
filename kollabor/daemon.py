@@ -17,6 +17,7 @@ import os
 import signal
 import sys
 import time
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -162,13 +163,87 @@ def detached_command(argv: list[str]) -> list[str]:
     return [*kollab_argv(), *args]
 
 
-def restart_command(argv: list[str]) -> list[str]:
-    """The command that starts this detached agent again in place: same flags, still detached.
+def restart_profile_options(profile_manager: Any | None) -> dict[str, str]:
+    """Read the active runtime selection for an in-place restart.
+
+    A Web UI profile change belongs to the running agent and is not a saved
+    default. Carry its effective profile/model/effort on the restart command
+    so replacing the process image does not silently return to launch values.
+    """
+    if profile_manager is None:
+        return {}
+    try:
+        profile = profile_manager.get_active_profile()
+        name = getattr(profile, "name", "") if profile is not None else ""
+        if not isinstance(name, str) or not name:
+            return {}
+
+        def value(getter_name: str, attribute: str) -> str:
+            getter = getattr(profile, getter_name, None)
+            selected = getter() if callable(getter) else getattr(profile, attribute, "")
+            return selected if isinstance(selected, str) else ""
+
+        return {
+            "profile": name,
+            "model": value("get_model", "model"),
+            "effort": value("get_effort", "effort"),
+        }
+    except Exception:
+        logger.debug("restart: active profile could not be read", exc_info=True)
+        return {}
+
+
+def restart_command(
+    argv: list[str],
+    *,
+    profile: str | None = None,
+    model: str | None = None,
+    effort: str | None = None,
+) -> list[str]:
+    """Restart the detached agent with its active model selection and other flags.
 
     Goes through ``kollab_argv()``, so a binary install starts the file on disk,
     which holds the upgrade, and a source run starts the same interpreter.
     """
-    return detached_command(argv)
+    if profile is None:
+        return detached_command(argv)
+
+    selected = {"--llm": profile, "--model": model, "--effort": effort}
+    args: list[str] = []
+    replaced: set[str] = set()
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--daemon":
+            index += 1
+            continue
+        matched = next(
+            (flag for flag in selected if arg == flag or arg.startswith(f"{flag}=")),
+            None,
+        )
+        if matched is None:
+            args.append(arg)
+            index += 1
+            continue
+        replaced.add(matched)
+        if arg == matched:
+            index += 1
+            if index < len(argv):
+                index += 1
+        else:
+            index += 1
+        value = selected[matched]
+        if value:
+            args.extend((matched, value))
+
+    for flag, value in selected.items():
+        if flag not in replaced and value:
+            args.extend((flag, value))
+    if "--detached" not in args and "-d" not in args:
+        args.insert(0, "--detached")
+    from .binary import kollab_argv
+
+    return [*kollab_argv(), *args]
 
 
 def restart_env(session_id: str, environ: dict[str, str] | None = None) -> dict[str, str]:

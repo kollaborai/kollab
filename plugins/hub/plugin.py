@@ -4610,7 +4610,12 @@ class HubPlugin(BasePlugin):
     async def _restart_when_idle(self, llm: Any) -> None:
         import sys
 
-        from kollabor.daemon import restart_command, restart_env, wait_until_idle
+        from kollabor.daemon import (
+            restart_command,
+            restart_env,
+            restart_profile_options,
+            wait_until_idle,
+        )
 
         def busy() -> bool:
             return bool(getattr(llm, "is_processing", False)) or self.network_turn_open()
@@ -4642,7 +4647,10 @@ class HubPlugin(BasePlugin):
 
         publish_semantic(self.event_bus, "daemon_restarting", identity=self._identity.identity)
         await asyncio.sleep(0.25)
-        exec_argv = restart_command(sys.argv)
+        profile_manager = getattr(llm, "profile_manager", None)
+        exec_argv = restart_command(
+            sys.argv, **restart_profile_options(profile_manager)
+        )
         os.environ.update(restart_env(session_id))  # execvp hands the environment on
         self._self_restart_cmd = exec_argv
         self._self_stop_requested = True

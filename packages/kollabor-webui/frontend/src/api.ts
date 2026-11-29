@@ -28,6 +28,10 @@ export type Session = {
   profile?: string;
   model?: string;
   effort?: string;
+  /** Environment variable that supplied the effective model, when one overrides the pick. */
+  model_override_env?: string;
+  /** Environment variable that supplied the effective effort, when one overrides the pick. */
+  effort_override_env?: string;
   /** Whether the session's live model accepts image input. */
   supports_vision?: boolean;
   agent?: string;
