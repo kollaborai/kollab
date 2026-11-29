@@ -51,6 +51,20 @@ try {
   await release(true);
   await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
   await boxHolds("");
+  await send("slow switch failure");
+  await boxHolds("");
+  await page.evaluate(() => window.chatHarness.remount());
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 3);
+  await boxHolds("");
+  await release(false);
+  await boxHolds("slow switch failure");
+  await page.getByText("Could not send this message.", { exact: false }).waitFor();
+  await sendButton.click();
+  await boxHolds("");
+  const returned = (await harnessRequests(page)).filter((request) => request.body?.text === "slow switch failure");
+  assert.equal(returned.length, 2);
+  assert.equal(returned[0].body.id, returned[1].body.id, "a retry after a chat switch keeps the input id");
+
   const thumbs = page.locator(".aui-composer-attachments img[alt='Attachment preview']");
   const thumbCount = (n) => page.waitForFunction(
     (expected) => document.querySelectorAll(".aui-composer-attachments img[alt='Attachment preview']").length === expected,
