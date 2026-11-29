@@ -983,6 +983,16 @@ class LLMService:
         try:
             if (
                 getattr(processor, "cancel_processing", False)
+                and not getattr(processor, "is_processing", False)
+                and getattr(processor, "cancel_origin", None) != "human"
+            ):
+                clear_stale = getattr(processor, "clear_stale_cancellation", None)
+                if not callable(clear_stale) or not clear_stale(
+                    getattr(processor, "cancel_generation", None)
+                ):
+                    return None
+            if (
+                getattr(processor, "cancel_processing", False)
                 and getattr(processor, "cancel_origin", None) != "human"
             ):
                 return None
@@ -1001,8 +1011,11 @@ class LLMService:
                     return None
                 if (
                     getattr(processor, "cancel_generation", None) != generation
-                    or getattr(processor, "cancel_origin", None) != "human"
-                    or not getattr(processor, "cancel_processing", False)
+                    or getattr(processor, "is_processing", True)
+                    or (
+                        getattr(processor, "cancel_processing", False)
+                        and getattr(processor, "cancel_origin", None) != "human"
+                    )
                 ):
                     return None
                 if any(
@@ -2782,6 +2795,17 @@ class LLMService:
                     }
                 return {"found": False}
 
+            if (
+                getattr(processor, "cancel_processing", False)
+                and not self.is_processing
+                and getattr(processor, "cancel_origin", None) != "human"
+            ):
+                clear_stale = getattr(processor, "clear_stale_cancellation", None)
+                if not callable(clear_stale) or not clear_stale(
+                    getattr(processor, "cancel_generation", None)
+                ):
+                    return {"found": True, "accepted": False, "state": "queued"}
+
             if getattr(processor, "cancel_processing", False):
                 if getattr(processor, "cancel_origin", None) != "human":
                     return {"found": True, "accepted": False, "state": "queued"}
@@ -2797,8 +2821,8 @@ class LLMService:
                     return {"found": True, "accepted": False, "state": "queued"}
                 if (
                     getattr(processor, "cancel_generation", None) != generation
-                    or getattr(processor, "cancel_origin", None) != "human"
-                    or not getattr(processor, "cancel_processing", False)
+                    or getattr(processor, "is_processing", True)
+                    or not clear(generation)
                 ):
                     return {"found": True, "accepted": False, "state": "queued"}
 
@@ -3930,6 +3954,18 @@ class LLMService:
             # full provider queue cannot interrupt work and then reject B.
             if acp is None:
                 processor_cancelled = getattr(processor, "cancel_processing", False)
+                if (
+                    processor_cancelled
+                    and not getattr(processor, "is_processing", False)
+                    and getattr(processor, "cancel_origin", None) != "human"
+                ):
+                    clear_stale = getattr(
+                        processor, "clear_stale_cancellation", None
+                    )
+                    if callable(clear_stale) and clear_stale(
+                        getattr(processor, "cancel_generation", None)
+                    ):
+                        processor_cancelled = False
                 if processor_cancelled:
                     if getattr(processor, "cancel_origin", None) != "human":
                         return {
@@ -3953,8 +3989,11 @@ class LLMService:
                         }
                     if (
                         getattr(processor, "cancel_generation", None) != generation
-                        or getattr(processor, "cancel_origin", None) != "human"
-                        or not getattr(processor, "cancel_processing", False)
+                        or getattr(processor, "is_processing", True)
+                        or (
+                            getattr(processor, "cancel_processing", False)
+                            and getattr(processor, "cancel_origin", None) != "human"
+                        )
                     ):
                         return {
                             "status": "rejected",
