@@ -455,6 +455,8 @@ class ResumeConversationPlugin:
                     msg.content if hasattr(msg, "content") else msg.get("content", "")
                 )
                 if role == "user" and content and not metadata.get("hidden"):
+                    if not isinstance(content, str):
+                        content = "[image or structured content]"
                     first_user_msg = content[:45].split("\n")[0]
                     if len(content) > 45:
                         first_user_msg += "..."
