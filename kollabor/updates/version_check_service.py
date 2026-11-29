@@ -93,6 +93,7 @@ class VersionCheckService:
     Cache keys (stored in config):
         kollabor.updates.last_check_timestamp (int): Unix timestamp of last check
         kollabor.updates.cached_latest_version (str): Cached version string
+        kollabor.updates.cached_release_tag_name (str): Cached release tag
         kollabor.updates.cached_release_url (str): Cached release URL
         kollabor.updates.cached_release_name (str): Cached release name
     """
@@ -619,6 +620,9 @@ class VersionCheckService:
             logger.debug("No cached release data found")
             return None
 
+        tag_name = self.config.get(
+            "kollabor.updates.cached_release_tag_name", f"v{version}"
+        )
         url = self.config.get("kollabor.updates.cached_release_url", "")
         name = self.config.get(
             "kollabor.updates.cached_release_name", f"Version {version}"
@@ -632,7 +636,7 @@ class VersionCheckService:
 
         release_info = ReleaseInfo(
             version=version,
-            tag_name=f"v{version}",
+            tag_name=tag_name,
             name=name,
             url=url,
             is_prerelease=is_prerelease,
@@ -651,6 +655,9 @@ class VersionCheckService:
 
         self.config.save_key("kollabor.updates.last_check_timestamp", current_time)
         self.config.save_key("kollabor.updates.cached_latest_version", release_info.version)
+        self.config.save_key(
+            "kollabor.updates.cached_release_tag_name", release_info.tag_name
+        )
         self.config.save_key("kollabor.updates.cached_release_url", release_info.url)
         self.config.save_key("kollabor.updates.cached_release_name", release_info.name)
         self.config.save_key(
