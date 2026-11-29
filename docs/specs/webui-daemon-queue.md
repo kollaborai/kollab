@@ -36,7 +36,9 @@ internal message order. An item that is already claimed cannot be removed.
 An ambiguous provider steer is shown as in doubt and is never retried
 automatically. A cancellation latch from a settled turn cannot hold the next
 admitted message; a remote cancellation remains in force until its cleanup is
-confirmed, and queue logs identify the cancellation origin and generation.
+confirmed, and queue logs identify the cancellation origin and generation. If
+Send Now cannot be admitted, the message stays queued and the UI explains that
+dispatch is unavailable.
 
 ## Contract
 
