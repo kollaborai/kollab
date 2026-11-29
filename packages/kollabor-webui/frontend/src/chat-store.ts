@@ -459,7 +459,24 @@ export class LiveChatStore implements LiveStore {
   async sendNow(inputId: string): Promise<void> {
     const path = `/sessions/${this.enc}/inputs/${encodeURIComponent(inputId)}/send-now`;
     const response = await this.transport.request(path, { method: "POST", body: JSON.stringify({}) });
-    if (!response.ok) throw new Error(`send-now failed: ${response.status}`);
+    if (!response.ok) {
+      let message = `send-now failed: ${response.status}`;
+      try {
+        const body: unknown = await response.json();
+        if (
+          typeof body === "object" &&
+          body !== null &&
+          "detail" in body &&
+          typeof body.detail === "string" &&
+          body.detail
+        ) {
+          message = body.detail;
+        }
+      } catch {
+        // Keep the status fallback when the error response is not JSON.
+      }
+      throw new Error(message);
+    }
   }
 
   async cancel(inputId: string): Promise<void> {
