@@ -1,6 +1,7 @@
 """Shared agent headers survive upgrades with an older installed wrapper."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from kollabor_agent.agent_manager import AgentManager
 from kollabor_ai.prompt_overrides import PromptOverrideStore
+from kollabor_ai.prompt_composition import save_composition
 from kollabor_ai.prompt_sections import PromptSectionWalker
 from kollabor_config import config_utils
 from kollabor_engine.routes import prompts
@@ -115,4 +117,49 @@ def test_seeded_upgrade_keeps_shared_header_visible_and_editable(upgrade):
     assert _prompt(manager).count("Updated shared header.") == 1
     assert settings.delete(address).status_code == 200
     assert "Updated shared header." not in _prompt(manager)
+
+
+def test_fresh_seed_supports_role_override_and_header_exclusion(upgrade, monkeypatch):
+    home, _, settings, _, saved_header = upgrade
+    shutil.rmtree(home / ".kollab/agents")
+    config_utils.initialize_system_prompt()
+    manager = AgentManager(project_path=Path.cwd())
+    monkeypatch.setattr(prompts, "_walker", PromptSectionWalker(agent_manager=manager))
+
+    prompt = _prompt(manager)
+    assert prompt.count(SHARED_HEADER) == 1
+    assert prompt.count("I am the coder agent.") == 1
+
+    role_store = PromptOverrideStore(root=home / ".kollab/prompt-overrides")
+    role_store.save_override("coder", "shared-header", "Coder-specific header.")
+    prompt = _prompt(manager)
+    assert prompt.count("Coder-specific header.") == 1
+    assert SHARED_HEADER not in prompt
+    assert SHARED_HEADER in _prompt(manager, "default")
+
+    save_composition(
+        "coder", {"variants": {"all": {"exclude": ["00-header"], "add": []}}}
+    )
+    prompt = _prompt(manager)
+    assert "Coder-specific header." not in prompt
+    assert prompt.count("I am the coder agent.") == 1
+    assert saved_header.read_text(encoding="utf-8") == SHARED_HEADER
+
+
+def test_nested_header_in_an_edited_wrapper_wins_over_upgrade_fallback(upgrade):
+    _, manager, settings, wrapper, _ = upgrade
+    notes = wrapper.parent / "sections/my-notes.md"
+    notes.parent.mkdir(exist_ok=True)
+    notes.write_text(
+        'Keep my notes.\n<trender type="include" path="shared-header.md" />\n',
+        encoding="utf-8",
+    )
+    with wrapper.open("a", encoding="utf-8") as stream:
+        stream.write('<trender type="include" path="sections/my-notes.md" />\n')
+
+    prompt = _prompt(manager)
+    assert prompt.count(SHARED_HEADER) == 1
+    assert "Keep my notes." in prompt
+    sections = settings.get("/prompts/libraries").json()["libraries"][0]["sections"]
+    assert [section["key"] for section in sections].count("shared-header") == 1
 
