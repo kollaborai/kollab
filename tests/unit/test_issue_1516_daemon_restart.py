@@ -53,6 +53,23 @@ def test_failed_restart_resume_is_reported_to_attached_chat(monkeypatch):
     assert published == [((published[0][0][0], "agent_restart_failed"), {"identity": "koordinator"})]
 
 
+def test_restart_resume_failure_includes_conversation_session_id(monkeypatch):
+    from kollabor import daemon
+
+    published = []
+    monkeypatch.setattr(
+        "kollabor_tui.display_tap.publish_semantic",
+        lambda source, event_type, **fields: published.append((event_type, fields)),
+    )
+
+    assert daemon.publish_restart_resume_failure(
+        object(), "koordinator", "saved-conversation"
+    ) is True
+    assert published == [
+        ("agent_restart_failed", {"identity": "koordinator", "session_id": "saved-conversation"})
+    ]
+
+
 @pytest.mark.asyncio
 async def test_restart_resumes_after_profile_and_acp_startup(monkeypatch):
     from plugins.hub.plugin import HubPlugin
