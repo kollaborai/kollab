@@ -4401,7 +4401,7 @@ class ToolExecutor:
 
         Priority order:
         1. JSON-LD articleBody
-        2. Meta descriptions when they are fuller than extracted page text
+        2. Meta descriptions longer than the JSON-LD description and the extracted page text
         3. Semantic HTML5 (<article>, <main>, <section>)
         4. Readability heuristic (highest text-to-tag ratio element)
         5. Longer JSON-LD description, then stripped page text
@@ -4427,6 +4427,10 @@ class ToolExecutor:
             # JSON-LD lives in script tags, so read it before removing scripts.
             article_body, description = ToolExecutor._extract_json_ld(soup)
             meta_description = ToolExecutor._extract_meta_description(soup)
+            if len(description) >= len(meta_description):
+                # Only a meta description longer than the JSON-LD description may
+                # compete; otherwise the JSON-LD description keeps its place.
+                meta_description = ""
 
         # Remove non-content elements entirely
         for tag in soup.find_all(["script", "style", "nav", "footer",

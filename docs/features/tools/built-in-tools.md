@@ -16,7 +16,8 @@ note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
 supported JSON-LD article bodies, standard and social meta descriptions,
 semantic HTML and readable page text before selecting the fullest candidate.
 A meta description or JSON-LD description is used only when it is longer than
-the extracted page text, so metadata does not mask fuller article content.
+the extracted page text, so metadata does not mask fuller article content. A
+meta description that is no longer than the JSON-LD description is ignored.
 Fallback text extraction removes script, style, `pre`, and `code` bodies. The
 agent package installs
 Beautiful Soup and uses Python's built-in HTML parser; lxml is not required. If
