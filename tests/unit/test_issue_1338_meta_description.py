@@ -98,6 +98,43 @@ def test_web_fetch_keeps_meta_description_over_playwright_article():
     assert "Rendered semantic article text." not in result.output
 
 
+def test_web_fetch_renders_when_unselected_meta_description_is_present():
+    article_body = "Structured body is short. " * 9
+    semantic = "Semantic article remains under the rendering threshold. " * 5
+    response = _Response(
+        '<meta name="description" content="Brief metadata.">'
+        '<script type="application/ld+json">'
+        f'{{"@type": "Article", "articleBody": "{article_body.strip()}"}}'
+        "</script>"
+        f"<article><p>{semantic}</p></article>"
+    )
+    session = MagicMock()
+    session.get.return_value = response
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    executor = ToolExecutor(
+        mcp_integration=MagicMock(), event_bus=MagicMock(), terminal_timeout=10,
+        mcp_timeout=20,
+    )
+    rendered = "Rendered page content that should fill the incomplete result. " * 12
+
+    with (
+        patch("aiohttp.ClientSession", return_value=session),
+        patch.object(
+            executor, "_playwright_fetch", new=AsyncMock(return_value=rendered)
+        ) as playwright_fetch,
+    ):
+        result = asyncio.run(
+            executor._execute_web_fetch(
+                {"type": "web_fetch", "url": "https://example.com"}
+            )
+        )
+
+    assert result.success, result.error
+    assert playwright_fetch.await_count == 1
+    assert rendered in result.output
+
+
 def test_web_fetch_uses_playwright_when_fallback_meta_description_is_empty():
     response = _Response('<meta name="description" content=""><div>Loading</div>')
     session = MagicMock()
