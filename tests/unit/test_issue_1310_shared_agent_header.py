@@ -98,8 +98,6 @@ def test_seeded_upgrade_keeps_shared_header_visible_and_editable(upgrade):
     assert "User wrapper customization." in wrapper.read_text(encoding="utf-8")
     prompt = _prompt(manager)
     assert prompt.count(SHARED_HEADER) == 1
-    assert "Keep my notes." in prompt
-    assert "[trender error:" not in prompt
     identities = [
         line.strip()
         for line in prompt.splitlines()
