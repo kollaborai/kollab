@@ -164,7 +164,9 @@ command without attachments consumes the draft and calls the plugin's `run(args)
 after the session command catalog is ready. While the catalog loads, Kollab keeps the submitted text
 in the composer for at most two seconds; if the catalog is unavailable or the wait expires, Kollab sends
 the text as a normal chat message. A plugin can draw a card for its tool or an inline card for its
-registered tag in assistant message text. Native command names and aliases remain reserved for native
+registered tag in assistant message text. When enabled plugins declare the same tool or tag renderer,
+the first enabled plugin owns it; each later declaration is ignored and logged as a warning. Native
+command names and aliases remain reserved for native
 commands while the session command catalog loads or is unavailable.
 
 **Failures.** A plugin whose code fails while loading keeps its row as `PR Chain  Failed to Load`, and
