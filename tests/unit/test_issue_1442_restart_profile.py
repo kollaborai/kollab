@@ -3,7 +3,10 @@ from types import SimpleNamespace
 from kollabor.daemon import restart_command, restart_profile_options
 
 
-def test_restart_command_uses_the_current_profile_model_and_effort():
+def test_restart_command_uses_the_current_profile_model_and_effort(monkeypatch):
+    from kollabor import binary
+
+    monkeypatch.setattr(binary, "kollab_argv", lambda: ["kollab"])
     argv = [
         "kollab",
         "--detached",
@@ -44,7 +47,10 @@ def test_restart_command_uses_the_current_profile_model_and_effort():
     ]
 
 
-def test_restart_without_profile_manager_keeps_original_launch_options():
+def test_restart_without_profile_manager_keeps_original_launch_options(monkeypatch):
+    from kollabor import binary
+
+    monkeypatch.setattr(binary, "kollab_argv", lambda: ["kollab"])
     assert restart_profile_options(None) == {}
     assert restart_command(["kollab", "--detached", "--llm", "default"]) == [
         "kollab",
