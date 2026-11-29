@@ -1,11 +1,17 @@
 """The /agent editor explains why non-project agents cannot be saved."""
 
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from kollabor.commands.system_commands.handlers.agent import AgentCommandHandler
+from kollabor.commands.system_commands.handlers.agent_actions import (
+    handle_agent_modal_actions,
+)
 from kollabor_agent.agent_manager import AgentManager
+from kollabor_events.models import Event
 
 
 @pytest.fixture
@@ -61,3 +67,29 @@ def test_project_agent_edit_still_offers_save(tmp_path, monkeypatch):
 
     assert modal["form_action"] == "edit_agent_submit"
     assert any(action["key"] == "Ctrl+S" for action in modal["actions"])
+
+
+def test_seeded_agent_submit_explains_refusal_without_trying_update():
+    manager = MagicMock()
+    manager.get_agent.return_value = SimpleNamespace(source="global")
+    manager.update_agent.return_value = False
+    handler = AgentCommandHandler(MagicMock(), MagicMock(), manager)
+    data = {
+        "command": {
+            "action": "edit_agent_submit",
+            "edit_agent_name": "coder",
+            "form_data": {"name": "coder"},
+        }
+    }
+
+    result = asyncio.run(
+        handle_agent_modal_actions(
+            data, Event(type="test", data={}, source="test"), handler
+        )
+    )
+
+    message = result["display_messages"][0][1]
+    assert "read-only in /agent" in message
+    assert "System Prompts" in message
+    assert "Failed to update agent" not in message
+    manager.update_agent.assert_not_called()
