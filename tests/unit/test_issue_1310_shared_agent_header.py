@@ -1,20 +1,18 @@
 """Shared agent headers survive upgrades with an older installed wrapper."""
 
-import json
 import shutil
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-from kollabor_agent.agent_manager import AgentManager
-from kollabor_ai.prompt_overrides import PromptOverrideStore
-from kollabor_ai.prompt_composition import save_composition
-from kollabor_ai.prompt_sections import PromptSectionWalker
-from kollabor_config import config_utils
 from kollabor_engine.routes import prompts
 
+from kollabor_agent.agent_manager import AgentManager
+from kollabor_ai.prompt_composition import save_composition
+from kollabor_ai.prompt_overrides import PromptOverrideStore
+from kollabor_ai.prompt_sections import PromptSectionWalker
+from kollabor_config import config_utils
 
 SHARED_HEADER = "Shared behavior belongs in this section."
 IDENTITY = "I am the coder agent."
