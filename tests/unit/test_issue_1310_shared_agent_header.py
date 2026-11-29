@@ -98,6 +98,8 @@ def test_seeded_upgrade_keeps_shared_header_visible_and_editable(upgrade):
     assert "User wrapper customization." in wrapper.read_text(encoding="utf-8")
     prompt = _prompt(manager)
     assert prompt.count(SHARED_HEADER) == 1
+    assert "Keep my notes." in prompt
+    assert "[trender error:" not in prompt
     identities = [
         line.strip()
         for line in prompt.splitlines()
@@ -160,4 +162,21 @@ def test_nested_header_in_an_edited_wrapper_wins_over_upgrade_fallback(upgrade):
     assert "Keep my notes." in prompt
     sections = settings.get("/prompts/libraries").json()["libraries"][0]["sections"]
     assert [section["key"] for section in sections].count("shared-header") == 1
+
+
+def test_missing_nested_legacy_header_uses_the_seeded_shared_header(upgrade):
+    _, manager, _, wrapper, _ = upgrade
+    notes = wrapper.parent / "sections/my-notes.md"
+    notes.parent.mkdir(exist_ok=True)
+    notes.write_text(
+        'Keep my notes.\n<trender type="include" path="00-header.md" />\n',
+        encoding="utf-8",
+    )
+    with wrapper.open("a", encoding="utf-8") as stream:
+        stream.write('<trender type="include" path="sections/my-notes.md" />\n')
+
+    prompt = _prompt(manager)
+    assert prompt.count(SHARED_HEADER) == 1
+    assert "Keep my notes." in prompt
+    assert "[trender error:" not in prompt
 
