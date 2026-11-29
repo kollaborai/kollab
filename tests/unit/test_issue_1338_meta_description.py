@@ -135,6 +135,80 @@ def test_web_fetch_uses_playwright_when_fallback_meta_description_is_empty():
     playwright_fetch.assert_awaited_once()
 
 
+def test_web_fetch_ignores_data_attributes_when_reading_meta_description():
+    response = _Response(
+        '<meta data-name="description" data-content="not metadata">'
+        "<article>Actual article text.</article>"
+    )
+    session = MagicMock()
+    session.get.return_value = response
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    executor = ToolExecutor(
+        mcp_integration=MagicMock(), event_bus=MagicMock(), terminal_timeout=10,
+        mcp_timeout=20,
+    )
+    real_import = builtins.__import__
+
+    def import_without_bs4(name, *args, **kwargs):
+        if name == "bs4" or name.startswith("bs4."):
+            raise ImportError("BeautifulSoup unavailable")
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("builtins.__import__", side_effect=import_without_bs4),
+        patch("aiohttp.ClientSession", return_value=session),
+        patch.object(
+            executor, "_playwright_fetch", new=AsyncMock(return_value="")
+        ) as playwright_fetch,
+    ):
+        result = asyncio.run(
+            executor._execute_web_fetch(
+                {"type": "web_fetch", "url": "https://example.com"}
+            )
+        )
+
+    assert result.success, result.error
+    assert "Actual article text." in result.output
+    assert "not metadata" not in result.output
+    playwright_fetch.assert_awaited_once()
+
+
+def test_regex_fallback_reads_content_attribute_not_data_content():
+    html = (
+        '<meta name="description" data-content="not metadata" content="Real description">'
+        "<article>Actual article text.</article>"
+    )
+
+    assert ToolExecutor._html_to_text_regex(html) == "Real description"
+
+
+def test_regex_fallback_ignores_name_text_inside_meta_values():
+    html = (
+        '<meta content="Read about name=description tags" property="og:title">'
+        "<article>Actual article text.</article>"
+    )
+
+    text = ToolExecutor._html_to_text_regex(html)
+
+    assert "Actual article text." in text
+    assert "Read about name=description tags" not in text
+
+
+def test_has_meta_description_ignores_data_attributes_without_bs4():
+    real_import = builtins.__import__
+
+    def import_without_bs4(name, *args, **kwargs):
+        if name == "bs4" or name.startswith("bs4."):
+            raise ImportError("BeautifulSoup unavailable")
+        return real_import(name, *args, **kwargs)
+
+    with patch("builtins.__import__", side_effect=import_without_bs4):
+        assert not ToolExecutor._has_meta_description(
+            '<meta data-name="description" data-content="not metadata">'
+        )
+
+
 def test_web_fetch_preserves_greater_than_in_regex_fallback_meta_description():
     meta_description = "A > B is the title."
     response = _Response(
