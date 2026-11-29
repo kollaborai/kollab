@@ -78,3 +78,16 @@ def test_hub_box_is_captured_once_with_hub_metadata(sender, target, observing):
     assert payload["sender"] == sender
     assert payload["target"] == target
     assert payload["observing"] is observing
+
+
+def test_repeated_hub_boxes_with_the_same_text_remain_distinct():
+    tap = DisplayTap(history_size=20)
+    plugin = _plugin(tap)
+
+    plugin._render_hub_box("koordinator", "lapis", "repeat this")
+    plugin._render_hub_box("koordinator", "lapis", "repeat this")
+
+    page = _capture(plugin)
+
+    assert len(page["lines"]) == 2
+    assert render_transcript(page).count("repeat this") == 2
