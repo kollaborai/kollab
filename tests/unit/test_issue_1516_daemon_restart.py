@@ -116,7 +116,7 @@ async def test_restart_without_state_service_reports_failure_to_attached_chat(mo
     plugin.event_bus = SimpleNamespace(get_service=lambda name: None)
 
     assert await plugin.resume_after_startup() is False
-    assert events == [(plugin.event_bus, "koordinator")]
+    assert events == [(plugin.event_bus, "koordinator", "saved-conversation")]
 
 
 @pytest.mark.asyncio
