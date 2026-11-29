@@ -91,3 +91,25 @@ def test_repeated_hub_boxes_with_the_same_text_remain_distinct():
 
     assert len(page["lines"]) == 2
     assert render_transcript(page).count("repeat this") == 2
+
+
+def test_distinct_message_matching_hub_display_text_is_retained():
+    tap = DisplayTap(history_size=20)
+    content = "lapis -> koordinator\nhello"
+    tap.publish(
+        {
+            "type": "hub_display",
+            "sender": "lapis",
+            "target": "koordinator",
+            "text": content,
+        }
+    )
+    tap.publish({"type": "message", "message_type": "agent", "content": content})
+    tap.publish({"type": "message", "role": "assistant", "text": content})
+    plugin = _plugin(tap)
+
+    page = _capture(plugin)
+
+    assert len(page["lines"]) == 2
+    assert page["lines"][0]["payload"]["sender"] == "lapis"
+    assert page["lines"][1]["text"] == content
