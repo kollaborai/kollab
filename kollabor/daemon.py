@@ -162,13 +162,37 @@ def detached_command(argv: list[str]) -> list[str]:
     return [*kollab_argv(), *args]
 
 
-def restart_command(argv: list[str]) -> list[str]:
+def restart_command(argv: list[str], profile=None) -> list[str]:
     """The command that starts this detached agent again in place: same flags, still detached.
 
     Goes through ``kollab_argv()``, so a binary install starts the file on disk,
-    which holds the upgrade, and a source run starts the same interpreter.
+    which holds the upgrade, and a source run starts the same interpreter. When
+    supplied, ``profile`` is the live provider selection rather than the launch
+    time ``--llm`` choice.
     """
-    return detached_command(argv)
+    command = detached_command(argv)
+    if profile is None or not getattr(profile, "name", ""):
+        return command
+
+    args = command[1:]
+    kept: list[str] = []
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            skip_value = False
+            continue
+        if arg in {"--llm", "--model", "--effort"}:
+            skip_value = True
+            continue
+        if any(arg.startswith(f"{option}=") for option in ("--llm", "--model", "--effort")):
+            continue
+        kept.append(arg)
+    kept.extend(("--llm", str(profile.name)))
+    if getattr(profile, "model", ""):
+        kept.extend(("--model", str(profile.model)))
+    if getattr(profile, "effort", ""):
+        kept.extend(("--effort", str(profile.effort)))
+    return [command[0], *kept]
 
 
 def restart_env(session_id: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -181,16 +205,34 @@ def restart_env(session_id: str, environ: dict[str, str] | None = None) -> dict[
 
 
 async def resume_after_restart(state_service, environ: dict[str, str] | None = None) -> bool:
-    """Pick the conversation a restart named back up; False when none was named or it could not load."""
+    """Pick the conversation a restart named back up, retrying transient ACP startup errors."""
+    import asyncio
+
     env = os.environ if environ is None else environ
     session_id = env.pop(RESUME_SESSION_ENV, "")
     if not session_id:
         return False
-    try:
-        await state_service.resume_conversation(session_id)
-    except Exception as e:
-        logger.warning(f"restart: could not resume conversation {session_id!r}: {e}")
-        return False
+    from .state.interface import ACP_CONVERSATION_BUSY, ACP_HARNESS_UNAVAILABLE
+
+    retryable = {ACP_CONVERSATION_BUSY, ACP_HARNESS_UNAVAILABLE}
+    deadline = time.monotonic() + 30.0
+    while True:
+        try:
+            await state_service.resume_conversation(session_id)
+            return True
+        except Exception as e:
+            if str(e) in retryable and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+                continue
+            logger.warning(f"restart: could not resume conversation {session_id!r}: {e}")
+            return False
+
+
+def publish_restart_resume_failure(source, identity: str) -> bool:
+    """Tell attached clients that the conversation could not be restored."""
+    from kollabor_tui.display_tap import publish_semantic
+
+    publish_semantic(source, "agent_restart_failed", identity=identity)
     return True
 
 
