@@ -4621,6 +4621,16 @@ class HubPlugin(BasePlugin):
             return
         conv = getattr(llm, "conversation_manager", None)
         session_id = str(getattr(conv, "current_session_id", "") or "")
+        profile = None
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        if state_service is not None:
+            try:
+                profile = await state_service.get_active_profile()
+            except Exception as e:
+                logger.warning("restart in place: could not read the active profile: %s", e)
+        if profile is None or not getattr(profile, "name", ""):
+            logger.warning("restart in place: active profile is unavailable; restarting with the launch flags")
+            profile = None
         try:
             if conv is not None and getattr(conv, "messages", None):
                 conv.save_conversation()
@@ -4642,7 +4652,7 @@ class HubPlugin(BasePlugin):
 
         publish_semantic(self.event_bus, "daemon_restarting", identity=self._identity.identity)
         await asyncio.sleep(0.25)
-        exec_argv = restart_command(sys.argv)
+        exec_argv = restart_command(sys.argv, profile)
         os.environ.update(restart_env(session_id))  # execvp hands the environment on
         self._self_restart_cmd = exec_argv
         self._self_stop_requested = True
@@ -4650,6 +4660,30 @@ class HubPlugin(BasePlugin):
             self._self_restart_watchdog(exec_argv, self._identity.identity)
         )
         await self._perform_self_restart()
+
+    async def resume_after_startup(self) -> bool:
+        """Restore a named conversation after the application starts its provider harness."""
+        from kollabor.daemon import (
+            RESUME_SESSION_ENV,
+            publish_restart_resume_failure,
+            resume_after_restart,
+        )
+
+        requested_session = os.environ.get(RESUME_SESSION_ENV, "")
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        resumed = await resume_after_restart(state_service)
+        if resumed:
+            llm_service = self.event_bus.get_service("llm_service")
+            conversation_logger = getattr(llm_service, "conversation_logger", None)
+            session_file = getattr(conversation_logger, "session_file", None)
+            if session_file:
+                self._identity.session_log = str(session_file)
+                self._presence.publish()
+        if requested_session and not resumed:
+            publish_restart_resume_failure(
+                self.event_bus, self._identity.identity, requested_session
+            )
+        return resumed
 
     async def _self_restart_watchdog(self, exec_argv, identity: str) -> None:
         try:
@@ -6572,17 +6606,6 @@ class HubPlugin(BasePlugin):
                     f"({'coordinator' if is_coordinator else 'peer'})",
                     from_agent=self._identity.identity,
                 )
-
-            # A restart in place (#968) names the conversation to pick back up. It runs before
-            # the session log path below is published, so peers read the resumed file.
-            try:
-                from kollabor.daemon import resume_after_restart
-
-                state_svc = self.event_bus.get_service("state_service") if self.event_bus else None
-                if state_svc is not None:
-                    await resume_after_restart(state_svc)
-            except Exception as e:
-                logger.warning(f"restart: could not resume the conversation: {e}")
 
             # Set session log path so other agents can find our conversation file
             llm_svc = (
