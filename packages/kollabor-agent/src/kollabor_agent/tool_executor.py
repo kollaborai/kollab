@@ -4566,34 +4566,11 @@ class ToolExecutor:
             from bs4 import BeautifulSoup
             from bs4.exceptions import FeatureNotFound
         except ImportError:
-            import re
-
-            for tag in re.findall(
-                r"<meta\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*?>",
-                html,
-                flags=re.IGNORECASE,
-            ):
-                name_match = re.search(
-                    r"(?:name|property)\s*=\s*(['\"]?)([^\s'\">]+)\1",
-                    tag,
-                    flags=re.IGNORECASE,
-                )
-                content_match = re.search(
-                    r"content\s*=\s*(['\"])(.*?)\1|content\s*=\s*([^\s>]+)",
-                    tag,
-                    flags=re.IGNORECASE,
-                )
-                if not name_match or not content_match:
-                    continue
-                name = name_match.group(2).lower()
-                content = content_match.group(2) or content_match.group(3) or ""
-                if content.strip() and name in {
-                    "description",
-                    "og:description",
-                    "twitter:description",
-                }:
-                    return True
-            return False
+            return any(
+                name in {"description", "og:description", "twitter:description"}
+                and content
+                for name, content in ToolExecutor._regex_meta_name_content(html)
+            )
 
         try:
             soup = BeautifulSoup(html, "lxml")
@@ -4718,6 +4695,34 @@ class ToolExecutor:
         return "\n".join(lines)
 
     @staticmethod
+    def _regex_meta_name_content(html: str) -> list[tuple[str, str]]:
+        """(name or property, content) for each meta tag, for the no-bs4 fallback.
+
+        Attribute names are matched whole and quoted values are consumed as
+        tokens, so `data-name`, `data-content`, or `name=` inside a value cannot
+        stand in for a real attribute. As in HTML, the first duplicate wins.
+        """
+        import html as html_mod
+        import re
+
+        pairs: list[tuple[str, str]] = []
+        for tag in re.findall(
+            r"<meta\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*?>",
+            html,
+            flags=re.IGNORECASE,
+        ):
+            attrs: dict[str, str] = {}
+            for attr, double, single, bare in re.findall(
+                r"([^\s\"'<>/=]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'<>=`]+)))?",
+                tag,
+            ):
+                attrs.setdefault(attr.lower(), double or single or bare)
+            name = (attrs.get("name") or attrs.get("property") or "").strip().lower()
+            content = html_mod.unescape(attrs.get("content", "")).strip()
+            pairs.append((name, content))
+        return pairs
+
+    @staticmethod
     def _html_to_text_regex(html: str, extract_main: bool = True) -> str:
         """Regex-based HTML to text fallback (no bs4 dependency).
 
@@ -4727,30 +4732,11 @@ class ToolExecutor:
         import re
 
         if extract_main:
-            meta_tags = re.findall(
-                r"<meta\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*?>",
-                html,
-                flags=re.IGNORECASE,
-            )
+            meta_pairs = ToolExecutor._regex_meta_name_content(html)
             for preferred_name in ("description", "og:description", "twitter:description"):
-                for tag in meta_tags:
-                    name_match = re.search(
-                        r"(?:name|property)\s*=\s*(['\"]?)([^\s'\">]+)\1",
-                        tag,
-                        flags=re.IGNORECASE,
-                    )
-                    if not name_match or name_match.group(2).lower() != preferred_name:
-                        continue
-                    content_match = re.search(
-                        r"content\s*=\s*(['\"])(.*?)\1|content\s*=\s*([^\s>]+)",
-                        tag,
-                        flags=re.IGNORECASE,
-                    )
-                    if content_match:
-                        content = content_match.group(2) or content_match.group(3) or ""
-                        content = html_mod.unescape(content).strip()
-                        if content:
-                            return content
+                for name, content in meta_pairs:
+                    if name == preferred_name and content:
+                        return content
 
         # Unterminated script/style content runs to the end; other malformed
         # non-content tags should not erase the rest of the page.
