@@ -73,8 +73,9 @@ def _kill_cli_group(process: asyncio.subprocess.Process) -> None:
 async def test_pipe_mode_sends_builtin_tools_while_stdio_mcp_discovery_is_slow() -> (
     None
 ):
-    # On Windows the MCP child can outlive a handle-killed CLI for a few seconds
-    # and holds the workspace as its cwd, so directory removal may fail there.
+    # On Windows the MCP child can outlive a handle-killed CLI for up to the
+    # 13-second MCP discovery delay and holds the workspace as its cwd, so
+    # directory removal may fail there.
     home_root = tempfile.TemporaryDirectory(
         prefix="kollab-home-pr899-", ignore_cleanup_errors=True
     )
