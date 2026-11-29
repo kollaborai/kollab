@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { paletteItemClassName } from "@/components/assistant-ui/composer-palette";
 import { PluginFailure, pluginIcon } from "./mount";
 import { EMPTY_CONTRIBUTIONS, type PluginRecord } from "./registry";
-import type { PluginApi, PluginRendererProps, RendererSpec } from "./sdk";
+import type { PluginApi, PluginToolRendererProps, RendererSpec } from "./sdk";
 import {
   findToolRenderer,
   rendererConflicts,
@@ -17,7 +17,7 @@ const MemoIcon = memo(({ className }: { className?: string }) =>
 const ForwardIcon = forwardRef<SVGSVGElement, { className?: string }>(
   ({ className }, ref) => createElement("svg", { className, ref, "data-icon": "forward" }),
 );
-const Render = (() => null) as ComponentType<PluginRendererProps>;
+const Render = (() => null) as ComponentType<PluginToolRendererProps>;
 const k = {} as PluginApi;
 
 function plugin(id: string, renderer: RendererSpec, order: number): PluginRecord {
@@ -59,8 +59,8 @@ describe("issue 1444 renderer follow-ups", () => {
   });
 
   it("warns which plugin loses a duplicate renderer claim", () => {
-    const first = plugin("first", { tool: "shell", render: Render as RendererSpec["render"] }, 1);
-    const second = plugin("second", { tool: "shell", render: Render as RendererSpec["render"] }, 2);
+    const first = plugin("first", { tool: "shell", render: Render }, 1);
+    const second = plugin("second", { tool: "shell", render: Render }, 2);
     const conflicts = rendererConflicts([first, second]);
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
 
