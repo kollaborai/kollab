@@ -1,3 +1,4 @@
+<trender type="include" path="sections/shared-header.md" />
 <trender type="include" path="sections/01-session-context.md" />
 
 
