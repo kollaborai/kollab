@@ -455,7 +455,10 @@ export class LiveChatStore implements LiveStore {
     this.publish();
   }
 
-  /** Starts a queued input now. Nothing local changes: the daemon answers with input.state on the stream. */
+  /**
+   * Starts a queued input now. Nothing local changes: the daemon answers with input.state on the stream.
+   * A refusal rejects with the server's reason and leaves the input queued.
+   */
   async sendNow(inputId: string): Promise<void> {
     const path = `/sessions/${this.enc}/inputs/${encodeURIComponent(inputId)}/send-now`;
     const response = await this.transport.request(path, { method: "POST", body: JSON.stringify({}) });
@@ -476,6 +479,23 @@ export class LiveChatStore implements LiveStore {
         // Keep the status fallback when the error response is not JSON.
       }
       throw new Error(message);
+    }
+    // A 200 answer can still refuse: the input is not admitted and the answer says why.
+    const answer: unknown = await response.json().catch(() => undefined);
+    if (
+      typeof answer === "object" &&
+      answer !== null &&
+      "accepted" in answer &&
+      answer.accepted === false &&
+      "state" in answer &&
+      answer.state === "queued"
+    ) {
+      const reason = "reason" in answer && typeof answer.reason === "string" ? answer.reason : "";
+      throw new Error(
+        reason === "dispatch_unavailable"
+          ? "Queue dispatch is unavailable; the message remains queued."
+          : reason || "Input could not be sent now; it stays queued.",
+      );
     }
   }
 
