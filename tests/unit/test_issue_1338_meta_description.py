@@ -133,3 +133,41 @@ def test_web_fetch_uses_playwright_when_fallback_meta_description_is_empty():
     assert result.success, result.error
     assert "Rendered article content." in result.output
     playwright_fetch.assert_awaited_once()
+
+
+def test_web_fetch_preserves_greater_than_in_regex_fallback_meta_description():
+    meta_description = "A > B is the title."
+    response = _Response(
+        f'<meta name="description" content="{meta_description}">'
+        "<article>Semantic article should be lower priority. " * 20
+        + "</article>"
+    )
+    session = MagicMock()
+    session.get.return_value = response
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    executor = ToolExecutor(
+        mcp_integration=MagicMock(), event_bus=MagicMock(), terminal_timeout=10,
+        mcp_timeout=20,
+    )
+    real_import = builtins.__import__
+
+    def import_without_bs4(name, *args, **kwargs):
+        if name == "bs4" or name.startswith("bs4."):
+            raise ImportError("BeautifulSoup unavailable")
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("builtins.__import__", side_effect=import_without_bs4),
+        patch("aiohttp.ClientSession", return_value=session),
+        patch.object(executor, "_playwright_fetch", new=AsyncMock(return_value="")),
+    ):
+        result = asyncio.run(
+            executor._execute_web_fetch(
+                {"type": "web_fetch", "url": "https://example.com"}
+            )
+        )
+
+    assert result.success, result.error
+    assert meta_description in result.output
+    assert "Semantic article should be lower priority." not in result.output
