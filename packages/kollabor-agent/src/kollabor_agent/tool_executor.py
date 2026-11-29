@@ -4713,7 +4713,7 @@ class ToolExecutor:
         ):
             attrs: dict[str, str] = {}
             for attr, double, single, bare in re.findall(
-                r"([^\s\"'<>/=]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'<>=`]+)))?",
+                r"([^\s\"'<>/=]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+)))?",
                 tag,
             ):
                 attrs.setdefault(attr.lower(), double or single or bare)
