@@ -1,7 +1,7 @@
 ---
 title: "Built-in Tools"
 created: 2026-02-24
-modified: 2026-11-27
+modified: 2026-11-28
 status: active
 ---
 ## Built-in Tools
@@ -12,19 +12,21 @@ note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
 ### Web Fetch
 
 `web-fetch` reads JSON-LD scripts whose media type is
-`application/ld+json`, including types with MIME parameters. It compares
-supported JSON-LD article bodies, standard and social meta descriptions,
-semantic HTML and readable page text before selecting the fullest candidate.
-A meta description or JSON-LD description is used only when it is longer than
-the extracted page text, so metadata does not mask fuller article content. A
-meta description that is no longer than the JSON-LD description is ignored.
+`application/ld+json`, including types with MIME parameters. A standard, Open
+Graph, or Twitter meta description is returned ahead of semantic content when no
+JSON-LD article body is available, even when the page text is longer. The longest
+meta description competes with the JSON-LD description, and a tie keeps the
+JSON-LD description. When a JSON-LD article body is available, it and the meta
+description are compared with semantic HTML and readable page text, and the
+fullest candidate is used. A JSON-LD description is used only when it is longer
+than the extracted page text, so metadata does not mask fuller article content.
 Fallback text extraction removes script, style, `pre`, and `code` bodies. The
-agent package installs
-Beautiful Soup and uses Python's built-in HTML parser; lxml is not required. If
-Beautiful Soup is unavailable, the regex fallback can extract meta descriptions
-and strips script, style, `pre`, and `code` contents, but does not extract
-JSON-LD. Self-closing non-content tags such as SVG icons do not remove text that
-follows them.
+agent package installs Beautiful Soup and uses Python's built-in HTML parser;
+lxml is not required. If Beautiful Soup is unavailable, the regex fallback
+returns the longest meta description ahead of semantic content and strips
+script, style, `pre`, and `code` contents, but does not extract JSON-LD.
+Self-closing non-content tags such as SVG icons do not remove text that follows
+them.
 
 ### Terminal Commands
 
