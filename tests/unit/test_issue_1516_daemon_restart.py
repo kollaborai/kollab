@@ -1,6 +1,5 @@
 """Restart preserves the active model and resumes after ACP startup (#1516)."""
 
-import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +9,10 @@ def test_restart_command_uses_the_profile_active_at_restart(monkeypatch):
     from kollabor import binary, daemon
 
     monkeypatch.setattr(binary, "kollab_argv", lambda: ["/opt/kollab"])
-    argv = ["main.py", "--detached", "--as", "koordinator", "--agent", "koordinator", "--llm", "codex-cli"]
+    argv = [
+        "main.py", "--detached", "--as", "koordinator", "--agent", "koordinator",
+        "--llm", "codex-cli",
+    ]
     active = SimpleNamespace(name="openai_responses", model="gpt-6-luna", effort="low")
 
     assert daemon.restart_command(argv, active) == [
