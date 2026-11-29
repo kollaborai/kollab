@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from kollabor.state.local import LocalStateService
 from kollabor_ai.profile_manager import LLMProfile
 
@@ -28,3 +30,40 @@ def test_profile_snapshot_names_only_environment_overrides(monkeypatch):
     assert unoverridden.effort == "high"
     assert unoverridden.model_override_env == ""
     assert unoverridden.effort_override_env == ""
+
+
+def test_session_response_carries_the_daemons_override_source(monkeypatch):
+    import kollabor_ai
+    from kollabor_engine.routes.sessions import apply_profile_mirror
+    from kollabor_engine.session import EngineSession
+    from kollabor.state.snapshots import ProfileSnapshot
+
+    profile = SimpleNamespace(
+        name="openai-oauth", model="gpt-6-luna", provider="openai", effort="high"
+    )
+    monkeypatch.setattr(
+        kollabor_ai,
+        "ProfileManager",
+        lambda: SimpleNamespace(get_profile=lambda name: profile),
+    )
+    session = EngineSession(session_id="s1", profile=profile)
+    snapshot = ProfileSnapshot(
+        name="openai-oauth",
+        model="gpt-5.4",
+        provider="openai",
+        effort="low",
+        model_override_env="KOLLAB_OPENAI_OAUTH_MODEL",
+        effort_override_env="KOLLAB_EFFORT",
+    )
+
+    apply_profile_mirror(
+        session,
+        "openai-oauth",
+        snapshot.model,
+        snapshot.effort,
+        snapshot=snapshot,
+    )
+
+    reported = session.to_dict()
+    assert reported["model_override_env"] == "KOLLAB_OPENAI_OAUTH_MODEL"
+    assert reported["effort_override_env"] == "KOLLAB_EFFORT"
