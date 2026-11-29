@@ -1,6 +1,7 @@
 """Regression coverage for web-fetch meta description extraction."""
 
 import asyncio
+import builtins
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from kollabor_agent.tool_executor import ToolExecutor
@@ -95,3 +96,40 @@ def test_web_fetch_keeps_meta_description_over_playwright_article():
     assert result.success, result.error
     assert meta_description in result.output
     assert "Rendered semantic article text." not in result.output
+
+
+def test_web_fetch_uses_playwright_when_fallback_meta_description_is_empty():
+    response = _Response('<meta name="description" content=""><div>Loading</div>')
+    session = MagicMock()
+    session.get.return_value = response
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    executor = ToolExecutor(
+        mcp_integration=MagicMock(), event_bus=MagicMock(), terminal_timeout=10,
+        mcp_timeout=20,
+    )
+    real_import = builtins.__import__
+
+    def import_without_bs4(name, *args, **kwargs):
+        if name == "bs4" or name.startswith("bs4."):
+            raise ImportError("BeautifulSoup unavailable")
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("builtins.__import__", side_effect=import_without_bs4),
+        patch("aiohttp.ClientSession", return_value=session),
+        patch.object(
+            executor,
+            "_playwright_fetch",
+            new=AsyncMock(return_value="Rendered article content."),
+        ) as playwright_fetch,
+    ):
+        result = asyncio.run(
+            executor._execute_web_fetch(
+                {"type": "web_fetch", "url": "https://example.com"}
+            )
+        )
+
+    assert result.success, result.error
+    assert "Rendered article content." in result.output
+    playwright_fetch.assert_awaited_once()
