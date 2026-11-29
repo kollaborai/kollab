@@ -96,6 +96,11 @@ a PR automatically.
 
 ## Agent Configuration
 
+In the TUI, `/agent` can edit project-local agents. Global and bundled agents
+open in a read-only view because those files are not writable from the project
+editor. Use the Web UI's System Prompts page to edit their prompt sections, or
+create a project-local agent to change an agent's settings.
+
 ### agent.json (Optional)
 
 ```json
