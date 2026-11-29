@@ -61,3 +61,37 @@ def test_web_fetch_returns_meta_description_before_semantic_article():
     assert result.success, result.error
     assert meta_description in result.output
     assert "Semantic article should be lower priority." not in result.output
+
+
+def test_web_fetch_keeps_meta_description_over_playwright_article():
+    meta_description = "Meta description selected by web-fetch."
+    response = _Response(
+        f'<meta name="description" content="{meta_description}">'
+        "<article>Semantic article should be lower priority.</article>"
+    )
+    session = MagicMock()
+    session.get.return_value = response
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=None)
+    executor = ToolExecutor(
+        mcp_integration=MagicMock(), event_bus=MagicMock(), terminal_timeout=10,
+        mcp_timeout=20,
+    )
+
+    with (
+        patch("aiohttp.ClientSession", return_value=session),
+        patch.object(
+            executor,
+            "_playwright_fetch",
+            new=AsyncMock(return_value="Rendered semantic article text. " * 30),
+        ),
+    ):
+        result = asyncio.run(
+            executor._execute_web_fetch(
+                {"type": "web_fetch", "url": "https://example.com"}
+            )
+        )
+
+    assert result.success, result.error
+    assert meta_description in result.output
+    assert "Rendered semantic article text." not in result.output
