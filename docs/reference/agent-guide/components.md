@@ -34,7 +34,21 @@ this page holds the reference for one area. Read it before you change that area.
   - `hook.py` - Event bus integration at SECURITY priority (approval modes, risk assessment, response handling)
   - `README.md` - Permission system docs
 
+### Workspace filename discovery (`kollabor_agent`)
+
+Workspace filename discovery uses the agent package's `file-find` tool and
+`FileOperationsExecutor._execute_find`: a basename glob, a pinned workspace
+directory, and no subprocess or symlink traversal. Its result explicitly reports
+truncation. This is the only capability that confines filename discovery to the
+workspace. General terminal commands (including `find`, wrappers and scripts)
+and session input retain the user's filesystem access; a command-text check
+cannot provide filesystem isolation. Keep general terminal confinement separate
+from the bounded search contract. See
+[File Operations](../../features/tools/built-in-tools.md#file-operations)
+for the search contract and platform limits.
+
 ### Terminal UI Package (`kollabor_tui`)
+
 - `terminal_renderer.py` - Main terminal rendering with status areas
 - `input_handler.py` - Raw mode input handling with key parsing
 - `render_layout.py` - Terminal layout management

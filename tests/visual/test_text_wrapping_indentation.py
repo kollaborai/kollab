@@ -4,7 +4,7 @@
 This test demonstrates the issue where continuation lines in wrapped text
 align with the tag bullet (3 spaces) instead of the text content (4 spaces).
 
-Issue: known_issues/active/2026-01-17-text-wrapping-indentation-bug.md
+Issue: #1306
 """
 
 import sys
@@ -166,7 +166,7 @@ def main():
     """Run all visual tests."""
     print()
     print("TEXT WRAPPING INDENTATION BUG - Visual Test")
-    print("Issue: known_issues/active/2026-01-17-text-wrapping-indentation-bug.md")
+    print("Issue: #1306")
     print()
 
     # Run tests

@@ -5,9 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { chromium } from "playwright-core";
-import { createServer } from "vite";
-
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(frontendRoot, "../../..");
@@ -226,6 +223,15 @@ export function makeFixtures(options = {}) {
         last_turn_error: null,
       });
     }
+    if (endpoint.endsWith("/web-message-queue")) {
+      return json(route, {
+        scope_id: "learn-test-queue",
+        incarnation: "learn-test-incarnation",
+        revision: 0,
+        batches: [],
+        dispatch_available: false,
+      });
+    }
     if (endpoint.endsWith("/permissions")) return json(route, { pending_prompts: [], approval_mode: "trust_all" });
     if (endpoint.endsWith("/events")) {
       const body = stagedEvents
@@ -265,6 +271,16 @@ export function makeFixtures(options = {}) {
     }
     if (endpoint.startsWith("/sessions/")) {
       const requestedId = endpoint.split("/")[2];
+      if (method === "GET" && endpoint.endsWith("/stream")) {
+        // The chat reads one ordered stream (#1451). A reconnect (it carries a cursor) is held open: the
+        // snapshot already arrived and nothing new happens in these fixtures.
+        if (url.searchParams.has("after")) return new Promise(() => {});
+        return route.fulfill({
+          status: 200,
+          contentType: "text/event-stream",
+          body: `data: ${JSON.stringify(streamSnapshot(requestedId, options.history ?? []))}\n\n`,
+        });
+      }
       if (requestedId === remoteAgent.handle) {
         remoteSessionOpened = true;
         return json(route, remoteSession);
@@ -307,11 +323,45 @@ export function makeFixtures(options = {}) {
   };
 }
 
+/** The fixture history as the chat stream's opening snapshot: one row per message, no turns or inputs. */
+export function streamSnapshot(sessionId, history) {
+  const rows = history.map((message, index) => ({
+    id: `${sessionId}-h${index}`,
+    seq: index + 1,
+    kind: message.role === "user" ? "input" : "reply",
+    role: message.role,
+    turn_id: null,
+    status: "complete",
+    parts: [
+      {
+        type: "text",
+        text: typeof message.content === "string"
+          ? message.content
+          : message.content.filter((part) => part.type === "text").map((part) => part.text).join(""),
+      },
+      // Saved pictures ride the row as image parts at their media path, as the daemon writes them.
+      ...(message.media ?? [])
+        .filter((media) => media.ref && !media.failed)
+        .map((media) => ({ type: "image", url: `/media/${encodeURIComponent(media.ref)}` })),
+    ],
+    created_at: "2026-11-26T00:00:00Z",
+  }));
+  return {
+    seq: rows.length + 1,
+    conversation_uid: `conv-${sessionId}`,
+    generation: "fixture",
+    type: "snapshot",
+    data: { rows, next_seq: rows.length + 2, older: null, turns: [], inputs: [] },
+  };
+}
+
 async function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
 export async function openVite() {
+  // Keep helper-only subprocesses light; browser suites load Vite on demand.
+  const { createServer } = await import("vite");
   const server = await createServer({
     configFile: path.join(frontendRoot, "vite.config.ts"),
     root: frontendRoot,
@@ -386,9 +436,15 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
 export async function until(check, message, timeoutMs = 60_000) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
-    const value = check();
+    let timeoutId;
+    const value = await Promise.race([
+      Promise.resolve().then(check),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error(message)), end - Date.now());
+      }),
+    ]).finally(() => clearTimeout(timeoutId));
     if (value) return value;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(50, end - Date.now())));
   }
   throw new Error(message);
 }
@@ -549,6 +605,8 @@ async function verifyMobileLearnLayout(browser, baseUrl) {
 // set, selects the binary; otherwise playwright's own registry install is used
 // (the CI install step populates it). Linux runners need --no-sandbox.
 export async function launchAcceptanceBrowser() {
+  // Most helper consumers do not launch a browser.
+  const { chromium } = await import("playwright-core");
   const executablePath = process.env.CHROME_PATH;
   return chromium.launch({
     headless: true,
@@ -652,7 +710,7 @@ async function main() {
         sidebarTitleIncludes: "Open Remote Coder on remote-build",
         sessionHeading: "Remote Coder",
         sessionName: "Remote coder session",
-        historyPath: "/sessions/remote-session-1/history",
+        historyPath: "/sessions/remote-session-1/stream",
         composerPlaceholder: "Message Remote Coder…",
         clickTarget: remoteAgentButton,
         timeout: 60_000,
