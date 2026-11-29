@@ -524,7 +524,7 @@ export function AppSidebar({
                 disabled={busy}
                 aria-label="New Session"
                 data-testid="new-session"
-                className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8"
+                className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8 pointer-coarse:size-11"
               >
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
               </Button>

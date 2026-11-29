@@ -71,6 +71,16 @@ sidebar width and at the minimum saved sidebar width. It saves
 `sidebar-footer-touch-targets-1280-sidebar-220.png`. Run it from the frontend directory with
 `node tests/sidebar-footer-touch-target-browser-acceptance.mjs <artifact-dir>`.
 
+The chat thread scroll proof opens a synthetic conversation at 390px and 820px
+with touch enabled. It checks that the sidebar toggle, Session Controls, code
+block Copy, message Copy, More and Scroll to Bottom measure at least 44x44 CSS
+pixels and that neither layout overflows horizontally. The source regression
+tests also cover New Session, permission decisions and the response timing
+chip. The browser proof saves
+`thread-scroll-to-bottom-phone-dark.png` and
+`thread-scroll-to-bottom-tablet-dark.png`; run it from the frontend directory
+with `node tests/thread-scroll-to-bottom-browser-acceptance.mjs`.
+
 CI prepares the artifact directory before build and test commands and uploads
 it with `if: always()`. A parallel run must not connect to a real user's
 engine, use their home directory, or reuse a fixed port. The included suites

@@ -416,7 +416,7 @@ function RuntimeShell({
           variant="outline"
           size="sm"
           aria-label="Session Controls"
-          className="h-8 shrink-0 gap-1.5 px-2"
+          className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
           onClick={() => setPanelSheetOpen(true)}
         >
           <SlidersHorizontal className="size-4" />
