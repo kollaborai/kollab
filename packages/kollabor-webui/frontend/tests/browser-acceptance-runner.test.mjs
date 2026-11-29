@@ -396,6 +396,10 @@ test("every browser suite is assigned to a CI lane", async () => {
     suites.split(",").map((name) => name.trim()),
   ]));
   const assignedSuites = new Set([...suitesByLane.values()].flat());
+  assert.ok(
+    browserSuites.some((suite) => suite.script === "tests/slash-command-catalog-browser-acceptance.mjs"),
+    "the slash command catalog acceptance script must be registered as a browser suite",
+  );
   const unassignedSuites = browserSuites
     .map((suite) => suite.name)
     .filter((name) => !assignedSuites.has(name));
