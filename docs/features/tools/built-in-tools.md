@@ -11,11 +11,14 @@ note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
 
 ### Web Fetch
 
-`web-fetch` compares supported JSON-LD article bodies, standard and social meta
-descriptions, semantic HTML and readable page text before selecting the fullest
-candidate. A meta description is used when it is longer than the extracted page
-text, so it does not mask fuller article content. Fallback text extraction
-removes script, style, `pre`, and `code` bodies. The agent package installs
+`web-fetch` reads JSON-LD scripts whose media type is
+`application/ld+json`, including types with MIME parameters. It compares
+supported JSON-LD article bodies, standard and social meta descriptions,
+semantic HTML and readable page text before selecting the fullest candidate.
+A meta description or JSON-LD description is used only when it is longer than
+the extracted page text, so metadata does not mask fuller article content.
+Fallback text extraction removes script, style, `pre`, and `code` bodies. The
+agent package installs
 Beautiful Soup and uses Python's built-in HTML parser; lxml is not required. If
 Beautiful Soup is unavailable, the regex fallback can extract meta descriptions
 and strips script, style, `pre`, and `code` contents, but does not extract
@@ -57,9 +60,13 @@ without safe directory descriptor traversal refuse the search.
 
 Ask the user before searching another folder and switch workspaces only after
 they grant that folder. Do not start exploratory terminal searches at home,
-`/Users`, `/`, or a parent directory. General `terminal` commands and
-`terminal-send` input run with the user's filesystem access and do not enforce
-a workspace sandbox. This includes commands wrapped in interpreters or scripts.
+`/Users`, `/`, or a parent directory. Only `file-find` enforces the workspace
+boundary for filename discovery. General `terminal` commands, including direct
+`find`, shell sequences, wrappers and scripts, and `terminal-send` input run
+with the user's filesystem access. They do not enforce a workspace sandbox.
+Tool permission approval authorizes execution; it does not confine filesystem
+access. Confining arbitrary shell programs requires isolation at the execution
+boundary, rather than checking command text.
 
 With working directory:
 ```

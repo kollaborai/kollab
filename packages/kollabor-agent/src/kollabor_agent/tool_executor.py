@@ -4544,7 +4544,13 @@ class ToolExecutor:
 
         article_body = ""
         description = ""
-        for script in soup.find_all("script", type="application/ld+json"):
+        for script in soup.find_all("script"):
+            script_type = script.get("type")
+            if not isinstance(script_type, str) or (
+                script_type.split(";", 1)[0].strip().lower()
+                != "application/ld+json"
+            ):
+                continue
             try:
                 data = json.loads(script.string or "")
                 # Handle top-level arrays and graph-wrapped JSON-LD nodes.

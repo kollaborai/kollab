@@ -398,6 +398,37 @@ class TestWebFetchExecution(unittest.TestCase):
         self.assertTrue(result.success, result.error)
         self.assertIn(article_body.rstrip(), result.output)
 
+    def test_web_fetch_extracts_json_ld_with_type_parameters(self):
+        """JSON-LD script types may include MIME parameters."""
+        from kollabor_agent.tool_executor import ToolExecutor
+
+        article_body = "Parameterized JSON-LD article body. " * 5
+        html = (
+            '<script type="application/ld+json; charset=utf-8">'
+            + json.dumps(
+                {"@graph": [{"@type": "NewsArticle", "articleBody": article_body}]}
+            )
+            + "</script>"
+        )
+        response = _make_mock_aiohttp_response(text=html)
+
+        with (
+            _patch_aiohttp_session(mock_get=response),
+            patch.object(
+                ToolExecutor,
+                "_playwright_fetch",
+                new=AsyncMock(return_value=""),
+            ),
+        ):
+            result = _run(
+                self.executor._execute_web_fetch(
+                    {"type": "web_fetch", "url": "https://example.com"}
+                )
+            )
+
+        self.assertTrue(result.success, result.error)
+        self.assertIn(article_body.rstrip(), result.output)
+
     def test_web_fetch_json_ld_does_not_require_lxml(self):
         """A BeautifulSoup install without lxml can still parse web-fetch HTML."""
         from kollabor_agent.tool_executor import ToolExecutor
