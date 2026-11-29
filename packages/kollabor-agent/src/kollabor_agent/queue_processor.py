@@ -818,6 +818,8 @@ class QueueProcessor:
         self._cancel_processing = False
         self._cancel_generation = 0
         self._cancel_origin: CancellationOrigin | None = None
+        self._last_cleared_cancellation: tuple[int, CancellationOrigin] | None = None
+        self._active_drain_cancellation: tuple[int, CancellationOrigin] | None = None
         self.cancellation_message_shown = False
         # Last provider/turn error, for typed outcomes (goal spec 8.6):
         # the goal driver pauses on provider errors instead of burning
@@ -880,6 +882,14 @@ class QueueProcessor:
         if value:
             self.request_cancellation(origin="external")
         else:
+            if not hasattr(self, "_cancel_generation"):
+                self._cancel_generation = 0
+            cancel_origin = getattr(self, "_cancel_origin", None)
+            if getattr(self, "_cancel_processing", False) and cancel_origin is not None:
+                self._last_cleared_cancellation = (
+                    getattr(self, "_cancel_generation", 0),
+                    cancel_origin,
+                )
             self._cancel_processing = False
             self._cancel_origin = None
 
@@ -913,11 +923,56 @@ class QueueProcessor:
         self._cancel_generation += 1
         self._cancel_processing = True
         self._cancel_origin = origin
+        if (
+            self.is_processing
+            and getattr(self, "_active_drain_cancellation", None) is None
+        ):
+            self._active_drain_cancellation = (self._cancel_generation, origin)
         retain_queued = origin == "human" or preserve_queued
         self._restore_unstarted_queue_handoffs(preserve_queued=retain_queued)
         if not retain_queued:
             self._end_queued_chat()
         return self._cancel_generation
+
+    def _clear_cancellation_if_current(
+        self, generation: int, origin: CancellationOrigin
+    ) -> bool:
+        """Clear only the cancellation token still owned by this drain."""
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or self.is_processing
+            or not self._cancel_processing
+            or self._cancel_origin != origin
+            or self._cancel_generation != generation
+        ):
+            return False
+        self._last_cleared_cancellation = (generation, origin)
+        self._cancel_processing = False
+        self._cancel_origin = None
+        return True
+
+    def clear_stale_cancellation(self, generation: int) -> bool:
+        """Release an idle cancellation before it can cancel a later drain."""
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or self.is_processing
+            or not self._cancel_processing
+            or self._cancel_generation != generation
+        ):
+            return False
+        origin = self._cancel_origin
+        if origin is not None:
+            self._last_cleared_cancellation = (generation, origin)
+        self._cancel_processing = False
+        self._cancel_origin = None
+        logger.info(
+            "Cleared stale cancellation latch (origin=%s, generation=%s)",
+            origin or "unknown",
+            generation,
+        )
+        return True
 
     async def begin_forced_send(self) -> object:
         """Block ordinary input while a forced stop/admission transaction runs."""
@@ -983,11 +1038,19 @@ class QueueProcessor:
             isinstance(generation, bool)
             or not isinstance(generation, int)
             or self.is_processing
-            or not self._cancel_processing
-            or self._cancel_origin != "human"
             or self._cancel_generation != generation
         ):
             return False
+        if not self._cancel_processing:
+            # The owning drain may already have released this exact Stop.
+            return (
+                self._cancel_origin is None
+                and getattr(self, "_last_cleared_cancellation", None)
+                == (generation, "human")
+            )
+        if self._cancel_origin != "human":
+            return False
+        self._last_cleared_cancellation = (generation, "human")
         self._cancel_processing = False
         self._cancel_origin = None
         return True
@@ -1264,11 +1327,19 @@ class QueueProcessor:
             isinstance(generation, bool)
             or not isinstance(generation, int)
             or self.is_processing
-            or not self._cancel_processing
-            or self._cancel_origin != "remote_task"
             or self._cancel_generation != generation
         ):
             return False
+        if not self._cancel_processing:
+            # The owning drain may already have released this exact token.
+            return (
+                self._cancel_origin is None
+                and getattr(self, "_last_cleared_cancellation", None)
+                == (generation, "remote_task")
+            )
+        if self._cancel_origin != "remote_task":
+            return False
+        self._last_cleared_cancellation = (generation, "remote_task")
         self._cancel_processing = False
         self._cancel_origin = None
         return True
@@ -1954,6 +2025,9 @@ class QueueProcessor:
             process_message_batch_fn: Callable to process message batch
             continue_conversation_fn: Callable to continue conversation
         """
+        if self.cancel_processing:
+            self.clear_stale_cancellation(self.cancel_generation)
+        self._active_drain_cancellation = None
         self.is_processing = True
         self.current_processing_tokens = 0
         self.processing_start_time = time.time()
@@ -2216,6 +2290,10 @@ class QueueProcessor:
                 logger.info("Re-entering queue drain after mid-turn message arrival")
 
         finally:
+            drain_cancellation = self._active_drain_cancellation
+            cancelled = self.cancel_processing
+            cancellation_origin = self.cancel_origin
+            cancellation_generation = self.cancel_generation
             clear_native_turn_context()
             self._finish_active_queue_handoffs()
             self._drained_batch_messages = ()
@@ -2228,8 +2306,14 @@ class QueueProcessor:
             self.current_processing_tokens = 0
             self.processing_start_time = None
 
-            if self.cancel_processing:
-                logger.info("Processing cancelled by user")
+            if cancelled:
+                logger.info(
+                    "Processing cancelled (origin=%s, generation=%s)",
+                    cancellation_origin or "unknown",
+                    cancellation_generation,
+                )
+                if drain_cancellation is not None:
+                    self._clear_cancellation_if_current(*drain_cancellation)
                 if not self.cancellation_message_shown:
                     self.cancellation_message_shown = True
                     self.message_display_service.display_cancellation_message()
@@ -2245,6 +2329,7 @@ class QueueProcessor:
                         on_settle()
                     except Exception as settle_exc:
                         logger.debug(f"on_turn_settled hook error: {settle_exc}")
+            self._active_drain_cancellation = None
 
             # Ensure render state is clean so the input box reappears.
             # Multi-tool sequences can leave writing_messages or the
