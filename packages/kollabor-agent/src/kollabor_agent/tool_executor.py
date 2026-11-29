@@ -4223,7 +4223,11 @@ class ToolExecutor:
                 if extract_main and 0 < len(text) < 500
                 else ""
             )
-            if len(text) < 500 and (not json_ld_body or text != json_ld_body):
+            if (
+                len(text) < 500
+                and not (extract_main and self._has_meta_description(raw))
+                and (not json_ld_body or text != json_ld_body)
+            ):
                 pw_text = await self._playwright_fetch(
                     raw,
                     page_url=final_url,
@@ -4554,6 +4558,44 @@ class ToolExecutor:
         soup = BeautifulSoup(html, "html.parser")
         article_body, _ = ToolExecutor._extract_json_ld(soup)
         return article_body
+
+    @staticmethod
+    def _has_meta_description(html: str) -> bool:
+        """Whether HTML has a supported non-empty meta description."""
+        try:
+            from bs4 import BeautifulSoup
+            from bs4.exceptions import FeatureNotFound
+        except ImportError:
+            import re
+
+            return bool(
+                re.search(
+                    r"<meta\b(?=[^>]*(?:name\s*=\s*['\"]?description|"
+                    r"property\s*=\s*['\"]?og:description|"
+                    r"name\s*=\s*['\"]?twitter:description))"
+                    r"(?=[^>]*content\s*=\s*['\"]?\S)[^>]*>",
+                    html,
+                    flags=re.IGNORECASE,
+                )
+            )
+
+        try:
+            soup = BeautifulSoup(html, "lxml")
+        except FeatureNotFound:
+            soup = BeautifulSoup(html, "html.parser")
+        for tag in soup.find_all("meta"):
+            attrs = tag.attrs
+            name = str(attrs.get("name", "")).strip().lower()
+            property_name = str(attrs.get("property", "")).strip().lower()
+            content = attrs.get("content", "")
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if (
+                name in {"description", "twitter:description"}
+                or property_name == "og:description"
+            ):
+                return True
+        return False
 
     @staticmethod
     def _extract_json_ld(soup) -> tuple[str, str]:
