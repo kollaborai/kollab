@@ -59,6 +59,7 @@ import {
   orphanImageNotice,
   stripImageTokens,
   stripLeadingImageTokens,
+  type StoredComposerAttachment,
 } from "@/composer-restore";
 import { useShallow } from "zustand/shallow";
 import type { ThreadUserMessagePart } from "@assistant-ui/core";
@@ -198,6 +199,27 @@ function composerRevisionSignature(text: string, attachments: readonly { id: str
 }
 
 const EMPTY_COMPONENTS: ThreadComponents = {};
+
+// Draft text per draft key whose send has not been answered yet. Outlives a
+// thread, so a chat reopened mid-send does not refill its box.
+const sendingDrafts = new Map<string, string>();
+
+/** Pending attachments restore as a manual attach does; complete ones come back as descriptors. */
+async function attachKeptImage(
+  aui: ReturnType<typeof useAui>,
+  image: StoredComposerAttachment,
+): Promise<void> {
+  if (image.file instanceof File) {
+    await aui.composer.addAttachment(image.file);
+    return;
+  }
+  await aui.composer.addAttachment({
+    type: "image",
+    name: image.name,
+    contentType: image.contentType,
+    content: [...(image.content ?? [])] as ThreadUserMessagePart[],
+  });
+}
 
 const ThreadComponentsContext =
   createContext<ThreadComponents>(EMPTY_COMPONENTS);
@@ -587,7 +609,13 @@ const Composer: FC<{
     if (lastRestoredDraftKey.current === key) return;
     // Token lines belong to attachments, and attachments do not live in the
     // text draft. Strip them first, then restore what the same tab kept.
-    const draftText = loadComposerDraft(key) ?? "";
+    let draftText = loadComposerDraft(key) ?? "";
+    // A draft that is being sent already shows as a row in the thread. Keep the
+    // saved copy, but do not put it in the box a second time (#1617).
+    if (key && sendingDrafts.get(key) === draftText) {
+      skipEmptyDraftPersist.current = { key };
+      draftText = "";
+    }
     const restored = stripImageTokens(draftText);
     setDraftRestoreSnapshot({ key, text: draftText });
     restoredDraft.current = { key, text: restored.text };
@@ -623,18 +651,7 @@ const Composer: FC<{
       let restoredImageCount = 0;
       for (const image of keptImages) {
         try {
-          // Pending attachments restore through the adapter exactly as a
-          // manual attach does; complete ones come back as descriptors.
-          if (image.file instanceof File) {
-            await aui.composer.addAttachment(image.file);
-          } else {
-            await aui.composer.addAttachment({
-              type: "image",
-              name: image.name,
-              contentType: image.contentType,
-              content: [...(image.content ?? [])] as ThreadUserMessagePart[],
-            });
-          }
+          await attachKeptImage(aui, image);
           restoredImageCount += 1;
         } catch {
           // Continue restoring the remaining images after one fails.
@@ -915,11 +932,18 @@ const Composer: FC<{
   };
 
   // Each composer send is one input under a new web id, sent to the chat store.
-  // The composer keeps its text until the store accepts the send, so a failed
-  // send leaves the draft in place. While a turn runs the daemon queues the
+  // The composer clears as soon as the pending row shows (an agent on another
+  // computer can take a minute to answer); a failed send puts the draft back. While a turn runs the daemon queues the
   // input. Cmd/Ctrl+Enter also asks for Send Now; the flag is read before the
   // first await, while the submit handler is still running.
   const sendInFlight = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // Keep the active draft's exact body and ID through an ambiguous POST
   // failure. A changed text/attachment fingerprint gets its own ID; confirmed
   // sends release the cached body so a later intentional duplicate is new.
@@ -958,14 +982,34 @@ const Composer: FC<{
         };
         retryInput.current = { fingerprint, input };
       }
-      await store.send(input);
-      retryInput.current = null;
+      const posted = store.send(input);
+      const key = currentDraftKeyRef.current;
       const current = aui.composer.getState();
       const currentFingerprint = JSON.stringify({
         text: current.text,
         attachmentIds: current.attachments.map((attachment) => attachment.id),
       });
-      if (currentFingerprint === fingerprint) await aui.composer.reset();
+      const clears = currentFingerprint === fingerprint;
+      if (clears) {
+        if (key) {
+          // The saved draft stays until the send is confirmed.
+          sendingDrafts.set(key, state.text);
+          skipEmptyDraftPersist.current = { key };
+        }
+        void aui.composer.reset();
+      }
+      try {
+        await posted;
+      } catch (error) {
+        if (key) sendingDrafts.delete(key);
+        if (clears) await putDraftBack(key, state.text, state.attachments);
+        throw error;
+      }
+      retryInput.current = null;
+      if (key && clears) {
+        sendingDrafts.delete(key);
+        if (loadComposerDraft(key) === state.text) saveComposerDraft(key, "");
+      }
       if (wantsSendNow && sendsNowAvailable) {
         await store.sendNow(input.id).catch(() => {
           setBusySubmitError("Message is queued, but Send Now could not be confirmed. Check the queue before retrying.");
@@ -975,6 +1019,39 @@ const Composer: FC<{
       setBusySubmitError("Could not send this message. Keep it in the composer and retry.");
     } finally {
       sendInFlight.current = false;
+    }
+  };
+
+  /** A failed send returns its text and images, unless the box has new content. */
+  const putDraftBack = async (
+    key: string | null,
+    text: string,
+    attachments: Parameters<typeof collectImageAttachments>[0],
+  ) => {
+    const images = collectImageAttachments(attachments);
+    if (!mounted.current || currentDraftKeyRef.current !== key) {
+      // This thread is gone. Save the draft for the next visit.
+      if (!loadComposerDraft(key)) saveComposerDraft(key, text);
+      void saveComposerAttachments(key, images);
+      return;
+    }
+    const box = aui.composer.getState();
+    // A quick failure can still read the sent draft: the reset publishes late.
+    const sent = new Set(attachments.map((attachment) => attachment.id));
+    if (box.text !== "" && box.text !== text) return;
+    if (box.attachments.some((attachment) => !sent.has(attachment.id))) return;
+    const draft = images.length > 0 ? stripImageTokens(text).text : text;
+    aui.composer.setText(draft);
+    for (const image of images) await attachKeptImage(aui, image).catch(() => {});
+    // The runtime publishes a new draft later than the calls above. Text is
+    // known here; re-added images get their ids once that has happened.
+    if (images.length > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (retryInput.current) {
+      // The same draft again: a retry keeps the input id.
+      retryInput.current.fingerprint = JSON.stringify({
+        text: images.length > 0 ? aui.composer.getState().text : draft,
+        attachmentIds: aui.composer.getState().attachments.map((attachment) => attachment.id),
+      });
     }
   };
 

@@ -6,6 +6,7 @@ import { ChatStoreProvider, LiveChatStore, type ChatTransport, useChatStore } fr
 import { useChatRuntime } from "../../src/chat-runtime";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "../../src/components/PermissionTool";
 import { Thread } from "../../src/components/Thread";
+import { TooltipProvider } from "../../src/components/ui/tooltip";
 import "../../src/styles.css";
 
 type RequestRecord = { path: string; method: string; body: unknown };
@@ -59,7 +60,7 @@ class ChatStoreTransport implements ChatTransport {
         // The row is held back until the retry to exercise idempotent resend.
         throw new TypeError("Failed to fetch");
       }
-      if (input.text.startsWith("slow ") && attemptsForText === 1) {
+      if (input.text.includes("slow ") && attemptsForText === 1) {
         // Held until the test answers it, like a send to an agent on another computer.
         const ok = await new Promise<boolean>((resolve) => { window.chatHarness.release = resolve; });
         if (!ok) return new Response(JSON.stringify({ detail: "rejected" }), { status: 400 });
@@ -246,4 +247,4 @@ function Fixture() {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("acceptance fixture root is missing");
-createRoot(root).render(<Fixture />);
+createRoot(root).render(<TooltipProvider><Fixture /></TooltipProvider>);

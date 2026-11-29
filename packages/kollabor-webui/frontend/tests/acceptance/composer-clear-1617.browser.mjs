@@ -51,6 +51,35 @@ try {
   await release(true);
   await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
   await boxHolds("");
+  const thumbs = page.locator(".aui-composer-attachments img[alt='Attachment preview']");
+  const thumbCount = (n) => page.waitForFunction(
+    (expected) => document.querySelectorAll(".aui-composer-attachments img[alt='Attachment preview']").length === expected,
+    n,
+    { timeout: 3000 },
+  ).catch(async () => assert.fail(`message box shows ${await thumbs.count()} images, expected ${n}`));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWMJjQAAAABJRU5ErkJggg==", "base64");
+  await composer.fill("");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add Attachment" }).click();
+  await (await chooser).setFiles({ name: "shot.png", mimeType: "image/png", buffer: png });
+  await thumbCount(1);
+  await composer.press("End");
+  await composer.pressSequentially(" slow image");
+  const typed = await composer.inputValue();
+  await sendButton.click();
+  await boxHolds("");
+  await thumbCount(0);
+  await page.waitForFunction((text) => window.chatHarness.requests.some((request) => request.body?.text === text), typed);
+  await release(false);
+  await thumbCount(1);
+  // The restore puts the image token on its own line, as a chat switch does.
+  await boxHolds("[image1]\nslow image");
+  await sendButton.click();
+  await boxHolds("");
+  await thumbCount(0);
+  const images = (await harnessRequests(page)).filter((request) => request.body?.text === typed);
+  assert.equal(images.length, 2, "the restored image draft sends again");
+  assert.equal(images[0].body.id, images[1].body.id, "an image retry keeps the input id");
   console.log("PASS: the message box clears while a send is in flight and gets the text back if it fails.");
 } finally {
   await harness.close();
