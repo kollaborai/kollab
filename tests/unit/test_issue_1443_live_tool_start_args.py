@@ -31,6 +31,7 @@ async def test_native_tool_start_includes_top_level_arguments_but_not_envelope_f
             "input": {},
             "command": "echo live",
             "cwd": "/workspace",
+            "authorization": "Bearer secret-value",
             "raw": {"provider": "internal"},
             "_execution_context": {"private": True},
         }
