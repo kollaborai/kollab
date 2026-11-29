@@ -208,8 +208,16 @@ type SendingDraft = {
   retry: { fingerprint: string; input: InputRequest } | null;
   ok: Promise<boolean>;
 };
-const sendingDrafts = new Map<string, SendingDraft>();
+const sendingDrafts = new Map<string, SendingDraft[]>();
 const SEND_FAILED = "Could not send this message. Keep it in the composer and retry.";
+
+function forgetSendingDraft(key: string, draft: SendingDraft) {
+  const pending = sendingDrafts.get(key);
+  if (!pending) return;
+  const remaining = pending.filter((candidate) => candidate !== draft);
+  if (remaining.length === 0) sendingDrafts.delete(key);
+  else sendingDrafts.set(key, remaining);
+}
 
 /** Pending attachments restore as a manual attach does; complete ones come back as descriptors. */
 async function attachKeptImage(
@@ -619,7 +627,9 @@ const Composer: FC<{
     let draftText = loadComposerDraft(key) ?? "";
     // A draft that is being sent already shows as a row in the thread. Keep the
     // saved copy, but do not put it in the box a second time (#1617).
-    const sending = key ? sendingDrafts.get(key) : undefined;
+    const sending = key
+      ? sendingDrafts.get(key)?.find((pending) => pending.text === draftText)
+      : undefined;
     if (key && sending && sending.text === draftText) {
       skipEmptyDraftPersist.current = { key };
       draftText = "";
@@ -1004,15 +1014,18 @@ const Composer: FC<{
         attachmentIds: current.attachments.map((attachment) => attachment.id),
       });
       const clears = currentFingerprint === fingerprint;
-      if (clears) {
-        if (key) {
-          // The saved draft stays until the send is confirmed.
-          sendingDrafts.set(key, {
+      const sendingDraft: SendingDraft | null = key && clears
+        ? {
             text: state.text,
             attachments: state.attachments,
             retry: retryInput.current && { ...retryInput.current },
             ok: posted.then(() => true, () => false),
-          });
+          }
+        : null;
+      if (clears) {
+        if (key && sendingDraft) {
+          // The saved draft stays until the send is confirmed.
+          sendingDrafts.set(key, [...(sendingDrafts.get(key) ?? []), sendingDraft]);
           skipEmptyDraftPersist.current = { key };
         }
         void aui.composer.reset();
@@ -1020,13 +1033,13 @@ const Composer: FC<{
       try {
         await posted;
       } catch (error) {
-        if (key) sendingDrafts.delete(key);
+        if (key && sendingDraft) forgetSendingDraft(key, sendingDraft);
         if (clears) await putDraftBack(key, state.text, state.attachments);
         throw error;
       }
       retryInput.current = null;
       if (key && clears) {
-        sendingDrafts.delete(key);
+        if (sendingDraft) forgetSendingDraft(key, sendingDraft);
         if (loadComposerDraft(key) === state.text) saveComposerDraft(key, "");
       }
       if (wantsSendNow && sendsNowAvailable) {
