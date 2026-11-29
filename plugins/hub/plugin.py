@@ -18344,13 +18344,32 @@ class HubPlugin(BasePlugin):
         semantic = [
             e for e in raw_events if isinstance(e, dict) and e.get("type") != "output"
         ]
-        if not semantic:
+        hub_displays = {
+            normalize_text(str(event.get("text") or event.get("content") or ""))
+            for event in semantic
+            if event.get("type") == "hub_display"
+        }
+        if hub_displays:
             semantic = [
+                event
+                for event in semantic
+                if not (
+                    event.get("type") == "message"
+                    and normalize_text(
+                        str(event.get("text") or event.get("content") or "")
+                    )
+                    in hub_displays
+                )
+            ]
+        records = normalize_records(semantic)
+        if not records:
+            rendered = [
                 e
                 for e in raw_events
                 if isinstance(e, dict) and e.get("type") == "output"
             ]
-        records = group_transcript_records(normalize_records(semantic))
+            records = normalize_records(rendered)
+        records = group_transcript_records(records)
         ring_truncated = False
         first_seq = 0
         latest_seq = 0
