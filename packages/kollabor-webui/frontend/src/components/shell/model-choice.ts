@@ -77,10 +77,13 @@ export async function applyModelChoice(
     );
     // The daemon reports the effective state; only attribute a mismatch to an
     // environment variable when the daemon names the variable that supplied it.
-    if ((choice.model && next.model !== choice.model) || (next.effort || "") !== (choice.effort || "")) {
+    // The same test decides both: a model the pick left empty is not a mismatch.
+    const modelMismatch = Boolean(choice.model) && next.model !== choice.model;
+    const effortMismatch = (next.effort || "") !== (choice.effort || "");
+    if (modelMismatch || effortMismatch) {
       const overrides = [
-        next.model !== choice.model ? next.model_override_env : "",
-        (next.effort || "") !== (choice.effort || "") ? next.effort_override_env : "",
+        modelMismatch ? next.model_override_env : "",
+        effortMismatch ? next.effort_override_env : "",
       ].filter((name): name is string => Boolean(name));
       const reason = overrides.length
         ? `${[...new Set(overrides)].join(" and ")} override the selection.`
