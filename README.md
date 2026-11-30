@@ -560,9 +560,12 @@ state, and uses the Responses API with your OpenAI account.
 ```bash
 kollab "What is the capital of France?"
 echo "Explain this code" | kollab -p
+echo "say ok" | kollab -p --json  # Result, status, tools, usage and session
 cat document.txt | kollab "summarize this" -p
 git diff | kollab "write a concise commit message" -p --timeout 30s
 ```
+
+See [pipe mode](docs/features/pipe-mode.md) for JSON fields and exit codes.
 
 ### Launch Agents
 
