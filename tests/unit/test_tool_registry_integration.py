@@ -43,7 +43,7 @@ class TestRegistryIntegration:
             assert isinstance(params["properties"], dict)
 
         names = {t.to_json_schema()["name"] for t in tools}
-        assert "git" not in names  # git doc-tool is XML-only, not native
+        assert "git" in names  # structured Git is available to native callers
         assert "terminal" in names
 
     def test_hub_queue_native_schema_has_optional_upstream_refs(self):
