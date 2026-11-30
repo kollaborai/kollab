@@ -29,7 +29,9 @@ def smoke_environment(tmp_path: Path) -> dict[str, str]:
         encoding="utf-8",
     )
     (prefix / "libexec/bin/python").write_text(
-        '#!/usr/bin/env bash\nexec "$REAL_PYTHON" "$@"\n', encoding="utf-8"
+        '#!/usr/bin/env bash\nprintf \'python %s\\n\' "$*" >> "$BREW_CALL_LOG"\n'
+        'exec "$REAL_PYTHON" "$@"\n',
+        encoding="utf-8",
     )
     (prefix / "bin/kollab").chmod(0o755)
     (prefix / "libexec/bin/python").chmod(0o755)
@@ -133,6 +135,7 @@ def test_explicit_first_install_checks_formula_cli_and_seeded_files(
     assert result.returncode == 0, result.stderr
     assert "Homebrew smoke test passed" in result.stdout
     assert "cli --version" in brew_calls(smoke_environment)
+    assert "python -" in brew_calls(smoke_environment)
     assert brew_calls(smoke_environment)[1] == "install kollaborai/tap/kollab"
     assert "test kollaborai/tap/kollab" in brew_calls(smoke_environment)
 
