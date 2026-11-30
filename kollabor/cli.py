@@ -1736,6 +1736,25 @@ def _current_process_and_ancestors() -> set[int]:
     return {current.pid, *(parent.pid for parent in current.parents())}
 
 
+def _inside_code_terminal(agent_pids: set[int]) -> bool:
+    """Whether a code terminal shell sits between this process and any agent (#1661).
+
+    Walks nearest parent first: an agent met before the shell means this command
+    is that agent's, even when the agent itself was started from a code terminal.
+    """
+    import psutil
+
+    from kollabor.code_service.terminal import is_code_terminal
+
+    current = psutil.Process(os.getpid())
+    for process in (current, *current.parents()):
+        if process.pid in agent_pids:
+            return False
+        if is_code_terminal(process.pid):
+            return True
+    return False
+
+
 def _directory_children(
     directory: Path, *, directories_only: bool = False
 ) -> list[Path]:
@@ -1854,7 +1873,9 @@ def _cli_is_hub_agent_context() -> bool:
                 pid = int(data.get("pid") or 0)
                 if pid > 0:
                     agent_pids.add(pid)
-        return bool(process_ids & agent_pids)
+        if not process_ids & agent_pids:
+            return False
+        return not _inside_code_terminal(agent_pids)
     except Exception as exc:  # noqa: BLE001 - uncertainty must not grant mesh-wide stop
         logging.getLogger(__name__).warning(
             "cannot verify Hub CLI caller ancestry; refusing stop all: %s", exc
@@ -2463,9 +2484,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
                 _print_other_folders(others, "still running")
                 return
             stopped = 0
-            results = await asyncio.gather(
-                *[_stop_agent_record(a, reason="stopped via CLI (all)") for a in agents]
-            )
+            # In a code terminal one agent hosts this shell: stopping it ends
+            # the command, so it goes after all the others (#1661).
+            mine = _current_process_and_ancestors()
+            hosts = [a for a in agents if int(a.get("pid") or 0) in mine]
+            results = []
+            for batch in ([a for a in agents if a not in hosts], hosts):
+                results += await asyncio.gather(
+                    *[_stop_agent_record(a, reason="stopped via CLI (all)") for a in batch]
+                )
             for ok, message in results:
                 print(f"  {message}")
                 if ok:

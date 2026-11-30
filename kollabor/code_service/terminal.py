@@ -27,6 +27,9 @@ from typing import Any
 
 import psutil
 
+from kollabor_agent.runtime import process_start_token
+from kollabor_config.config_utils import get_config_directory
+
 from .reply import Reply
 from .settings import DEFAULTS, CodeSettings
 
@@ -421,6 +424,8 @@ class _Session:
     def _shell_ended(self, code: int | None) -> None:
         self.exit_code = code
         self.exited = True
+        with contextlib.suppress(OSError):
+            _terminal_record(self.pid).unlink()
         self._close_fd()
         self._wake()
         if self.attached == 0 and not self.closed:
@@ -633,6 +638,32 @@ _SHELL_LAUNCHER = (
 )
 
 
+def _terminal_record(pid: int):
+    return get_config_directory() / "hub" / "code-terminals" / f"{pid}.json"
+
+
+def _mark_code_terminal(pid: int) -> None:
+    """Record that ``pid`` is a person's shell, so ``kollab --hub stop all`` typed in it is not an agent's (#1661)."""
+    token = process_start_token(pid)
+    if token is None:
+        return
+    try:
+        record = _terminal_record(pid)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({"start_token": token}), encoding="utf-8")
+    except OSError:
+        logger.warning("Cannot record this code terminal; stop all will be refused inside it", exc_info=True)
+
+
+def is_code_terminal(pid: int) -> bool:
+    """Whether ``pid`` is still the code terminal shell a daemon recorded. Anything unreadable is "no"."""
+    try:
+        token = json.loads(_terminal_record(pid).read_text(encoding="utf-8"))["start_token"]
+    except OSError, ValueError, KeyError, TypeError:
+        return False
+    return token is not None and token == process_start_token(pid)
+
+
 def _set_winsize(fd: int, cols: int, rows: int) -> None:
     # imported here, not at the top: both are Unix-only and the module must still import on Windows (#268)
     import fcntl
@@ -694,6 +725,7 @@ def _spawn(cwd: str, cols: int, rows: int, settings: CodeSettings = DEFAULTS) ->
             os.close(ready_write)
     os.set_inheritable(master, False)
     os.set_blocking(master, False)
+    _mark_code_terminal(shell_pid if shell_pid is not None else proc.pid)
     return _Session(
         secrets.token_urlsafe(16), proc, master,
         ring_bytes=settings.scrollback_kb * 1024,
