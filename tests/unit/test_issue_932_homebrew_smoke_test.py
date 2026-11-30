@@ -46,7 +46,9 @@ def smoke_environment(tmp_path: Path) -> dict[str, str]:
         '    if [[ "${BREW_FAIL_INSTALL:-}" == 1 ]]; then exit 17; fi\n'
         '    touch "$BREW_STATE/installed"\n'
         '    exit 0 ;;\n'
-        '  test) [[ "${BREW_FAIL_TEST:-}" != 1 ]] ;;\n'
+        '  test)\n'
+        '    if [[ "${BREW_INTERRUPT_TEST:-}" == 1 ]]; then kill -TERM "$PPID"; exit 0; fi\n'
+        '    [[ "${BREW_FAIL_TEST:-}" != 1 ]] ;;\n'
         '  --prefix) printf \'%s\\n\' "$BREW_FAKE_PREFIX" ;;\n'
         '  *) exit 2 ;;\n'
         'esac\n',
@@ -169,3 +171,15 @@ def test_failed_formula_test_cleans_temporary_homebrew_user_state(
     home_line = next(line for line in result.stdout.splitlines() if line.startswith("Home:"))
     assert not Path(home_line.removeprefix("Home:").strip()).exists()
     assert not list(tmp_path.glob("kollab-brew-cache.*"))
+
+
+def test_interrupted_formula_test_cleans_temporary_homebrew_user_state(
+    smoke_environment: dict[str, str],
+) -> None:
+    Path(smoke_environment["BREW_STATE"], "installed").touch()
+    env = {**smoke_environment, "BREW_INTERRUPT_TEST": "1"}
+    result = run_smoke(env)
+
+    assert result.returncode == 143
+    home_line = next(line for line in result.stdout.splitlines() if line.startswith("Home:"))
+    assert not Path(home_line.removeprefix("Home:").strip()).exists()
