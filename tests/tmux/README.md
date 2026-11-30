@@ -125,9 +125,13 @@ agents (paid model calls) and write conversation logs and vault entries there.
 - A spec that sets `HOME` inside its own command (the usual throwaway-`HOME`
   idiom) keeps it, and keeps its own project folders.
 - When the spec ends the runner runs `--hub stop all`, then stops every
-  process whose environment carries that `HOME` (daemons outlive the tmux pane),
-  removes leftover socket files and the project's empty socket directory, and
-  deletes the directory.
+  process whose environment carries that `HOME` (daemons outlive the tmux pane).
+  It removes only socket files directly inside the throwaway project's exact
+  hashed socket directory when the presence record's PID/start token proves
+  that process no longer owns it. It then removes that directory only if empty
+  and deletes the throwaway `HOME` only when ownership is certain. Malformed
+  records, symlinks, foreign paths, live owners, and uncertain process
+  identities are left in place with the `HOME` preserved for diagnosis.
   `KOLLAB_TMUX_KEEP=1` keeps the tmux session and the `HOME`.
 - `KOLLAB_WEBUI_HOSTS` (the developer's VPN address) is dropped from the app
   command and every `shell` step, so a web UI a spec starts listens on
