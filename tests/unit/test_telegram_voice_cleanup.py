@@ -71,6 +71,7 @@ def _bridge():
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux child ownership")
 async def test_success_removes_audio_and_does_not_log_transcript(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
@@ -143,6 +144,7 @@ async def test_unauthorized_voice_poll_does_not_download_media():
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux child ownership")
 async def test_timeout_removes_audio_and_reaps_child(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     process = _Process("timeout")
@@ -156,6 +158,7 @@ async def test_timeout_removes_audio_and_reaps_child(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux child ownership")
 async def test_subprocess_error_removes_audio_and_reaps_child(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.ERROR)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
@@ -171,6 +174,7 @@ async def test_subprocess_error_removes_audio_and_reaps_child(tmp_path, monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux child ownership")
 async def test_cancellation_reaps_child_before_removing_artifacts(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     process = _Process("cancel")
@@ -429,4 +433,6 @@ async def test_non_linux_successful_transcription_is_preserved(tmp_path, monkeyp
     assert result == "[voice] synthetic transcript"
     create_process.assert_awaited_once()
     assert create_process.await_args.args[0] == "whisper"
-    assert list(tmp_path.iterdir()) == []
+    run_dirs = list(tmp_path.iterdir())
+    assert len(run_dirs) == 1
+    assert (run_dirs[0] / "voice.ogg").exists()

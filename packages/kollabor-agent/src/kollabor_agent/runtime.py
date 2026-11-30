@@ -115,13 +115,13 @@ def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
         return None
 
     tools = getattr(agent, "tools", None)
-    if not tools:
+    if tools is None:
         config = getattr(agent, "config", None)
         config_get = getattr(config, "get", None)
         if callable(config_get):
             tools = config_get("tools")
 
-    if not tools:
+    if tools is None:
         return None
 
     # Wildcard: allow all tools (same as no scope)
@@ -278,9 +278,8 @@ class AgentRuntime:
     When False, no stream/working/crystallized files are written.
     Some throwaway agents (one-shot tasks) don't need memory."""
 
-    tools: List[str] = field(default_factory=list)
-    """Allowed registry tool names from agent.json.
-    Empty means no explicit bundle scope (legacy all-tools mode)."""
+    tools: Optional[List[str]] = None
+    """Allowed registry names; None allows all, an empty list allows none."""
 
     # ── runtime ─────────────────────────────────────────────────
     # Process-level state. Changes every session.
@@ -685,7 +684,7 @@ class AgentRuntime:
             active_skills=list(agent.active_skills),
             capabilities=list(agent.capabilities),
             vault_enabled=agent.vault_enabled,
-            tools=list(getattr(agent, "tools", [])),
+            tools=None if getattr(agent, "tools", None) is None else list(agent.tools),
             # hub -- agent.identity carries over
             identity=agent.identity,
             # bridge -- keep original Agent for skill/prompt proxying
@@ -725,7 +724,7 @@ class AgentRuntime:
             rt.default_skills = list(agent.default_skills)
             rt.active_skills = list(agent.active_skills)
             rt.vault_enabled = agent.vault_enabled
-            rt.tools = list(getattr(agent, "tools", []))
+            rt.tools = None if getattr(agent, "tools", None) is None else list(agent.tools)
             # capabilities: prefer agent's if identity's is empty
             if not rt.capabilities and agent.capabilities:
                 rt.capabilities = list(agent.capabilities)

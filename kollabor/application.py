@@ -963,7 +963,7 @@ class TerminalLLMChat:
         def _sync_bundle_scope_to_executor(agent):
             te = self.llm_service.tool_executor
             tools = get_agent_tool_scope(agent)
-            if tools:
+            if tools is not None:
                 _revoke_removed_grants(tools)
                 te.set_bundle_scope(tools)
             else:
@@ -1743,6 +1743,12 @@ class TerminalLLMChat:
                 }.values():
                     await hub_plugin.wait_until_ready(timeout=30.0)
             await self._initialize_acp_orchestrator()
+            resumed_plugins = set()
+            for plugin in getattr(self, "plugin_instances", {}).values():
+                resume = getattr(plugin, "resume_after_startup", None)
+                if callable(resume) and id(plugin) not in resumed_plugins:
+                    resumed_plugins.add(id(plugin))
+                    await resume()
 
             # Process CLI command if provided (after plugins so all commands are registered)
             cli_command = await self._process_cli_command()
@@ -1963,6 +1969,8 @@ class TerminalLLMChat:
             api_service = self.llm_service.api_service
             if not api_service.is_provider_available():
                 error_msg = api_service.get_provider_error()
+                if getattr(self.args, "json", False):
+                    raise RuntimeError(error_msg or "LLM provider unavailable")
                 if error_msg:
                     print(
                         "Error: LLM provider not available due to configuration error:"
@@ -1991,11 +1999,17 @@ class TerminalLLMChat:
                 )
                 if command is None:
                     logger.warning("Pipe command failed to parse: %s", piped_input)
-                    print(f"Unknown command: {piped_input.strip()}")
+                    self._pipe_json_error = f"Unknown command: {piped_input.strip()}"
+                    print(self._pipe_json_error)
                     await self._cleanup_then_exit(2)
                 result = await self.input_handler.command_executor.execute_command(
                     command, self.event_bus
                 )
+                if result and result.message:
+                    if result.success:
+                        self._pipe_json_result = result.message
+                    else:
+                        self._pipe_json_error = result.message
                 # Same display rule as --command: skip when a modal is the display.
                 if (
                     result
@@ -2015,6 +2029,7 @@ class TerminalLLMChat:
                 logger.warning(
                     "Pipe input was not submitted (%s)", submission["status"]
                 )
+                self._pipe_json_error = "Piped input was not accepted by the input pipeline"
                 print(
                     "Error: piped input was not accepted by the input pipeline.",
                     file=sys.stderr,

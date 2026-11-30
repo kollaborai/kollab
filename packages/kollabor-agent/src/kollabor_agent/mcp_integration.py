@@ -233,6 +233,18 @@ class MCPServerConnection:
                 f"MCP server {self.server_name} initialization failed: "
                 f"No response (timeout, connection lost, or process crashed)"
             )
+            # A dropped connection can be seen before the child is reaped. Give the
+            # exit a moment so its status is reported, unless close() is already
+            # ending the connection.
+            if (
+                self.process
+                and self.process.returncode is None
+                and not self._close_lock.locked()
+            ):
+                try:
+                    await asyncio.wait_for(self.process.wait(), timeout=1)
+                except asyncio.TimeoutError:
+                    pass
             # Check if process is still running
             if self.process and self.process.returncode is not None:
                 logger.error(
@@ -244,6 +256,10 @@ class MCPServerConnection:
                         await asyncio.wait_for(asyncio.shield(self._stderr_task), timeout=1)
                     except asyncio.TimeoutError:
                         pass
+                    except asyncio.CancelledError:
+                        current_task = asyncio.current_task()
+                        if current_task is not None and current_task.cancelling():
+                            raise
                 logger.error(
                     "MCP server %s emitted %d diagnostic bytes (content omitted)",
                     self.server_name,
@@ -1836,7 +1852,7 @@ class MCPIntegration:
         if agent_manager:
             active_agent = agent_manager.get_active_agent()
             tools = get_agent_tool_scope(active_agent)
-            if tools:
+            if tools is not None:
                 return tools
 
         # No bundle — all tools (legacy default)
