@@ -101,11 +101,17 @@ def test_existing_formula_is_tested_without_reinstall_and_prefix_version_fails(
 ) -> None:
     env = smoke_environment
     Path(env["BREW_STATE"], "installed").touch()
+    Path(env["BREW_VERSION_OUTPUT_FILE"]).write_text("kollab 1.0.10\n", encoding="utf-8")
     result = run_smoke(env, "1.0.1")
 
     assert result.returncode != 0
     assert "expected version 1.0.1" in result.stderr
-    assert brew_calls(env) == ["list --versions kollaborai/tap/kollab", "test kollaborai/tap/kollab", "--prefix kollab"]
+    assert brew_calls(env) == [
+        "list --versions kollaborai/tap/kollab",
+        "test kollaborai/tap/kollab",
+        "--prefix kollab",
+        "cli --version",
+    ]
 
 
 def test_missing_formula_does_not_install_without_explicit_flag(
