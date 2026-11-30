@@ -2075,6 +2075,7 @@ class LLMService:
 
             # Tags already hardcoded in response_parser — don't double-register
             hardcoded_tags = {
+                "git",
                 "terminal",
                 "terminal-status",
                 "terminal-output",

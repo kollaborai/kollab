@@ -137,12 +137,12 @@ A bundle that needs Git inspection without general terminal access can grant
 {"tools": ["file-read", "file-grep", "git"]}
 ```
 
-This permits one read-only Git command at a time, such as `git status --short`,
-including through XML `<terminal>` requests. The command uses the same
-parsed-argv policy; aliases, shell syntax, pager or external-helper options,
-credential commands, Git writes (including commits that could run repository
-hooks), remote transports, and other terminal commands are refused. Grant
-`terminal` separately when the bundle needs shell commands or Git writes.
+The dedicated `<git><action>status</action></git>` tool accepts the actions
+`status`, `log`, `diff`, and `show`. Native calls use `git` with an `action`
+argument. It accepts no options, paths, or shell commands. It inspects the
+workspace repository root with isolated Git configuration and without a shell;
+the output is bounded. Grant `terminal` separately for arbitrary commands or
+Git writes. An empty repository has no history for `log` or `show`.
 
 ### Workspace Switching
 

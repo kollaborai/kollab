@@ -47,6 +47,14 @@ from the bounded search contract. See
 [File Operations](../../features/tools/built-in-tools.md#file-operations)
 for the search contract and platform limits.
 
+### Structured Git inspection (`kollabor_agent`)
+
+The `git` bundle capability dispatches `status`, `log`, `diff`, and `show`
+through its own tool, without granting `terminal`. The executor constructs a
+temporary, configuration-free view of the workspace root's repository metadata
+and runs fixed Git argv with an isolated environment. Keep the action allowlist
+and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
+
 ### Terminal UI Package (`kollabor_tui`)
 
 - `terminal_renderer.py` - Main terminal rendering with status areas
