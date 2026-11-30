@@ -56,6 +56,25 @@ async def test_approval_mode_maps_to_advertised_mode(approval, expected):
 
 
 @pytest.mark.asyncio
+async def test_trust_all_selects_full_access_when_adapter_advertises_it():
+    orchestrator, runner, _ = setup_runner(ApprovalMode.TRUST_ALL, current="agent")
+    await orchestrator._apply_session_mode(runner)
+    runner._connection.set_session_mode.assert_awaited_once_with(
+        session_id="session-1", mode_id="agent-full-access"
+    )
+    assert runner.session_mode == "agent-full-access"
+
+
+@pytest.mark.asyncio
+async def test_selected_mode_is_shown_in_chat():
+    orchestrator, runner, bus = setup_runner(ApprovalMode.CONFIRM_ALL, current="agent")
+    await orchestrator._apply_session_mode(runner)
+    messages = bus.display.display_system_message.messages
+    assert len(messages) == 1
+    assert "read-only" in messages[0]
+
+
+@pytest.mark.asyncio
 async def test_claude_normal_mode_preserves_user_default():
     orchestrator, runner, _ = setup_runner(ApprovalMode.TRUST_ALL, profile="claude-code", current="default")
     await orchestrator._apply_session_mode(runner)
