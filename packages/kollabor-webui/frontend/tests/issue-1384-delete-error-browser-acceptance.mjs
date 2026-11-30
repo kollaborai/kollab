@@ -55,7 +55,9 @@ async function main() {
         (route) => route.fulfill({
           status: 500,
           contentType: "application/json",
-          body: JSON.stringify({ detail: "Stored delete failure" }),
+          body: JSON.stringify({
+            detail: `Could not confirm that agent ${session.session_id} stopped. Retry Delete or send /quit to the agent.`,
+          }),
         }),
       );
       const deleting = view.page.waitForResponse((response) =>
@@ -66,7 +68,10 @@ async function main() {
       assert.equal((await deleting).status(), 500);
       const alert = view.page.getByRole("alert");
       await alert.waitFor({ state: "visible" });
-      assert.match(await alert.textContent(), /Stored delete failure/);
+      assert.match(
+        await alert.textContent(),
+        /This session was not deleted\. Could not confirm that agent issue-1384-delete-error stopped\./,
+      );
       await view.page.getByRole("textbox", { name: "Message input" }).waitFor({ state: "visible" });
       const screenshot = path.join(outputDir, "staged-delete-error.png");
       await view.page.screenshot({ path: screenshot, fullPage: true });
