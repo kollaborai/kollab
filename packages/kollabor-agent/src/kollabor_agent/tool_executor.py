@@ -2543,6 +2543,9 @@ class ToolExecutor:
                 for name in ("index",):
                     if (gitdir / name).is_file():
                         shutil.copyfile(gitdir / name, isolated / name)
+                for shared_index in gitdir.glob("sharedindex.*"):
+                    if shared_index.is_file():
+                        shutil.copyfile(shared_index, isolated / shared_index.name)
                 if (common / "refs").is_dir():
                     shutil.copytree(common / "refs", isolated / "refs", symlinks=True)
                 else:
