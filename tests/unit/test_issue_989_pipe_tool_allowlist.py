@@ -44,5 +44,5 @@ def test_run_scope_filters_native_tools_and_cannot_widen_bundle():
 
     assert integration._get_bundle_tool_list() == ["file-read"]
     names = {tool["name"] for tool in integration._get_registry_tools() or []}
-    assert "file-read" in names
-    assert "file-edit" not in names
+    assert "file_read" in names
+    assert "file_edit" not in names
