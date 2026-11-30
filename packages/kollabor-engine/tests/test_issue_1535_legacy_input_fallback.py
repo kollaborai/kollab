@@ -1,9 +1,10 @@
 from types import SimpleNamespace
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
 from kollabor_engine import server
 from kollabor_engine.routes import stream
+
 from kollabor_rpc import RpcMethodNotFound
 
 
@@ -53,7 +54,15 @@ def test_legacy_daemon_accepts_plain_text_input_via_send_message(monkeypatch):
 @pytest.mark.parametrize(
     "extra_input",
     [
-        {"attachments": [{"name": "note.txt", "content_type": "text/plain", "data_url": "data:text/plain;base64,aGk="}]},
+        {
+            "attachments": [
+                {
+                    "name": "note.txt",
+                    "content_type": "text/plain",
+                    "data_url": "data:text/plain;base64,aGk=",
+                }
+            ]
+        },
         {"goal_reply_id": "goal-0123456789abcdef0123456789abcdef"},
     ],
     ids=["attachments", "private-goal-reply"],
