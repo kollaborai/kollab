@@ -39,7 +39,10 @@ for arg in "$@"; do
     esac
 done
 
-VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+|\+[0-9A-Za-z.-]+)?$'
+VERSION_CORE='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+VERSION_PRERELEASE_ID='(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)'
+VERSION_BUILD_ID='[0-9A-Za-z-]+'
+VERSION_RE="^${VERSION_CORE}(-${VERSION_PRERELEASE_ID}(\.${VERSION_PRERELEASE_ID})*)?(\+${VERSION_BUILD_ID}(\.${VERSION_BUILD_ID})*)?$"
 if [[ -n "$EXPECTED_VERSION" && ! "$EXPECTED_VERSION" =~ $VERSION_RE ]]; then
     echo "Error: expected version is malformed: $EXPECTED_VERSION" >&2
     exit 1
