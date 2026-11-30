@@ -1047,6 +1047,8 @@ def apply_profile_mirror(
             selected = snapshot
         elif selected is None and getattr(snapshot, "name", None):
             selected = snapshot
+        session._model_override_env = getattr(snapshot, "model_override_env", "") or ""
+        session._effort_override_env = getattr(snapshot, "effort_override_env", "") or ""
         if selected is not None:
             session.profile = selected
             session._profile_revision = getattr(session, "_profile_revision", 0) + 1
