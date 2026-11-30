@@ -1302,7 +1302,9 @@ class ACPOrchestrator:
         approval = getattr(getattr(manager, "approval_mode", None), "name", "")
         requested = runner.profile.session_mode
         if not requested and offered:
-            if approval == "CONFIRM_ALL" and "read-only" in offered:
+            if runner.profile.name == "codex-cli" and approval == "TRUST_ALL":
+                requested = "agent-full-access"
+            elif approval == "CONFIRM_ALL" and "read-only" in offered:
                 requested = "read-only"
             elif runner.profile.name != "claude-code" and ("agent" in offered or runner.profile.name == "codex-cli"):
                 requested = "agent"
@@ -1322,6 +1324,13 @@ class ACPOrchestrator:
         if notice:
             logger.warning("ACP %s", notice)
             self._show_notice(notice)
+        else:
+            llm = self.event_bus.get_service("llm_service") if self.event_bus else None
+            display = getattr(llm, "message_display_service", None)
+            if display is not None:
+                display.display_system_message(
+                    f"ACP session mode: {runner.session_mode or 'unknown'}"
+                )
         logger.info("ACP session mode: %s", runner.session_mode or "unknown")
 
     def _announce_restore_notices(self) -> None:
