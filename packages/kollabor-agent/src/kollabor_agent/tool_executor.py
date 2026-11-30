@@ -5,6 +5,7 @@ file operations with proper error handling, logging, and result processing.
 """
 
 import asyncio
+import contextlib
 import errno
 import logging
 import math
@@ -12,12 +13,13 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
 
 from kollabor_events.models import EventType
 
@@ -1340,6 +1342,90 @@ def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
     return gitdir, common
 
 
+def _open_nofollow(directory_fd: int, relative: str, *, directory: bool) -> int:
+    """Open a relative path one component at a time, refusing a link at every step.
+
+    Each component is opened with O_NOFOLLOW relative to the descriptor before it, so
+    a symbolic link swapped in after validation fails the open instead of being
+    followed out of the workspace's Git metadata. The caller owns the descriptor.
+    """
+    names = relative.split("/")
+    current, owned = directory_fd, False
+    try:
+        for position, name in enumerate(names):
+            if directory or position < len(names) - 1:
+                flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            else:
+                # O_NONBLOCK stops a planted FIFO from blocking the open; fstat rejects it.
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            child = os.open(name, flags, dir_fd=current)
+            if owned:
+                os.close(current)
+            current, owned = child, True
+        return current
+    except BaseException:
+        if owned:
+            os.close(current)
+        raise
+
+
+@contextlib.contextmanager
+def _nofollow_directory(path: Path) -> Iterator[int]:
+    """Yield a descriptor for an absolute directory with no link in any component."""
+    anchor_fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = _open_nofollow(anchor_fd, path.relative_to(path.anchor).as_posix(), directory=True)
+    finally:
+        os.close(anchor_fd)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _copy_file_at(directory_fd: int, relative: str, destination: Path) -> bool:
+    """Copy a regular file beneath directory_fd. Returns False when it does not exist."""
+    try:
+        source_fd = _open_nofollow(directory_fd, relative, directory=False)
+    except FileNotFoundError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(source_fd).st_mode):
+            raise OSError(errno.EINVAL, f"Git metadata {relative} is not a regular file")
+        with os.fdopen(os.dup(source_fd), "rb") as source, open(destination, "xb") as target:
+            shutil.copyfileobj(source, target)
+    finally:
+        os.close(source_fd)
+    return True
+
+
+def _link_or_copy_at(directory_fd: int, name: str, destination: Path) -> None:
+    """Hard-link a file beneath directory_fd, copying it when the link crosses devices."""
+    try:
+        os.link(name, destination, src_dir_fd=directory_fd, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        _copy_file_at(directory_fd, name, destination)
+
+
+def _copy_directory_at(directory_fd: int, relative: str, destination: Path) -> None:
+    """Copy a directory tree beneath directory_fd. Links and special files refuse."""
+    source_fd = _open_nofollow(directory_fd, relative, directory=True)
+    try:
+        destination.mkdir()
+        with os.scandir(source_fd) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    _copy_directory_at(source_fd, entry.name, destination / entry.name)
+                elif entry.is_file(follow_symlinks=False):
+                    _link_or_copy_at(source_fd, entry.name, destination / entry.name)
+                else:
+                    raise OSError(errno.EINVAL, f"Git metadata {entry.name} is a link or special file")
+    finally:
+        os.close(source_fd)
+
+
 class ToolExecutor:
     """Execute tools with unified interface for terminal, MCP, and file operations.
 
@@ -2585,6 +2671,12 @@ class ToolExecutor:
         executable = shutil.which("git", path=os.defpath)
         if executable is None:
             return refuse("Git executable is unavailable")
+        if (
+            os.name != "posix" or not hasattr(os, "O_NOFOLLOW")
+            or not hasattr(os, "O_DIRECTORY") or os.scandir not in os.supports_fd
+            or os.open not in os.supports_dir_fd or os.link not in os.supports_dir_fd
+        ):
+            return refuse("Git needs safe directory descriptor traversal, which this platform lacks")
         try:
             located = _workspace_git_dirs(root)
             if located is None:
@@ -2595,78 +2687,67 @@ class ToolExecutor:
             gitdir, common = located
             object_format = "sha1"
             repository_format_version = "0"
-            source_config = common / "config"
-            if source_config.is_file():
-                format_result = subprocess.run(
-                    [
-                        executable,
-                        "config",
-                        "--no-includes",
-                        f"--file={source_config}",
-                        "--get",
-                        "extensions.objectformat",
-                    ],
-                    capture_output=True,
-                    check=False,
-                    cwd=root,
-                    env={
-                        "PATH": os.defpath,
-                        "HOME": os.devnull,
-                        "GIT_CONFIG_NOSYSTEM": "1",
-                        "GIT_CONFIG_GLOBAL": os.devnull,
-                    },
-                    text=True,
-                    timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
-                )
-                if format_result.returncode == 0:
-                    object_format = format_result.stdout.strip().lower()
-                    repository_format_version = "1"
-                elif format_result.returncode != 1:
-                    return refuse("Git repository format could not be inspected")
-            if object_format not in {"sha1", "sha256"}:
-                return refuse("Git repository uses an unsupported object format")
-
-            def link_or_copy(source: str, destination: str) -> str:
-                try:
-                    os.link(source, destination, follow_symlinks=False)
-                except OSError as exc:
-                    if exc.errno != errno.EXDEV:
-                        raise
-                    shutil.copy2(source, destination, follow_symlinks=False)
-                return destination
-
             with tempfile.TemporaryDirectory(
                 prefix="kollab-git-", dir=common
             ) as tmp:
                 isolated = Path(tmp)
-                shutil.copytree(
-                    common / "objects",
-                    isolated / "objects",
-                    symlinks=True,
-                    copy_function=link_or_copy,
-                )
-                if _has_symlink(isolated / "objects") or os.path.lexists(
-                    isolated / "objects" / "info" / "alternates"
-                ):
-                    return refuse("Git object metadata changed while it was being inspected")
-                (isolated / "HEAD").write_bytes((gitdir / "HEAD").read_bytes())
-                for name in ("index",):
-                    if (gitdir / name).is_file():
-                        shutil.copyfile(gitdir / name, isolated / name)
-                for shared_index in gitdir.glob("sharedindex.*"):
-                    if shared_index.is_file():
-                        shutil.copyfile(shared_index, isolated / shared_index.name)
-                if (common / "refs").is_dir():
-                    shutil.copytree(common / "refs", isolated / "refs", symlinks=True)
-                else:
-                    (isolated / "refs").mkdir()
-                if _has_symlink(isolated / "refs"):
-                    return refuse("Git references changed while they were being inspected")
-                if (common / "info" / "exclude").is_file():
+                # Every read of the workspace's Git metadata goes through a descriptor
+                # opened with O_NOFOLLOW, so a link planted after validation refuses the
+                # call instead of being followed into another repository.
+                with _nofollow_directory(gitdir) as gitdir_fd, _nofollow_directory(common) as common_fd:
+                    source_config = isolated / "source-config"
+                    if _copy_file_at(common_fd, "config", source_config):
+                        format_result = subprocess.run(
+                            [
+                                executable,
+                                "config",
+                                "--no-includes",
+                                f"--file={source_config}",
+                                "--get",
+                                "extensions.objectformat",
+                            ],
+                            capture_output=True,
+                            check=False,
+                            cwd=root,
+                            env={
+                                "PATH": os.defpath,
+                                "HOME": os.devnull,
+                                "GIT_CONFIG_NOSYSTEM": "1",
+                                "GIT_CONFIG_GLOBAL": os.devnull,
+                            },
+                            text=True,
+                            timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
+                        )
+                        if format_result.returncode == 0:
+                            object_format = format_result.stdout.strip().lower()
+                            repository_format_version = "1"
+                        elif format_result.returncode != 1:
+                            return refuse("Git repository format could not be inspected")
+                    if object_format not in {"sha1", "sha256"}:
+                        return refuse("Git repository uses an unsupported object format")
+                    _copy_directory_at(common_fd, "objects", isolated / "objects")
+                    if _has_symlink(isolated / "objects") or os.path.lexists(
+                        isolated / "objects" / "info" / "alternates"
+                    ):
+                        return refuse("Git object metadata changed while it was being inspected")
+                    if not _copy_file_at(gitdir_fd, "HEAD", isolated / "HEAD"):
+                        return refuse("Git HEAD changed while it was being inspected")
+                    _copy_file_at(gitdir_fd, "index", isolated / "index")
+                    with os.scandir(gitdir_fd) as entries:
+                        shared_indexes = [
+                            entry.name for entry in entries if entry.name.startswith("sharedindex.")
+                        ]
+                    for name in shared_indexes:
+                        _copy_file_at(gitdir_fd, name, isolated / name)
+                    try:
+                        _copy_directory_at(common_fd, "refs", isolated / "refs")
+                    except FileNotFoundError:
+                        (isolated / "refs").mkdir()
+                    if _has_symlink(isolated / "refs"):
+                        return refuse("Git references changed while they were being inspected")
                     (isolated / "info").mkdir()
-                    shutil.copyfile(common / "info" / "exclude", isolated / "info" / "exclude")
-                if (common / "packed-refs").is_file():
-                    shutil.copyfile(common / "packed-refs", isolated / "packed-refs")
+                    _copy_file_at(common_fd, "info/exclude", isolated / "info" / "exclude")
+                    _copy_file_at(common_fd, "packed-refs", isolated / "packed-refs")
                 isolated_config = (
                     "[core]\n"
                     f"\trepositoryformatversion = {repository_format_version}\n"

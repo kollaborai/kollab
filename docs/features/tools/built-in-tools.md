@@ -144,8 +144,10 @@ workspace repository root with isolated Git configuration and without a shell.
 It reads only that repository: a `.git` file is accepted only as a linked worktree
 that names this workspace back, so submodules and separate Git directories are
 refused, and so are symbolic links in the Git metadata, a `commondir` file in a
-repository directory, and alternate object stores. Status honors the repository’s
-`.git/info/exclude` as well as `.gitignore`.
+repository directory, and alternate object stores. The metadata is then copied through
+descriptors opened without following links, so a link that appears after that check
+refuses the call too, and platforms without that traversal refuse every call. Status
+honors the repository’s `.git/info/exclude` as well as `.gitignore`.
 The output is bounded. Grant `terminal` separately for arbitrary commands or
 Git writes. An empty repository has no history for `log` or `show`.
 
