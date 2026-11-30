@@ -8,6 +8,10 @@ status: active
 
 Profiles are named LLM configurations that define how you connect to AI providers. Each profile specifies the provider, model, API key, and parameters like temperature and max tokens.
 
+When a running session's model or effort is overridden by an environment variable, the Web UI reports the variable name with the effective value. If the returned value differs without a reported environment override, the UI identifies the mismatch without guessing its cause.
+
+Restarting that same detached agent carries its current profile, model, and effort into the new process. This preserves the session selection without changing the saved startup default.
+
 ## Profile Resolution Order
 
 Profile activation follows this priority (highest to lowest):
