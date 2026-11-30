@@ -177,6 +177,9 @@ HOST_PROCESS_SCAN_TESTS = {
         {"test_owner_drop_retires_daemon_and_sdk_without_affecting_detached_agent"}
     ),
     "integration/test_hub_agent_survives_engine_death.py": frozenset({"test_agent_survives_spawner_death"}),
+    "unit/test_issue_1648_acp_session_mode.py": frozenset(
+        {"test_runner_start_applies_selected_mode_on_each_session_branch"}
+    ),
 }
 EXPECTED_CI_ENVIRONMENT = {
     "GITHUB_ACTIONS": "true",

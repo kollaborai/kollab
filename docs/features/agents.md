@@ -116,7 +116,7 @@ create a project-local agent to change an agent's settings.
 fields:
   - description: human-readable description (optional)
   - profile: default llm profile to use (optional, overrides via --llm)
-  - tools: registry tool names allowed for the agent; `["*"]` allows all tools
+  - tools: registry tool names allowed for the agent; omit the field or use `["*"]` to allow all tools, and use `[]` to allow none. An unreadable or invalid `agent.json` prevents the agent from loading.
   - skills: names of Agent Skills from the library (optional); use `["*"]` to attach every discovered skill
   - default_skills: subset of skills to load into context automatically (optional)
 
