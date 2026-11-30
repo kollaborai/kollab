@@ -738,8 +738,7 @@ Update stops processes the same way, swaps the folder, and starts them again.
 
 ### pr-chain as a plugin
 
-The plugin lives in its own repository and installs with `kollab plugin add <git-url>`. Until that
-repository exists, step 4 develops it with `kollab plugin dev`.
+The plugin lives in its own repository and installs with `kollab plugin add <git-url>` (#1669).
 
 | pr-chain today | As a plugin |
 |---|---|
@@ -763,7 +762,7 @@ repository exists, step 4 develops it with `kollab plugin dev`.
 | stage agents as command lines (`codex exec`, `claude -p`) with every tool and no approval prompts | the same, said plainly on the add sheet; a stage can instead name a kollab loadout, which runs through `agents.run` with a read-only tool list for review, audit and UI stages and shows in the sidebar |
 | spend from transcripts and a price table | unchanged, plus one line per command stage appended to `run/usage.jsonl` for the daily cap |
 | a relay process to reach the board from other devices | not needed: the web UI already serves remote devices with auth |
-| `routes/pr_chain.py`, `pr_chain.py` and `components/pr-chain/` in kollab (#1008) | removed from core once the plugin page has parity |
+| `routes/pr_chain.py`, `pr_chain.py` and `components/pr-chain/` in kollab (#1008) | removed from core; PR Chain is provided by the installable plugin (#1672) |
 
 The port adds what today's script lacks: each command stage gets the agent-run environment allowlist
 with a scratch HOME (no gh or ssh config), `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0` (no
