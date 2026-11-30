@@ -1,7 +1,7 @@
 # Pipe-mode per-run tool allowlist
 
-Issue: #989  
-Status: Implemented  
+Issue: #989
+Status: Implemented
 Owner: CLI and agent runtime
 
 ## Problem
