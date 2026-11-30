@@ -96,6 +96,11 @@ A refusal names the setting that caused it. Examples:
 - `Read only is on for this agent. Setting: kollabor.code.read_only` (403 `read_only`)
 - `Terminals are turned off for this agent. Setting: kollabor.code.terminal.enabled`
 
+On Linux, a person can run `kollab --hub stop all` from this code terminal even
+though its shell is hosted by an agent daemon. Hub tool shells remain refused,
+and a failed ancestry or Hub presence check reports that caller verification
+failed.
+
 ## The terminal's hidden variables
 
 A new shell gets only the environment the filters allow. The Terminal view's header shows "Env: N Hidden". Hover it to

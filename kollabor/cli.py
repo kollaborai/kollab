@@ -1776,14 +1776,39 @@ def _directory_children(
     return children
 
 
-def _cli_is_hub_agent_context() -> bool:
-    """Whether a mesh-wide CLI stop was launched from a local Hub agent.
+def _cli_has_code_terminal_supervisor_ancestor() -> bool:
+    """Whether this command runs below the Linux code-terminal supervisor."""
+    if not sys.platform.startswith("linux"):
+        return False
 
-    Tool-shell environment markers are a deny-only hint: background terminal
-    commands intentionally strip them. Process ancestry is checked against all
-    known local Hub presence roots, including legacy and shared-socket layouts,
-    so changing the command's working directory or HOME cannot hide its agent
-    parent. If that context cannot be read, fail closed.
+    supervisor_path = (
+        Path(__file__).resolve().parent / "code_service" / "_terminal_supervisor.py"
+    )
+    pid = os.getpid()
+    while pid > 1:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        fields = stat[stat.rfind(")") + 2 :].split()
+        parent_pid = int(fields[1])
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        for arg in cmdline:
+            if arg.endswith(b"/code_service/_terminal_supervisor.py"):
+                if Path(os.fsdecode(arg)).resolve() == supervisor_path:
+                    return True
+                break
+        pid = parent_pid
+    return False
+
+
+def _cli_is_hub_agent_context() -> bool | None:
+    """Whether mesh-wide stop was launched from a local Hub agent.
+
+    Tool-shell markers are deny-only, including when background commands strip
+    them and ancestry must be checked. A code-terminal supervisor separates an
+    operator's shell from the hosting daemon; tool-shell markers take priority
+    so an agent tool cannot claim that operator boundary. Presence scans cover
+    all known local roots so HOME and cwd changes cannot hide an agent parent.
+    An unreadable ancestry or presence scan returns ``None`` so callers can
+    refuse with a diagnostic that distinguishes uncertainty from agent access.
     """
 
     from plugins.hub.network_halt import TOOL_SHELL_VARS
@@ -1792,6 +1817,8 @@ def _cli_is_hub_agent_context() -> bool:
         return True
 
     try:
+        if _cli_has_code_terminal_supervisor_ancestor():
+            return False
         from kollabor_config import config_utils
         from kollabor_config.config_utils import get_config_directory
         from plugins.hub import presence as hub_presence
@@ -1871,11 +1898,11 @@ def _cli_is_hub_agent_context() -> bool:
                 if pid > 0:
                     agent_pids.add(pid)
         return bool(process_ids & agent_pids)
-    except Exception as exc:  # noqa: BLE001 - uncertainty must not grant mesh-wide stop
+    except Exception as exc:  # noqa: BLE001 - uncertainty cannot grant stop-all
         logging.getLogger(__name__).warning(
             "cannot verify Hub CLI caller ancestry; refusing stop all: %s", exc
         )
-        return True
+        return None
 
 
 def _row_is_generation(row: dict, selected: dict) -> bool:
@@ -2446,7 +2473,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
             # markers alone are insufficient because background terminal
             # commands filter them, so also check the caller's process tree.
             # --confirm is argv and cannot grant an agent an override.
-            if _cli_is_hub_agent_context():
+            agent_context = _cli_is_hub_agent_context()
+            if agent_context is None:
+                print(
+                    "refusing `stop all`: could not verify caller context; "
+                    "the ancestry and Hub presence check failed.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if agent_context:
                 print(
                     "refusing `stop all`: agent-context present; agents may "
                     "only stop agents they started (run from an operator shell).",
