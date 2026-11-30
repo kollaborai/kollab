@@ -124,13 +124,11 @@ echo "--- version ---"
 VERSION_OUTPUT="$("$KOLLAB_BIN" --version)"
 echo "  $VERSION_OUTPUT"
 
-VERSION_LINES="$(printf '%s\n' "$VERSION_OUTPUT" | sed -n '/^kollab /p')"
-VERSION_LINE_COUNT="$(printf '%s\n' "$VERSION_LINES" | sed '/^$/d' | wc -l | tr -d '[:space:]')"
-if [[ "$VERSION_LINE_COUNT" != 1 ]]; then
-    echo "Error: invalid version output; expected one 'kollab <version>' line." >&2
+if [[ "$VERSION_OUTPUT" == *$'\n'* || "$VERSION_OUTPUT" != kollab\ * ]]; then
+    echo "Error: invalid version output; expected exactly one 'kollab <version>' line." >&2
     exit 1
 fi
-ACTUAL_VERSION="${VERSION_LINES#kollab }"
+ACTUAL_VERSION="${VERSION_OUTPUT#kollab }"
 if [[ ! "$ACTUAL_VERSION" =~ $VERSION_RE ]]; then
     echo "Error: invalid version output: $VERSION_OUTPUT" >&2
     exit 1
