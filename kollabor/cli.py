@@ -1345,7 +1345,7 @@ async def async_main() -> None:
         and not is_attach
     )
 
-    if args.json and not pipe_mode_active:
+    if getattr(args, "json", False) and not pipe_mode_active:
         print("Error: --json requires pipe mode", file=sys.stderr)
         sys.exit(1)
 
@@ -1426,7 +1426,7 @@ async def async_main() -> None:
                 sys.exit(1)
 
             # Pipe mode: send input and exit after response
-            if args.json:
+            if getattr(args, "json", False):
                 from kollabor.pipe_json import run_json_pipe
 
                 exit_code = await run_json_pipe(app, piped_input, timeout_seconds)
