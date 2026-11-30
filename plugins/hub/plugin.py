@@ -83,7 +83,13 @@ from .models import (
 from .notifier import HubNotifier, NtfyNotifier, load_ntfy_settings
 from .nudge_engine import NudgeEngine
 from .presence import PresenceManager, get_messages_dir, pid_alive, wait_until_socket_answers
-from .recurring_jobs import RecurringJobs, default_job_config
+from .recurring_jobs import (
+    SEND_TIMEOUT_SECONDS as SCHEDULE_SEND_TIMEOUT_SECONDS,
+)
+from .recurring_jobs import (
+    RecurringJobs,
+    default_job_config,
+)
 from .rosters import (
     DEFAULT_ROSTER,
     attach_persona_skills,
@@ -95,6 +101,7 @@ from .rosters import (
     roster_personas,
     split_ref,
 )
+from .schedules import RunLog, ScheduleRow, ScheduleStore, ScheduleTimer
 from .scratchpad import Scratchpad
 from .session_state import SessionState, SessionStateError, SessionStateManager
 from .startup_messages import HUB_NEW_FEATURES, choose_startup_tip
@@ -743,6 +750,10 @@ class HubPlugin(BasePlugin):
         self._bridge_polling: bool = False
         self._hub_cron_jobs: List[HubCronJob] = []
         self._recurring_jobs: Optional[RecurringJobs] = None
+        # Persistent schedules (#612): the coordinator process runs the grid
+        # timer; agents never run schedule timers of their own.
+        self._schedule_timer: Optional["ScheduleTimer"] = None
+        self._schedule_timer_task: Optional[asyncio.Task] = None
         self._recent_hub_msgs: Dict[str, float] = {}  # hash -> timestamp
         self._hub_wake_seen_ids: collections.OrderedDict[str, float] = (
             collections.OrderedDict()
@@ -4520,8 +4531,9 @@ class HubPlugin(BasePlugin):
         reconnects automatically once the new process registers on the
         hub socket.
 
-        Strips --detached from argv before re-exec so we don't fork
-        again (the detach was already consumed at original boot).
+        Detached agents use restart_in_place() so the daemon remains detached
+        and resumes its current conversation after the turn ends. Interactive
+        windows keep the original direct restart path.
         """
         from kollabor_agent.tool_executor import ToolExecutionResult
 
@@ -4536,10 +4548,21 @@ class HubPlugin(BasePlugin):
         identity = self._identity
         logger.info(f"{identity.identity} requested self-restart via hub_restart")
 
-        # Build the re-exec command. sys.argv[0] is main.py or the kollab
-        # entry point; anything after is user-supplied flags. Drop --detached
-        # so we don't fork a second daemon layer.
         import sys
+
+        from kollabor.daemon import DETACHED_CHILD_ENV
+
+        if {"--detached", "-d"} & set(sys.argv) or os.environ.get(DETACHED_CHILD_ENV) == "1":
+            await self.restart_in_place()
+            return ToolExecutionResult(
+                tool_id=tool_data.get("id", "unknown"),
+                tool_type="hub_restart",
+                success=True,
+                output=f"{self._identity.identity} restarting...",
+            )
+
+        # Build the re-exec command. sys.argv[0] is main.py or the kollab
+        # entry point; anything after is user-supplied flags.
 
         from kollabor.binary import own_launcher
 
@@ -4609,6 +4632,16 @@ class HubPlugin(BasePlugin):
             return
         conv = getattr(llm, "conversation_manager", None)
         session_id = str(getattr(conv, "current_session_id", "") or "")
+        profile = None
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        if state_service is not None:
+            try:
+                profile = await state_service.get_active_profile()
+            except Exception as e:
+                logger.warning("restart in place: could not read the active profile: %s", e)
+        if profile is None or not getattr(profile, "name", ""):
+            logger.warning("restart in place: active profile is unavailable; restarting with the launch flags")
+            profile = None
         try:
             if conv is not None and getattr(conv, "messages", None):
                 conv.save_conversation()
@@ -4630,7 +4663,7 @@ class HubPlugin(BasePlugin):
 
         publish_semantic(self.event_bus, "daemon_restarting", identity=self._identity.identity)
         await asyncio.sleep(0.25)
-        exec_argv = restart_command(sys.argv)
+        exec_argv = restart_command(sys.argv, profile)
         os.environ.update(restart_env(session_id))  # execvp hands the environment on
         self._self_restart_cmd = exec_argv
         self._self_stop_requested = True
@@ -4638,6 +4671,30 @@ class HubPlugin(BasePlugin):
             self._self_restart_watchdog(exec_argv, self._identity.identity)
         )
         await self._perform_self_restart()
+
+    async def resume_after_startup(self) -> bool:
+        """Restore a named conversation after the application starts its provider harness."""
+        from kollabor.daemon import (
+            RESUME_SESSION_ENV,
+            publish_restart_resume_failure,
+            resume_after_restart,
+        )
+
+        requested_session = os.environ.get(RESUME_SESSION_ENV, "")
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        resumed = await resume_after_restart(state_service)
+        if resumed:
+            llm_service = self.event_bus.get_service("llm_service")
+            conversation_logger = getattr(llm_service, "conversation_logger", None)
+            session_file = getattr(conversation_logger, "session_file", None)
+            if session_file:
+                self._identity.session_log = str(session_file)
+                self._presence.publish()
+        if requested_session and not resumed:
+            publish_restart_resume_failure(
+                self.event_bus, self._identity.identity, requested_session
+            )
+        return resumed
 
     async def _self_restart_watchdog(self, exec_argv, identity: str) -> None:
         try:
@@ -6208,6 +6265,8 @@ class HubPlugin(BasePlugin):
                 on_connect_proxy=self._handle_connect_proxy,
                 on_acp_hub_status=self._handle_acp_hub_status,
                 on_acp_hub_call=self._handle_acp_hub_call,
+                on_cron_jobs=self._cron_jobs_payload,
+                on_schedules_save=self._schedules_save,
                 socket_name=self._identity.identity,
             )
             self._socket_server._display_tap = self._display_tap  # type: ignore[assignment]
@@ -6561,17 +6620,6 @@ class HubPlugin(BasePlugin):
                     from_agent=self._identity.identity,
                 )
 
-            # A restart in place (#968) names the conversation to pick back up. It runs before
-            # the session log path below is published, so peers read the resumed file.
-            try:
-                from kollabor.daemon import resume_after_restart
-
-                state_svc = self.event_bus.get_service("state_service") if self.event_bus else None
-                if state_svc is not None:
-                    await resume_after_restart(state_svc)
-            except Exception as e:
-                logger.warning(f"restart: could not resume the conversation: {e}")
-
             # Set session log path so other agents can find our conversation file
             llm_svc = (
                 self.event_bus.get_service("llm_service") if self.event_bus else None
@@ -6653,6 +6701,7 @@ class HubPlugin(BasePlugin):
             # Start presence sweep (coordinator only — cleans dead agent
             # presence files across ALL project dirs every 5 minutes)
             if is_coordinator:
+                self._start_schedule_timer()
                 self._presence_sweep_task = asyncio.create_task(
                     self._presence_sweep_loop()
                 )
@@ -8327,6 +8376,129 @@ class HubPlugin(BasePlugin):
         job.last_error = ""
         logger.info(f"hub cron fired: {job.id}" f" -> {job.target}")
         return False
+
+    def _start_schedule_timer(self) -> None:
+        """Run the persistent schedules grid timer (coordinator only, #612).
+
+        Schedules live in ``~/.kollab/schedules.json`` and their fires are
+        recorded in ``~/.kollab/schedules-runs.jsonl``; the timer sleeps until
+        the next grid point (see schedules.py). Delivery (stage 2) starts a
+        stopped agent, queues behind a busy one or runs a second instance:
+        see schedule_delivery.py.
+        """
+        from kollabor_config.config_utils import get_config_directory
+
+        from .presence import get_hub_dir, live_agents_on_machine
+        from .schedule_delivery import (
+            ONLINE_TIMEOUT_SECONDS,
+            DeliveryProbes,
+            deliver,
+        )
+
+        def _local_record(name: str):
+            """The newest live agent ``name`` in THIS hub, or None.
+
+            live_agents_on_machine spans every project on the machine; a
+            same-named agent in another folder must not receive this
+            project's fire (or mask a start).
+            """
+            hub = get_hub_dir()
+            best = None
+            for hub_dir, record in live_agents_on_machine():
+                if hub_dir != hub or record.get("identity") != name:
+                    continue
+                started = record.get("started_at") or 0
+                if best is None or started > best.get("started_at", 0):
+                    best = record
+            return best
+
+        def find_socket(name: str):
+            record = _local_record(name)
+            socket = (record or {}).get("socket_path") or ""
+            return socket or None
+
+        def state_of(name: str) -> str:
+            return str((_local_record(name) or {}).get("state") or "idle")
+
+        def launch(spec) -> bool:
+            import subprocess
+
+            env = {**os.environ, **spec.env}
+            proc = subprocess.Popen(
+                [*spec.argv, spec.initial_message],
+                cwd=spec.cwd or None,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            logger.info(
+                "schedules: launched %s (pid %s, exit_after_turn=%s)",
+                spec.identity,
+                proc.pid,
+                spec.exit_after_turn,
+            )
+            deadline = time.monotonic() + ONLINE_TIMEOUT_SECONDS
+            while time.monotonic() < deadline:
+                record = _local_record(spec.identity)
+                if record and record.get("pid") == proc.pid:
+                    return True
+                time.sleep(0.5)
+            return False
+
+        async def send(name: str, socket, content: str, metadata: dict) -> bool:
+            msg = HubMessage(
+                action="message",
+                from_agent=self._identity.agent_id if self._identity else "",
+                from_identity="schedule",
+                to=name,
+                content=content,
+                scope=MessageScope.DIRECT.value,
+                metadata=metadata,
+            )
+            try:
+                rejections = await self._route_message(msg)
+            except Exception as exc:
+                logger.warning(
+                    "schedules: send to %s failed (%s)", name, type(exc).__name__
+                )
+                return False
+            if rejections:
+                logger.warning(
+                    "schedules: send to %s refused: %s", name, rejections[0][1]
+                )
+                return False
+            return True
+
+        probes = DeliveryProbes(
+            find_socket=find_socket, state_of=state_of, launch=launch, send=send
+        )
+
+        async def fire(row, agent: str, due: float, now: float):
+            # A start can wait for the agent to come online, so the fire is
+            # bounded by the online timeout, not the plain send timeout. A
+            # delivery that never returns must not wedge the timer.
+            try:
+                return await asyncio.wait_for(
+                    deliver(row, agent, due, now, probes),
+                    ONLINE_TIMEOUT_SECONDS + 2 * SCHEDULE_SEND_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                logger.warning("schedules: %s delivery timed out", row.id)
+                return False, "delivery timed out"
+
+        root = get_config_directory()
+        self._schedule_timer = ScheduleTimer(
+            ScheduleStore(root / "schedules.json"),
+            RunLog(root / "schedules-runs.jsonl"),
+            fire,
+            device_name=lambda: self._relay_device_name() or "",
+        )
+        self._schedule_timer_task = asyncio.create_task(
+            self._schedule_timer.run()
+        )
+        logger.info("schedule timer started (coordinator)")
 
     async def _run_hub_jobs(self, now: Optional[float] = None) -> None:
         """Send the configured recurring hub jobs that are due (coordinator only).
@@ -16518,6 +16690,87 @@ class HubPlugin(BasePlugin):
         logger.info(f"hub cron cleared: {count} job(s) removed")
         return f"hub cron cleared: {count} job(s) removed"
 
+    async def _schedules_save(self, rows: Any) -> Dict[str, Any]:
+        """Replace schedules.json with ``rows`` for the Web UI (#612, stage 4).
+
+        Only the coordinator takes it. A secondary on a network forwards the
+        whole list to the primary (the only writer; its push brings it back);
+        a primary, or a device on no network, writes the file and wakes the
+        grid timer.
+        """
+        from kollabor_config.config_utils import get_config_directory
+
+        if not (self._identity and getattr(self._identity, "is_coordinator", False)):
+            return {"error": "not_coordinator"}
+        try:
+            if not isinstance(rows, list):
+                raise ValueError("rows must be a list")
+            clean = [ScheduleRow.from_dict(row) for row in rows]
+            # Bare names in the Settings form mean agents on this device.
+            # Persist that ownership before the primary syncs the row to its
+            # peers, or every device would treat the same bare name as local.
+            device = self._relay_device_name()
+            if device:
+                for row in clean:
+                    bound_agents = []
+                    for agent in row.agents:
+                        if parse_handle(agent) is not None:
+                            bound_agents.append(agent)
+                            continue
+                        if "@" in agent:
+                            raise ValueError(f"invalid agent handle: {agent}")
+                        bound = format_handle(agent, device)
+                        if parse_handle(bound) is None:
+                            raise ValueError(f"invalid agent name: {agent}")
+                        bound_agents.append(bound)
+                    row.agents = bound_agents
+            if len({row.id for row in clean}) != len(clean):
+                raise ValueError("duplicate schedule id")
+        except (TypeError, ValueError, AttributeError) as exc:
+            return {"error": f"invalid schedule: {exc}"}
+        relay = getattr(self, "_relay_agent", None)
+        sync = getattr(relay, "config_sync", None) if relay else None
+        if sync is not None:
+            reply = await sync.send_schedule_edit([row.to_dict() for row in clean])
+            if reply.get("error") != "is_primary":
+                if reply.get("error"):
+                    return {
+                        "error": "the network primary did not take the change "
+                        f"({reply['error']})"
+                    }
+                return {"ok": True, "via": "primary"}
+        ScheduleStore(get_config_directory() / "schedules.json").save(clean)
+        timer = getattr(self, "_schedule_timer", None)
+        if timer is not None:
+            timer.wake()
+        return {"ok": True, "via": "local"}
+
+    def _cron_jobs_payload(self) -> List[Dict[str, Any]]:
+        """Cron jobs as plain dicts for the read-only socket view (#612).
+
+        Times are epoch seconds; the renderer formats them. Same data
+        `/hub cron list` shows, minus terminal formatting.
+        """
+        now = time.time()
+        jobs: List[Dict[str, Any]] = []
+        for job in self._hub_cron_jobs:
+            jobs.append(
+                {
+                    "id": job.id,
+                    "target": job.target,
+                    "message": job.message,
+                    "interval_seconds": job.interval_seconds,
+                    "interval": self._format_seconds(job.interval_seconds),
+                    "next_fire": job.next_fire,
+                    "next_in_seconds": max(0, job.next_fire - now),
+                    "recurring": job.recurring,
+                    "mode": "recurring" if job.recurring else "one-shot",
+                    "created_at": job.created_at,
+                    "last_error": job.last_error,
+                }
+            )
+        return jobs
+
     # -- Task commands --
 
     async def _handle_tasks_command(self, args: str) -> str:
@@ -19171,6 +19424,15 @@ class HubPlugin(BasePlugin):
             self._cron_task.cancel()
             try:
                 await self._cron_task
+            except asyncio.CancelledError:
+                pass
+
+        # Skeleton plugins (tests) skip __init__, so read defensively.
+        schedule_task = getattr(self, "_schedule_timer_task", None)
+        if schedule_task:
+            schedule_task.cancel()
+            try:
+                await schedule_task
             except asyncio.CancelledError:
                 pass
 

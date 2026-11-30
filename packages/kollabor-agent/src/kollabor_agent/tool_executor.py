@@ -1821,13 +1821,38 @@ class ToolExecutor:
             begin=True,
         )
 
+        tool_input = (
+            tool_data.get("input")
+            or tool_data.get("arguments")
+            or tool_data.get("params")
+        )
+        if not isinstance(tool_input, dict) or not tool_input:
+            try:
+                from .tool_registry import get_registry
+
+                tool_definition = get_registry().get_by_native_name(
+                    str(tool_data.get("name") or tool_data.get("type") or "")
+                )
+                argument_names = (
+                    {parameter.name for parameter in tool_definition.parameters}
+                    if tool_definition is not None
+                    else set()
+                )
+            except Exception:
+                argument_names = set()
+            tool_input = {
+                key: value
+                for key, value in tool_data.items()
+                if key in argument_names and key not in {"id", "name", "type"}
+            }
+
         publish_semantic(
             self.event_bus,
             "tool_start",
             tool_id=tool_id,
             tool_name=tool_name,
             tool_type=tool_data.get("type", "unknown"),
-            input=tool_data.get("input", tool_data.get("params", {})),
+            input=tool_input,
         )
 
         try:
@@ -4217,13 +4242,23 @@ class ToolExecutor:
 
             # Playwright fallback: if aiohttp got suspiciously little text
             # from a valid response, render the bounded source and its
-            # byte-budgeted script subresources.
+            # byte-budgeted script subresources. A JSON-LD article body or a
+            # meta description that is the returned text is kept as it is.
             json_ld_body = (
                 self._extract_json_ld_article_body(raw)
                 if extract_main and 0 < len(text) < 500
                 else ""
             )
-            if len(text) < 500 and (not json_ld_body or text != json_ld_body):
+            meta_description = (
+                self._page_meta_description(raw)
+                if extract_main and 0 < len(text) < 500
+                else ""
+            )
+            if (
+                len(text) < 500
+                and not (meta_description and text == meta_description)
+                and (not json_ld_body or text != json_ld_body)
+            ):
                 pw_text = await self._playwright_fetch(
                     raw,
                     page_url=final_url,
@@ -4401,7 +4436,9 @@ class ToolExecutor:
 
         Priority order:
         1. JSON-LD articleBody
-        2. Meta descriptions longer than the JSON-LD description and the extracted page text
+        2. Meta description, when longer than the JSON-LD description. It is
+           returned ahead of semantic HTML when no JSON-LD articleBody exists;
+           otherwise it competes with the articleBody by length.
         3. Semantic HTML5 (<article>, <main>, <section>)
         4. Readability heuristic (highest text-to-tag ratio element)
         5. Longer JSON-LD description, then stripped page text
@@ -4431,6 +4468,8 @@ class ToolExecutor:
                 # Only a meta description longer than the JSON-LD description may
                 # compete; otherwise the JSON-LD description keeps its place.
                 meta_description = ""
+        else:
+            article_body = description = meta_description = ""
 
         # Remove non-content elements entirely
         for tag in soup.find_all(["script", "style", "nav", "footer",
@@ -4439,7 +4478,10 @@ class ToolExecutor:
             tag.decompose()
 
         if extract_main:
-            # Priority 2: Semantic HTML5 — <article>, <main>
+            if meta_description and not article_body:
+                return meta_description
+
+            # Priority 3: Semantic HTML5 — <article>, <main>
             for selector in ["article", "main", "[role='main']"]:
                 element = soup.select_one(selector)
                 if element:
@@ -4540,6 +4582,44 @@ class ToolExecutor:
         soup = BeautifulSoup(html, "html.parser")
         article_body, _ = ToolExecutor._extract_json_ld(soup)
         return article_body
+
+    @staticmethod
+    def _has_meta_description(html: str) -> bool:
+        """Whether HTML has a supported non-empty meta description."""
+        return bool(ToolExecutor._page_meta_description(html))
+
+    @staticmethod
+    def _page_meta_description(html: str) -> str:
+        """Return the longest supported meta description in HTML, or "".
+
+        This is the text `_extract_main_content` returns when it picks the meta
+        description, so a fetch can tell that result from other text. It reads
+        with bs4 when installed and with the regex fallback otherwise.
+        """
+        try:
+            from bs4 import BeautifulSoup
+            from bs4.exceptions import FeatureNotFound
+        except ImportError:
+            return ToolExecutor._regex_meta_description(html)
+
+        try:
+            soup = BeautifulSoup(html, "lxml")
+        except FeatureNotFound:
+            soup = BeautifulSoup(html, "html.parser")
+        return ToolExecutor._extract_meta_description(soup)
+
+    @staticmethod
+    def _regex_meta_description(html: str) -> str:
+        """Longest standard or social meta description, for the no-bs4 fallback."""
+        return max(
+            (
+                " ".join(content.split())
+                for name, content in ToolExecutor._regex_meta_name_content(html)
+                if name in {"description", "og:description", "twitter:description"}
+            ),
+            key=len,
+            default="",
+        )
 
     @staticmethod
     def _extract_json_ld(soup) -> tuple[str, str]:
@@ -4662,6 +4742,34 @@ class ToolExecutor:
         return "\n".join(lines)
 
     @staticmethod
+    def _regex_meta_name_content(html: str) -> list[tuple[str, str]]:
+        """(name or property, content) for each meta tag, for the no-bs4 fallback.
+
+        Attribute names are matched whole and quoted values are consumed as
+        tokens, so `data-name`, `data-content`, or `name=` inside a value cannot
+        stand in for a real attribute. As in HTML, the first duplicate wins.
+        """
+        import html as html_mod
+        import re
+
+        pairs: list[tuple[str, str]] = []
+        for tag in re.findall(
+            r"<meta\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*?>",
+            html,
+            flags=re.IGNORECASE,
+        ):
+            attrs: dict[str, str] = {}
+            for attr, double, single, bare in re.findall(
+                r"([^\s\"'<>/=]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+)))?",
+                tag,
+            ):
+                attrs.setdefault(attr.lower(), double or single or bare)
+            name = (attrs.get("name") or attrs.get("property") or "").strip().lower()
+            content = html_mod.unescape(attrs.get("content", "")).strip()
+            pairs.append((name, content))
+        return pairs
+
+    @staticmethod
     def _html_to_text_regex(html: str, extract_main: bool = True) -> str:
         """Regex-based HTML to text fallback (no bs4 dependency).
 
@@ -4670,24 +4778,12 @@ class ToolExecutor:
         import html as html_mod
         import re
 
-        meta_description = ""
         if extract_main:
-            descriptions = []
-            attribute = re.compile(
-                r"([^\s=/>]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))",
-                re.IGNORECASE,
-            )
-            for tag in re.findall(r"<meta\b[^>]*>", html, re.IGNORECASE):
-                attrs = {
-                    key.lower(): next(value for value in values if value is not None)
-                    for key, *values in attribute.findall(tag)
-                }
-                kind = (attrs.get("name") or attrs.get("property") or "").lower()
-                if kind in {"description", "og:description", "twitter:description"}:
-                    content = " ".join(html_mod.unescape(attrs.get("content", "")).split())
-                    if content:
-                        descriptions.append(content)
-            meta_description = max(descriptions, key=len, default="")
+            # The regex fallback reads no JSON-LD, so the longest standard or
+            # social meta description is returned ahead of semantic content.
+            meta_description = ToolExecutor._regex_meta_description(html)
+            if meta_description:
+                return meta_description
 
         # Unterminated script/style content runs to the end; other malformed
         # non-content tags should not erase the rest of the page.
@@ -4753,8 +4849,6 @@ class ToolExecutor:
         lines = [line for line in lines if line]
 
         text = "\n".join(lines)
-        if extract_main and len(meta_description) > len(text):
-            return meta_description
         return text
 
     async def _playwright_fetch(

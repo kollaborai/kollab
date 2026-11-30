@@ -1,6 +1,7 @@
 """Cancellation must not wait for a descendant to close inherited pipes."""
 
 import asyncio
+import sys
 import tempfile
 from unittest.mock import AsyncMock
 
@@ -41,6 +42,7 @@ class _OwnerProcess:
         self.run_dir.rmdir()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux child ownership")
 @pytest.mark.asyncio
 async def test_cancellation_finishes_when_descendant_keeps_pipe_open(
     tmp_path, monkeypatch
