@@ -75,6 +75,10 @@ async function main() {
       await view.page.getByRole("textbox", { name: "Message input" }).waitFor({ state: "visible" });
       const screenshot = path.join(outputDir, "staged-delete-error.png");
       await view.page.screenshot({ path: screenshot, fullPage: true });
+      // Opening another chat must not leave the failed delete's notice on screen.
+      await view.page.locator("[data-sidebar-agent-row]").filter({ hasText: "Remote Coder" }).first().click();
+      await view.page.getByPlaceholder("Message Remote Coder").waitFor({ state: "visible" });
+      assert.equal(await view.page.getByRole("alert").count(), 0, "a failed delete notice stayed over another chat");
       assert.deepEqual(view.pageErrors, []);
       console.log(`delete error browser acceptance: ok (${screenshot})`);
     } finally {

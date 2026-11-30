@@ -10,3 +10,8 @@ it("announces a session delete error while the active chat remains open", () => 
 it("says the session was not deleted before the server's reason", () => {
   expect(app).toMatch(/`This session was not deleted\. \$\{errorText\(reason\)\}`/);
 });
+
+it("clears a failed delete notice when another chat opens or a delete starts", () => {
+  expect(app).toMatch(/const deleteSession = async \(sessionId: string\) => \{\s*openedRef\.current = true;\s*const operation = \+\+operationRef\.current;\s*setError\(null\);/);
+  expect(app).toMatch(/setActiveId\(sessionId\);\s*setError\(null\);/);
+});
