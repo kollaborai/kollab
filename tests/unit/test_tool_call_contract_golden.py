@@ -87,7 +87,7 @@ def test_xml_native_and_mcp_normalize_to_executor_shape():
             input={"command": "git status --short"},
         )
     )
-    assert native_git["type"] == "terminal"
+    assert native_git["type"] == "git"
     assert native_git["name"] == "git"
     assert native_git["command"] == "git status --short"
 
@@ -397,7 +397,7 @@ def test_text_calls_go_only_to_builtin_and_plugin_tools():
     by_call = {(tool["type"], tool.get("name")): tool for tool in tools}
 
     # Backticks arrive as code-span placeholders and come back intact.
-    assert by_call[("terminal", "git")]["command"] == "echo `git status`"
+    assert by_call[("git", "git")]["command"] == "echo `git status`"
     assert by_call[("mcp_tool", "browser_get_page")]["arguments"] == {"tab": "active"}
     # Dispatching on the name alone would drop the tag body, so it stays MCP.
     assert by_call[("mcp_tool", "hub_msg")]["content"] == "hello"
