@@ -13,6 +13,7 @@ import importlib.util
 import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -283,7 +284,7 @@ def test_base_current_pass_and_fail(tmp_path: Path) -> None:
         make_data(default_branch_head="d" * 40, merge_base_sha="d" * 40),
     )
     assert "base_current" not in ok.failed_names()
-    bad = pr_gates_dod.evaluate(
+    behind_but_fresh = pr_gates_dod.evaluate(
         cfg,
         make_data(
             default_branch_head="e" * 40,
@@ -291,7 +292,7 @@ def test_base_current_pass_and_fail(tmp_path: Path) -> None:
             commits_behind_base=3,
         ),
     )
-    assert "base_current" in bad.failed_names()
+    assert "base_current" not in behind_but_fresh.failed_names()
 
 
 def test_conventional_title_pass_and_fail(tmp_path: Path) -> None:
@@ -1176,7 +1177,12 @@ def _install_fake_gh(monkeypatch, calls, pull_payload, branch_tip, pages):
         if endpoint.startswith("repos/o/r/compare/"):
             if "compare" not in pages:  # default: head contains base tip
                 return {
-                    "merge_base_commit": {"sha": branch_tip},
+                    "merge_base_commit": {
+                        "sha": branch_tip,
+                        "commit": {
+                            "committer": {"date": datetime.now(timezone.utc).isoformat()}
+                        },
+                    },
                     "behind_by": 0,
                     "ahead_by": 0,
                 }
@@ -1534,7 +1540,12 @@ def test_collect_threads_follow_graphql_pagination(monkeypatch):
 def test_collect_base_current_uses_compare_merge_base(monkeypatch):
     calls: list[list] = []
     compare = {
-        "merge_base_commit": {"sha": MERGE_BASE_STALE},
+        "merge_base_commit": {
+            "sha": MERGE_BASE_STALE,
+            "commit": {
+                "committer": {"date": datetime.now(timezone.utc).isoformat()}
+            },
+        },
         "behind_by": 5,
         "ahead_by": 2,
     }
@@ -1550,6 +1561,7 @@ def test_collect_base_current_uses_compare_merge_base(monkeypatch):
     assert data.merge_base_sha == MERGE_BASE_STALE
     assert data.commits_behind_base == 5
     assert data.default_branch_head == BASE_TIP
+    assert data.merge_base_age_hours < 1
     assert any(
         a[0] == "api" and a[1].startswith(f"repos/o/r/compare/main...{HEAD_SHA}")
         for a in calls
@@ -1721,7 +1733,14 @@ def test_thread_pagination_fails_closed_on_null_end_cursor(monkeypatch):
             return {"commit": {"sha": BASE_TIP}}
         if args[1].startswith("repos/o/r/compare/"):
             return {
-                "merge_base_commit": {"sha": BASE_TIP},
+                "merge_base_commit": {
+                    "sha": BASE_TIP,
+                    "commit": {
+                        "committer": {
+                            "date": datetime.now(timezone.utc).isoformat()
+                        }
+                    },
+                },
                 "behind_by": 0,
                 "ahead_by": 0,
             }
@@ -1755,7 +1774,14 @@ def test_thread_pagination_fails_closed_on_repeated_end_cursor(monkeypatch):
             return {"commit": {"sha": BASE_TIP}}
         if args[1].startswith("repos/o/r/compare/"):
             return {
-                "merge_base_commit": {"sha": BASE_TIP},
+                "merge_base_commit": {
+                    "sha": BASE_TIP,
+                    "commit": {
+                        "committer": {
+                            "date": datetime.now(timezone.utc).isoformat()
+                        }
+                    },
+                },
                 "behind_by": 0,
                 "ahead_by": 0,
             }
