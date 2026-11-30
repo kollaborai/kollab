@@ -90,6 +90,7 @@ import {
   canRestorePluginCommandDraft,
 } from "@/plugins/composer-commands";
 import { PluginTaggedText, PluginToolPart } from "@/plugins/renderers";
+import { rendererConflicts, warnRendererConflicts } from "@/plugins/renderer-select";
 import { slashCatalogNotice } from "./slash-catalog-notice";
 import { pluginRegistry, usePlugins } from "@/plugins/registry";
 import { logPluginFailure } from "@/plugins/plugin-errors";
@@ -844,6 +845,26 @@ const Composer: FC<{
     reportedPluginConflicts.current = current;
     warnPluginCommandConflicts(newConflicts);
   }, [pluginConflicts]);
+  const rendererOwnershipConflicts = useMemo(
+    () => pluginCommandCatalogReady(commandCatalogStatus) ? rendererConflicts(plugins) : [],
+    [commandCatalogStatus, plugins],
+  );
+  const reportedRendererConflicts = useRef(new Set<string>());
+  useEffect(() => {
+    const current = new Set<string>();
+    const newConflicts = rendererOwnershipConflicts.filter((conflict) => {
+      const key = JSON.stringify([
+        conflict.kind,
+        conflict.name,
+        conflict.winnerPluginId,
+        conflict.pluginId,
+      ]);
+      current.add(key);
+      return !reportedRendererConflicts.current.has(key);
+    });
+    reportedRendererConflicts.current = current;
+    warnRendererConflicts(newConflicts);
+  }, [rendererOwnershipConflicts]);
 
   // A loaded plugin's /command typed in the composer runs here instead of
   // going to the agent. Returns true when it handled the submit.
