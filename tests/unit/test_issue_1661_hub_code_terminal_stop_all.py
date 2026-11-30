@@ -5,7 +5,7 @@ import io
 import json
 import os
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from kollabor.cli import _handle_cli_hub
 
@@ -35,6 +35,9 @@ def test_code_terminal_can_stop_all_when_its_host_daemon_is_an_ancestor(
     monkeypatch.setattr(
         "kollabor.cli._cli_has_code_terminal_supervisor_ancestor", lambda: True,
         raising=False,
+    )
+    monkeypatch.setattr(
+        "kollabor.cli.sys.stdin", Mock(isatty=Mock(return_value=True))
     )
     stop = AsyncMock(return_value=(True, "stopped"))
     monkeypatch.setattr("kollabor.cli.stop_agent_record", stop)
