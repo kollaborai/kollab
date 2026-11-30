@@ -1,12 +1,11 @@
 import json
-import os
 import socket
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cleanup_hub import cleanup_test_hub
+from cleanup_hub import cleanup_test_hub, project_socket_key
 
 
 class CleanupTestHubTests(unittest.TestCase):
@@ -18,10 +17,10 @@ class CleanupTestHubTests(unittest.TestCase):
         self.home.mkdir()
         self.project.mkdir()
         self.socket_root = self.base / "sockets"
-        self.key = "a1b2c3d4e5f6"
+        self.key = project_socket_key(self.project)
         self.socket_dir = self.socket_root / self.key
         self.socket_dir.mkdir(parents=True)
-        self.presence = self.home / ".kollab" / "projects" / "project-id" / "hub" / "presence"
+        self.presence = self.socket_dir / "presence"
         self.presence.mkdir(parents=True)
 
     def tearDown(self):
@@ -38,10 +37,8 @@ class CleanupTestHubTests(unittest.TestCase):
         sock.close()
 
     def cleanup(self):
-        with patch("cleanup_hub.project_socket_key", return_value=self.key), patch(
-            "cleanup_hub.process_start_token", return_value="different-process"
-        ):
-            cleanup_test_hub(self.home, self.project, self.socket_root)
+        with patch("cleanup_hub.process_start_token", return_value="different-process"):
+            return cleanup_test_hub(self.home, self.project, self.socket_root)
 
     def test_removes_owned_stale_socket_and_empty_directory(self):
         sock = self.socket_dir / "agent.sock"
@@ -57,7 +54,7 @@ class CleanupTestHubTests(unittest.TestCase):
         sock = other / "agent.sock"
         self.bind_socket(sock)
         self.record("agent", sock)
-        self.cleanup()
+        self.assertFalse(self.cleanup())
         self.assertTrue(sock.exists())
 
     def test_preserves_symlink_socket(self):
@@ -66,7 +63,7 @@ class CleanupTestHubTests(unittest.TestCase):
         self.bind_socket(target)
         sock.symlink_to(target)
         self.record("agent", sock)
-        self.cleanup()
+        self.assertFalse(self.cleanup())
         self.assertTrue(sock.is_symlink())
         self.assertTrue(target.exists())
 
@@ -75,7 +72,7 @@ class CleanupTestHubTests(unittest.TestCase):
         sock.parent.mkdir()
         self.bind_socket(sock)
         self.record("agent", self.socket_dir / ".." / "foreign" / "agent.sock")
-        self.cleanup()
+        self.assertFalse(self.cleanup())
         self.assertTrue(sock.exists())
 
     def test_preserves_live_owner_and_malformed_record(self):
@@ -83,27 +80,41 @@ class CleanupTestHubTests(unittest.TestCase):
         self.bind_socket(sock)
         self.record("live", sock)
         (self.presence / "bad.json").write_text("{")
-        with patch("cleanup_hub.project_socket_key", return_value=self.key), patch(
-            "cleanup_hub.process_start_token", return_value="old-process"
-        ):
-            cleanup_test_hub(self.home, self.project, self.socket_root)
+        with patch("cleanup_hub.process_start_token", return_value="old-process"):
+            self.assertFalse(
+                cleanup_test_hub(self.home, self.project, self.socket_root)
+            )
         self.assertTrue(sock.exists())
         self.assertTrue((self.presence / "bad.json").exists())
 
     def test_missing_socket_is_harmless(self):
-        self.record("gone", self.socket_dir / "gone.sock")
-        self.cleanup()
+        record = self.record("gone", self.socket_dir / "gone.sock")
+        self.assertTrue(self.cleanup())
+        self.assertFalse(record.exists())
 
     def test_uncertain_process_identity_and_interrupted_cleanup_preserve_evidence(self):
         sock = self.socket_dir / "uncertain.sock"
         self.bind_socket(sock)
         self.record("uncertain", sock)
-        with patch("cleanup_hub.project_socket_key", return_value=self.key), patch(
-            "cleanup_hub.process_start_token", return_value=None
-        ):
-            cleanup_test_hub(self.home, self.project, self.socket_root)
+        with patch("cleanup_hub.process_start_token", return_value=None):
+            self.assertFalse(
+                cleanup_test_hub(self.home, self.project, self.socket_root)
+            )
         self.assertTrue(sock.exists())
         self.assertTrue((self.presence / "uncertain.json").exists())
+
+    def test_unlink_interruption_preserves_record(self):
+        sock = self.socket_dir / "interrupted.sock"
+        self.bind_socket(sock)
+        record = self.record("interrupted", sock)
+        with patch("cleanup_hub.process_start_token", return_value="different-process"), patch(
+            "pathlib.Path.unlink", side_effect=OSError("interrupted")
+        ):
+            self.assertFalse(
+                cleanup_test_hub(self.home, self.project, self.socket_root)
+            )
+        self.assertTrue(sock.exists())
+        self.assertTrue(record.exists())
 
 
 if __name__ == "__main__":
