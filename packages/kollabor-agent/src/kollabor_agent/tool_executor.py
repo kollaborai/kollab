@@ -2547,6 +2547,9 @@ class ToolExecutor:
                     shutil.copytree(common / "refs", isolated / "refs", symlinks=True)
                 else:
                     (isolated / "refs").mkdir()
+                if (common / "info" / "exclude").is_file():
+                    (isolated / "info").mkdir()
+                    shutil.copyfile(common / "info" / "exclude", isolated / "info" / "exclude")
                 if (common / "packed-refs").is_file():
                     shutil.copyfile(common / "packed-refs", isolated / "packed-refs")
                 (isolated / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = false\n")

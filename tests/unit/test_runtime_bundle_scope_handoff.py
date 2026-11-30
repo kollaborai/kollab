@@ -194,4 +194,4 @@ def test_wildcard_runtime_reaches_prompt_and_native_schema_for_coder():
     assert "file_edit" in names
     assert "hub_spawn" in names
     assert "terminal" in names
-    assert "git" not in names
+    assert "git" in names

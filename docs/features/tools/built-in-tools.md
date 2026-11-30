@@ -141,7 +141,8 @@ The dedicated `<git><action>status</action></git>` tool accepts the actions
 `status`, `log`, `diff`, and `show`. Native calls use `git` with an `action`
 argument. It accepts no options, paths, or shell commands. It inspects the
 workspace repository root with isolated Git configuration and without a shell;
-the output is bounded. Grant `terminal` separately for arbitrary commands or
+status honors the repository’s `.git/info/exclude` as well as `.gitignore`.
+The output is bounded. Grant `terminal` separately for arbitrary commands or
 Git writes. An empty repository has no history for `log` or `show`.
 
 ### Workspace Switching
