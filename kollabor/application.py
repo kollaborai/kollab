@@ -963,7 +963,7 @@ class TerminalLLMChat:
         def _sync_bundle_scope_to_executor(agent):
             te = self.llm_service.tool_executor
             tools = get_agent_tool_scope(agent)
-            if tools:
+            if tools is not None:
                 _revoke_removed_grants(tools)
                 te.set_bundle_scope(tools)
             else:
@@ -1590,6 +1590,38 @@ class TerminalLLMChat:
             message, source=UserInputSource.CLI_INITIAL
         )
 
+    async def _exit_after_turn_settles(
+        self, turn_grace_seconds: float = 120.0
+    ) -> None:
+        """Exit the app once the initial turn is done (schedule run instance).
+
+        Watches ``is_processing`` flip up (the run started) and back down
+        (the run finished), then ends the main loop the ordinary way. A turn
+        that never starts within the grace period also exits: the run cannot
+        do more here (a provider failure says so on its own channel).
+        """
+        deadline = time.monotonic() + turn_grace_seconds
+        started = False
+        while self.running:
+            busy = bool(getattr(self.llm_service, "is_processing", False))
+            if busy:
+                started = True
+            elif started or bool(getattr(self.llm_service, "turn_completed", False)):
+                logger.info(
+                    "initial turn settled; exiting (schedule run instance)"
+                )
+                self.running = False
+                return
+            elif time.monotonic() >= deadline:
+                logger.warning(
+                    "initial turn never started within %.0fs; exiting "
+                    "(schedule run instance)",
+                    turn_grace_seconds,
+                )
+                self.running = False
+                return
+            await asyncio.sleep(1.0)
+
     def _get_startup_status(self) -> tuple[str, str]:
         error = getattr(self, "_startup_error", "")
         if error:
@@ -1743,6 +1775,12 @@ class TerminalLLMChat:
                 }.values():
                     await hub_plugin.wait_until_ready(timeout=30.0)
             await self._initialize_acp_orchestrator()
+            resumed_plugins = set()
+            for plugin in getattr(self, "plugin_instances", {}).values():
+                resume = getattr(plugin, "resume_after_startup", None)
+                if callable(resume) and id(plugin) not in resumed_plugins:
+                    resumed_plugins.add(id(plugin))
+                    await resume()
 
             # Process CLI command if provided (after plugins so all commands are registered)
             cli_command = await self._process_cli_command()
@@ -1899,6 +1937,14 @@ class TerminalLLMChat:
                 logger.info(f"Sending initial message: {initial_message[:50]}...")
                 await asyncio.sleep(0.1)
                 await self._submit_cli_initial_message(initial_message)
+                if os.environ.get("KOLLAB_EXIT_AFTER_INITIAL_TURN") == "1":
+                    # A schedule's run instance (hub schedule_delivery,
+                    # when_busy=new_instance): this process exists only for
+                    # this run, so it leaves once the turn settles.
+                    self.create_background_task(
+                        self._exit_after_turn_settles(),
+                        "schedule_run_exit",
+                    )
 
         except asyncio.CancelledError:
             self._startup_error = "Startup cancelled"
@@ -1963,6 +2009,8 @@ class TerminalLLMChat:
             api_service = self.llm_service.api_service
             if not api_service.is_provider_available():
                 error_msg = api_service.get_provider_error()
+                if getattr(self.args, "json", False):
+                    raise RuntimeError(error_msg or "LLM provider unavailable")
                 if error_msg:
                     print(
                         "Error: LLM provider not available due to configuration error:"
@@ -1991,11 +2039,17 @@ class TerminalLLMChat:
                 )
                 if command is None:
                     logger.warning("Pipe command failed to parse: %s", piped_input)
-                    print(f"Unknown command: {piped_input.strip()}")
+                    self._pipe_json_error = f"Unknown command: {piped_input.strip()}"
+                    print(self._pipe_json_error)
                     await self._cleanup_then_exit(2)
                 result = await self.input_handler.command_executor.execute_command(
                     command, self.event_bus
                 )
+                if result and result.message:
+                    if result.success:
+                        self._pipe_json_result = result.message
+                    else:
+                        self._pipe_json_error = result.message
                 # Same display rule as --command: skip when a modal is the display.
                 if (
                     result
@@ -2015,6 +2069,7 @@ class TerminalLLMChat:
                 logger.warning(
                     "Pipe input was not submitted (%s)", submission["status"]
                 )
+                self._pipe_json_error = "Piped input was not accepted by the input pipeline"
                 print(
                     "Error: piped input was not accepted by the input pipeline.",
                     file=sys.stderr,

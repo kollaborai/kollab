@@ -21,7 +21,7 @@ const SECRET_VALUES = [
   /\bsk-[A-Za-z0-9_-]{20,}\b/i,
   /\bxox[abprs]-[A-Za-z0-9-]{20,}\b/i,
   /\bxapp-[A-Za-z0-9-]{20,}\b/i,
-  /\bgh[pousr]_(?:[A-Za-z0-9_-]{20,}|(?!([A-Za-z0-9_-])\1{18}\b)[A-Za-z0-9_-]{19})\b/i,
+  /\b[gG][hH][pPoOuUsSrR]_(?:[A-Za-z0-9_-]{20,}|(?!([A-Za-z0-9_-])\1{18}\b)[A-Za-z0-9_-]{19})\b/,
   /\bgithub_pat_[A-Za-z0-9_-]{20,}\b/i,
   /\bglpat-[A-Za-z0-9_-]{20,}\b/i,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
