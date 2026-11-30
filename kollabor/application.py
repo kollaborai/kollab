@@ -2002,6 +2002,12 @@ class TerminalLLMChat:
             # Initialize LLM core service
             await self._initialize_llm_core()
 
+            run_tools = getattr(self.args, "tools", None)
+            if run_tools is not None:
+                self.llm_service.tool_executor.set_run_tool_scope(run_tools)
+                self.llm_service.mcp_integration.set_run_tool_scope(run_tools)
+                await self.llm_service.tool_executor._notify_scope_change()
+
             # Register LLM hooks (in interactive mode this is done early in start())
             await self.llm_service.register_hooks()
 
