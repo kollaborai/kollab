@@ -20,3 +20,16 @@ def test_cleanup_does_not_signal_a_reused_tool_pid(monkeypatch):
 
     assert f6._kill_tool_if_same_process(1234, 10.0) is False
     assert signals == []
+
+
+def test_cleanup_signals_the_original_tool_pid(monkeypatch):
+    class OriginalProcess:
+        def create_time(self):
+            return 10.0
+
+    signals = []
+    monkeypatch.setattr(psutil, "Process", lambda _pid: OriginalProcess())
+    monkeypatch.setattr(os, "kill", lambda pid, sig: signals.append((pid, sig)))
+
+    assert f6._kill_tool_if_same_process(1234, 10.0) is True
+    assert signals == [(1234, 9)]
