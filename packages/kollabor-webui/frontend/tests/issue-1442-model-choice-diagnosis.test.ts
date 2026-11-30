@@ -54,3 +54,28 @@ test("a returned mismatch names the environment variable that actually overrides
     "openai-oauth kept gpt-5.4 · low. KOLLAB_OPENAI_OAUTH_MODEL and KOLLAB_EFFORT override the selection.",
   );
 });
+
+test("an effort-only mismatch with no model selected never blames the model environment variable", async () => {
+  // The model was left empty, so KOLLAB_MODEL supplied the effective model without overriding any pick.
+  const session = { profile: "openai-oauth", model: "gpt-5.4", effort: "low", model_override_env: "KOLLAB_MODEL" };
+  const unnamed = await applyModelChoice(
+    apiFor(session),
+    { session_id: "s1", profile: "claude-code" },
+    { ...choice, model: "" },
+  ).catch((reason) => reason);
+
+  assert.ok(unnamed instanceof PickError);
+  assert.equal(
+    unnamed.message,
+    "openai-oauth kept gpt-5.4 · low. The provider reported a different effective model or effort.",
+  );
+
+  const named = await applyModelChoice(
+    apiFor({ ...session, effort_override_env: "KOLLAB_EFFORT" }),
+    { session_id: "s1", profile: "claude-code" },
+    { ...choice, model: "" },
+  ).catch((reason) => reason);
+
+  assert.ok(named instanceof PickError);
+  assert.equal(named.message, "openai-oauth kept gpt-5.4 · low. KOLLAB_EFFORT override the selection.");
+});
