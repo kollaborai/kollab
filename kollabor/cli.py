@@ -4043,7 +4043,6 @@ def cli_main() -> None:
             result = candidate
             break
     if result is None:
-        code = code or 1
         result = {
             "result": "", "status": "error",
             "error": failure or diagnostic.strip() or "Pipe run did not produce a result",
@@ -4054,6 +4053,9 @@ def cli_main() -> None:
     elif failure or (code and result["status"] == "finished"):
         result["status"] = "error"
         result["error"] = failure or diagnostic.strip() or f"Pipe run exited with status {code}"
+    # docs/specs/pipe-json-result.md: an error status always exits 1.
+    if result["status"] == "error":
+        code = 1
     print(json.dumps(result))
     if code:
         raise SystemExit(code)

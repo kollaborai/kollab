@@ -169,7 +169,7 @@ async def run_json_pipe(app, text, timeout):
     elif code or recorder.error:
         status = "error"
         recorder.error = recorder.error or f"Pipe run exited with status {code}"
-        code = code or 1
+        code = 1
     else:
         status = "finished"
     result = {
