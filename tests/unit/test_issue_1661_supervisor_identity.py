@@ -56,6 +56,27 @@ sys.exit(subprocess.call(
 ))
 """
 
+# An agent daemon started inside a code terminal: it records its own presence, then runs a markerless child.
+AGENT = """
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+caller, config, paths, result = sys.argv[1:5]
+presence = Path(config, "hub", "presence")
+(presence / "agent.json").write_text(json.dumps({
+    "identity": "agent",
+    "agent_id": "agent-id",
+    "pid": os.getpid(),
+    "last_heartbeat": time.time(),
+    "socket_path": str(presence / "agent.sock"),
+}))
+sys.exit(subprocess.call([sys.executable, caller, result, config, paths]))
+"""
+
 
 def _fixture(tmp_path):
     """Config with a Hub presence record for this test process, the caller script and its sys.path."""
@@ -189,6 +210,45 @@ def test_a_supervisor_the_hub_host_started_is_still_an_operator_shell(tmp_path):
         assert result.exists(), log.read_text(errors="replace")
         # The test process hosts this supervisor, so the shell is an operator shell.
         assert result.read_text() == "False"
+    finally:
+        if supervisor is not None:
+            _stop(supervisor)
+        os.close(ready_read)
+        if slave is not None:
+            os.close(slave)
+        os.close(master)
+
+
+def test_an_agent_running_inside_a_code_terminal_is_not_an_operator(tmp_path):
+    config, caller, paths, result = _fixture(tmp_path)
+    agent = tmp_path / "agent.py"
+    agent.write_text(AGENT)
+    log = tmp_path / "supervisor.log"
+    master, slave = pty.openpty()
+    ready_read, ready_write = os.pipe()
+    supervisor = None
+    try:
+        with log.open("wb") as sink:
+            supervisor = subprocess.Popen(
+                [sys.executable, "-I", SUPERVISOR, str(ready_write), "/bin/sh"],
+                stdin=slave,
+                stdout=sink,
+                stderr=sink,
+                env=_env(tmp_path),
+                pass_fds=(ready_write,),
+            )
+        os.close(ready_write)
+        os.close(slave)
+        slave = None
+        words = [sys.executable, str(agent), str(caller), str(config), str(paths), str(result)]
+        os.write(master, (shlex.join(words) + "; exit\n").encode())
+        try:
+            supervisor.wait(timeout=TIMEOUT)
+        finally:
+            _stop(supervisor)
+        assert result.exists(), log.read_text(errors="replace")
+        # The agent's presence sits between this command and the code terminal, so the shell is not an operator's.
+        assert result.read_text() == "True"
     finally:
         if supervisor is not None:
             _stop(supervisor)
