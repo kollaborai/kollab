@@ -1,4 +1,6 @@
 """ACP session modes follow approvals unless the profile opts in."""
+import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -6,6 +8,7 @@ import pytest
 
 from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
+from kollabor.llm.acp_state import ACPBinding
 from kollabor_ai.profile_manager import LLMProfile
 from kollabor_events.permissions_models import ApprovalMode
 
@@ -119,3 +122,88 @@ async def test_only_trust_all_selects_full_access(approval):
     else:
         for mode_id in selected_modes:
             assert mode_id not in {"agent-full-access", "bypassPermissions"}
+
+
+MODE_ADAPTER = """
+import asyncio
+import acp
+from acp.schema import (
+    AgentCapabilities, InitializeResponse, LoadSessionResponse, NewSessionResponse,
+    ResumeSessionResponse, SessionCapabilities, SessionMode, SessionModeState,
+    SessionResumeCapabilities, SetSessionModeResponse,
+)
+
+LOG = __LOG__
+MODES = SessionModeState(current_mode_id="agent", available_modes=[
+    SessionMode(id=mode, name=mode) for mode in ("read-only", "agent", "agent-full-access")
+])
+
+
+def record(line):
+    with open(LOG, "a", encoding="utf-8") as handle:
+        handle.write(line + "\\n")
+
+
+class Agent:
+    def on_connect(self, conn):
+        pass
+
+    async def initialize(self, protocol_version, **kwargs):
+        resume = SessionResumeCapabilities() if __RESUME__ else None
+        return InitializeResponse(protocol_version=1, agent_capabilities=AgentCapabilities(
+            load_session=True, session_capabilities=SessionCapabilities(resume=resume)))
+
+    async def new_session(self, cwd, mcp_servers=None, **kwargs):
+        record("new_session")
+        return NewSessionResponse(session_id="fresh-1", modes=MODES)
+
+    async def resume_session(self, session_id, cwd, mcp_servers=None, **kwargs):
+        record(f"resume_session {session_id}")
+        return ResumeSessionResponse(modes=MODES)
+
+    async def load_session(self, session_id, cwd, mcp_servers=None, **kwargs):
+        record(f"load_session {session_id}")
+        return LoadSessionResponse(modes=MODES)
+
+    async def set_session_mode(self, session_id, mode_id, **kwargs):
+        record(f"set_session_mode {session_id} {mode_id}")
+        return SetSessionModeResponse()
+
+
+# session/resume is an unstable ACP method: the SDK refuses it unless the agent opts in.
+asyncio.run(acp.run_agent(Agent(), use_unstable_protocol=True))
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("branch", ["new", "resumed", "loaded"])
+async def test_runner_start_applies_selected_mode_on_each_session_branch(tmp_path, branch):
+    """ACPRunner.start runs the orchestrator's mode callback after new, resumed and loaded sessions."""
+    log = tmp_path / "adapter.log"
+    adapter = (MODE_ADAPTER.replace("__LOG__", repr(str(log)))
+               .replace("__RESUME__", str(branch == "resumed")))
+    command = (sys.executable, "-c", adapter)
+    cwd = os.path.realpath(str(tmp_path))
+    binding = None if branch == "new" else ACPBinding(
+        session_id="saved-1", workspace=cwd, profile="codex-cli", command=command, capabilities={},
+    )
+    session_id, session_call = {
+        "new": ("fresh-1", "new_session"),
+        "resumed": ("saved-1", "resume_session saved-1"),
+        "loaded": ("saved-1", "load_session saved-1"),
+    }[branch]
+    orchestrator = ACPOrchestrator(Bus(ApprovalMode.TRUST_ALL))
+    runner = ACPRunner(
+        ACPProfile(name="codex-cli", command=command, cwd=cwd),
+        remember_options=False, persist_profile_resolution=False,
+    )
+    # The same assignment ACPOrchestrator._start_owned makes before it calls start().
+    runner.session_mode_callback = orchestrator._apply_session_mode
+    try:
+        assert await runner.start(binding=binding) == session_id
+        assert runner.session_mode == "agent-full-access"
+    finally:
+        await runner.close()
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        session_call, f"set_session_mode {session_id} agent-full-access",
+    ]
