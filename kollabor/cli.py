@@ -422,6 +422,11 @@ Telegram bridge setup (run inside interactive mode):
     )
 
     parser.add_argument(
+        "--json", action="store_true",
+        help="Output one machine-readable result for a pipe run",
+    )
+
+    parser.add_argument(
         "--timeout",
         type=str,
         default="2min",
@@ -1340,6 +1345,10 @@ async def async_main() -> None:
         and not is_attach
     )
 
+    if getattr(args, "json", False) and not pipe_mode_active:
+        print("Error: --json requires pipe mode", file=sys.stderr)
+        sys.exit(1)
+
     piped_input = None
     initial_message = None
 
@@ -1417,7 +1426,14 @@ async def async_main() -> None:
                 sys.exit(1)
 
             # Pipe mode: send input and exit after response
-            await app.start_pipe_mode(piped_input, timeout=timeout_seconds)
+            if getattr(args, "json", False):
+                from kollabor.pipe_json import run_json_pipe
+
+                exit_code = await run_json_pipe(app, piped_input, timeout_seconds)
+                if exit_code:
+                    sys.exit(exit_code)
+            else:
+                await app.start_pipe_mode(piped_input, timeout=timeout_seconds)
         else:
             # Interactive mode (with optional initial message)
             ready_event = getattr(app, "_startup_ready", None)
@@ -3777,8 +3793,8 @@ def _is_agent_launch_argv(argv: list[str]) -> bool:
     return False
 
 
-def cli_main() -> None:
-    """Synchronous entry point for pip-installed CLI command."""
+def _cli_main() -> None:
+    """Run the synchronous CLI entry point."""
     if sys.argv[1:2] == ["plugin"]:
         from kollabor_plugins.cli import main as plugin_main
 
@@ -3990,3 +4006,56 @@ def cli_main() -> None:
         except Exception:
             pass
         sys.exit(1)
+
+
+def cli_main() -> None:
+    """Run the CLI, protecting JSON stdout from startup and cleanup output."""
+    if "--json" not in sys.argv[1:] or any(arg in sys.argv[1:] for arg in ("-h", "--help")):
+        _cli_main()
+        return
+
+    import contextlib
+    import io
+
+    output = io.StringIO()
+    diagnostics = io.StringIO()
+    code = 0
+    failure = None
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(diagnostics):
+        try:
+            _cli_main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+        except Exception as exc:
+            code = 1
+            failure = str(exc) or type(exc).__name__
+    diagnostic = diagnostics.getvalue()
+    if diagnostic:
+        sys.stderr.write(diagnostic)
+    result = None
+    for line in reversed(output.getvalue().splitlines()):
+        try:
+            candidate = json.loads(line)
+        except ValueError:
+            continue
+        fields = {"status", "result", "usage", "tool_calls", "session", "error"}
+        if isinstance(candidate, dict) and fields <= candidate.keys():
+            result = candidate
+            break
+    if result is None:
+        result = {
+            "result": "", "status": "error",
+            "error": failure or diagnostic.strip() or "Pipe run did not produce a result",
+            "tool_calls": [],
+            "usage": {"input_tokens": None, "output_tokens": None, "cost_usd": None},
+            "session": None,
+        }
+    elif failure or (code and result["status"] == "finished"):
+        result["status"] = "error"
+        result["error"] = failure or diagnostic.strip() or f"Pipe run exited with status {code}"
+    # docs/specs/pipe-json-result.md: an error status always exits 1.
+    if result["status"] == "error":
+        code = 1
+    print(json.dumps(result))
+    if code:
+        raise SystemExit(code)
