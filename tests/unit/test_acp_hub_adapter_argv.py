@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPRunner
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 
 
@@ -40,7 +40,16 @@ def _process_argv(pid: int) -> list[list[str]]:
 
 
 def _adapter_executable(profile_name: str, cwd: str) -> str | None:
-    return shutil.which(ACPProfile.BUILTIN_PROFILES[profile_name]["command"][0])
+    """Return the executable the runner would start, or None when none is installed."""
+    try:
+        command, _env, _cwd = ACPProfile.builtin(profile_name, cwd=cwd).resolve(
+            persist_cache=False
+        )
+    except ACPError as exc:
+        if "adapter executable not found" in str(exc):
+            return None
+        raise
+    return command[0]
 
 
 @pytest.mark.asyncio
