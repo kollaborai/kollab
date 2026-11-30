@@ -23,7 +23,10 @@ _SECRET_VALUES = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b", re.IGNORECASE),
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{20,}\b", re.IGNORECASE),
     re.compile(r"\bxapp-[A-Za-z0-9-]{20,}\b", re.IGNORECASE),
-    re.compile(r"\bgh[pousr]_(?:[A-Za-z0-9_-]{20,}|(?!([A-Za-z0-9_-])\1{18}\b)[A-Za-z0-9_-]{19})\b", re.IGNORECASE),
+    re.compile(
+        r"\b[Gg][Hh][PpOoUuSsRr]_(?:[A-Za-z0-9_-]{20,}|"
+        r"(?!([A-Za-z0-9_-])\1{18}\b)[A-Za-z0-9_-]{19})\b"
+    ),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_-]{20,}\b", re.IGNORECASE),
     re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b", re.IGNORECASE),
     re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
