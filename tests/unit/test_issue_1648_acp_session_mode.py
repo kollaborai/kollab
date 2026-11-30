@@ -46,7 +46,7 @@ def setup_runner(mode, *, profile="codex-cli", override=None, offered=None, curr
     (ApprovalMode.CONFIRM_ALL, "read-only"),
     (ApprovalMode.DEFAULT, "agent"),
     (ApprovalMode.AUTO_APPROVE_EDITS, "agent"),
-    (ApprovalMode.TRUST_ALL, "agent"),
+    (ApprovalMode.TRUST_ALL, "agent-full-access"),
 ])
 async def test_approval_mode_maps_to_advertised_mode(approval, expected):
     orchestrator, runner, _ = setup_runner(approval, current="other")
