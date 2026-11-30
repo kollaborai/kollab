@@ -26,6 +26,7 @@ from kollabor_ai.prompt_overrides import (
     DEFAULT_BUNDLE,
     PromptOverrideError,
     PromptOverrideStore,
+    defaults_section_key,
 )
 from kollabor_ai.prompt_sections import (
     PromptSectionWalker,
@@ -339,6 +340,7 @@ async def create_user_library(body: Dict[str, Any] = Body(...)) -> Dict[str, Any
 
 
 def _defaults_section(walker: PromptSectionWalker, key: str) -> Any:
+    key = defaults_section_key(key)
     for section in _defaults_sections(walker):
         if section.key == key:
             return section

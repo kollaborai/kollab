@@ -255,7 +255,22 @@ async def handle_agent_modal_actions(
         description = form_data.get("description", "").strip()
         profile = form_data.get("profile", "").strip()
 
-        if not new_name:
+        agent = (
+            handler.agent_manager.get_agent(original_name)
+            if handler.agent_manager
+            else None
+        )
+        if agent and agent.source != "local":
+            data["display_messages"] = [
+                (
+                    "error",
+                    f"[err] This {agent.source} agent is read-only in /agent. "
+                    "Use the Web UI's System Prompts page to edit its prompt "
+                    "sections, or create a project agent to change its settings.",
+                    {},
+                ),
+            ]
+        elif not new_name:
             data["display_messages"] = [
                 ("error", "[err] Agent name is required", {}),
             ]

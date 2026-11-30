@@ -268,11 +268,6 @@ Run multiple servers of the same type:
 
 MCP uses JSON-RPC 2.0 over stdio:
 
-The client continuously drains each server's stderr so verbose diagnostics do not
-block protocol responses. Diagnostic contents are discarded because they may
-contain secrets. When a failed server is known to have exited, startup diagnostics
-include its exit code and the number of bytes drained so far.
-
 ### Initialize
 
 ```json
@@ -280,6 +275,11 @@ include its exit code and the number of bytes drained so far.
 ← {"jsonrpc":"2.0","id":"1","result":{...}}
 → {"jsonrpc":"2.0","method":"notifications/initialized"}
 ```
+
+The client continuously drains each server's stderr so verbose diagnostics do not
+block protocol responses. Diagnostic contents are discarded because they may
+contain secrets. When a failed server is known to have exited, startup diagnostics
+include its exit code and the number of bytes drained so far.
 
 ### List Tools
 

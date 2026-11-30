@@ -7,6 +7,7 @@ If the prompt library cannot load, the page shows the error and a **Retry** butt
 ## Libraries
 
 - **Defaults** is the shipped `bundles/agents/_base/sections` set. An edit here reaches every role that sends the section. **Revert to Shipped** drops the edit.
+- **Shared Header** is composed once before the shared defaults. Existing `defaults/00-header.md` edits remain available under the `shared-header` Settings row, and older installed base wrappers receive the section at render time without losing local wrapper edits.
 - **Your libraries** (for example `local-lite`) hold sections you write. A role sends one only when you tick it.
 - **Used by** counts the roles whose All Models variant sends the section.
 
