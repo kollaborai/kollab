@@ -1,8 +1,10 @@
 """Approval spreads to every device on a network (constitution sections 4 and 10).
 
-Real bridges over an in-process relay wire. After a join by code each device
-approves only whoever admitted it; the signed member lists must make every
-member approve every other, and revocation must reach every member.
+Real bridges; membership lists are dispatched in-process so these tests isolate
+the signed membership protocol from the separate secure-conversation handshake.
+After a join by code each device approves only whoever admitted it; the signed
+member lists must make every member approve every other, and revocation must
+reach every member.
 """
 
 from __future__ import annotations
@@ -157,7 +159,7 @@ async def test_resume_ack_interoperates_over_authenticated_relay(tmp_path, monke
         await close_net(wire, nodes)
 
 
-async def make_net(tmp_path, *names):
+async def make_net(tmp_path, *names, close_mesh=False):
     wire = RelayWire()
     nodes = {n: await make_node(tmp_path, n, designation=NAMES[n]) for n in names}
     for node in nodes.values():
@@ -168,6 +170,38 @@ async def make_net(tmp_path, *names):
         for other in nodes.values():
             if other is not node:
                 node.client._peers[other.key] = other.client._session_id
+    by_key = {node.key: node for node in nodes.values()}
+    for node in nodes.values():
+        client = node.client
+        relay_request = client.request
+
+        async def request(
+            peer_key,
+            method,
+            payload,
+            *,
+            timeout=10.0,
+            before_send=None,
+            client=client,
+            relay_request=relay_request,
+        ):
+            if method == METHOD:
+                if peer_key not in client.members():
+                    raise RelayError("peer is not part of this network")
+                peer = by_key.get(peer_key)
+                if peer is None:
+                    raise RelayError("peer is offline")
+                return await peer.bridge.membership_sync.receive(
+                    client.public_key, payload
+                )
+            return await relay_request(
+                peer_key, method, payload, timeout=timeout, before_send=before_send
+            )
+
+        client.request = request
+        node.bridge.membership_sync._transport = node.client
+        if close_mesh:
+            await node.mesh.close()
     return wire, tuple(nodes.values())
 
 
@@ -204,7 +238,7 @@ def approved(node):
 @pytest_asyncio.fixture
 async def chain(tmp_path):
     """A invites B, B invites C: A and C have never met."""
-    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c")
+    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", close_mesh=True)
     a, b, c = nodes
     joined(a, b)
     joined(b, c)
@@ -266,6 +300,7 @@ async def test_membership_converges_through_a_starved_send_budget(chain, monkeyp
         node.client._tokens = 0.0
         node.client._token_time = clock["now"]
         node.bridge.membership_sync._poll = 10.0
+        node.bridge.membership_sync._transport = node.bridge.secure_transport
 
     await sync(nodes, rounds=1)
     assert all(not node.bridge.membership_sync._delivered for node in nodes)
@@ -357,7 +392,7 @@ async def test_a_primary_dropping_a_member_orphans_it_without_revoking_it(chain)
 
 @pytest.mark.asyncio
 async def test_a_peers_bare_revocation_of_an_ordinary_member_is_not_applied(tmp_path):
-    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "srv-d")
+    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "srv-d", close_mesh=True)
     a, b, c, d = nodes
     joined(a, b)
     joined(a, c)
@@ -373,7 +408,7 @@ async def test_a_peers_bare_revocation_of_an_ordinary_member_is_not_applied(tmp_
 
 @pytest.mark.asyncio
 async def test_revoking_a_device_also_drops_those_only_it_vouched_for(tmp_path):
-    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "srv-d")
+    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "srv-d", close_mesh=True)
     a, b, c, d = nodes
     joined(a, b)
     joined(a, d)
@@ -392,7 +427,7 @@ async def test_revoking_a_device_also_drops_those_only_it_vouched_for(tmp_path):
 
 @pytest.mark.asyncio
 async def test_an_accepted_stranger_is_never_vouched_for_and_never_vouches(tmp_path):
-    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "odd")
+    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "odd", close_mesh=True)
     a, b, c, s = nodes
     joined(a, b)
     joined(b, c)
@@ -696,7 +731,7 @@ async def test_the_v1_wire_is_what_a_v1_device_signed_and_a_v1_device_refuses_v2
 
 @pytest.mark.asyncio
 async def test_a_device_that_reads_only_v1_still_interoperates(tmp_path):
-    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c")
+    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", close_mesh=True)
     a, b, c = nodes  # A and C are new; B has not upgraded
     joined(a, b)
     joined(a, c)
@@ -742,6 +777,7 @@ async def test_a_refusal_that_is_not_about_the_version_costs_one_more_send_and_a
         return {"error": "invalid"}
 
     a.bridge.secure_transport.request = refuse
+    a.bridge.membership_sync._transport = a.bridge.secure_transport
     try:
         await a.bridge.membership_sync.tick()
     finally:
@@ -789,7 +825,7 @@ async def test_a_revocation_two_counting_machines_sign_reaches_every_member(tmp_
     from plugins.hub import network_halt as nh
     from plugins.hub.network_control import NetworkControl
 
-    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "srv-d")
+    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c", "srv-d", close_mesh=True)
     a, b, c, d = nodes
     for node in nodes:  # one network, four machines
         node.client.state.room = a.client.state.room
