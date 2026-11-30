@@ -55,8 +55,8 @@ temporary, configuration-free view of the workspace root's repository metadata
 and runs fixed Git argv with an isolated environment. The workspace's `.git` is
 untrusted: `_workspace_git_dirs` accepts it only as a real repository directory or
 as a linked worktree whose administrative `gitdir` names the workspace back, and
-refuses the call on any symbolic link, `commondir`, or `objects/info/alternates`
-in that metadata. Keep the action allowlist
+refuses the call on any symbolic link in that metadata, on a `commondir` in a
+repository directory, or on `objects/info/alternates`. Keep the action allowlist
 and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
 
 ### Terminal UI Package (`kollabor_tui`)

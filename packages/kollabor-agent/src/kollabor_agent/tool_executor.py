@@ -1292,8 +1292,10 @@ def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
 
     The workspace's `.git` is untrusted content. It is accepted only as a real
     repository directory, or as a linked worktree whose administrative directory
-    names this workspace back. A symlink, a `commondir` redirect or an alternate
-    object store could make Git read another repository, so each one refuses.
+    names this workspace back. A linked worktree's common directory is its
+    `worktrees/` grandparent, so its `commondir` file is never read. A `commondir`
+    in a repository directory, a symbolic link, or an alternate object store could
+    make Git read another repository, so each one refuses.
     """
     dotgit = root / ".git"
     if dotgit.is_symlink():
