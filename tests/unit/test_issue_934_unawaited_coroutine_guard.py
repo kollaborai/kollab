@@ -23,6 +23,8 @@ def _run_probe(tmp_path: Path, source: str) -> subprocess.CompletedProcess[str]:
             "-q",
             "-p",
             "no:cacheprovider",
+            "-n",
+            "2",
             str(probe),
         ],
         check=False,
