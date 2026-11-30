@@ -77,7 +77,8 @@ async def test_override_is_explicit_and_round_trips():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["missing", "error"])
 async def test_unavailable_or_failed_mode_warns_once_and_keeps_current(failure, caplog):
-    orchestrator, runner, bus = setup_runner(ApprovalMode.CONFIRM_ALL, override="missing" if failure == "missing" else "read-only")
+    override = "missing" if failure == "missing" else "read-only"
+    orchestrator, runner, bus = setup_runner(ApprovalMode.CONFIRM_ALL, override=override)
     if failure == "error":
         runner._connection.set_session_mode.side_effect = RuntimeError("refused")
     await orchestrator._apply_session_mode(runner)
