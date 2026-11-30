@@ -162,6 +162,17 @@ def test_malformed_version_output_fails(smoke_environment: dict[str, str]) -> No
     assert "invalid version output" in result.stderr
 
 
+def test_extra_version_output_fails(smoke_environment: dict[str, str]) -> None:
+    Path(smoke_environment["BREW_VERSION_OUTPUT_FILE"]).write_text(
+        "kollab 1.0.1\nwarning: stale binary\n", encoding="utf-8"
+    )
+    Path(smoke_environment["BREW_STATE"], "installed").touch()
+    result = run_smoke(smoke_environment, "1.0.1")
+
+    assert result.returncode != 0
+    assert "invalid version output" in result.stderr
+
+
 def test_failed_formula_test_cleans_temporary_homebrew_user_state(
     smoke_environment: dict[str, str], tmp_path: Path
 ) -> None:
