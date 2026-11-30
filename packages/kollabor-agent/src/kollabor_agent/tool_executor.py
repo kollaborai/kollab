@@ -1821,13 +1821,38 @@ class ToolExecutor:
             begin=True,
         )
 
+        tool_input = (
+            tool_data.get("input")
+            or tool_data.get("arguments")
+            or tool_data.get("params")
+        )
+        if not isinstance(tool_input, dict) or not tool_input:
+            try:
+                from .tool_registry import get_registry
+
+                tool_definition = get_registry().get_by_native_name(
+                    str(tool_data.get("name") or tool_data.get("type") or "")
+                )
+                argument_names = (
+                    {parameter.name for parameter in tool_definition.parameters}
+                    if tool_definition is not None
+                    else set()
+                )
+            except Exception:
+                argument_names = set()
+            tool_input = {
+                key: value
+                for key, value in tool_data.items()
+                if key in argument_names and key not in {"id", "name", "type"}
+            }
+
         publish_semantic(
             self.event_bus,
             "tool_start",
             tool_id=tool_id,
             tool_name=tool_name,
             tool_type=tool_data.get("type", "unknown"),
-            input=tool_data.get("input", tool_data.get("params", {})),
+            input=tool_input,
         )
 
         try:

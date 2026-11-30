@@ -17,7 +17,6 @@ import os
 import signal
 import sys
 import time
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -163,87 +162,37 @@ def detached_command(argv: list[str]) -> list[str]:
     return [*kollab_argv(), *args]
 
 
-def restart_profile_options(profile_manager: Any | None) -> dict[str, str]:
-    """Read the active runtime selection for an in-place restart.
-
-    A Web UI profile change belongs to the running agent and is not a saved
-    default. Carry its effective profile/model/effort on the restart command
-    so replacing the process image does not silently return to launch values.
-    """
-    if profile_manager is None:
-        return {}
-    try:
-        profile = profile_manager.get_active_profile()
-        name = getattr(profile, "name", "") if profile is not None else ""
-        if not isinstance(name, str) or not name:
-            return {}
-
-        def value(getter_name: str, attribute: str) -> str:
-            getter = getattr(profile, getter_name, None)
-            selected = getter() if callable(getter) else getattr(profile, attribute, "")
-            return selected if isinstance(selected, str) else ""
-
-        return {
-            "profile": name,
-            "model": value("get_model", "model"),
-            "effort": value("get_effort", "effort"),
-        }
-    except Exception:
-        logger.debug("restart: active profile could not be read", exc_info=True)
-        return {}
-
-
-def restart_command(
-    argv: list[str],
-    *,
-    profile: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-) -> list[str]:
-    """Restart the detached agent with its active model selection and other flags.
+def restart_command(argv: list[str], profile=None) -> list[str]:
+    """The command that starts this detached agent again in place: same flags, still detached.
 
     Goes through ``kollab_argv()``, so a binary install starts the file on disk,
-    which holds the upgrade, and a source run starts the same interpreter.
+    which holds the upgrade, and a source run starts the same interpreter. When
+    supplied, ``profile`` is the live provider selection rather than the launch
+    time ``--llm`` choice.
     """
-    if profile is None:
-        return detached_command(argv)
+    command = detached_command(argv)
+    if profile is None or not getattr(profile, "name", ""):
+        return command
 
-    selected = {"--llm": profile, "--model": model, "--effort": effort}
-    args: list[str] = []
-    replaced: set[str] = set()
-    index = 1
-    while index < len(argv):
-        arg = argv[index]
-        if arg == "--daemon":
-            index += 1
+    args = command[1:]
+    kept: list[str] = []
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            skip_value = False
             continue
-        matched = next(
-            (flag for flag in selected if arg == flag or arg.startswith(f"{flag}=")),
-            None,
-        )
-        if matched is None:
-            args.append(arg)
-            index += 1
+        if arg in {"--llm", "--model", "--effort"}:
+            skip_value = True
             continue
-        replaced.add(matched)
-        if arg == matched:
-            index += 1
-            if index < len(argv):
-                index += 1
-        else:
-            index += 1
-        value = selected[matched]
-        if value:
-            args.extend((matched, value))
-
-    for flag, value in selected.items():
-        if flag not in replaced and value:
-            args.extend((flag, value))
-    if "--detached" not in args and "-d" not in args:
-        args.insert(0, "--detached")
-    from .binary import kollab_argv
-
-    return [*kollab_argv(), *args]
+        if any(arg.startswith(f"{option}=") for option in ("--llm", "--model", "--effort")):
+            continue
+        kept.append(arg)
+    kept.extend(("--llm", str(profile.name)))
+    if getattr(profile, "model", ""):
+        kept.extend(("--model", str(profile.model)))
+    if getattr(profile, "effort", ""):
+        kept.extend(("--effort", str(profile.effort)))
+    return [command[0], *kept]
 
 
 def restart_env(session_id: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -256,16 +205,42 @@ def restart_env(session_id: str, environ: dict[str, str] | None = None) -> dict[
 
 
 async def resume_after_restart(state_service, environ: dict[str, str] | None = None) -> bool:
-    """Pick the conversation a restart named back up; False when none was named or it could not load."""
+    """Pick the conversation a restart named back up, retrying transient ACP startup errors."""
+    import asyncio
+
     env = os.environ if environ is None else environ
     session_id = env.pop(RESUME_SESSION_ENV, "")
     if not session_id:
         return False
-    try:
-        await state_service.resume_conversation(session_id)
-    except Exception as e:
-        logger.warning(f"restart: could not resume conversation {session_id!r}: {e}")
+    if state_service is None:
+        logger.warning(f"restart: could not resume conversation {session_id!r}: no state service")
         return False
+    from .state.interface import ACP_CONVERSATION_BUSY, ACP_HARNESS_UNAVAILABLE
+
+    retryable = {ACP_CONVERSATION_BUSY, ACP_HARNESS_UNAVAILABLE}
+    deadline = time.monotonic() + 30.0
+    while True:
+        try:
+            await state_service.resume_conversation(session_id)
+            return True
+        except Exception as e:
+            if str(e) in retryable and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+                continue
+            logger.warning(f"restart: could not resume conversation {session_id!r}: {e}")
+            return False
+
+
+def publish_restart_resume_failure(
+    source, identity: str, session_id: str | None = None
+) -> bool:
+    """Tell attached clients that the conversation could not be restored."""
+    from kollabor_tui.display_tap import publish_semantic
+
+    fields = {"identity": identity}
+    if session_id:
+        fields["session_id"] = session_id
+    publish_semantic(source, "agent_restart_failed", **fields)
     return True
 
 

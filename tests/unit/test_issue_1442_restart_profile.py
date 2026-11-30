@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from kollabor.daemon import restart_command, restart_profile_options
+from kollabor.daemon import restart_command
 
 
 def test_restart_command_uses_the_current_profile_model_and_effort(monkeypatch):
@@ -20,18 +20,8 @@ def test_restart_command_uses_the_current_profile_model_and_effort(monkeypatch):
         "medium",
     ]
 
-    current = restart_profile_options(
-        SimpleNamespace(
-            get_active_profile=lambda: SimpleNamespace(
-                name="openai-oauth",
-                model="gpt-6-luna",
-                effort="high",
-                get_model=lambda: "gpt-6-luna",
-                get_effort=lambda: "high",
-            )
-        )
-    )
-    command = restart_command(argv, **current)
+    current = SimpleNamespace(name="openai-oauth", model="gpt-6-luna", effort="high")
+    command = restart_command(argv, current)
 
     assert command == [
         "kollab",
@@ -47,12 +37,11 @@ def test_restart_command_uses_the_current_profile_model_and_effort(monkeypatch):
     ]
 
 
-def test_restart_without_profile_manager_keeps_original_launch_options(monkeypatch):
+def test_restart_without_active_profile_keeps_original_launch_options(monkeypatch):
     from kollabor import binary
 
     monkeypatch.setattr(binary, "kollab_argv", lambda: ["kollab"])
-    assert restart_profile_options(None) == {}
-    assert restart_command(["kollab", "--detached", "--llm", "default"]) == [
+    assert restart_command(["kollab", "--detached", "--llm", "default"], None) == [
         "kollab",
         "--detached",
         "--llm",

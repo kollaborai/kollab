@@ -326,6 +326,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
     { name: "remote-chat-lifecycle", script: "tests/remote-chat-lifecycle-browser-acceptance.mjs" },
     { name: "setup-guide", script: "tests/setup-guide-browser-acceptance.mjs" },
+    { name: "slash-command-catalog", script: "tests/slash-command-catalog-browser-acceptance.mjs" },
     { name: "whats-new", script: "tests/whats-new-browser-acceptance.mjs" },
     { name: "live-pending-input", script: "tests/acceptance/live-pending-input.browser.mjs" },
     { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
@@ -396,6 +397,10 @@ test("every browser suite is assigned to a CI lane", async () => {
     suites.split(",").map((name) => name.trim()),
   ]));
   const assignedSuites = new Set([...suitesByLane.values()].flat());
+  assert.ok(
+    browserSuites.some((suite) => suite.script === "tests/slash-command-catalog-browser-acceptance.mjs"),
+    "the slash command catalog acceptance script must be registered as a browser suite",
+  );
   const unassignedSuites = browserSuites
     .map((suite) => suite.name)
     .filter((name) => !assignedSuites.has(name));
