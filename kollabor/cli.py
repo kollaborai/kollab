@@ -1776,25 +1776,67 @@ def _directory_children(
     return children
 
 
+def _cli_is_code_terminal_supervisor_launch(argv: list[bytes], supervisor: Path) -> bool:
+    """Whether ``argv`` is the exact launch ``_spawn`` makes: ``python -I <supervisor> <ready fd> <shell> [-l]``.
+
+    A process that only carries the supervisor path among other arguments is not a supervisor.
+    """
+    if argv and argv[-1] == b"":  # /proc/<pid>/cmdline ends with a NUL
+        argv = argv[:-1]
+    if len(argv) not in (5, 6) or argv[1] != b"-I" or not argv[3].isdigit():
+        return False
+    if len(argv) == 6 and argv[5] != b"-l":
+        return False
+    try:
+        return Path(os.fsdecode(argv[2])).resolve() == supervisor
+    except (OSError, RuntimeError):
+        return False
+
+
+def _cli_hub_presence_pids(extra_dirs: list[Path] | None = None) -> set[int]:
+    """Pids named by every Hub presence record on this machine. An unreadable record raises."""
+    from plugins.hub import presence as hub_presence
+
+    agent_pids: set[int] = set()
+    presence_dirs = hub_presence.all_presence_dirs(extra_dirs=extra_dirs, strict=True)
+    for presence_dir in presence_dirs:
+        for path in _directory_children(presence_dir):
+            if not path.name.endswith(".json"):
+                continue
+            with path.open() as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                raise ValueError(f"invalid Hub presence record: {path.name}")
+            pid = int(data.get("pid") or 0)
+            if pid > 0:
+                agent_pids.add(pid)
+    return agent_pids
+
+
 def _cli_has_code_terminal_supervisor_ancestor() -> bool:
-    """Whether this command runs below the Linux code-terminal supervisor."""
+    """Whether this command runs in a Linux code terminal that its Hub daemon started.
+
+    The nearest supervisor launch above this process must have a Hub presence process as its parent, and no
+    presence process may sit between this command and that supervisor. A supervisor that another process
+    started, or an argv that only mentions the script, is not an operator boundary.
+    """
     if not sys.platform.startswith("linux"):
         return False
 
     supervisor_path = (
         Path(__file__).resolve().parent / "code_service" / "_terminal_supervisor.py"
     )
+    below: list[int] = []
     pid = os.getpid()
     while pid > 1:
         stat = Path(f"/proc/{pid}/stat").read_text()
         fields = stat[stat.rfind(")") + 2 :].split()
         parent_pid = int(fields[1])
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        for arg in cmdline:
-            if arg.endswith(b"/code_service/_terminal_supervisor.py"):
-                if Path(os.fsdecode(arg)).resolve() == supervisor_path:
-                    return True
-                break
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        if _cli_is_code_terminal_supervisor_launch(argv, supervisor_path):
+            host_pids = _cli_hub_presence_pids()
+            return parent_pid in host_pids and not host_pids.intersection(below)
+        below.append(pid)
         pid = parent_pid
     return False
 
@@ -1803,12 +1845,13 @@ def _cli_is_hub_agent_context() -> bool | None:
     """Whether mesh-wide stop was launched from a local Hub agent.
 
     Tool-shell markers are deny-only, including when background commands strip
-    them and ancestry must be checked. A code-terminal supervisor separates an
-    operator's shell from the hosting daemon; tool-shell markers take priority
-    so an agent tool cannot claim that operator boundary. Presence scans cover
-    all known local roots so HOME and cwd changes cannot hide an agent parent.
-    An unreadable ancestry or presence scan returns ``None`` so callers can
-    refuse with a diagnostic that distinguishes uncertainty from agent access.
+    them and ancestry must be checked. A code-terminal supervisor that the hosting
+    daemon started separates an operator's shell from that daemon; tool-shell
+    markers take priority so an agent tool cannot claim that operator boundary.
+    Presence scans cover all known local roots so HOME and cwd changes cannot
+    hide an agent parent. An unreadable ancestry or presence scan returns
+    ``None`` so callers can refuse with a diagnostic that distinguishes
+    uncertainty from agent access.
     """
 
     from plugins.hub.network_halt import TOOL_SHELL_VARS
@@ -1821,7 +1864,6 @@ def _cli_is_hub_agent_context() -> bool | None:
             return False
         from kollabor_config import config_utils
         from kollabor_config.config_utils import get_config_directory
-        from plugins.hub import presence as hub_presence
 
         process_ids = _current_process_and_ancestors()
         config_dir = get_config_directory()
@@ -1882,21 +1924,7 @@ def _cli_is_hub_agent_context() -> bool | None:
                     )
                 hub_dirs.append(selected_hub_dir)
                 extra_presence_dirs.append(selected_hub_dir / "presence")
-        presence_dirs = hub_presence.all_presence_dirs(
-            extra_dirs=extra_presence_dirs, strict=True
-        )
-        agent_pids = set()
-        for presence_dir in presence_dirs:
-            for path in _directory_children(presence_dir):
-                if not path.name.endswith(".json"):
-                    continue
-                with path.open() as fh:
-                    data = json.load(fh)
-                if not isinstance(data, dict):
-                    raise ValueError(f"invalid Hub presence record: {path.name}")
-                pid = int(data.get("pid") or 0)
-                if pid > 0:
-                    agent_pids.add(pid)
+        agent_pids = _cli_hub_presence_pids(extra_presence_dirs)
         return bool(process_ids & agent_pids)
     except Exception as exc:  # noqa: BLE001 - uncertainty cannot grant stop-all
         logging.getLogger(__name__).warning(
