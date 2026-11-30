@@ -1556,12 +1556,7 @@ def test_collect_base_current_uses_compare_merge_base(monkeypatch):
     ), "PR head never compared against the target branch"
 
 
-def test_base_current_flags_pr_head_behind_main(tmp_path: Path) -> None:
-    """The exact false-green: PR cut from an old point, main has moved on.
-
-    Old contract passed this (base-branch facts agreed); new contract must
-    fail base_current because the PR head's merge-base is behind main's tip.
-    """
+def test_base_current_passes_behind_pr_with_fresh_merge_base(tmp_path: Path) -> None:
     cfg = pr_gates_dod.load_config(make_config(tmp_path, ENABLED))
     data = pr_gates_dod.PRData(
         title="fix: t",
@@ -1574,11 +1569,62 @@ def test_base_current_flags_pr_head_behind_main(tmp_path: Path) -> None:
         default_branch_head=BASE_TIP,
         merge_base_sha=MERGE_BASE_STALE,
         commits_behind_base=5,
+        merge_base_age_hours=12,
+        mergeable="MERGEABLE",
+    )
+    report = pr_gates_dod.evaluate(cfg, data)
+    assert "base_current" not in report.failed_names()
+
+
+def test_base_current_fails_when_merge_base_exceeds_age_limit(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(tmp_path, ENABLED + "\nbase_max_age_hours = 48\n")
+    )
+    data = pr_gates_dod.PRData(
+        title="fix: t",
+        body="Fixes #1\n",
+        commits=(),
+        changed_files=[],
+        unresolved_threads=0,
+        review_comment_bodies=(),
+        default_branch="main",
+        default_branch_head=BASE_TIP,
+        merge_base_sha=MERGE_BASE_STALE,
+        commits_behind_base=5,
+        merge_base_age_hours=49,
+        mergeable="MERGEABLE",
     )
     report = pr_gates_dod.evaluate(cfg, data)
     assert "base_current" in report.failed_names()
-    assert "behind" in report.detail_for("base_current")
-    fresh = pr_gates_dod.PRData(
+    assert "age" in report.detail_for("base_current")
+    assert "49" in report.detail_for("base_current")
+
+
+def test_base_current_fails_when_github_reports_conflict(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(make_config(tmp_path, ENABLED))
+    data = pr_gates_dod.PRData(
+        title="fix: t",
+        body="Fixes #1\n",
+        commits=(),
+        changed_files=[],
+        unresolved_threads=0,
+        review_comment_bodies=(),
+        default_branch="main",
+        default_branch_head=BASE_TIP,
+        merge_base_sha=MERGE_BASE_STALE,
+        commits_behind_base=5,
+        merge_base_age_hours=4,
+        mergeable="CONFLICTING",
+    )
+    report = pr_gates_dod.evaluate(cfg, data)
+    assert "base_current" in report.failed_names()
+    assert "conflict" in report.detail_for("base_current")
+    assert "4" in report.detail_for("base_current")
+
+
+def test_base_current_passes_when_pr_is_exactly_current(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(make_config(tmp_path, ENABLED))
+    data = pr_gates_dod.PRData(
         title="fix: t",
         body="Fixes #1\n",
         commits=(),
@@ -1589,9 +1635,11 @@ def test_base_current_flags_pr_head_behind_main(tmp_path: Path) -> None:
         default_branch_head=BASE_TIP,
         merge_base_sha=BASE_TIP,
         commits_behind_base=0,
+        merge_base_age_hours=0,
+        mergeable="MERGEABLE",
     )
-    ok = pr_gates_dod.evaluate(cfg, fresh)
-    assert "base_current" not in ok.failed_names()
+    report = pr_gates_dod.evaluate(cfg, data)
+    assert "base_current" not in report.failed_names()
 
 
 # --- pagination liveness (red-first regression tests) ------------------------------
