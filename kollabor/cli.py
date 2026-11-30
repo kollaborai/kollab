@@ -1817,7 +1817,7 @@ def _cli_is_hub_agent_context() -> bool | None:
         return True
 
     try:
-        if _cli_has_code_terminal_supervisor_ancestor():
+        if _cli_has_code_terminal_supervisor_ancestor() and sys.stdin.isatty():
             return False
         from kollabor_config import config_utils
         from kollabor_config.config_utils import get_config_directory
