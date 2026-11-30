@@ -47,6 +47,23 @@ from the bounded search contract. See
 [File Operations](../../features/tools/built-in-tools.md#file-operations)
 for the search contract and platform limits.
 
+### Structured Git inspection (`kollabor_agent`)
+
+The `git` bundle capability dispatches `status`, `log`, `diff`, and `show`
+through its own tool, without granting `terminal`. The executor constructs a
+temporary, configuration-free view of the workspace root's repository metadata
+and runs fixed Git argv with an isolated environment. The workspace's `.git` is
+untrusted: `_workspace_git_dirs` accepts it only as a real repository directory,
+and refuses linked worktrees because their shared object store can belong to
+another checkout. It also
+refuses the call on any symbolic link in that metadata, on a `commondir` in a
+repository directory, or on `objects/info/alternates`. The copy then opens each
+metadata path component by component with `O_NOFOLLOW` (`_nofollow_directory`,
+`_copy_file_at`, `_copy_directory_at`), so a link swapped in after validation refuses
+the call too. Platforms without descriptor-relative traversal refuse it, as the
+workspace search in `file_operations_executor.py` does. Keep the action allowlist
+and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
+
 ### Terminal UI Package (`kollabor_tui`)
 
 - `terminal_renderer.py` - Main terminal rendering with status areas

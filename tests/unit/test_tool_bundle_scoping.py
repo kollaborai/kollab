@@ -35,12 +35,13 @@ class TestBundleScoping:
         tools = self.registry.get_for_bundle(bundle_tools)
         assert len(tools) == 15  # All registry tools covered
 
-    def test_git_is_registered_as_doc_tool(self):
-        """'git' is registered as a doc-only tool (maps to terminal)."""
+    def test_git_is_registered_as_structured_tool(self):
+        """Git has its own XML tag and native schema."""
         tools = self.registry.get_for_bundle(["git"])
         assert len(tools) == 1
         assert tools[0].name == "git"
-        assert tools[0].xml_tag_name == "terminal"  # delegates to terminal
+        assert tools[0].xml_tag_name == "git"
+        assert tools[0].expose_native
 
     def test_wildcard_returns_every_registered_tool(self):
         """The wildcard must expand for direct registry consumers too."""

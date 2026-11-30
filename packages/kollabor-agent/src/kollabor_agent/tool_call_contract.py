@@ -6,11 +6,7 @@ from typing import Any, Mapping
 
 logger = logging.getLogger(__name__)
 
-# ``git`` is a legacy registry alias used for bundle documentation and native
-# schemas. Its actual executor is the terminal command runner.
-_NATIVE_DISPATCH_ALIASES = {
-    "git": "terminal",
-}
+_NATIVE_DISPATCH_ALIASES: dict[str, str] = {}
 
 
 def _get_tool_call_field(tool_call: Any, key: str, default: Any = None) -> Any:
