@@ -124,7 +124,16 @@ fi
 
 echo ""
 echo "--- version ---"
-VERSION_OUTPUT="$("$KOLLAB_BIN" --version)"
+VERSION_OUTPUT="$(
+    "$KOLLAB_BIN" --version
+    VERSION_STATUS=$?
+    printf '\001'
+    exit "$VERSION_STATUS"
+)"
+VERSION_OUTPUT="${VERSION_OUTPUT%$'\001'}"
+if [[ "$VERSION_OUTPUT" == *$'\n' ]]; then
+    VERSION_OUTPUT="${VERSION_OUTPUT%$'\n'}"
+fi
 echo "  $VERSION_OUTPUT"
 
 if [[ "$VERSION_OUTPUT" == *$'\n'* || "$VERSION_OUTPUT" != kollab\ * ]]; then
