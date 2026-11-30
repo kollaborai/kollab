@@ -1,6 +1,7 @@
 """Real ACP adapters must not receive a Hub binding in process arguments."""
 
 import shutil
+from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
@@ -38,6 +39,10 @@ def _process_argv(pid: int) -> list[list[str]]:
     return argv
 
 
+def _adapter_executable(profile_name: str, cwd: str) -> str | None:
+    return shutil.which(ACPProfile.BUILTIN_PROFILES[profile_name]["command"][0])
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("profile_name", "command"),
@@ -46,7 +51,7 @@ def _process_argv(pid: int) -> list[list[str]]:
 async def test_real_adapter_process_tree_argv_excludes_hub_binding(
     tmp_path, profile_name, command
 ):
-    if shutil.which(command) is None:
+    if _adapter_executable(profile_name, str(tmp_path)) is None:
         pytest.skip(f"{command} is not installed")
 
     hub = _Hub(str(tmp_path / "hub.sock"))
@@ -75,3 +80,22 @@ async def test_real_adapter_process_tree_argv_excludes_hub_binding(
     finally:
         await runner.close()
         orchestrator._drop_hub_token_file()
+
+
+@pytest.mark.parametrize("profile_name", ("claude-code", "codex-cli"))
+def test_skip_guard_finds_managed_adapter_absent_from_path(
+    tmp_path, monkeypatch, profile_name
+):
+    """A managed adapter absent from PATH must not be skipped."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
+    monkeypatch.setattr(ACPProfile, "_login_shell_path", lambda self: "")
+    command = ACPProfile.BUILTIN_PROFILES[profile_name]["command"][0]
+    profile = ACPProfile.builtin(profile_name, cwd=str(tmp_path))
+    executable = Path(profile._managed_adapter_path())
+    executable.parent.mkdir(parents=True)
+    executable.write_text("#!/bin/sh\n")
+    executable.chmod(0o755)
+    assert shutil.which(command) is None
+    assert _adapter_executable(profile_name, str(tmp_path)) == str(executable)
