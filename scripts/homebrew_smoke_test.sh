@@ -1,20 +1,50 @@
 #!/usr/bin/env bash
 #
-# Smoke test for the Kollab Homebrew formula in a clean user environment.
+# Smoke test for an already-installed Kollab Homebrew formula.
 #
-# This validates the macOS/Homebrew install path, not Linuxbrew. It creates a
-# temporary HOME, cache, and config directory so first-run files are seeded as
-# they would be for a new user.
+# The default mode never installs, reinstalls, upgrades, or uninstalls a
+# formula. Pass --install to install only when the formula is absent. That
+# writes into the selected Homebrew prefix, so use --install only with a
+# disposable Homebrew installation. The temporary HOME isolates first-run
+# user files; it does not isolate Homebrew's prefix.
 #
+# Requires macOS, Homebrew, and the Kollab tap. The tap's release workflow has
+# its own macOS install/test gate; this optional local check is not that gate.
 # Usage:
-#   ./scripts/homebrew_smoke_test.sh
-#   ./scripts/homebrew_smoke_test.sh 1.0.1
+#   ./scripts/homebrew_smoke_test.sh [EXPECTED_VERSION]
+#   ./scripts/homebrew_smoke_test.sh --install [EXPECTED_VERSION]
 #
 # Exits 0 on success, 1 on failure.
 
 set -euo pipefail
 
-EXPECTED_VERSION="${1:-}"
+INSTALL_IF_MISSING=0
+EXPECTED_VERSION=""
+for arg in "$@"; do
+    case "$arg" in
+        --install)
+            INSTALL_IF_MISSING=1
+            ;;
+        --*)
+            echo "Error: unknown option: $arg" >&2
+            exit 1
+            ;;
+        *)
+            if [[ -n "$EXPECTED_VERSION" ]]; then
+                echo "Error: provide at most one expected version." >&2
+                exit 1
+            fi
+            EXPECTED_VERSION="$arg"
+            ;;
+    esac
+done
+
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+|\+[0-9A-Za-z.-]+)?$'
+if [[ -n "$EXPECTED_VERSION" && ! "$EXPECTED_VERSION" =~ $VERSION_RE ]]; then
+    echo "Error: expected version is malformed: $EXPECTED_VERSION" >&2
+    exit 1
+fi
+
 TAP_FORMULA="${TAP_FORMULA:-kollaborai/tap/kollab}"
 BREW_BIN="${BREW_BIN:-/opt/homebrew/bin/brew}"
 
@@ -27,14 +57,22 @@ if [[ -z "$BREW_BIN" || ! -x "$BREW_BIN" ]]; then
     exit 1
 fi
 
+TMP_HOME=""
+TMP_CACHE=""
+TMP_CONFIG=""
+
+cleanup() {
+    [[ -z "$TMP_HOME" ]] || rm -rf "$TMP_HOME"
+    [[ -z "$TMP_CACHE" ]] || rm -rf "$TMP_CACHE"
+    [[ -z "$TMP_CONFIG" ]] || rm -rf "$TMP_CONFIG"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 TMP_HOME="$(mktemp -d /tmp/kollab-brew-home.XXXXXX)"
 TMP_CACHE="$(mktemp -d /tmp/kollab-brew-cache.XXXXXX)"
 TMP_CONFIG="$(mktemp -d /tmp/kollab-brew-config.XXXXXX)"
-
-cleanup() {
-    rm -rf "$TMP_HOME" "$TMP_CACHE" "$TMP_CONFIG"
-}
-trap cleanup EXIT
 
 export HOME="$TMP_HOME"
 export HOMEBREW_CACHE="$TMP_CACHE"
@@ -48,8 +86,20 @@ echo "Formula: $TAP_FORMULA"
 echo "Home:    $TMP_HOME"
 echo ""
 
-echo "--- reinstall ---"
-"$BREW_BIN" reinstall "$TAP_FORMULA"
+echo "--- installed formula ---"
+if "$BREW_BIN" list --versions "$TAP_FORMULA" >/dev/null 2>&1; then
+    if [[ "$INSTALL_IF_MISSING" == 1 ]]; then
+        echo "Error: $TAP_FORMULA is already installed; refusing to replace it." >&2
+        exit 1
+    fi
+else
+    if [[ "$INSTALL_IF_MISSING" != 1 ]]; then
+        echo "Error: $TAP_FORMULA is not installed. Use --install only with a disposable Homebrew installation." >&2
+        exit 1
+    fi
+    echo "Installing into the selected Homebrew prefix (--install was specified)."
+    "$BREW_BIN" install "$TAP_FORMULA"
+fi
 
 echo ""
 echo "--- brew test ---"
@@ -74,8 +124,19 @@ echo "--- version ---"
 VERSION_OUTPUT="$("$KOLLAB_BIN" --version)"
 echo "  $VERSION_OUTPUT"
 
-if [[ -n "$EXPECTED_VERSION" && "$VERSION_OUTPUT" != *"$EXPECTED_VERSION"* ]]; then
-    echo "Error: expected version $EXPECTED_VERSION, got: $VERSION_OUTPUT" >&2
+VERSION_LINES="$(printf '%s\n' "$VERSION_OUTPUT" | sed -n '/^kollab /p')"
+VERSION_LINE_COUNT="$(printf '%s\n' "$VERSION_LINES" | sed '/^$/d' | wc -l | tr -d '[:space:]')"
+if [[ "$VERSION_LINE_COUNT" != 1 ]]; then
+    echo "Error: invalid version output; expected one 'kollab <version>' line." >&2
+    exit 1
+fi
+ACTUAL_VERSION="${VERSION_LINES#kollab }"
+if [[ ! "$ACTUAL_VERSION" =~ $VERSION_RE ]]; then
+    echo "Error: invalid version output: $VERSION_OUTPUT" >&2
+    exit 1
+fi
+if [[ -n "$EXPECTED_VERSION" && "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
+    echo "Error: expected version $EXPECTED_VERSION, got: $ACTUAL_VERSION" >&2
     exit 1
 fi
 
