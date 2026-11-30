@@ -141,10 +141,10 @@ The dedicated `<git><action>status</action></git>` tool accepts the actions
 `status`, `log`, `diff`, and `show`. Native calls use `git` with an `action`
 argument. It accepts no options, paths, or shell commands. It inspects the
 workspace repository root with isolated Git configuration and without a shell.
-It reads only that repository: a `.git` file is accepted only as a linked worktree
-that names this workspace back, so submodules and separate Git directories are
-refused, and so are symbolic links in the Git metadata, a `commondir` file in a
-repository directory, and alternate object stores. The metadata is then copied through
+It reads only a repository root with a real `.git` directory. Linked worktrees,
+submodules, and separate Git directories are refused, as are symbolic links in
+the Git metadata, a `commondir` file in a repository directory, and alternate
+object stores. The metadata is then copied through
 descriptors opened without following links, so a link that appears after that check
 refuses the call too, and platforms without that traversal refuse every call. Status
 honors the repository’s `.git/info/exclude` as well as `.gitignore`.

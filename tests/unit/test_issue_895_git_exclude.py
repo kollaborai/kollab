@@ -9,8 +9,7 @@ from kollabor_agent.tool_executor import ToolExecutor
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("linked", [False, True], ids=["repository", "linked-worktree"])
-async def test_status_honors_info_exclude(tmp_path, linked):
+async def test_status_honors_info_exclude(tmp_path):
     repo = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     subprocess.run(
@@ -31,22 +30,6 @@ async def test_status_honors_info_exclude(tmp_path, linked):
     )
     (repo / ".git" / "info" / "exclude").write_text("ignored.txt\n")
     root = repo
-    if linked:
-        root = tmp_path / "linked"
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo),
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "linked",
-                str(root),
-            ],
-            check=True,
-        )
     (root / "ignored.txt").write_text("ignored")
     (root / "visible.txt").write_text("visible")
     executor = ToolExecutor(

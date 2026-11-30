@@ -180,7 +180,7 @@ async def test_plain_repository_reads_its_own_history(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
-async def test_linked_worktree_reads_its_own_history(tmp_path, relative):
+async def test_linked_worktree_refuses_shared_repository_history(tmp_path, relative):
     repo = tmp_path / "repo"
     _git("init", "-q", "-b", "main", str(repo), cwd=tmp_path)
     _commit_own(repo)
@@ -195,5 +195,5 @@ async def test_linked_worktree_reads_its_own_history(tmp_path, relative):
         {"type": "git", "id": "own", "action": "show"}
     )
 
-    assert result.success, result.error
-    assert OWN_MARK in result.output
+    assert not result.success
+    assert OWN_MARK not in result.output

@@ -1295,11 +1295,11 @@ def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
     """Return the (git dir, common dir) that provably belong to root, or None.
 
     The workspace's `.git` is untrusted content. It is accepted only as a real
-    repository directory, or as a linked worktree whose administrative directory
-    names this workspace back. A linked worktree's common directory is its
-    `worktrees/` grandparent, so its `commondir` file is never read. A `commondir`
-    in a repository directory, a symbolic link, or an alternate object store could
-    make Git read another repository, so each one refuses.
+    repository directory. A `.git` file can name an administrative directory
+    whose common object store belongs to a different checkout, even when its
+    `gitdir` backlink names this workspace. A `commondir` in a repository
+    directory, a symbolic link, or an alternate object store could also make Git
+    read another repository, so each one refuses.
     """
     dotgit = root / ".git"
     if dotgit.is_symlink():
@@ -1308,19 +1308,6 @@ def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
         gitdir = common = dotgit
         if os.path.lexists(dotgit / "commondir"):
             return None
-    elif dotgit.is_file():
-        pointer = dotgit.read_text(encoding="utf-8").strip()
-        if not pointer.startswith("gitdir: "):
-            return None
-        gitdir = (root / pointer[8:]).resolve()
-        backlink = gitdir / "gitdir"
-        if gitdir.parent.name != "worktrees" or not gitdir.is_dir():
-            return None
-        if backlink.is_symlink() or not backlink.is_file():
-            return None
-        if (gitdir / backlink.read_text(encoding="utf-8").strip()).resolve() != dotgit:
-            return None
-        common = gitdir.parent.parent
     else:
         return None
     if not (gitdir / "HEAD").is_file() or not (common / "objects").is_dir():
@@ -2681,8 +2668,8 @@ class ToolExecutor:
             located = _workspace_git_dirs(root)
             if located is None:
                 return refuse(
-                    "Workspace must be a Git repository root, or a linked worktree of "
-                    "one, without symbolic links or alternate object stores"
+                    "Workspace must be a Git repository root with a real .git directory, "
+                    "without symbolic links or alternate object stores"
                 )
             gitdir, common = located
             object_format = "sha1"

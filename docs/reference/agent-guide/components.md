@@ -53,8 +53,9 @@ The `git` bundle capability dispatches `status`, `log`, `diff`, and `show`
 through its own tool, without granting `terminal`. The executor constructs a
 temporary, configuration-free view of the workspace root's repository metadata
 and runs fixed Git argv with an isolated environment. The workspace's `.git` is
-untrusted: `_workspace_git_dirs` accepts it only as a real repository directory or
-as a linked worktree whose administrative `gitdir` names the workspace back, and
+untrusted: `_workspace_git_dirs` accepts it only as a real repository directory,
+and refuses linked worktrees because their shared object store can belong to
+another checkout. It also
 refuses the call on any symbolic link in that metadata, on a `commondir` in a
 repository directory, or on `objects/info/alternates`. The copy then opens each
 metadata path component by component with `O_NOFOLLOW` (`_nofollow_directory`,
