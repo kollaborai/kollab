@@ -1257,6 +1257,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const deleteSession = async (sessionId: string) => {
     openedRef.current = true;
     const operation = ++operationRef.current;
+    setError(null);
     setBusy(true);
     setBusyMessage("Stopping session…");
     try {
@@ -1305,7 +1306,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         : [...sessions, await api.getSession(sessionId)];
       if (operation !== operationRef.current) return false;
       setSessions(nextSessions);
+      // The error notice describes the chat that was open when it happened; opening another clears it.
       setActiveId(sessionId);
+      setError(null);
       setOpening(null);
       return true;
     } catch (reason) {
