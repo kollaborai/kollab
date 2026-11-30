@@ -10,7 +10,7 @@ import {
   waitForHarnessValue,
 } from "./chat-store-browser.mjs";
 
-const harness = await openChatStoreHarness("turn-settle");
+const harness = await openChatStoreHarness("turn-settle", { search: "harness" });
 const { page } = harness;
 try {
   const composer = page.getByRole("textbox", { name: "Message input" });
@@ -48,8 +48,25 @@ try {
     "the saved input keeps its original id through turn completion");
   assert.equal(await page.evaluate(() => window.chatHarness.threadMounts), 1,
     "settling a turn does not remount the thread");
+
+  await composer.fill("Send Now on an ACP harness");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await page.waitForFunction(() => window.chatHarness.requests.filter((request) =>
+    request.path === "/sessions/s1/inputs" && request.method === "POST").length === 2);
+  const queued = (await harnessRequests(page)).filter((request) =>
+    request.path === "/sessions/s1/inputs" && request.method === "POST")[1];
+  const queuedId = queued.body.id;
+  await publish(page, "input.state", { id: queuedId, state: "queued", turn_id: null });
+  await publish(page, "turn.state", { turn_id: "turn-2", state: "running", input_ids: [] });
+  const sendNow = page.getByRole("button", { name: "Send 1 queued message now" });
+  await sendNow.waitFor();
+  await sendNow.click();
+  await page.waitForFunction((id) => window.chatHarness.requests.some((request) =>
+    request.path === `/sessions/s1/inputs/${id}/send-now` && request.method === "POST"), queuedId);
+  assert.equal(await page.evaluate(() => window.chatHarness.threadMounts), 1,
+    "Send Now stays available on the harness chat without remounting the thread");
   assert.deepEqual(harness.pageErrors, []);
-  console.log("PASS: a streamed turn settles in place and preserves the input id.");
+  console.log("PASS: turn settlement preserves the input id and a harness can Send Now.");
 } finally {
   await harness.close();
 }
