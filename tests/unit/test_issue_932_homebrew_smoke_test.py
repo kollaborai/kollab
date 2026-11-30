@@ -196,3 +196,24 @@ def test_interrupted_formula_test_cleans_temporary_homebrew_user_state(
     assert result.returncode == 143
     home_line = next(line for line in result.stdout.splitlines() if line.startswith("Home:"))
     assert not Path(home_line.removeprefix("Home:").strip()).exists()
+
+
+@pytest.mark.parametrize("version", ["1.0.1-alpha..beta", "1.0.1+build..7", "1.0.1-01"])
+def test_invalid_semver_identifiers_are_rejected(
+    smoke_environment: dict[str, str], version: str
+) -> None:
+    Path(smoke_environment["BREW_STATE"], "installed").touch()
+    Path(smoke_environment["BREW_VERSION_OUTPUT_FILE"]).write_text(
+        f"kollab {version}\n", encoding="utf-8"
+    )
+    result = run_smoke(smoke_environment)
+
+    assert result.returncode != 0
+    assert "invalid version output" in result.stderr
+
+
+def test_invalid_expected_semver_is_rejected(smoke_environment: dict[str, str]) -> None:
+    result = run_smoke(smoke_environment, "1.0.1-alpha..beta")
+
+    assert result.returncode != 0
+    assert "expected version is malformed" in result.stderr
