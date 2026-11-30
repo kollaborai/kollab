@@ -41,9 +41,9 @@ Evidence key: `B` = `kollabor/llm/acp_bridge.py`; `S` = `kollabor/acp_server.py`
 | `session/request_permission` A→C `B:644`, K→E `S:557` | same; changed request (`V2/schema.py:6039`) | Use title, optional description and structured subject instead of bare `toolCall`; bind choice to advertised opaque option and originating generation. |
 | `session/steering` extension C→A `B:1939` | no standard equivalent identified; extension, not a v2 core method (`V2/client.py:416`) | Retain only if adapter explicitly advertises and v2 extension transport accepts it; on unsupported disable steering, on uncertain receipt never retry/queue automatically. |
 | unknown extension request/notification E→K `S:629` | extension dispatch (`V2/client.py:416`, `V2/agent.py:207`) | Unknown requests return method-not-found; unknown notifications are ignored. Do not claim generic extension support. |
-| none today | `elicitation/create`, `elicitation/complete` new (`V2/meta.py:35`) | Later; do not advertise unsupported capability. |
+| none today | `elicitation/create`, `elicitation/complete` new (`V2/meta.py:35`) | Step 7; advertise only once shipped. |
 
-The SDK also exposes other methods, including providers, auth, MCP messages, documents and NES (`V2/meta.py:5`). They are not current Kollab ACP calls; do not advertise unimplemented capabilities. `acp_discovery.py:187` starts the same runner, `panels/model.py:165` consumes its options, `routes/profiles.py:451` warms discovery, and `server.py:235` stops it; none adds another wire method.
+The SDK also exposes other methods, including providers, auth, MCP messages, documents and NES (`V2/meta.py:5`). Kollab doesn't call them today. Steps 6-13 (Full v2 feature scope) implement them, and each one is advertised only once it ships. `acp_discovery.py:187` starts the same runner, `panels/model.py:165` consumes its options, `routes/profiles.py:451` warms discovery, and `server.py:235` stops it; none adds another wire method.
 
 ### Types and update mapping
 
@@ -65,8 +65,25 @@ The SDK also exposes other methods, including providers, auth, MCP messages, doc
 |---|---|---|
 | Session states | now | Required to establish foreground completion after prompt acknowledgement; represent running, requires-action, idle and unknown honestly (`V2/schema.py:1322`, `:1395`). |
 | Resumability | now | Preserve existing resume and replay behavior with one method and explicit replay cursor (`V2/schema.py:5014`; `S:197`, `:335`). |
-| Elicitation | later | Structured form/URL input can cover agent requests beyond permissions; do not advertise until UI, security, cancellation and tests exist (`V2/interfaces.py:288`). |
-| Subagent sessions | later | Parent/child identity and state can improve attribution; do not conflate with Kollab's own agents or advertise unsupported control (`V2/schema.py:3890`). |
+| Elicitation | step 7 | Structured form/URL input covers agent requests beyond permissions. Advertise only once its UI, security, cancellation and tests ship in that step (`V2/interfaces.py:288`). |
+| Subagent sessions | step 8 | Parent/child identity and state give attribution. Keep them distinct from Kollab's own hub agents (`V2/schema.py:3890`). |
+
+### Full v2 feature scope
+
+Every v2 method is in scope; none is deferred. Each one ships in its own step after step 5, in both directions where the role applies (client: Kollab driving adapters; server: `kollab acp` serving editors). A capability is advertised only in the PR that implements and tests it.
+
+| Step | v2 methods | Client side (Kollab → adapter) | Server side (editor → Kollab) |
+|---|---|---|---|
+| 6 Session management | `session/list`, `session/delete`, `session/fork` | List and delete adapter sessions from the existing session views; fork a chat into a new session | Serve Kollab conversations as listable, deletable and forkable sessions |
+| 7 Elicitation | `elicitation/create`, `elicitation/complete` | Render adapter form/URL requests in TUI and web UI; fail closed on cancel or timeout | Ask the editor for structured input instead of free-text prompts |
+| 8 Subagent sessions | subagent session updates and state (`V2/schema.py:3890`) | Show adapter subagents nested under their parent session | Expose Kollab sub-agents to editors as child sessions |
+| 9 Auth and providers | `auth/login`, `auth/logout`, `providers/list`, `providers/set`, `providers/disable` | Drive adapter login/logout and provider choice from `/llm` and the web UI | Let editors log in and pick Kollab's provider |
+| 10 MCP over ACP | `mcp/message` (both directions) | Route Kollab's MCP servers to adapters over the ACP channel | Accept editor MCP servers over ACP |
+| 11 Editor documents | `document/didOpen`, `didChange`, `didClose`, `didSave`, `didFocus` | n/a (adapters do not consume these from Kollab) | Track the editor's open buffers as context for the turn |
+| 12 Next edit suggestions | `nes/start`, `nes/suggest`, `nes/accept`, `nes/reject`, `nes/close` | n/a | Serve next-edit suggestions to editors from the active Kollab model |
+| 13 Request cancellation | `$/cancel_request` | Cancel in-flight requests (discovery, config, auth) | Honor editor cancellation of any pending request |
+
+Every step uses the same rules as steps 3 and 4: red-first fake-connection tests, a live run against the real CLIs (server-side steps also need a real v2 editor client), and rollback to the previous step.
 
 ### Negotiation and lifecycle
 
@@ -103,7 +120,7 @@ For client transition, start a fresh adapter process and try strict v2 (`V2/clie
 | Five separate steps; client v1 only temporarily; #1648 precedes step 3 | Issue #1649 maintainer: avoid overlap and remove transition code after actual adapter proof. |
 | Accept experimental SDK risk | Issue #1649 maintainer; pin and verify the specific schema. |
 | Use state-based completion and fresh-process version fallback | Spec author recommendation from strict SDK initialization and v2 response shapes (`V2/client.py:50`, `V2/schema.py:3644`); no replay of uncertain work. |
-| Elicitation and subagent UX later | Spec author recommendation: no current feature contract; capability must remain unadvertised. |
+| Implement every v2 feature (steps 6-13) | Issue #1649 maintainer. Each capability is advertised only in the PR that ships it. |
 
 ## Test plan
 
