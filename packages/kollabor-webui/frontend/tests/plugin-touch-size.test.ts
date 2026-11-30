@@ -39,7 +39,7 @@ describe("touch size inside [data-plugin]", () => {
 });
 
 describe("slash palette touch targets", () => {
-  // The first import loads the whole assistant-ui graph, which alone takes about 5 s in this sandbox.
+  // The first import loads the whole assistant-ui graph, which alone takes about 5 s on a loaded machine.
   it("keeps top-level and nested rows at least 44px tall on coarse pointers", async () => {
     const module = (await import("../src/components/assistant-ui/composer-palette")) as unknown as {
       paletteItemClassName?: (depth: number) => string;
