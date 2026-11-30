@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+import pytest
 from kollabor_engine import server
 from kollabor_engine.routes import stream
 from kollabor_rpc import RpcMethodNotFound
@@ -47,3 +48,29 @@ def test_legacy_daemon_accepts_plain_text_input_via_send_message(monkeypatch):
         ("state.chat_stream.add_input", {"id": "web-a1", "text": "/quit", "attachments": []})
     ]
     assert session.messages == [("/quit", {"request_id": "web-a1"})]
+
+
+@pytest.mark.parametrize(
+    "extra_input",
+    [
+        {"attachments": [{"name": "note.txt", "content_type": "text/plain", "data_url": "data:text/plain;base64,aGk="}]},
+        {"goal_reply_id": "goal-0123456789abcdef0123456789abcdef"},
+    ],
+    ids=["attachments", "private-goal-reply"],
+)
+def test_legacy_daemon_does_not_drop_input_metadata(monkeypatch, extra_input):
+    session = _Session()
+    registry = {"s1": session}
+    monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
+    monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
+    client = TestClient(server.create_app())
+
+    response = client.post(
+        "/sessions/s1/inputs",
+        json={"id": "web-a1", "text": "hello", "attachments": [], **extra_input},
+    )
+
+    assert response.status_code == 426
+    assert response.json()["detail"] == stream.AGENT_NEEDS_RESTART
+    assert session.messages == []
