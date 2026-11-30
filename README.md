@@ -738,6 +738,10 @@ uv run python -m ruff check --select E9,F63,F7,F82 kollabor packages plugins tes
 uv run python -m py_compile kollabor/cli.py kollabor_cli_main.py plugins/hub/plugin.py
 ```
 
+Pytest warnings remain enabled. An unraisable exception raised while a coroutine
+is finalized is an error, so assertions inside an async test cannot pass without
+being awaited.
+
 For contribution guidance, see [CONTRIBUTING.md](https://github.com/kollaborai/kollab/blob/main/CONTRIBUTING.md). For agent and
 architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob/main/AGENTS.md), [CLAUDE.md](https://github.com/kollaborai/kollab/blob/main/CLAUDE.md), and
 [docs/architecture/README.md](https://github.com/kollaborai/kollab/blob/main/docs/architecture/README.md).

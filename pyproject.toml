@@ -3,7 +3,12 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
-addopts = "-p no:warnings"
+# Keep pytest warnings enabled. Fail both never-awaited coroutine warnings and
+# unraisable finalizer exceptions; unrelated warnings remain visible.
+filterwarnings = [
+    "error:coroutine .* was never awaited:RuntimeWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
+]
 markers = [
     "host_process_enumeration: live host process scan allowed only in the guarded CI/tests job",
     "quarantine: known flaky tests run in the non-blocking quarantine CI job",
