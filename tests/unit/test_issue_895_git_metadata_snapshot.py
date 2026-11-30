@@ -1,6 +1,5 @@
 """Structured Git snapshots stay isolated if workspace metadata changes mid-call."""
 
-import asyncio
 import subprocess
 from unittest.mock import AsyncMock, MagicMock
 
