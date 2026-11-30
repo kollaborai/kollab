@@ -5,6 +5,7 @@ file operations with proper error handling, logging, and result processing.
 """
 
 import asyncio
+import errno
 import logging
 import math
 import os
@@ -2590,10 +2591,30 @@ class ToolExecutor:
                     "one, without symbolic links or alternate object stores"
                 )
             gitdir, common = located
-            with tempfile.TemporaryDirectory(prefix="kollab-git-") as tmp:
+
+            def link_or_copy(source: str, destination: str) -> str:
+                try:
+                    os.link(source, destination, follow_symlinks=False)
+                except OSError as exc:
+                    if exc.errno != errno.EXDEV:
+                        raise
+                    shutil.copy2(source, destination, follow_symlinks=False)
+                return destination
+
+            with tempfile.TemporaryDirectory(
+                prefix="kollab-git-", dir=common
+            ) as tmp:
                 isolated = Path(tmp)
-                (isolated / "objects" / "info").mkdir(parents=True)
-                (isolated / "objects" / "info" / "alternates").write_text(str(common / "objects") + "\n")
+                shutil.copytree(
+                    common / "objects",
+                    isolated / "objects",
+                    symlinks=True,
+                    copy_function=link_or_copy,
+                )
+                if _has_symlink(isolated / "objects") or os.path.lexists(
+                    isolated / "objects" / "info" / "alternates"
+                ):
+                    return refuse("Git object metadata changed while it was being inspected")
                 (isolated / "HEAD").write_bytes((gitdir / "HEAD").read_bytes())
                 for name in ("index",):
                     if (gitdir / name).is_file():
@@ -2605,6 +2626,8 @@ class ToolExecutor:
                     shutil.copytree(common / "refs", isolated / "refs", symlinks=True)
                 else:
                     (isolated / "refs").mkdir()
+                if _has_symlink(isolated / "refs"):
+                    return refuse("Git references changed while they were being inspected")
                 if (common / "info" / "exclude").is_file():
                     (isolated / "info").mkdir()
                     shutil.copyfile(common / "info" / "exclude", isolated / "info" / "exclude")
