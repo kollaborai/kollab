@@ -3042,6 +3042,8 @@ class QueueProcessor:
                 "estimated": False,
             }
 
+            usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
+
             # turn_id binds the initial call and any auto-continuations
             # together in the raw log so a truncated-then-continued
             # response is stitchable. The initial call gets a fresh id;
@@ -3070,6 +3072,11 @@ class QueueProcessor:
 
                 # Accumulate token usage from the truncated call
                 trunc_usage = self.api_service.get_last_token_usage()
+                for key in usage_fields_known:
+                    usage_fields_known[key] &= bool(
+                        trunc_usage and trunc_usage.get(key) is not None
+                        and trunc_usage.get(f"{key}_known", True)
+                    )
                 if trunc_usage:
                     trunc_estimated = (
                         getattr(
@@ -3171,6 +3178,11 @@ class QueueProcessor:
 
             # Update session stats with actual token usage (accumulated across continuations)
             token_usage = self.api_service.get_last_token_usage() or {}
+            for key in usage_fields_known:
+                usage_fields_known[key] &= (
+                    token_usage.get(key) is not None
+                    and token_usage.get(f"{key}_known", True)
+                )
             prompt_tokens = accumulated_tokens["prompt"]
             completion_tokens = accumulated_tokens["completion"]
             cache_creation_tokens = accumulated_tokens["cache_creation"]
@@ -3297,7 +3309,8 @@ class QueueProcessor:
                     or self.session_stats.get("input_tokens_estimated", False)
                     else "session_stats"
                 )
-            elif prompt_tokens or completion_tokens or cache_read_tokens or cache_creation_tokens:
+            elif (prompt_tokens or completion_tokens or cache_read_tokens or cache_creation_tokens
+                  or any(usage_fields_known.values())):
                 usage_source = "estimated" if usage_is_estimated else "provider"
             else:
                 usage_source = "none"
@@ -3309,6 +3322,10 @@ class QueueProcessor:
                     "message_count": len(self.conversation_history),
                     "input_tokens": final_in,
                     "output_tokens": final_out,
+                    "reported_input_tokens": prompt_tokens if usage_fields_known["prompt_tokens"] else None,
+                    "reported_output_tokens": completion_tokens if usage_fields_known["completion_tokens"] else None,
+                    "input_tokens_known": usage_fields_known["prompt_tokens"],
+                    "output_tokens_known": usage_fields_known["completion_tokens"],
                     "cache_creation_tokens": cache_creation_tokens,
                     "cache_read_tokens": cache_read_tokens,
                     "usage_source": usage_source,

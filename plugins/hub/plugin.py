@@ -4520,8 +4520,9 @@ class HubPlugin(BasePlugin):
         reconnects automatically once the new process registers on the
         hub socket.
 
-        Strips --detached from argv before re-exec so we don't fork
-        again (the detach was already consumed at original boot).
+        Detached agents use restart_in_place() so the daemon remains detached
+        and resumes its current conversation after the turn ends. Interactive
+        windows keep the original direct restart path.
         """
         from kollabor_agent.tool_executor import ToolExecutionResult
 
@@ -4536,10 +4537,21 @@ class HubPlugin(BasePlugin):
         identity = self._identity
         logger.info(f"{identity.identity} requested self-restart via hub_restart")
 
-        # Build the re-exec command. sys.argv[0] is main.py or the kollab
-        # entry point; anything after is user-supplied flags. Drop --detached
-        # so we don't fork a second daemon layer.
         import sys
+
+        from kollabor.daemon import DETACHED_CHILD_ENV
+
+        if {"--detached", "-d"} & set(sys.argv) or os.environ.get(DETACHED_CHILD_ENV) == "1":
+            await self.restart_in_place()
+            return ToolExecutionResult(
+                tool_id=tool_data.get("id", "unknown"),
+                tool_type="hub_restart",
+                success=True,
+                output=f"{self._identity.identity} restarting...",
+            )
+
+        # Build the re-exec command. sys.argv[0] is main.py or the kollab
+        # entry point; anything after is user-supplied flags.
 
         from kollabor.binary import own_launcher
 
@@ -4609,6 +4621,16 @@ class HubPlugin(BasePlugin):
             return
         conv = getattr(llm, "conversation_manager", None)
         session_id = str(getattr(conv, "current_session_id", "") or "")
+        profile = None
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        if state_service is not None:
+            try:
+                profile = await state_service.get_active_profile()
+            except Exception as e:
+                logger.warning("restart in place: could not read the active profile: %s", e)
+        if profile is None or not getattr(profile, "name", ""):
+            logger.warning("restart in place: active profile is unavailable; restarting with the launch flags")
+            profile = None
         try:
             if conv is not None and getattr(conv, "messages", None):
                 conv.save_conversation()
@@ -4630,7 +4652,7 @@ class HubPlugin(BasePlugin):
 
         publish_semantic(self.event_bus, "daemon_restarting", identity=self._identity.identity)
         await asyncio.sleep(0.25)
-        exec_argv = restart_command(sys.argv)
+        exec_argv = restart_command(sys.argv, profile)
         os.environ.update(restart_env(session_id))  # execvp hands the environment on
         self._self_restart_cmd = exec_argv
         self._self_stop_requested = True
@@ -4638,6 +4660,30 @@ class HubPlugin(BasePlugin):
             self._self_restart_watchdog(exec_argv, self._identity.identity)
         )
         await self._perform_self_restart()
+
+    async def resume_after_startup(self) -> bool:
+        """Restore a named conversation after the application starts its provider harness."""
+        from kollabor.daemon import (
+            RESUME_SESSION_ENV,
+            publish_restart_resume_failure,
+            resume_after_restart,
+        )
+
+        requested_session = os.environ.get(RESUME_SESSION_ENV, "")
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        resumed = await resume_after_restart(state_service)
+        if resumed:
+            llm_service = self.event_bus.get_service("llm_service")
+            conversation_logger = getattr(llm_service, "conversation_logger", None)
+            session_file = getattr(conversation_logger, "session_file", None)
+            if session_file:
+                self._identity.session_log = str(session_file)
+                self._presence.publish()
+        if requested_session and not resumed:
+            publish_restart_resume_failure(
+                self.event_bus, self._identity.identity, requested_session
+            )
+        return resumed
 
     async def _self_restart_watchdog(self, exec_argv, identity: str) -> None:
         try:
@@ -6561,17 +6607,6 @@ class HubPlugin(BasePlugin):
                     from_agent=self._identity.identity,
                 )
 
-            # A restart in place (#968) names the conversation to pick back up. It runs before
-            # the session log path below is published, so peers read the resumed file.
-            try:
-                from kollabor.daemon import resume_after_restart
-
-                state_svc = self.event_bus.get_service("state_service") if self.event_bus else None
-                if state_svc is not None:
-                    await resume_after_restart(state_svc)
-            except Exception as e:
-                logger.warning(f"restart: could not resume the conversation: {e}")
-
             # Set session log path so other agents can find our conversation file
             llm_svc = (
                 self.event_bus.get_service("llm_service") if self.event_bus else None
@@ -7902,6 +7937,11 @@ class HubPlugin(BasePlugin):
                 self._record_supervisor_alert(decision.text)
                 await self._notify_supervisor_alert(decision.text)
                 outcomes.append(f"alert: handoff {decision.card_id} unacked")
+            elif decision.kind == "alert_handoff_unreadable":
+                logger.error("idle supervisor: %s", decision.text)
+                self._record_supervisor_alert(decision.text)
+                await self._notify_supervisor_alert(decision.text)
+                outcomes.append("alert: handoff status unknown")
             elif decision.kind == "alert_coordinator_stalled":
                 # Wake efficacy failed: the coordinator got the wakes and
                 # still produced no turn. Say it loudly — this is the
@@ -12184,6 +12224,7 @@ class HubPlugin(BasePlugin):
         state = self._supervisor_state
         read_errors: List[str] = []
         open_cards = self._task_ledger.get_open(read_errors=read_errors)
+        handoffs = unacked_handoffs(self._task_ledger, read_errors=read_errors)
         stalled = self._task_ledger.get_stalled(
             self.config.get(
                 "plugins.hub.supervisor_stall_threshold", DEFAULT_STALL_THRESHOLD
@@ -12210,7 +12251,7 @@ class HubPlugin(BasePlugin):
                 f" turn; last completed turn {idle}m ago"
             )
         now = time.time()
-        for card in unacked_handoffs(self._task_ledger):
+        for card in handoffs:
             lines.append(
                 f"  handoff awaiting ack: {card.id} -> {card.assignee}"
             )
@@ -18335,16 +18376,31 @@ class HubPlugin(BasePlugin):
                 return ["(no recent output)"]
             return [str(e.get("rendered", "")) for e in rendered_events[-limit:]]
 
-        semantic = [
-            e for e in raw_events if isinstance(e, dict) and e.get("type") != "output"
-        ]
-        if not semantic:
-            semantic = [
+        semantic = []
+        for index, event in enumerate(raw_events):
+            if not isinstance(event, dict) or event.get("type") == "output":
+                continue
+            if event.get("type") == "message" and index > 0:
+                previous = raw_events[index - 1]
+                if isinstance(previous, dict) and previous.get("type") == "hub_display":
+                    hub_text = normalize_text(
+                        str(previous.get("text") or previous.get("content") or "")
+                    )
+                    message_text = normalize_text(
+                        str(event.get("text") or event.get("content") or "")
+                    )
+                    if hub_text == message_text:
+                        continue
+            semantic.append(event)
+        records = normalize_records(semantic)
+        if not records:
+            rendered = [
                 e
                 for e in raw_events
                 if isinstance(e, dict) and e.get("type") == "output"
             ]
-        records = group_transcript_records(normalize_records(semantic))
+            records = normalize_records(rendered)
+        records = group_transcript_records(records)
         ring_truncated = False
         first_seq = 0
         latest_seq = 0

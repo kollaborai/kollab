@@ -110,8 +110,10 @@ are not built nightly.
 
 `kollabor.updates.include_prereleases` is the nightly channel, honored only by
 the single-file binary (`running_binary()` set, `app_launcher()` unset). The
-update cache saves `cached_include_prereleases`, and a cache from the other
-channel is refetched. With the channel on,
+update cache saves the release tag and prerelease flag alongside the version,
+and a cache from the other channel is refetched. Older caches without those
+metadata fields use the stable `v<version>` and non-prerelease defaults. With
+the channel on,
 `VersionCheckService` and `auto_update._release_to_install` read
 `/releases?per_page=30` and take the newest non-draft version
 (`version_comparator.newest_release`); with it off they read `/releases/latest`,

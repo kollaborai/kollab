@@ -70,7 +70,9 @@ expanded.
 
 Use `/branch <session_id> <message_index>` to start a separate conversation from a saved session. The branch
 includes the selected message and the messages before it. Kollab attempts to save the active conversation first
-when it has messages, then makes the branch active while leaving the saved source available.
+when it has messages, then makes the branch active while leaving the saved source available. Choose `current` to
+branch the live conversation in memory; this preserves structured message content such as images. Hidden messages,
+including voice instructions, are omitted from branch previews and displayed history.
 
 ## Saving Conversations
 
