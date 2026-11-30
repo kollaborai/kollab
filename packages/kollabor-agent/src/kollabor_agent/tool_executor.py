@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import tempfile
 import time
 import uuid
@@ -1332,6 +1333,7 @@ def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
         common / "refs",
         common / "packed-refs",
         common / "info",
+        common / "config",
     ]
     if any(_has_symlink(entry) for entry in entries):
         return None
@@ -2591,6 +2593,38 @@ class ToolExecutor:
                     "one, without symbolic links or alternate object stores"
                 )
             gitdir, common = located
+            object_format = "sha1"
+            repository_format_version = "0"
+            source_config = common / "config"
+            if source_config.is_file():
+                format_result = subprocess.run(
+                    [
+                        executable,
+                        "config",
+                        "--no-includes",
+                        f"--file={source_config}",
+                        "--get",
+                        "extensions.objectformat",
+                    ],
+                    capture_output=True,
+                    check=False,
+                    cwd=root,
+                    env={
+                        "PATH": os.defpath,
+                        "HOME": os.devnull,
+                        "GIT_CONFIG_NOSYSTEM": "1",
+                        "GIT_CONFIG_GLOBAL": os.devnull,
+                    },
+                    text=True,
+                    timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
+                )
+                if format_result.returncode == 0:
+                    object_format = format_result.stdout.strip().lower()
+                    repository_format_version = "1"
+                elif format_result.returncode != 1:
+                    return refuse("Git repository format could not be inspected")
+            if object_format not in {"sha1", "sha256"}:
+                return refuse("Git repository uses an unsupported object format")
 
             def link_or_copy(source: str, destination: str) -> str:
                 try:
@@ -2633,7 +2667,17 @@ class ToolExecutor:
                     shutil.copyfile(common / "info" / "exclude", isolated / "info" / "exclude")
                 if (common / "packed-refs").is_file():
                     shutil.copyfile(common / "packed-refs", isolated / "packed-refs")
-                (isolated / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = false\n")
+                isolated_config = (
+                    "[core]\n"
+                    f"\trepositoryformatversion = {repository_format_version}\n"
+                    "\tbare = false\n"
+                )
+                if repository_format_version == "1":
+                    isolated_config += (
+                        "[extensions]\n"
+                        f"\tobjectformat = {object_format}\n"
+                    )
+                (isolated / "config").write_text(isolated_config)
                 env = {"PATH": os.defpath, "HOME": tmp, "GIT_CONFIG_NOSYSTEM": "1",
                        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
                        "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
