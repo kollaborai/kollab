@@ -19,14 +19,16 @@ USAGE = {"input_tokens": None, "output_tokens": None, "cost_usd": None}
 
 
 def _json_line(status, error=None):
-    return json.dumps({
-        "result": "ok" if status == "finished" else "",
-        "status": status,
-        "error": error,
-        "tool_calls": [],
-        "usage": USAGE,
-        "session": "s",
-    })
+    return json.dumps(
+        {
+            "result": "ok" if status == "finished" else "",
+            "status": status,
+            "error": error,
+            "tool_calls": [],
+            "usage": USAGE,
+            "session": "s",
+        }
+    )
 
 
 @pytest.mark.asyncio
