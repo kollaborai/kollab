@@ -128,6 +128,15 @@ def _index_symlink(base, private):
     return workspace
 
 
+def _info_symlink(base, private):
+    (private / ".git" / "info" / "exclude").write_text("*.secret\n")
+    workspace = _plain_workspace(base)
+    shutil.rmtree(workspace / ".git" / "info")
+    (workspace / ".git" / "info").symlink_to(private / ".git" / "info", target_is_directory=True)
+    (workspace / "note.secret").write_text("untracked")
+    return workspace
+
+
 HOSTILE = {
     "pointer-to-sibling": _pointer_to_sibling,
     "pointer-to-sibling-worktree": _pointer_to_sibling_worktree,
@@ -137,6 +146,7 @@ HOSTILE = {
     "alternates-file": _alternates_file,
     "pack-symlink": _pack_symlink,
     "index-symlink": _index_symlink,
+    "info-symlink": _info_symlink,
 }
 
 
