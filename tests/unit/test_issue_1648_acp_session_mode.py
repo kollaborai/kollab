@@ -108,8 +108,14 @@ async def test_unavailable_or_failed_mode_warns_once_and_keeps_current(failure, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("approval", list(ApprovalMode))
-async def test_default_never_selects_full_access(approval):
+async def test_only_trust_all_selects_full_access(approval):
     orchestrator, runner, _ = setup_runner(approval, current="other")
     await orchestrator._apply_session_mode(runner)
-    for call in runner._connection.set_session_mode.await_args_list:
-        assert call.kwargs["mode_id"] not in {"agent-full-access", "bypassPermissions"}
+    selected_modes = {
+        call.kwargs["mode_id"] for call in runner._connection.set_session_mode.await_args_list
+    }
+    if approval == ApprovalMode.TRUST_ALL:
+        assert selected_modes == {"agent-full-access"}
+    else:
+        for mode_id in selected_modes:
+            assert mode_id not in {"agent-full-access", "bypassPermissions"}
