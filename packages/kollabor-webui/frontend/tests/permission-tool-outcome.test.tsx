@@ -377,6 +377,8 @@ describe("permission prompt outcome from the tool-call row", () => {
     );
 
     await vi.waitFor(() => expect(container.textContent).toContain("critical/path/authorization/"));
+    // The preview already holds that text, so also wait for the full args to register the prompt.
+    await vi.waitFor(() => expect(visibleRecoveredPermissionPrompts([row], marker.session_id)).toHaveLength(1));
     expect(container.querySelector("details[open]")?.textContent).toContain(fullArgs.command);
     expect(visibleRecoveredPermissionPrompts([row], marker.session_id)).toMatchObject([{
       sessionId: marker.session_id,
