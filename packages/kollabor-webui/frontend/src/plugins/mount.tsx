@@ -11,6 +11,7 @@ import {
   useContext,
   useState,
   type ComponentType,
+  type ElementType,
   type ErrorInfo,
   type ReactNode,
 } from "react";
@@ -55,8 +56,16 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
 };
 
 /** The icon for a manifest icon name (a puzzle piece for an unknown one), or a component a plugin passed. */
-export function pluginIcon(icon: unknown): ComponentType<{ className?: string }> {
+export function pluginIcon(icon: unknown): ElementType<{ className?: string }> {
   if (typeof icon === "function") return icon as ComponentType<{ className?: string }>;
+  if (
+    typeof icon === "object" &&
+    icon !== null &&
+    "$$typeof" in icon &&
+    (icon.$$typeof === Symbol.for("react.memo") || icon.$$typeof === Symbol.for("react.forward_ref"))
+  ) {
+    return icon as ElementType<{ className?: string }>;
+  }
   return (typeof icon === "string" && ICONS[icon]) || Puzzle;
 }
 
@@ -90,7 +99,7 @@ export function PluginFailure({
         !inline && inset && "px-4 py-4 sm:px-6",
       )}
     >
-      {title ? <Heading className="font-medium">{title}</Heading> : null}
+      {title ? <Heading className="font-medium break-words">{title}</Heading> : null}
       <Actions className={inline ? "inline-flex flex-wrap gap-2" : "flex flex-wrap gap-2"}>
         <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={onRetry}>
           Retry
