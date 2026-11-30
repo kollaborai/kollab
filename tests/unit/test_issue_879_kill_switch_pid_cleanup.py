@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import os
 
 import psutil
@@ -33,3 +35,28 @@ def test_cleanup_signals_the_original_tool_pid(monkeypatch):
 
     assert f6._kill_tool_if_same_process(1234, 10.0) is True
     assert signals == [(1234, 9)]
+
+
+def test_f6_cleanup_calls_the_pid_guard():
+    tree = ast.parse(inspect.getsource(f6.test_b3_the_sweep_walks_the_tree_to_a_tool_with_an_unreadable_environment))
+    finally_blocks = [node.finalbody for node in ast.walk(tree) if isinstance(node, ast.Try) and node.finalbody]
+
+    guarded = any(
+        isinstance(call.func, ast.Name) and call.func.id == "_kill_tool_if_same_process"
+        for block in finally_blocks
+        for statement in block
+        for call in ast.walk(statement)
+        if isinstance(call, ast.Call)
+    )
+    unguarded = any(
+        isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id == "os"
+        and call.func.attr == "kill"
+        for block in finally_blocks
+        for statement in block
+        for call in ast.walk(statement)
+        if isinstance(call, ast.Call)
+    )
+
+    assert guarded and not unguarded
