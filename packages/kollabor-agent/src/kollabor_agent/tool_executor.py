@@ -1291,7 +1291,7 @@ def _has_symlink(path: Path) -> bool:
     )
 
 
-def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
+def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path, tuple[int, int]]]:
     """Return the (git dir, common dir) that provably belong to root, or None.
 
     The workspace's `.git` is untrusted content. It is accepted only as a real
@@ -1302,13 +1302,14 @@ def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
     read another repository, so each one refuses.
     """
     dotgit = root / ".git"
-    if dotgit.is_symlink():
+    try:
+        dotgit_stat = os.lstat(dotgit)
+    except OSError:
         return None
-    if dotgit.is_dir():
-        gitdir = common = dotgit
-        if os.path.lexists(dotgit / "commondir"):
-            return None
-    else:
+    if not stat.S_ISDIR(dotgit_stat.st_mode):
+        return None
+    gitdir = common = dotgit
+    if os.path.lexists(dotgit / "commondir"):
         return None
     if not (gitdir / "HEAD").is_file() or not (common / "objects").is_dir():
         return None
@@ -1326,7 +1327,7 @@ def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
     ]
     if any(_has_symlink(entry) for entry in entries):
         return None
-    return gitdir, common
+    return gitdir, common, (dotgit_stat.st_dev, dotgit_stat.st_ino)
 
 
 def _open_nofollow(directory_fd: int, relative: str, *, directory: bool) -> int:
@@ -1357,7 +1358,9 @@ def _open_nofollow(directory_fd: int, relative: str, *, directory: bool) -> int:
 
 
 @contextlib.contextmanager
-def _nofollow_directory(path: Path) -> Iterator[int]:
+def _nofollow_directory(
+    path: Path, *, expected_identity: Optional[tuple[int, int]] = None
+) -> Iterator[int]:
     """Yield a descriptor for an absolute directory with no link in any component."""
     anchor_fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -1365,6 +1368,10 @@ def _nofollow_directory(path: Path) -> Iterator[int]:
     finally:
         os.close(anchor_fd)
     try:
+        if expected_identity is not None:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != expected_identity:
+                raise OSError(errno.ESTALE, "Git metadata directory changed during inspection")
         yield fd
     finally:
         os.close(fd)
@@ -2671,17 +2678,18 @@ class ToolExecutor:
                     "Workspace must be a Git repository root with a real .git directory, "
                     "without symbolic links or alternate object stores"
                 )
-            gitdir, common = located
+            gitdir, common, gitdir_identity = located
             object_format = "sha1"
             repository_format_version = "0"
-            with tempfile.TemporaryDirectory(
-                prefix="kollab-git-", dir=common
-            ) as tmp:
+            with tempfile.TemporaryDirectory(prefix="kollab-git-") as tmp:
                 isolated = Path(tmp)
                 # Every read of the workspace's Git metadata goes through a descriptor
                 # opened with O_NOFOLLOW, so a link planted after validation refuses the
                 # call instead of being followed into another repository.
-                with _nofollow_directory(gitdir) as gitdir_fd, _nofollow_directory(common) as common_fd:
+                with (
+                    _nofollow_directory(gitdir, expected_identity=gitdir_identity) as gitdir_fd,
+                    _nofollow_directory(common, expected_identity=gitdir_identity) as common_fd,
+                ):
                     source_config = isolated / "source-config"
                     if _copy_file_at(common_fd, "config", source_config):
                         format_result = subprocess.run(
