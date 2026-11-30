@@ -173,6 +173,21 @@ def test_extra_version_output_fails(smoke_environment: dict[str, str]) -> None:
     assert "invalid version output" in result.stderr
 
 
+@pytest.mark.parametrize("trailing_newlines", [2, 3])
+def test_trailing_blank_version_lines_fail(
+    smoke_environment: dict[str, str], trailing_newlines: int
+) -> None:
+    Path(smoke_environment["BREW_STATE"], "installed").touch()
+    Path(smoke_environment["BREW_VERSION_OUTPUT_FILE"]).write_text(
+        "kollab 1.0.1" + "\n" * trailing_newlines, encoding="utf-8"
+    )
+
+    result = run_smoke(smoke_environment, "1.0.1")
+
+    assert result.returncode != 0
+    assert "invalid version output" in result.stderr
+
+
 def test_failed_formula_test_cleans_temporary_homebrew_user_state(
     smoke_environment: dict[str, str], tmp_path: Path
 ) -> None:
