@@ -6,7 +6,6 @@ import os
 import time
 from unittest.mock import AsyncMock
 
-import pytest
 
 from kollabor.cli import _handle_cli_hub
 
