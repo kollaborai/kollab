@@ -140,8 +140,12 @@ A bundle that needs Git inspection without general terminal access can grant
 The dedicated `<git><action>status</action></git>` tool accepts the actions
 `status`, `log`, `diff`, and `show`. Native calls use `git` with an `action`
 argument. It accepts no options, paths, or shell commands. It inspects the
-workspace repository root with isolated Git configuration and without a shell;
-status honors the repository’s `.git/info/exclude` as well as `.gitignore`.
+workspace repository root with isolated Git configuration and without a shell.
+It reads only that repository: a `.git` file is accepted only as a linked worktree
+that names this workspace back, so submodules and separate Git directories are
+refused, and so are symbolic links, `commondir` redirects, and alternate object
+stores in the Git metadata. Status honors the repository’s `.git/info/exclude` as
+well as `.gitignore`.
 The output is bounded. Grant `terminal` separately for arbitrary commands or
 Git writes. An empty repository has no history for `log` or `show`.
 

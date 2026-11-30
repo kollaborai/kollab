@@ -1274,6 +1274,67 @@ KOLLAB_SPAWN_BLOCK_MESSAGE = (
 )
 
 
+def _has_symlink(path: Path) -> bool:
+    """True when path, or anything beneath it, is a symbolic link."""
+    if os.path.islink(path):
+        return True
+    if not path.is_dir():
+        return False
+    return any(
+        os.path.islink(os.path.join(dirpath, name))
+        for dirpath, dirnames, filenames in os.walk(path)
+        for name in (*dirnames, *filenames)
+    )
+
+
+def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path]]:
+    """Return the (git dir, common dir) that provably belong to root, or None.
+
+    The workspace's `.git` is untrusted content. It is accepted only as a real
+    repository directory, or as a linked worktree whose administrative directory
+    names this workspace back. A symlink, a `commondir` redirect or an alternate
+    object store could make Git read another repository, so each one refuses.
+    """
+    dotgit = root / ".git"
+    if dotgit.is_symlink():
+        return None
+    if dotgit.is_dir():
+        gitdir = common = dotgit
+        if os.path.lexists(dotgit / "commondir"):
+            return None
+    elif dotgit.is_file():
+        pointer = dotgit.read_text(encoding="utf-8").strip()
+        if not pointer.startswith("gitdir: "):
+            return None
+        gitdir = (root / pointer[8:]).resolve()
+        backlink = gitdir / "gitdir"
+        if gitdir.parent.name != "worktrees" or not gitdir.is_dir():
+            return None
+        if backlink.is_symlink() or not backlink.is_file():
+            return None
+        if (gitdir / backlink.read_text(encoding="utf-8").strip()).resolve() != dotgit:
+            return None
+        common = gitdir.parent.parent
+    else:
+        return None
+    if not (gitdir / "HEAD").is_file() or not (common / "objects").is_dir():
+        return None
+    if os.path.lexists(common / "objects" / "info" / "alternates"):
+        return None
+    entries = [
+        gitdir / "HEAD",
+        gitdir / "index",
+        *gitdir.glob("sharedindex.*"),
+        common / "objects",
+        common / "refs",
+        common / "packed-refs",
+        common / "info",
+    ]
+    if any(_has_symlink(entry) for entry in entries):
+        return None
+    return gitdir, common
+
+
 class ToolExecutor:
     """Execute tools with unified interface for terminal, MCP, and file operations.
 
@@ -2520,21 +2581,13 @@ class ToolExecutor:
         if executable is None:
             return refuse("Git executable is unavailable")
         try:
-            dotgit = root / ".git"
-            if dotgit.is_file():
-                pointer = dotgit.read_text(encoding="utf-8").strip()
-                if not pointer.startswith("gitdir: "):
-                    return refuse("Invalid repository metadata")
-                gitdir = (root / pointer[8:]).resolve()
-            else:
-                gitdir = dotgit.resolve()
-            common_file = gitdir / "commondir"
-            common = (
-                (gitdir / common_file.read_text(encoding="utf-8").strip()).resolve()
-                if common_file.is_file() else gitdir
-            )
-            if not (common / "objects").is_dir() or not (gitdir / "HEAD").is_file():
-                return refuse("Workspace must be a Git repository root")
+            located = _workspace_git_dirs(root)
+            if located is None:
+                return refuse(
+                    "Workspace must be a Git repository root, or a linked worktree of "
+                    "one, without symbolic links or alternate object stores"
+                )
+            gitdir, common = located
             with tempfile.TemporaryDirectory(prefix="kollab-git-") as tmp:
                 isolated = Path(tmp)
                 (isolated / "objects" / "info").mkdir(parents=True)
