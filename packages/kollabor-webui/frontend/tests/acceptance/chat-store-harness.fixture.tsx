@@ -6,6 +6,7 @@ import { ChatStoreProvider, LiveChatStore, type ChatTransport, useChatStore } fr
 import { useChatRuntime } from "../../src/chat-runtime";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "../../src/components/PermissionTool";
 import { Thread } from "../../src/components/Thread";
+import { WebQueuePanelMount } from "../../src/components/web-queue/WebQueuePanelMount";
 import "../../src/styles.css";
 
 type RequestRecord = { path: string; method: string; body: unknown };
@@ -215,7 +216,12 @@ function RuntimeRoot() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <PermissionResponseContext.Provider value={respond}>
-        <Thread sessionId="s1" identity="acceptance" />
+        <Thread
+          sessionId="s1"
+          identity="acceptance"
+          queuePanel={<WebQueuePanelMount />}
+          harness={new URLSearchParams(window.location.search).has("harness")}
+        />
       </PermissionResponseContext.Provider>
     </AssistantRuntimeProvider>
   );

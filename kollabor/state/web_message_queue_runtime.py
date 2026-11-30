@@ -750,11 +750,17 @@ class WebMessageQueueRuntime:
             result = await self._dispatch_scope(
                 matches[0], batch_id=batch.batch_id, send_now=True, request_id=input_id
             )
-            return {
+            response = {
                 "found": result.get("status") != WorkerStatus.EMPTY.value,
                 "accepted": result.get("accepted") is True,
                 "state": "queued",
             }
+            if (
+                response["accepted"] is False
+                and result.get("status") == WorkerStatus.NOT_SENT.value
+            ):
+                response["reason"] = "dispatch_unavailable"
+            return response
 
         binding = await self._resolve_trusted_scope(params)
         batch_id = params.get("batch_id")

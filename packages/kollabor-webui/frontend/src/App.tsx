@@ -461,7 +461,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
+                queuePanel={<WebQueuePanelMount />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -1257,6 +1257,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const deleteSession = async (sessionId: string) => {
     openedRef.current = true;
     const operation = ++operationRef.current;
+    setError(null);
     setBusy(true);
     setBusyMessage("Stopping session…");
     try {
@@ -1280,7 +1281,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       // Otherwise the open chat stays as it is; the session list is already refreshed.
     } catch (reason) {
       if (operation === operationRef.current) {
-        setError(errorText(reason));
+        setError(`This session was not deleted. ${errorText(reason)}`);
       }
     } finally {
       if (operation === operationRef.current) {
@@ -1305,7 +1306,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         : [...sessions, await api.getSession(sessionId)];
       if (operation !== operationRef.current) return false;
       setSessions(nextSessions);
+      // The error notice describes the chat that was open when it happened; opening another clears it.
       setActiveId(sessionId);
+      setError(null);
       setOpening(null);
       return true;
     } catch (reason) {
@@ -1663,6 +1666,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             </NoticeBar>
           ) : null}
           <PluginNotices />
+          {activeSession && error ? (
+            <NoticeBar urgent onDismiss={() => setError(null)}>
+              {error}
+            </NoticeBar>
+          ) : null}
           {activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">

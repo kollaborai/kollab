@@ -12,6 +12,8 @@ Both initialize `TerminalLLMChat` in `kollabor/application.py`.
 
 ## Configuration System
 
+ACP profiles may set `session_mode` to an advertised adapter mode to override the Approval Mode mapping; full access requires an explicit choice.
+
 **Dot notation:** `config.get("kollabor.llm.enable_streaming", False)`
 
 **Global directory (`~/.kollab/`):**
