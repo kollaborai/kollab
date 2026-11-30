@@ -1280,7 +1280,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       // Otherwise the open chat stays as it is; the session list is already refreshed.
     } catch (reason) {
       if (operation === operationRef.current) {
-        setError(errorText(reason));
+        setError(`This session was not deleted. ${errorText(reason)}`);
       }
     } finally {
       if (operation === operationRef.current) {
