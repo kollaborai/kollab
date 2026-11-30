@@ -553,6 +553,7 @@ class ACPOrchestrator:
                 workspace=profile.workspace or None,
                 pass_env=profile.pass_env,
                 env=profile.env,
+                session_mode=getattr(profile, "session_mode", None) or None,
             )
             permission_bridge = ACPPermissionBridge(self.permission_decider)
             owned_runner = ACPRunner(
@@ -565,6 +566,7 @@ class ACPOrchestrator:
                 ),
                 lifecycle_callback=self._runner_lifecycle,
             )
+            owned_runner.session_mode_callback = self._apply_session_mode
             self._runner = owned_runner
             self._runner.stderr_callback = self._on_runner_stderr
             self._profile_name = profile.name
@@ -1289,6 +1291,47 @@ class ACPOrchestrator:
     def save_binding_for(self, conversation_id: str, binding: Any) -> None:
         """Put back a binding a switch overwrote, so a rollback can resume it."""
         self._bindings.save(conversation_id, binding)
+
+    async def _apply_session_mode(self, runner: ACPRunner) -> None:
+        """Apply only an advertised mode; explicit profile choices may escalate."""
+        modes = runner.session_modes
+        offered = {item.get("id") for item in modes.get("availableModes", []) if isinstance(item, dict)}
+        current = modes.get("currentModeId")
+        runner.session_mode = current
+        manager = self.event_bus.get_service("permission_manager")
+        approval = getattr(getattr(manager, "approval_mode", None), "name", "")
+        requested = runner.profile.session_mode
+        if not requested and offered:
+            if runner.profile.name == "codex-cli" and approval == "TRUST_ALL":
+                requested = "agent-full-access"
+            elif approval == "CONFIRM_ALL" and "read-only" in offered:
+                requested = "read-only"
+            elif runner.profile.name != "claude-code" and ("agent" in offered or runner.profile.name == "codex-cli"):
+                requested = "agent"
+        if requested and requested not in offered:
+            notice = f"session mode {requested} is not advertised; current mode is {current or 'unknown'}"
+        elif requested and requested != current:
+            try:
+                await runner._connection.set_session_mode(session_id=runner.session_id, mode_id=requested)
+            except Exception as exc:
+                notice = (f"session mode {requested} was not applied ({type(exc).__name__}); "
+                          f"current mode is {current or 'unknown'}")
+            else:
+                runner.session_mode = requested
+                notice = None
+        else:
+            notice = None
+        if notice:
+            logger.warning("ACP %s", notice)
+            self._show_notice(notice)
+        else:
+            llm = self.event_bus.get_service("llm_service") if self.event_bus else None
+            display = getattr(llm, "message_display_service", None)
+            if display is not None:
+                display.display_system_message(
+                    f"ACP session mode: {runner.session_mode or 'unknown'}"
+                )
+        logger.info("ACP session mode: %s", runner.session_mode or "unknown")
 
     def _announce_restore_notices(self) -> None:
         """Show each requested value the harness did not take, in the chat."""

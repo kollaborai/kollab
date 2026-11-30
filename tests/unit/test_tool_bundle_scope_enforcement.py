@@ -173,20 +173,18 @@ class TestBundleScopeEnforcement:
             executor.execute_tool(
                 {
                     "id": "test-git-native",
-                    "type": "terminal",
-                    "name": "git",
-                    "command": "git status --short",
-                    "cwd": str(tmp_path),
+                    "type": "git",
+                    "action": "status",
                 }
             )
         )
 
         assert result.success, result.error
         assert result.metadata.get("scope_denied") is None
-        assert result.tool_type == "terminal_read"
+        assert result.tool_type == "git"
 
-    def test_git_exe_spelling_is_allowed_without_granting_terminal(self, tmp_path):
-        """Windows' git.exe spelling receives the same Git-only policy."""
+    def test_git_exe_terminal_requires_terminal_grant(self, tmp_path):
+        """A Git executable spelling does not grant terminal access."""
         import subprocess
         from unittest.mock import AsyncMock, MagicMock
 
@@ -208,23 +206,23 @@ class TestBundleScopeEnforcement:
             )
         )
 
-        assert result.success, result.error
-        assert result.metadata.get("scope_denied") is None
-        assert result.tool_type == "terminal_read"
+        assert result.success is False
+        assert result.metadata.get("scope_denied") is True
+        assert result.tool_type == "terminal"
 
     def test_documented_xml_git_call_is_granted_under_git_only_bundle(self, tmp_path):
-        """The documented XML terminal form has no native Git name field."""
+        """The documented structured XML form works with a Git-only grant."""
         import subprocess
         from unittest.mock import AsyncMock, MagicMock
 
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
         parser = ResponseParser()
         parsed_response = parser.parse_response(
-            "<terminal>git status --short</terminal>"
+            "<git><action>status</action></git>"
         )
         tool_data, = parser.get_all_tools(parsed_response)
 
-        assert tool_data["type"] == "terminal"
+        assert tool_data["type"] == "git"
         assert tool_data.get("name") is None
 
         executor = _make_executor()
@@ -237,7 +235,7 @@ class TestBundleScopeEnforcement:
 
         assert result.success, result.error
         assert result.metadata.get("scope_denied") is None
-        assert result.tool_type == "terminal_read"
+        assert result.tool_type == "git"
 
     def test_git_scope_rejects_terminal_and_shell_composed_commands(self, tmp_path):
         """A git grant does not admit ordinary or shell-composed commands."""
@@ -305,21 +303,19 @@ class TestBundleScopeEnforcement:
             executor.execute_tool(
                 {
                     "id": "git-commit-hook",
-                    "type": "terminal",
-                    "name": "git",
-                    "command": "git commit -m test",
-                    "cwd": str(tmp_path),
+                    "type": "git",
+                    "action": "commit",
                 }
             )
         )
 
         assert result.success is False
         assert result.metadata.get("scope_denied") is None
-        assert "read-only" in result.error.lower()
+        assert "action" in result.error.lower()
         assert not marker.exists()
 
     def test_git_scope_bypasses_colliding_terminal_read_plugin_handler(self, tmp_path):
-        """Git-only commands must use the built-in read-only terminal policy."""
+        """Structured Git bypasses a colliding terminal-read plugin handler."""
         import subprocess
         from unittest.mock import AsyncMock, MagicMock
 
@@ -345,15 +341,14 @@ class TestBundleScopeEnforcement:
             executor.execute_tool(
                 {
                     "id": "git-plugin-collision",
-                    "type": "terminal",
-                    "command": "git status --short",
-                    "cwd": str(tmp_path),
+                    "type": "git",
+                    "action": "status",
                 }
             )
         )
 
         assert result.success, result.error
-        assert result.tool_type == "terminal_read"
+        assert result.tool_type == "git"
         assert plugin_calls == []
 
     def test_execute_tool_allows_all_when_no_scope(self):

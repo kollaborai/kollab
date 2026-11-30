@@ -1043,8 +1043,12 @@ const Composer: FC<{
         if (loadComposerDraft(key) === state.text) saveComposerDraft(key, "");
       }
       if (wantsSendNow && sendsNowAvailable) {
-        await store.sendNow(input.id).catch(() => {
-          setBusySubmitError("Message is queued, but Send Now could not be confirmed. Check the queue before retrying.");
+        await store.sendNow(input.id).catch((reason) => {
+          const detail =
+            reason instanceof Error && reason.message
+              ? reason.message
+              : "Send Now could not be confirmed.";
+          setBusySubmitError(`Message is queued. ${detail}`);
         });
       }
     } catch {
@@ -2064,10 +2068,11 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
 };
 
 // The row under a message that waits for the running turn to end. The thread's
-// rows clip what hangs outside them, so the note has a row of its own. On a
-// touch screen the row is taller: Send Now's 44px target reaches 14px above
-// the line and 14px under it.
-const QUEUED_NOTE_ROW = "col-start-2 h-4 any-pointer-coarse:h-[30px]";
+// rows clip what hangs outside them, so the note has a row of its own, and the
+// row grows to hold a refused Send Now's reason when it wraps on a narrow screen.
+// On a touch screen the row is at least 30px: Send Now's 44px target reaches 14px
+// above the line and 14px under it.
+const QUEUED_NOTE_ROW = "col-start-2 min-h-4 any-pointer-coarse:min-h-[30px]";
 
 // What the message is waiting for, and the way to send it into the turn at
 // once (#1102). A session that cannot take a message that way (a harness
@@ -2075,7 +2080,7 @@ const QUEUED_NOTE_ROW = "col-start-2 h-4 any-pointer-coarse:h-[30px]";
 const QueuedMessageNote: FC<{ inputId: string }> = ({ inputId }) => {
   const store = useChatStore();
   const sendNowAllowed = useContext(SendNowAllowedContext);
-  const [sendNowFailed, setSendNowFailed] = useState(false);
+  const [sendNowFailure, setSendNowFailure] = useState<string | null>(null);
   return (
     <TooltipProvider delayDuration={600}>
       <div className={cn("aui-user-message-queued text-muted-foreground flex items-start justify-end gap-2 text-xs leading-4", QUEUED_NOTE_ROW)}>
@@ -2093,8 +2098,14 @@ const QueuedMessageNote: FC<{ inputId: string }> = ({ inputId }) => {
                 variant="link"
                 className="text-foreground h-4 p-0 text-xs leading-4 any-pointer-coarse:-mt-[14px] any-pointer-coarse:h-[44px] any-pointer-coarse:min-w-[44px]"
                 onClick={() => {
-                  setSendNowFailed(false);
-                  store.sendNow(inputId).catch(() => setSendNowFailed(true));
+                  setSendNowFailure(null);
+                  store.sendNow(inputId).catch((reason) => {
+                    setSendNowFailure(
+                      reason instanceof Error && reason.message
+                        ? reason.message
+                        : "Send Now failed. Try again.",
+                    );
+                  });
                 }}
               >
                 Send Now
@@ -2103,7 +2114,7 @@ const QueuedMessageNote: FC<{ inputId: string }> = ({ inputId }) => {
             <TooltipContent side="bottom">The agent reads it at its next step</TooltipContent>
           </Tooltip>
         ) : null}
-        {sendNowFailed ? <span role="alert">Send Now failed. Try again.</span> : null}
+        {sendNowFailure ? <span role="alert">{sendNowFailure}</span> : null}
       </div>
     </TooltipProvider>
   );

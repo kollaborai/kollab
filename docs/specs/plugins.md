@@ -175,7 +175,9 @@ renders only, after React commits the fallback. Plugin code runs on the page's m
 loop freezes the tab and cannot be interrupted by the timeout. Plugin render failures and host-managed action
 failures show fixed safe text, with error details written only to the redacted browser log. Plugin-owned UI callbacks,
 including view button `onClick` handlers, are outside the render boundary and do not receive that safe-text handling.
-Event listener throws and rejections are caught and logged with redaction; they do not produce a UI message. A plugin whose last boot never finished (the tab froze
+Event listener throws and rejections are caught and logged with redaction; they do not produce a UI message. Redaction
+recognizes 19-character GitHub tokens unless all 19 suffix characters are exactly identical. A plugin whose last boot
+never finished (the tab froze
 or closed during it) is skipped on the next load with the notice `PR Chain was skipped: it froze the page
 last time.  [Turn On Again]`. `?plugins=off` in the page URL loads the web UI with no plugin code and
 Settings → Plugins says `Plugins are off for this page`. The configured agent-run caps are intended
@@ -522,6 +524,8 @@ View, page-tab, modal-tab, and settings render components receive `{ k, session?
 provided for a `view`. A chat renderer registered with `k.renderer` receives `{ k, toolCall }` for a
 tool renderer or `{ k, tag }` for a tag renderer, never `session`. `toolCall` has `name`, `args`,
 `result`, and `status`; `tag` has `name` and `content`. The `/badge` route answers `{text, hint}`.
+Live tool-call `args` include native call arguments even when the executor receives them as
+top-level fields; call-envelope metadata is excluded.
 Paths in `k.api`, `k.useApi` and `count.path` are relative to `/plugins/{id}/api/`.
 
 Contribution points. Each is one existing component that also reads the plugin registry:

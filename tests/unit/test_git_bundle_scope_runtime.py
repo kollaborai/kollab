@@ -52,8 +52,8 @@ def test_git_only_xml_terminal_runs_status_in_temporary_repository(tmp_path):
         executor.execute_tool(
             {
                 "id": "git-status",
-                "type": "terminal",
-                "command": "git status --short",
+                "type": "git",
+                "action": "status",
             }
         )
     )
