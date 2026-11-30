@@ -416,6 +416,11 @@ before `/restart` existed answers that it is too old to restart itself. The web 
 shows that agent the stop-and-start line above, with no button. A failed ask gets
 Try Again, except the engine's too-old answer, which gets the same line with Dismiss only.
 
+When a detached agent predates the Web UI's queued-input RPC, plain-text messages
+and slash commands still reach it through the older `state.send_message` RPC.
+Inputs with attachments or private goal-reply metadata still require restarting
+the agent before they can be sent.
+
 A terminal window attached to the agent stays open through the restart. Just
 before it shuts down, the agent publishes `daemon_restarting` to its attached
 terminal windows; the engine drops that event, so a web chat never receives it.
