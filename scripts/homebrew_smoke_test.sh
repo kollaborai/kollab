@@ -63,11 +63,13 @@ fi
 TMP_HOME=""
 TMP_CACHE=""
 TMP_CONFIG=""
+TMP_VERSION_OUTPUT=""
 
 cleanup() {
     [[ -z "$TMP_HOME" ]] || rm -rf "$TMP_HOME"
     [[ -z "$TMP_CACHE" ]] || rm -rf "$TMP_CACHE"
     [[ -z "$TMP_CONFIG" ]] || rm -rf "$TMP_CONFIG"
+    [[ -z "$TMP_VERSION_OUTPUT" ]] || rm -f "$TMP_VERSION_OUTPUT"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -76,6 +78,7 @@ trap 'exit 143' TERM
 TMP_HOME="$(mktemp -d /tmp/kollab-brew-home.XXXXXX)"
 TMP_CACHE="$(mktemp -d /tmp/kollab-brew-cache.XXXXXX)"
 TMP_CONFIG="$(mktemp -d /tmp/kollab-brew-config.XXXXXX)"
+TMP_VERSION_OUTPUT="$(mktemp /tmp/kollab-brew-version.XXXXXX)"
 
 export HOME="$TMP_HOME"
 export HOMEBREW_CACHE="$TMP_CACHE"
@@ -124,12 +127,12 @@ fi
 
 echo ""
 echo "--- version ---"
-VERSION_OUTPUT="$(
-    "$KOLLAB_BIN" --version
-    VERSION_STATUS=$?
-    printf '\001'
-    exit "$VERSION_STATUS"
-)"
+"$KOLLAB_BIN" --version > "$TMP_VERSION_OUTPUT"
+if od -An -v -t x1 "$TMP_VERSION_OUTPUT" | grep -Eq '(^|[[:space:]])00([[:space:]]|$)'; then
+    echo "Error: invalid version output; NUL bytes are not allowed." >&2
+    exit 1
+fi
+VERSION_OUTPUT="$(cat "$TMP_VERSION_OUTPUT"; printf '\001')"
 VERSION_OUTPUT="${VERSION_OUTPUT%$'\001'}"
 if [[ "$VERSION_OUTPUT" == *$'\n' ]]; then
     VERSION_OUTPUT="${VERSION_OUTPUT%$'\n'}"
