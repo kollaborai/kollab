@@ -253,10 +253,11 @@ def _remove_home() -> None:
     if TEST_HOME is None:
         return
     _stop_home_processes()
+    # Shutdown owns socket removal. The read-only check preserves leftover state.
     if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", Path("/tmp/kollabor-hub")):
         shutil.rmtree(TEST_HOME, ignore_errors=True)
     else:
-        print(f"[WARN] preserving isolated HOME for uncertain Hub cleanup: {TEST_HOME}")
+        print(f"[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: {TEST_HOME}")
 
 
 def _tmux(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

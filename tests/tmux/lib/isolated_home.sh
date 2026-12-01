@@ -74,12 +74,12 @@ isolated_home_cleanup() {
         kill -"$sig" $pids 2>/dev/null || true
         sleep 3
     done
-    # Remove only dead sockets in this throwaway project's exact runtime directory.
+    # Shutdown owns socket removal. Retain HOME if any Hub state remains.
     if "$ISOLATED_PYTHON" "$REPO_ROOT/tests/tmux/lib/cleanup_hub.py" \
         "$ISOLATED_HOME" "$ISOLATED_HOME/project" "/tmp/kollabor-hub"; then
         rm -rf "$ISOLATED_HOME"
         ISOLATED_HOME=""
     else
-        printf '[WARN] preserving isolated HOME for uncertain Hub cleanup: %s\n' "$ISOLATED_HOME" >&2
+        printf '[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: %s\n' "$ISOLATED_HOME" >&2
     fi
 }
