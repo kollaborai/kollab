@@ -574,6 +574,9 @@ async def test_retry_wrapper_does_not_retry_untyped_timeout_wording():
 
     class _Harness:
         def __init__(self):
+            self.pipe_turn_limit: int | None = None
+            self.pipe_turn_count = 0
+            self.pipe_turn_limit_reached = False
             self._goal_scoped_call_llm = AsyncMock(
                 side_effect=RuntimeError("request timed out")
             )
@@ -591,6 +594,9 @@ async def test_retry_wrapper_still_retries_typed_timeout_once():
 
     class _Harness:
         def __init__(self):
+            self.pipe_turn_limit: int | None = None
+            self.pipe_turn_count = 0
+            self.pipe_turn_limit_reached = False
             self.calls = 0
 
         async def _goal_scoped_call_llm(self, **kwargs):
