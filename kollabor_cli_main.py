@@ -145,7 +145,7 @@ _prepend_dev_workspace_paths()
 def _should_use_dev_runtime() -> bool:
     """Whether this artifact or launch selects the isolated dev channel."""
     version = ""
-    if (package_dir / "pyproject.toml").is_file():
+    if (package_dir / "pyproject.toml").is_file() and (package_dir / "packages").is_dir():
         version = "source"
     else:
         try:
