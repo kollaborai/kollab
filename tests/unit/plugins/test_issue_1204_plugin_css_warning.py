@@ -87,3 +87,19 @@ def test_css_scope_check_handles_starting_style_rules(tmp_path):
     assert unscoped_css_selectors(root, {"id": "hello", "web": {"style": "web/dist/index.css"}}) == [
         "button"
     ]
+
+
+def test_css_scope_check_handles_scope_at_rule_roots(tmp_path):
+    from kollabor_plugins.plugin_styles import unscoped_css_selectors
+
+    root = tmp_path / "plugin"
+    stylesheet = root / "web" / "dist" / "index.css"
+    stylesheet.parent.mkdir(parents=True)
+    stylesheet.write_text(
+        "@scope (.plugin-area) { button { color: red } } "
+        "@scope ([data-plugin=hello]) { a { color: blue } }"
+    )
+
+    assert unscoped_css_selectors(root, {"id": "hello", "web": {"style": "web/dist/index.css"}}) == [
+        "button"
+    ]
