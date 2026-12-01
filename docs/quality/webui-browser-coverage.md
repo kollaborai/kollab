@@ -190,15 +190,17 @@ settlement. The chat lifecycle proof uses synthetic services and confirms
 history behavior through navigation and a recreated browser profile. Separate
 component or issue-specific browser proofs cover additional chat history errors,
 composer layout and session-delete errors; these are not substitutions for a
-live remote persistence check.
+live remote persistence check. Recovered chat rows expose full-row loading, page
+loading, retry and single-part expansion controls; component tests cover paging and
+expansion, while the inventory marks their browser coverage as partial.
 
 Explicit gaps remain for complete settings and permission-denied workflows,
 Hub membership and trust actions, Apps/Prompts/Gem Studio end-to-end persistence,
-chat attachment selection and upload states, voice and PhoneLink device
-behavior, real remote services, physical devices, and third-party account
-authentication. The deterministic suites do not use a real provider, mutate
-real data or contact remote services. Add live coverage only for a named
-isolated target and with authorization.
+chat attachment selection and upload states, recovered chat row paging and retry
+controls, voice and PhoneLink device behavior, real remote services, physical
+devices, and third-party account authentication. The deterministic suites do not
+use a real provider, mutate real data or contact remote services. Add live
+coverage only for a named isolated target and with authorization.
 
 `inventory:controls` parses TSX source and emits static candidates with
 `coverage: "unverified"`. Conditional rendering, custom controls and runtime

@@ -70,6 +70,8 @@ suite through its bounded isolated runner and uploads logs/screenshots on failur
 
 - `tests/webui-workflow-inventory.test.mjs` validates required fields, status,
   known suites, complete registered-suite mapping and explicit live limitations.
+- `tests/recovered-chat-row-inventory-910.test.mjs` requires the recovered chat row
+  controls (paging, retry and single-part expansion) to have an inventory entry.
 - Existing runner tests verify the suite list, CI lane assignment, worker bound,
   isolation, timeout and cleanup behavior.
 - Browser acceptance scripts exercise mocked or synthetic flows; no live service

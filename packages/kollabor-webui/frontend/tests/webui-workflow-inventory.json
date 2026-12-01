@@ -138,6 +138,15 @@
       "limitation": "Attachment selection, upload errors, preview and removal still need an isolated browser scenario."
     },
     {
+      "name": "Recovered chat row content",
+      "controls": ["Load full row", "Load more parts", "Retry", "Expand full part"],
+      "states": ["paged row not loaded", "loading more parts", "load error and retry", "all parts loaded", "row changed while loading", "part preview not loaded", "loading full part", "part load error and retry"],
+      "status": "partial",
+      "suites": [],
+      "coverage": ["src/chat-stream-parts.test.tsx", "src/components/assistant-ui/user-text.test.tsx"],
+      "limitation": "Component tests cover paging and single-part expansion; no test covers the Retry button or the error alerts, and no browser workflow exercises these controls."
+    },
+    {
       "name": "First-run setup guide",
       "controls": ["setup steps", "provider and network actions", "continue and back"],
       "states": ["initial", "completed step", "validation error"],
