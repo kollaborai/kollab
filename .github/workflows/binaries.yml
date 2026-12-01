@@ -297,7 +297,7 @@ jobs:
           ln -s /Applications "$staging/Applications"
           hdiutil create -volname "Kollab" -srcfolder "$staging" \
             -ov -format UDZO "dist/desktop/${base}.dmg"
-          rm -rf "$staging"
+          # The hosted runner is discarded after the job; leave staging intact.
           (
             cd dist/desktop
             for asset in "${base}.app.zip" "${base}.dmg"; do
