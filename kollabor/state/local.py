@@ -1784,61 +1784,6 @@ class LocalStateService(StateService):
         if reported != effort:
             raise ValueError(f"ACP harness accepted effort {effort!r} but reports {reported!r}")
 
-    @staticmethod
-    async def _apply_acp_choice(
-        orchestrator: Any, model: str, effort: str
-    ) -> None:
-        """Apply a session model/effort pair without persisting either value."""
-        from kollabor_ai.acp_options import find_option, option_values
-
-        options = orchestrator.advertised_config_options()
-        targets = []
-        for category, value in (("model", model), ("thought_level", effort)):
-            if not value:
-                continue
-            option = find_option(options, category)
-            if option is None and category == "thought_level":
-                option = find_option(options, "effort")
-            offered = option_values(option)
-            if option is None or value not in offered:
-                raise ValueError(
-                    f"ACP harness does not offer {category} {value!r}; "
-                    f"available: {', '.join(offered) or 'none'}"
-                )
-            targets.append((str(option["id"]), value, option.get("currentValue")))
-
-        attempted = []
-        try:
-            for option_id, value, previous in targets:
-                attempted.append((option_id, previous))
-                updated = await orchestrator.set_config_option(
-                    option_id, value, persist=False
-                )
-                reported = next(
-                    (item.get("currentValue") for item in updated or []
-                     if item.get("id") == option_id),
-                    None,
-                )
-                if reported != value:
-                    raise ValueError(
-                        f"ACP harness accepted {option_id} {value!r} "
-                        f"but reports {reported!r}"
-                    )
-        except Exception as exc:
-            rollback_failed = False
-            for option_id, previous in reversed(attempted):
-                if previous is None:
-                    rollback_failed = True
-                    continue
-                try:
-                    await orchestrator.set_config_option(
-                        option_id, str(previous), persist=False
-                    )
-                except Exception:
-                    rollback_failed = True
-            suffix = "; previous harness settings could not be fully restored" if rollback_failed else ""
-            raise ValueError(f"ACP session choice failed: {exc}{suffix}") from None
-
     async def set_active_profile(
         self,
         name: str,
@@ -2136,6 +2081,8 @@ class LocalStateService(StateService):
                     type(e).__name__,
                 )
         if str(target_provider).lower() == "acp":
+            if model:
+                raise ValueError("ACP profile owns model settings")
             if orchestrator is None:
                 raise ValueError("ACP profile unavailable: orchestrator is not running")
             loadout_model = (
@@ -2143,19 +2090,8 @@ class LocalStateService(StateService):
                 if loadout is not None else None
             )
             loadout_effort = loadout.effort if loadout is not None else ""
-            selected_model = model or loadout_model or ""
-            selected_effort = effort if effort is not None else loadout_effort
-            selected_choice = (
-                (selected_model, selected_effort)
-                if loadout is not None or model or effort is not None
-                else None
-            )
             harness_entry = bool(
-                loadout is not None
-                and loadout.implicit
-                and not loadout_model
-                and not model
-                and effort is None
+                loadout is not None and loadout.implicit and not loadout_model
             )
             running_same = (
                 loadout is None
@@ -2164,9 +2100,9 @@ class LocalStateService(StateService):
                 and getattr(current_profile, "name", None) == name
                 and getattr(orchestrator, "active", False) is True
             )
-            if running_same and selected_choice is not None:
-                # Apply both session settings together on the running harness.
-                await self._apply_acp_choice(orchestrator, *selected_choice)
+            if running_same and effort:
+                # Effort only, on the running harness: no restart.
+                await self._apply_acp_effort(orchestrator, effort)
                 ok = True
             else:
                 previous = (
@@ -2210,10 +2146,10 @@ class LocalStateService(StateService):
                         # itself: start bare and drop any stale override.
                         orchestrator._loadout_override = None
                         await orchestrator.start(target_profile)
-                    elif selected_choice is not None:
+                    elif loadout is not None:
                         await orchestrator.start(
                             target_profile,
-                            loadout=selected_choice,
+                            loadout=(loadout_model, loadout_effort),
                         )
                     else:
                         await orchestrator.start(target_profile)
@@ -2232,7 +2168,7 @@ class LocalStateService(StateService):
                         "adapter command and profile settings."
                         + ("" if restored else not_restarted)
                     ) from None
-                if selected_choice is not None:
+                if loadout is not None:
                     # Mirror LoadoutManager.activate(): confirm the harness
                     # actually applied the loadout before the provider
                     # profile is persisted.
@@ -2242,28 +2178,26 @@ class LocalStateService(StateService):
                         options = orchestrator.advertised_config_options()
                         model_opt = find_option(options, "model")
                         effort_opt = find_option(options, "thought_level") or find_option(options, "effort")
-                        if selected_model and (
+                        if loadout_model and (
                             not model_opt
-                            or model_opt.get("currentValue") != selected_model
+                            or model_opt.get("currentValue") != loadout_model
                         ):
                             raise ValueError(
-                                "ACP harness did not apply the "
-                                f"{'loadout' if loadout is not None else 'selected'} model"
+                                "ACP harness did not apply the loadout model"
                             )
-                        if selected_effort and not (loadout is not None and effort) and (
+                        if loadout_effort and (
                             not effort_opt
-                            or effort_opt.get("currentValue") != selected_effort
+                            or effort_opt.get("currentValue") != loadout_effort
                         ):
                             raise ValueError(
-                                "ACP harness did not apply the "
-                                f"{'loadout' if loadout is not None else 'selected'} effort"
+                                "ACP harness did not apply the loadout effort"
                             )
                     except BaseException as exc:
                         # A rejected loadout restores the previous harness.
                         if not await restore_previous() and isinstance(exc, Exception):
                             raise ValueError(f"{exc}{not_restarted}") from None
                         raise
-                if effort and (loadout is not None or selected_choice is None):
+                if effort:
                     try:
                         await self._apply_acp_effort(orchestrator, effort)
                     except BaseException as exc:
