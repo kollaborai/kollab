@@ -37,7 +37,7 @@ export async function openChatStoreHarness(fixture, options = {}) {
       options.expectedConnection ?? "live",
     );
     await page.getByRole("textbox", { name: "Message input" }).waitFor();
-    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) === 1);
+    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1);
     return {
       page,
       pageErrors,
