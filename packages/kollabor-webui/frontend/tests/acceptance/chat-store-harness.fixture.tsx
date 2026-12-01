@@ -1,11 +1,12 @@
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ChatRow, ChatStreamCursor, ChatStreamEvent, InputInfo, TurnInfo } from "../../src/chat-stream";
 import { ChatStoreProvider, LiveChatStore, type ChatTransport, useChatStore } from "../../src/chat-store";
 import { useChatRuntime } from "../../src/chat-runtime";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "../../src/components/PermissionTool";
 import { Thread } from "../../src/components/Thread";
+import { TooltipProvider } from "../../src/components/ui/tooltip";
 import { WebQueuePanelMount } from "../../src/components/web-queue/WebQueuePanelMount";
 import "../../src/styles.css";
 
@@ -21,6 +22,9 @@ declare global {
       permissionResponses: PermissionResponseRecord[];
       acceptedInputIds: string[];
       publish: (type: string, data: unknown) => void;
+      release?: (ok: boolean) => void;
+      /** Mounts the thread again, as leaving a chat and coming back does. */
+      remount?: () => void;
     };
   }
 }
@@ -56,6 +60,11 @@ class ChatStoreTransport implements ChatTransport {
         // The daemon accepted this input but the HTTP response was lost.
         // The row is held back until the retry to exercise idempotent resend.
         throw new TypeError("Failed to fetch");
+      }
+      if (input.text.includes("slow ") && attemptsForText === 1) {
+        // Held until the test answers it, like a send to an agent on another computer.
+        const ok = await new Promise<boolean>((resolve) => { window.chatHarness.release = resolve; });
+        if (!ok) return new Response(JSON.stringify({ detail: "rejected" }), { status: 400 });
       }
       if (input.text === "explicit rejection") {
         return new Response(JSON.stringify({ detail: "rejected" }), { status: 400 });
@@ -228,13 +237,15 @@ function RuntimeRoot() {
 }
 
 function Fixture() {
+  const [mount, setMount] = useState(0);
+  window.chatHarness.remount = () => setMount((count) => count + 1);
   useEffect(() => {
     store.start();
     return () => store.dispose();
   }, []);
   return (
     <ChatStoreProvider store={store}>
-      <RuntimeRoot />
+      <RuntimeRoot key={mount} />
       <StoreProbe />
     </ChatStoreProvider>
   );
@@ -242,4 +253,4 @@ function Fixture() {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("acceptance fixture root is missing");
-createRoot(root).render(<Fixture />);
+createRoot(root).render(<TooltipProvider><Fixture /></TooltipProvider>);
