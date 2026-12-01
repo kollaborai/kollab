@@ -3599,7 +3599,7 @@ class QueueProcessor:
 
             # Step 6: Execute native tools (batch via native_tools_handler)
             native_results = []
-            if has_native_tools:
+            if has_native_tools and not pipe_budget_stop:
                 tool_count = len(raw_tool_calls)
                 tool_desc = (
                     raw_tool_calls[0].name if tool_count == 1 else f"{tool_count} tools"
@@ -3636,7 +3636,7 @@ class QueueProcessor:
 
             # Step 7: Execute XML tools (incremental)
             xml_tool_results = []
-            if all_tools:
+            if all_tools and not pipe_budget_stop:
                 if not suppress_display:
                     # Execute tools one at a time and display each result
                     # incrementally so the user sees progress in real time.
