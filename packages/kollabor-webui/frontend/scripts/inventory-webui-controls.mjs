@@ -21,12 +21,13 @@ export function extractControlCandidates(text, filename) {
     if (!node || typeof node !== "object") return;
     if (node.type === "JSXOpeningElement") {
       const tag = tagName(node.name);
-      const hasInteractiveAttribute = node.attributes.some(
-        (attribute) => attribute.type === "JSXAttribute"
-          && attribute.name.type === "JSXIdentifier"
-          && interactiveAttribute.test(attribute.name.name),
+      const hasInteractiveAttributeOrSpread = node.attributes.some(
+        (attribute) => attribute.type === "JSXSpreadAttribute"
+          || (attribute.type === "JSXAttribute"
+            && attribute.name.type === "JSXIdentifier"
+            && interactiveAttribute.test(attribute.name.name)),
       );
-      if (intrinsic.has(tag) || component.test(tag) || hasInteractiveAttribute) {
+      if (intrinsic.has(tag) || component.test(tag) || hasInteractiveAttributeOrSpread) {
         const attributes = {};
         for (const attribute of node.attributes) {
           if (attribute.type !== "JSXAttribute" || attribute.name.type !== "JSXIdentifier") continue;
