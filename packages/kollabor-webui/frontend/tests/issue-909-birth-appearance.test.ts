@@ -42,8 +42,9 @@ describe("versioned gem birth appearance contract", () => {
 
   it("draws Unicode location keys accepted by the identity key contract", () => {
     for (const entry of corpus.browserKeys) {
-      expect(resolveGemLook({}, entry.key, GEM_LOOK_VOCABULARY), entry.key).toEqual(entry.browser);
-      expect(resolveGemLook({}, entry.key, GEM_LOOK_VOCABULARY), entry.key).toEqual(entry.browser);
+      const first = resolveGemLook({}, entry.key, GEM_LOOK_VOCABULARY);
+      expect(first, entry.key).toEqual(entry.browser);
+      expect(resolveGemLook({}, entry.key, GEM_LOOK_VOCABULARY), entry.key).toEqual(first);
     }
   });
 });
