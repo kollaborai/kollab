@@ -26,6 +26,23 @@ cat file.py | kollab "explain this code" -p
 git diff | kollab "write a commit message" -p
 ```
 
+### JSON result
+
+Add `--json` to emit one JSON object on stdout instead of reply text:
+
+```bash
+echo "say ok" | kollab -p --json
+```
+
+`result` contains the final reply, `status` is `finished`, `timeout`, or
+`error`, and `error` is failure text or null. `tool_calls` lists each tool's
+`name` and `success`. `usage` contains `input_tokens`, `output_tokens`, and
+`cost_usd`; unavailable totals are null, including when any turn has unknown
+usage or pricing. `session` is the conversation session ID or null. Usage uses
+the usage ledger's pricing and honors `plugins.usage_ledger.price_table` even
+when persistent ledger recording is disabled. The default text output is unchanged.
+Consumers should allow additional stop reasons such as `max_turns` and `budget`.
+
 ### With Timeout
 
 ```bash
@@ -62,10 +79,21 @@ cat code.py | kollab "find bugs" -p
 | Argument | Description | Default |
 |----------|-------------|---------|
 | `-p, --pipe` | Enable pipe mode | Off |
-| `--timeout` | Timeout duration | varies by provider |
+| `--approval MODE` | Choose `confirm_all`, `default`, `auto_approve_edits`, or `trust_all` for this pipe run; does not change saved configuration | Configured mode |
+| `--tools NAMES` | Limit this run to comma-separated registered tool names (for example, `file-read,terminal`). This only narrows the active agent's tool list; `*` keeps the bundle's full list. | All tools allowed by the active agent |
+| `--timeout` | Timeout duration | 2min |
+| `--json` | Emit one JSON result in pipe mode | Off |
 
-note: there is no global default of 2min. timeout comes from the profile
-      (defaults to 0 = no timeout in LLMProfile).
+When a pipe tool call needs approval under the selected mode, Kollab returns a
+tool result saying it needs approval instead of waiting for an interactive
+confirmation. For example, `kollab -p --approval confirm_all` requires approval
+for every tool call. This option only applies to pipe runs; voice and web
+sessions keep their existing approval behavior.
+
+Unknown tool names are rejected during CLI argument parsing, before a model
+request. The option applies only to pipe mode. For example, `cat review.txt |
+kollab -p --tools file-read` keeps write tools out of the model's tool list and
+rejects any write-tool call.
 
 ## Exit Behavior
 
@@ -74,7 +102,11 @@ Pipe mode exits after:
 2. Timeout is reached
 3. Error occurs
 
-Exit code 0 on success, non-zero on errors.
+Exit code 0 on success, 124 on timeout, and non-zero on errors. On timeout,
+JSON `result` contains any reply text streamed so far. Each usage count is
+`null` if any contributing request did not report that count; cost is `null`
+when either count or pricing is unknown. Provider-omitted counts remain `null`
+even when Kollab estimates usage for its status display.
 
 ## Configuration
 

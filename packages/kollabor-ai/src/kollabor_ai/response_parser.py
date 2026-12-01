@@ -71,6 +71,9 @@ class FileOperationParser:
         )
         self.read_pattern = re.compile(r"<read>(.*?)</read>", re.DOTALL | re.IGNORECASE)
         self.grep_pattern = re.compile(r"<grep>(.*?)</grep>", re.DOTALL | re.IGNORECASE)
+        self.file_find_pattern = re.compile(
+            r"<file-find>(.*?)</file-find>", re.DOTALL | re.IGNORECASE
+        )
 
         # Special pattern for agent/skill file generation
         # Uses @@@FILE/@@@END syntax to avoid XML tag conflicts
@@ -202,6 +205,14 @@ class FileOperationParser:
         operations.extend(
             self._parse_operations(
                 self.grep_pattern, self._parse_grep_block, text_without_content, "grep"
+            )
+        )
+        operations.extend(
+            self._parse_operations(
+                self.file_find_pattern,
+                self._parse_file_find_block,
+                text_without_content,
+                "file-find",
             )
         )
 
@@ -566,6 +577,13 @@ class FileOperationParser:
 
         return result
 
+    def _parse_file_find_block(self, content: str) -> Dict[str, Any]:
+        """Parse a workspace filename search block."""
+        return {
+            "type": "file_find",
+            "pattern": self._extract_tag("pattern", content).strip(),
+        }
+
 
 class ResponseParser:
     """Parse and extract structured content from LLM responses.
@@ -591,6 +609,7 @@ class ResponseParser:
         # Supports: <terminal>cmd</terminal>
         #           <terminal background="true" name="server">cmd</terminal>
         #           <terminal timeout="5m" cwd="/path">cmd</terminal>
+        self.git_pattern = re.compile(r"<git>\s*<action>(.*?)</action>\s*</git>", re.DOTALL | re.IGNORECASE)
         self.terminal_pattern = re.compile(
             r"<terminal\s*([^>]*?)>(.*?)</terminal>", re.DOTALL | re.IGNORECASE
         )
@@ -982,6 +1001,12 @@ class ResponseParser:
         )
 
         commands = []
+
+        for i, match in enumerate(self.git_pattern.finditer(text_without_content)):
+            commands.append({
+                "type": "git", "id": f"git_{i}", "action": unescape(match.group(1).strip()),
+                "raw": match.group(0), "_position": match.start(),
+            })
 
         # Extract <terminal> tags with attributes
         for i, match in enumerate(self.terminal_pattern.finditer(text_without_content)):
@@ -1413,6 +1438,7 @@ class ResponseParser:
         cleaned = self._sanitize_thinking_tags(content)
 
         # Remove terminal tags but preserve content structure
+        cleaned = self.git_pattern.sub("", cleaned)
         cleaned = self.terminal_pattern.sub("", cleaned)
         cleaned = self.terminal_status_pattern.sub("", cleaned)
         cleaned = self.terminal_output_pattern.sub("", cleaned)

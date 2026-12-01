@@ -427,9 +427,13 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .routes.permissions import router as permissions_router
     from .routes.profiles import router as profiles_router
     from .routes.sessions import router as sessions_router
+    from .routes.stream import router as stream_router
+    from .routes.web_queue import router as web_queue_router
 
     opens = [Depends(open_named_session)]
     app.include_router(sessions_router, dependencies=opens)
+    app.include_router(stream_router, dependencies=opens)
+    app.include_router(web_queue_router, dependencies=opens)
     app.include_router(messages_router, dependencies=opens)
     app.include_router(permissions_router, dependencies=opens)
     app.include_router(profiles_router)
@@ -460,11 +464,9 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(artifacts_router)
     app.include_router(teams_router)
 
-    from .routes.pr_chain import router as pr_chain_router
     from .routes.sidebar import router as sidebar_router
     from .routes.workspaces import router as workspaces_router
 
-    app.include_router(pr_chain_router)
     app.include_router(sidebar_router)
     app.include_router(workspaces_router)
 

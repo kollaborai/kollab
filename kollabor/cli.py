@@ -40,7 +40,12 @@ if sys.platform == "win32":
 # Import from the same directory
 from kollabor_ai.profile_manager import EFFORT_LEVELS
 
-from .application import InvalidACPLoadoutError, TerminalLLMChat, UnknownLLMError
+from .application import (
+    ApplicationCleanupIncompleteError,
+    InvalidACPLoadoutError,
+    TerminalLLMChat,
+    UnknownLLMError,
+)
 from .hub_env import hub_disabled_by_env
 from .logging import setup_bootstrap_logging
 from .version import __version__, get_build_provenance
@@ -268,6 +273,28 @@ def _resolve_font_dir() -> Path | None:
     return None
 
 
+def parse_tool_allowlist(value: str) -> list[str]:
+    """Parse and validate a per-run allowlist against registered tool names."""
+    names = [name.strip() for name in value.split(",")]
+    if not names or any(not name for name in names):
+        raise argparse.ArgumentTypeError(
+            "--tools requires comma-separated tool names"
+        )
+
+    unique_names = list(dict.fromkeys(names))
+    from kollabor_agent.tool_registry import get_registry
+
+    known_names = set(get_registry().names())
+    unknown = [name for name in unique_names if name != "*" and name not in known_names]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"Unknown tool name(s): {', '.join(unknown)}"
+        )
+    if "*" in unique_names:
+        return ["*"]
+    return unique_names
+
+
 def parse_arguments(
     plugin_classes: Optional[list] = None,
     argv: Optional[list[str]] = None,
@@ -414,6 +441,29 @@ Telegram bridge setup (run inside interactive mode):
         "--pipe",
         action="store_true",
         help="Pipe mode: process input and exit (requires -p flag or stdin redirect)",
+    )
+
+    parser.add_argument(
+        "--approval",
+        choices=("confirm_all", "default", "auto_approve_edits", "trust_all"),
+        metavar="MODE",
+        help="Approval mode for this pipe run (default: configured mode)",
+    )
+
+    parser.add_argument(
+        "--tools",
+        type=parse_tool_allowlist,
+        default=None,
+        metavar="NAMES",
+        help=(
+            "Comma-separated tool names allowed for this pipe run; narrows the "
+            "active agent's tool list (use * for all bundle tools)"
+        ),
+    )
+
+    parser.add_argument(
+        "--json", action="store_true",
+        help="Output one machine-readable result for a pipe run",
     )
 
     parser.add_argument(
@@ -1335,6 +1385,13 @@ async def async_main() -> None:
         and not is_attach
     )
 
+    if getattr(args, "tools", None) is not None and not pipe_mode_active:
+        args._parser.error("--tools requires pipe mode")
+
+    if getattr(args, "json", False) and not pipe_mode_active:
+        print("Error: --json requires pipe mode", file=sys.stderr)
+        sys.exit(1)
+
     piped_input = None
     initial_message = None
 
@@ -1367,6 +1424,7 @@ async def async_main() -> None:
             initial_message = args.query.strip()
 
     app = None
+    first_cleanup_failure: ApplicationCleanupIncompleteError | None = None
     try:
         logger.info("Creating application instance...")
 
@@ -1411,7 +1469,14 @@ async def async_main() -> None:
                 sys.exit(1)
 
             # Pipe mode: send input and exit after response
-            await app.start_pipe_mode(piped_input, timeout=timeout_seconds)
+            if getattr(args, "json", False):
+                from kollabor.pipe_json import run_json_pipe
+
+                exit_code = await run_json_pipe(app, piped_input, timeout_seconds)
+                if exit_code:
+                    sys.exit(exit_code)
+            else:
+                await app.start_pipe_mode(piped_input, timeout=timeout_seconds)
         else:
             # Interactive mode (with optional initial message)
             ready_event = getattr(app, "_startup_ready", None)
@@ -1446,6 +1511,9 @@ async def async_main() -> None:
     except KeyboardInterrupt:
         # print("\n\nApplication interrupted by user")
         logger.info("Application interrupted by user")
+    except ApplicationCleanupIncompleteError as e:
+        first_cleanup_failure = e
+        logger.warning("Application cleanup incomplete; retrying before exit: %s", e)
     except (UnknownLLMError, InvalidACPLoadoutError) as e:
         print(f"Error: {e}", file=sys.stderr)
         from kollabor.daemon import report_detached_startup
@@ -1470,13 +1538,40 @@ async def async_main() -> None:
     finally:
         # Ensure cleanup happens even if startup fails (skip if in pipe mode and already cleaned up)
         pipe_mode = getattr(app, "pipe_mode", False) if app else False
-        if app and not app._startup_complete and not pipe_mode:
+        retry_cleanup = (
+            not pipe_mode
+            or first_cleanup_failure is not None
+            or not getattr(app, "_cleanup_complete", False)
+        )
+        if app and not app._startup_complete and retry_cleanup:
             logger.info("Performing emergency cleanup after startup failure...")
+            pending_error = sys.exception()
+            cleanup_error: BaseException | None = None
             try:
-                await app.cleanup()
-            except Exception as cleanup_error:
+                cleanup_completed = await app.cleanup()
+                if cleanup_completed is not True:
+                    cleanup_error = ApplicationCleanupIncompleteError(
+                        "Emergency cleanup did not complete; queue workers may still be active"
+                    )
+                else:
+                    cleanup_error = None
+            except BaseException as error:
+                cleanup_error = error
+            if cleanup_error is not None:
                 logger.error(f"Emergency cleanup failed: {cleanup_error}")
-                # print("Warning: Some resources may not have been cleaned up properly")
+                if (
+                    isinstance(pending_error, SystemExit)
+                    and pending_error.code not in (None, 0)
+                ):
+                    pending_error.add_note(
+                        "Emergency cleanup also failed: "
+                        f"{type(cleanup_error).__name__}: {cleanup_error}"
+                    )
+                else:
+                    cause = pending_error or first_cleanup_failure
+                    if cause is not None and cause is not cleanup_error:
+                        raise cleanup_error from cause
+                    raise cleanup_error
 
 
 def _hub_config_flag(key: str) -> bool:
@@ -1724,14 +1819,36 @@ def _directory_children(
     return children
 
 
-def _cli_is_hub_agent_context() -> bool:
-    """Whether a mesh-wide CLI stop was launched from a local Hub agent.
+def _cli_hub_presence_pids(extra_dirs: list[Path] | None = None) -> set[int]:
+    """Pids named by every Hub presence record on this machine. An unreadable record raises."""
+    from plugins.hub import presence as hub_presence
 
-    Tool-shell environment markers are a deny-only hint: background terminal
-    commands intentionally strip them. Process ancestry is checked against all
-    known local Hub presence roots, including legacy and shared-socket layouts,
-    so changing the command's working directory or HOME cannot hide its agent
-    parent. If that context cannot be read, fail closed.
+    agent_pids: set[int] = set()
+    presence_dirs = hub_presence.all_presence_dirs(extra_dirs=extra_dirs, strict=True)
+    for presence_dir in presence_dirs:
+        for path in _directory_children(presence_dir):
+            if not path.name.endswith(".json"):
+                continue
+            with path.open() as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                raise ValueError(f"invalid Hub presence record: {path.name}")
+            pid = int(data.get("pid") or 0)
+            if pid > 0:
+                agent_pids.add(pid)
+    return agent_pids
+
+
+def _cli_is_hub_agent_context() -> bool | None:
+    """Whether mesh-wide stop was launched from a local Hub agent.
+
+    Tool-shell markers are deny-only, including when background commands strip
+    them and ancestry must be checked. Process ancestry covers all known local
+    Hub presence roots so HOME and cwd changes cannot hide an agent parent. A
+    code-terminal PTY does not prove who is driving its input, so it cannot
+    grant an operator exception. An unreadable ancestry or presence scan returns
+    ``None`` so callers can refuse with a diagnostic that distinguishes
+    uncertainty from agent access.
     """
 
     from plugins.hub.network_halt import TOOL_SHELL_VARS
@@ -1742,7 +1859,6 @@ def _cli_is_hub_agent_context() -> bool:
     try:
         from kollabor_config import config_utils
         from kollabor_config.config_utils import get_config_directory
-        from plugins.hub import presence as hub_presence
 
         process_ids = _current_process_and_ancestors()
         config_dir = get_config_directory()
@@ -1803,27 +1919,13 @@ def _cli_is_hub_agent_context() -> bool:
                     )
                 hub_dirs.append(selected_hub_dir)
                 extra_presence_dirs.append(selected_hub_dir / "presence")
-        presence_dirs = hub_presence.all_presence_dirs(
-            extra_dirs=extra_presence_dirs, strict=True
-        )
-        agent_pids = set()
-        for presence_dir in presence_dirs:
-            for path in _directory_children(presence_dir):
-                if not path.name.endswith(".json"):
-                    continue
-                with path.open() as fh:
-                    data = json.load(fh)
-                if not isinstance(data, dict):
-                    raise ValueError(f"invalid Hub presence record: {path.name}")
-                pid = int(data.get("pid") or 0)
-                if pid > 0:
-                    agent_pids.add(pid)
+        agent_pids = _cli_hub_presence_pids(extra_presence_dirs)
         return bool(process_ids & agent_pids)
-    except Exception as exc:  # noqa: BLE001 - uncertainty must not grant mesh-wide stop
+    except Exception as exc:  # noqa: BLE001 - uncertainty cannot grant stop-all
         logging.getLogger(__name__).warning(
             "cannot verify Hub CLI caller ancestry; refusing stop all: %s", exc
         )
-        return True
+        return None
 
 
 def _row_is_generation(row: dict, selected: dict) -> bool:
@@ -2394,7 +2496,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
             # markers alone are insufficient because background terminal
             # commands filter them, so also check the caller's process tree.
             # --confirm is argv and cannot grant an agent an override.
-            if _cli_is_hub_agent_context():
+            agent_context = _cli_is_hub_agent_context()
+            if agent_context is None:
+                print(
+                    "refusing `stop all`: could not verify caller context; "
+                    "the ancestry and Hub presence check failed.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if agent_context:
                 print(
                     "refusing `stop all`: agent-context present; agents may "
                     "only stop agents they started (run from an operator shell).",
@@ -3741,8 +3851,8 @@ def _is_agent_launch_argv(argv: list[str]) -> bool:
     return False
 
 
-def cli_main() -> None:
-    """Synchronous entry point for pip-installed CLI command."""
+def _cli_main() -> None:
+    """Run the synchronous CLI entry point."""
     if sys.argv[1:2] == ["plugin"]:
         from kollabor_plugins.cli import main as plugin_main
 
@@ -3954,3 +4064,56 @@ def cli_main() -> None:
         except Exception:
             pass
         sys.exit(1)
+
+
+def cli_main() -> None:
+    """Run the CLI, protecting JSON stdout from startup and cleanup output."""
+    if "--json" not in sys.argv[1:] or any(arg in sys.argv[1:] for arg in ("-h", "--help")):
+        _cli_main()
+        return
+
+    import contextlib
+    import io
+
+    output = io.StringIO()
+    diagnostics = io.StringIO()
+    code = 0
+    failure = None
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(diagnostics):
+        try:
+            _cli_main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+        except Exception as exc:
+            code = 1
+            failure = str(exc) or type(exc).__name__
+    diagnostic = diagnostics.getvalue()
+    if diagnostic:
+        sys.stderr.write(diagnostic)
+    result = None
+    for line in reversed(output.getvalue().splitlines()):
+        try:
+            candidate = json.loads(line)
+        except ValueError:
+            continue
+        fields = {"status", "result", "usage", "tool_calls", "session", "error"}
+        if isinstance(candidate, dict) and fields <= candidate.keys():
+            result = candidate
+            break
+    if result is None:
+        result = {
+            "result": "", "status": "error",
+            "error": failure or diagnostic.strip() or "Pipe run did not produce a result",
+            "tool_calls": [],
+            "usage": {"input_tokens": None, "output_tokens": None, "cost_usd": None},
+            "session": None,
+        }
+    elif failure or (code and result["status"] == "finished"):
+        result["status"] = "error"
+        result["error"] = failure or diagnostic.strip() or f"Pipe run exited with status {code}"
+    # docs/specs/pipe-json-result.md: an error status always exits 1.
+    if result["status"] == "error":
+        code = 1
+    print(json.dumps(result))
+    if code:
+        raise SystemExit(code)

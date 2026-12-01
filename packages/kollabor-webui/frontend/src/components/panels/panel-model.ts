@@ -10,8 +10,12 @@ export type SettingsTab =
   | "phonelink"
   | "voice"
   | "plugins"
-  | "prompts";
-export type PanelTab = Exclude<SettingsTab, "session" | "phonelink" | "plugins">;
+  | "prompts"
+  | "cron";
+export type PanelTab = Exclude<
+  SettingsTab,
+  "session" | "phonelink" | "plugins" | "cron"
+>;
 
 /** A step to run once the tab is ready: `/connect code`, `/connect knocks`. */
 export type PanelIntent = "new_code" | "knocks" | "halt";
@@ -54,6 +58,11 @@ export const SETTINGS_TABS: readonly {
     label: "Prompts",
     scope: "Shared libraries and each role's picks, saved in ~/.kollab",
   },
+  {
+    id: "cron",
+    label: "Schedules",
+    scope: "Scheduled prompts on every live agent",
+  },
 ];
 
 /** The daemon panel behind each non-session tab (key == slash command). */
@@ -76,6 +85,8 @@ const TAB_FOR_PANEL: Record<string, PanelTab> = {
   voice: "voice",
   prompts: "prompts",
 };
+
+export const PANEL_COMMAND_NAMES = Object.keys(TAB_FOR_PANEL);
 
 const BARE_COMMAND = /^\/([A-Za-z0-9][A-Za-z0-9_-]*)(?:[ \t]+([A-Za-z]+))?$/;
 

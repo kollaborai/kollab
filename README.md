@@ -560,9 +560,12 @@ state, and uses the Responses API with your OpenAI account.
 ```bash
 kollab "What is the capital of France?"
 echo "Explain this code" | kollab -p
+echo "say ok" | kollab -p --json  # Result, status, tools, usage and session
 cat document.txt | kollab "summarize this" -p
 git diff | kollab "write a concise commit message" -p --timeout 30s
 ```
+
+See [pipe mode](docs/features/pipe-mode.md) for JSON fields and exit codes.
 
 ### Launch Agents
 
@@ -735,6 +738,10 @@ uv run python -m ruff check --select E9,F63,F7,F82 kollabor packages plugins tes
 uv run python -m py_compile kollabor/cli.py kollabor_cli_main.py plugins/hub/plugin.py
 ```
 
+Pytest warnings remain enabled. An unraisable exception raised while a coroutine
+is finalized is an error, so assertions inside an async test cannot pass without
+being awaited.
+
 For contribution guidance, see [CONTRIBUTING.md](https://github.com/kollaborai/kollab/blob/main/CONTRIBUTING.md). For agent and
 architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob/main/AGENTS.md), [CLAUDE.md](https://github.com/kollaborai/kollab/blob/main/CLAUDE.md), and
 [docs/architecture/README.md](https://github.com/kollaborai/kollab/blob/main/docs/architecture/README.md).
@@ -753,7 +760,7 @@ architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob
 - [Voice Mode](https://github.com/kollaborai/kollab/blob/main/docs/features/voice-mode.md)
 - [Hub Quick Start](https://github.com/kollaborai/kollab/blob/main/docs/guides/hub-quick-start.md)
 - [Tasks and Checkpoints](https://github.com/kollaborai/kollab/blob/main/docs/features/tasks.md)
-- [Tool Calling](https://github.com/kollaborai/kollab/blob/main/docs/features/tools.md)
+- [Tool Calling](https://github.com/kollaborai/kollab/blob/main/docs/features/tools/overview.md)
 - [Attach Mode](https://github.com/kollaborai/kollab/blob/main/docs/features/attach-mode.md)
 - [Agent Network Architecture](https://github.com/kollaborai/kollab/blob/main/docs/architecture/agent-network.md)
 - [Command Reference](https://github.com/kollaborai/kollab/blob/main/docs/reference/commands.md)

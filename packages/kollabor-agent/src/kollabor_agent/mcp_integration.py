@@ -233,6 +233,18 @@ class MCPServerConnection:
                 f"MCP server {self.server_name} initialization failed: "
                 f"No response (timeout, connection lost, or process crashed)"
             )
+            # A dropped connection can be seen before the child is reaped. Give the
+            # exit a moment so its status is reported, unless close() is already
+            # ending the connection.
+            if (
+                self.process
+                and self.process.returncode is None
+                and not self._close_lock.locked()
+            ):
+                try:
+                    await asyncio.wait_for(self.process.wait(), timeout=1)
+                except asyncio.TimeoutError:
+                    pass
             # Check if process is still running
             if self.process and self.process.returncode is not None:
                 logger.error(
@@ -244,6 +256,10 @@ class MCPServerConnection:
                         await asyncio.wait_for(asyncio.shield(self._stderr_task), timeout=1)
                     except asyncio.TimeoutError:
                         pass
+                    except asyncio.CancelledError:
+                        current_task = asyncio.current_task()
+                        if current_task is not None and current_task.cancelling():
+                            raise
                 logger.error(
                     "MCP server %s emitted %d diagnostic bytes (content omitted)",
                     self.server_name,
@@ -746,6 +762,7 @@ class MCPIntegration:
         self.user_token = user_token
         self.session_id = session_id
         self._agent_manager = agent_manager
+        self._run_tools: Optional[List[str]] = None
         self.workspace = Path(workspace).expanduser().resolve() if workspace else Path.cwd().resolve()
 
         # MCP configuration directories (local project first, then global)
@@ -1833,14 +1850,24 @@ class MCPIntegration:
         """
         # Try to get from agent_manager if available
         agent_manager = getattr(self, '_agent_manager', None)
+        tools = None
         if agent_manager:
             active_agent = agent_manager.get_active_agent()
             tools = get_agent_tool_scope(active_agent)
-            if tools:
-                return tools
 
-        # No bundle — all tools (legacy default)
-        return None
+        # The per-run CLI scope only narrows the bundle's declared list.
+        run_tools = getattr(self, "_run_tools", None)
+        if run_tools is None:
+            return tools
+        if tools is None:
+            return list(run_tools)
+        return [name for name in tools if name in run_tools]
+
+    def set_run_tool_scope(self, allowed_tools: Optional[List[str]]) -> None:
+        """Set a per-run scope used when exposing native tool schemas."""
+        if allowed_tools is not None and "*" in allowed_tools:
+            allowed_tools = None
+        self._run_tools = list(allowed_tools) if allowed_tools is not None else None
 
     def _get_registry_tools(self) -> Optional[List[Dict[str, Any]]]:
         """Get built-in tools from the unified tool registry.

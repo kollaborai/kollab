@@ -197,6 +197,8 @@ class ProfileSnapshot(Snapshot):
     description: str = ""
     is_active: bool = False
     effort: str = ""  # reasoning effort the next request will send, "" = model default
+    model_override_env: str = ""  # variable that supplied the effective model, if any
+    effort_override_env: str = ""  # variable that supplied the effective effort, if any
 
 
 @dataclass

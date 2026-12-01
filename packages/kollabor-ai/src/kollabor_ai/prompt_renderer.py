@@ -31,12 +31,19 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from .prompt_composition import (
     DEFAULTS_LIBRARY,
+    FALLBACK_HEADER_MARKER,
     active_variant,
     added_sections_text,
+    compose_base_wrapper,
     is_base_section,
     library_store,
 )
-from .prompt_overrides import DEFAULT_BUNDLE, get_default_store
+from .prompt_overrides import (
+    DEFAULT_BUNDLE,
+    SHARED_HEADER_KEY,
+    get_default_store,
+    is_shared_header_path,
+)
 
 if TYPE_CHECKING:
     from kollabor_agent import AgentManager
@@ -247,6 +254,7 @@ class PromptRenderer:
             return prompt_content
 
         result = prompt_content
+        sections_sent: set[str] = set()
         iteration = 0
         max_iterations = 100  # Prevent infinite loops from circular includes
 
@@ -255,7 +263,7 @@ class PromptRenderer:
             iteration += 1
 
             # Step 1: Process file includes first (allows includes to contain commands)
-            result = self._process_includes(result)
+            result = self._process_includes(result, sections_sent)
 
             # Step 1b: session facts render in Python before any shell command runs,
             # so the block works on every OS and names the real agent shell.
@@ -338,7 +346,7 @@ class PromptRenderer:
 
         return result
 
-    def _process_includes(self, content: str) -> str:
+    def _process_includes(self, content: str, sections_sent: set[str]) -> str:
         """Process all file include tags in content.
 
         Args:
@@ -352,9 +360,46 @@ class PromptRenderer:
         if not matches:
             return content
 
-        # Process in reverse order to maintain string positions
+        shared = [
+            match
+            for match in matches
+            if is_shared_header_path(self.base_path / match.group(1).strip())
+        ]
+        ordinary = [match for match in matches if match not in shared]
+        if shared and not ordinary:
+            fallback = {
+                match
+                for match in shared
+                if content.endswith(FALLBACK_HEADER_MARKER, 0, match.start())
+            }
+            authored = [match for match in shared if match not in fallback]
+            selected = None
+            header = ""
+            if SHARED_HEADER_KEY not in sections_sent:
+                candidates = authored + [match for match in shared if match in fallback]
+                for match in candidates:
+                    path = Path(match.group(1).strip())
+                    resolved = path if path.is_absolute() else self.base_path / path
+                    if not resolved.is_file():
+                        continue
+                    header = self._include_file(str(resolved))
+                    selected = match
+                    sections_sent.add(SHARED_HEADER_KEY)
+                    break
+            result = content
+            for match in reversed(shared):
+                start = match.start()
+                replacement = header if match is selected else ""
+                if match in fallback:
+                    start -= len(FALLBACK_HEADER_MARKER)
+                    if replacement:
+                        replacement += "\n"
+                result = result[:start] + replacement + result[match.end():]
+            return result
+
+        # Process ordinary includes in reverse order to maintain string positions.
         result = content
-        for match in reversed(matches):
+        for match in reversed(ordinary):
             file_path = match.group(1).strip()
             start_pos = match.start()
             end_pos = match.end()
@@ -1212,7 +1257,7 @@ class PromptRenderer:
                 return content
 
             # Read file content
-            content = path.read_text(encoding="utf-8")
+            content = compose_base_wrapper(path, path.read_text(encoding="utf-8"))
 
             # Rewrite relative include paths in the included content to be
             # absolute, so nested includes resolve from the included file's
@@ -1224,7 +1269,7 @@ class PromptRenderer:
                     inc_path = m.group(1).strip()
                     if not Path(inc_path).is_absolute():
                         abs_path = (included_dir / inc_path).resolve()
-                        if abs_path.exists():
+                        if abs_path.exists() or is_shared_header_path(abs_path):
                             return f'<trender type="include" path="{abs_path}" />'
                     return m.group(0)
 

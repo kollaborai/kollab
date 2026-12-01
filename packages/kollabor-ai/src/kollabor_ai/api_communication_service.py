@@ -1136,6 +1136,8 @@ class APICommunicationService:
         self.last_token_usage = {
             "prompt_tokens": response.usage.prompt_tokens,
             "completion_tokens": response.usage.completion_tokens,
+            "prompt_tokens_known": response.usage.prompt_tokens_known,
+            "completion_tokens_known": response.usage.completion_tokens_known,
             "total_tokens": response.usage.total_tokens,
             "cache_creation_tokens": response.usage.cache_creation_tokens,
             "cache_read_tokens": response.usage.cache_read_tokens,
@@ -1385,6 +1387,10 @@ class APICommunicationService:
                         final_usage = UsageInfo(
                             prompt_tokens=prompt,
                             completion_tokens=completion,
+                            prompt_tokens_known=(final_usage.prompt_tokens_known or
+                                                 streaming_response.usage.prompt_tokens_known),
+                            completion_tokens_known=(final_usage.completion_tokens_known or
+                                                     streaming_response.usage.completion_tokens_known),
                             total_tokens=prompt + completion,
                             cache_creation_tokens=cache_creation,
                             cache_read_tokens=cache_read,
@@ -1410,6 +1416,8 @@ class APICommunicationService:
                 self.last_token_usage = {
                     "prompt_tokens": final_usage.prompt_tokens,
                     "completion_tokens": final_usage.completion_tokens,
+                    "prompt_tokens_known": final_usage.prompt_tokens_known,
+                    "completion_tokens_known": final_usage.completion_tokens_known,
                     "total_tokens": final_usage.total_tokens,
                     "cache_creation_tokens": final_usage.cache_creation_tokens,
                     "cache_read_tokens": final_usage.cache_read_tokens,
@@ -1433,6 +1441,8 @@ class APICommunicationService:
                     self.last_token_usage = {
                         "prompt_tokens": estimated_prompt,
                         "completion_tokens": estimated_completion,
+                        "prompt_tokens_known": False,
+                        "completion_tokens_known": False,
                         "total_tokens": estimated_prompt + estimated_completion,
                         "cache_creation_tokens": 0,
                         "cache_read_tokens": 0,

@@ -981,6 +981,19 @@ async def get_session_state(session_id: str):
     }
 
 
+@router.get("/{session_id}/goal")
+async def get_session_goal(session_id: str):
+    """Return the daemon's persisted goal binding for its current conversation."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        return await session.state.get_goal_state()
+    except Exception:
+        logger.exception("Session %s goal state unavailable", session_id)
+        raise HTTPException(status_code=502, detail="Goal state unavailable")
+
+
 @router.get("/{session_id}/commands")
 async def list_session_commands(session_id: str):
     """Return the daemon-owned visible slash-command catalog."""
@@ -1034,6 +1047,8 @@ def apply_profile_mirror(
             selected = snapshot
         elif selected is None and getattr(snapshot, "name", None):
             selected = snapshot
+        session._model_override_env = getattr(snapshot, "model_override_env", "") or ""
+        session._effort_override_env = getattr(snapshot, "effort_override_env", "") or ""
         if selected is not None:
             session.profile = selected
             session._profile_revision = getattr(session, "_profile_revision", 0) + 1
