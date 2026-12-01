@@ -4,13 +4,6 @@ import type { EngineApi, Profile, Session, SessionState } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PathText } from "@/components/ui/path-text";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { bundleName, titleCase } from "./panel-model";
 import { VersionsSection } from "./VersionsSection";
@@ -44,6 +37,7 @@ export function SessionSettings({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null,
   );
+  const [profileSearch, setProfileSearch] = useState("");
 
   const sessionLabel = sessionHeading(session, displayName);
   const workspace = String(
@@ -137,31 +131,18 @@ export function SessionSettings({
           >
             Profile
           </label>
-          <Select
-            value={editProfile}
-            onValueChange={setEditProfile}
-            disabled={applyBusy}
-          >
-            <SelectTrigger
-              id="settings-profile"
-              className="w-full min-w-0"
-              aria-label="Session profile"
-            >
-              <SelectValue placeholder="default" />
-            </SelectTrigger>
-            <SelectContent>
-              {profiles.length ? (
-                profiles.map((profile) => (
-                  <SelectItem key={profile.name} value={profile.name}>
-                    {profile.name}
-                    {profile.model ? ` · ${profile.model}` : ""}
-                  </SelectItem>
-                ))
-              ) : (
-                <SelectItem value={editProfile}>{editProfile}</SelectItem>
-              )}
-            </SelectContent>
-          </Select>
+          {profiles.length <= 12 ? (
+            <div className="bg-muted flex max-w-full flex-wrap gap-1 rounded-xl p-1" role="group" aria-label="Session profile">
+              {(profiles.length ? profiles : [{ name: editProfile, model: "" } as Profile]).map((profile) => <Button key={profile.name} type="button" size="sm" variant="ghost" disabled={applyBusy} aria-pressed={editProfile === profile.name} onClick={() => setEditProfile(profile.name)} className={`h-auto min-h-8 max-w-full whitespace-normal px-3 py-1.5 text-xs ${editProfile === profile.name ? "bg-background text-foreground shadow-sm" : ""}`}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              <Input aria-label="Search profiles" value={profileSearch} onChange={(event) => setProfileSearch(event.target.value)} placeholder="Search profiles…" disabled={applyBusy} />
+              <div role="listbox" aria-label="Session profile" className="bg-muted/40 grid max-h-48 gap-1 overflow-y-auto rounded-2xl p-2">
+                {profiles.filter((profile) => `${profile.name} ${profile.model || ""}`.toLowerCase().includes(profileSearch.toLowerCase())).map((profile) => <Button key={profile.name} type="button" role="option" aria-selected={editProfile === profile.name} variant="ghost" size="sm" disabled={applyBusy} onClick={() => setEditProfile(profile.name)} className={`justify-start whitespace-normal text-left ${editProfile === profile.name ? "bg-background shadow-sm" : ""}`}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+              </div>
+            </div>
+          )}
           {selectedACP ? (
             <p className="text-muted-foreground text-xs">
               Model and effort are managed in this harness. Choose another profile to use Kollab model overrides.
@@ -196,7 +177,7 @@ export function SessionSettings({
             className="font-mono text-xs"
           />
         </div>
-        <div className="bg-muted/30 rounded-md p-3 text-xs">
+        <div className="bg-muted/30 rounded-2xl p-3 text-xs">
           {settingsBusy ? (
             <span className="text-muted-foreground">
               Refreshing…

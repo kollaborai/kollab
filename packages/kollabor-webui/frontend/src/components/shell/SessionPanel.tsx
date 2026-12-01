@@ -11,7 +11,6 @@ import {
   CircleAlert,
   Code,
   GitBranch,
-  Eraser,
   MessageSquare,
   PanelRightClose,
   PanelRightOpen,
@@ -80,6 +79,7 @@ import { agentStatus, bundleName } from "@/components/panels/panel-model";
 import { agentName, formatSessionName, sessionHeading } from "@/utils/session-display";
 import { usePlugins, type PluginViewKey } from "@/plugins/registry";
 import { PluginMenuRows, pluginViews } from "@/plugins/surfaces";
+import { ContextMeter, ProtoSessionActions } from "@/proto/ContextMeter";
 import {
   Select,
   SelectContent,
@@ -150,7 +150,6 @@ export function SessionPanel({
   onStatus,
   onSessionUpdated,
   onOpenSettings,
-  onHistoryCleared,
   todo = "",
   view,
   onViewChange,
@@ -169,7 +168,7 @@ export function SessionPanel({
   /** `failed`: the session is read back after a change that did not apply; it still runs what it ran. */
   onSessionUpdated: (session: Session) => void;
   onOpenSettings: () => void;
-  /** Called once the engine has cleared the history; resets the open thread. */
+  /** Retained in the caller contract; history actions are prototype-only here. */
   onHistoryCleared: () => Promise<void>;
   /** The agent's latest todo block (`latestTodoBlock`), shown as a card under the panel; empty when it has none. */
   todo?: string;
@@ -188,7 +187,6 @@ export function SessionPanel({
     ...pluginViews(plugins, hasFolder),
   ];
   const [open, setOpen] = useState(storedOpen);
-  const [clearOpen, setClearOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const [mode, setMode] = useState(() =>
     normalizeApprovalMode(session.approval_mode),
@@ -356,15 +354,6 @@ export function SessionPanel({
     }
   };
 
-  const clearHistory = async () => {
-    try {
-      await api.clearHistory(session.session_id);
-      await onHistoryCleared();
-    } catch (error) {
-      fail(error);
-    }
-  };
-
   const servers = Object.entries(mcp?.servers || {});
   const configuredServerNames = Object.keys(mcpDefinitions);
   const allServerNames = Array.from(
@@ -406,6 +395,7 @@ export function SessionPanel({
         </div>
         {action}
       </div>
+      <ContextMeter />
       <CliBadge harness={cliHarness(session)} className="text-muted-foreground" />
       {session.acp_waiting && <p className="text-amber-600">Waiting for Approval</p>}
       {status && <p className={statusError ? "text-destructive break-words" : "text-muted-foreground break-words"}>{status}</p>}
@@ -506,9 +496,7 @@ export function SessionPanel({
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(onOpenSettings)}>
           <Settings2 className="size-3.5" /><span>Settings</span>
         </Button>
-        <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => setClearOpen(true))}>
-          <Eraser className="size-3.5" /><span>Clear History</span>
-        </Button>
+        <ProtoSessionActions onStatus={onStatus} />
       </div>
     </div>
   );
@@ -911,24 +899,6 @@ export function SessionPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Clear history */}
-      <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
-        <AlertDialogContent onCloseAutoFocus={restoreFocus}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Clear Conversation History?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Removes every message from {sessionLabel}. The session keeps
-              running. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void clearHistory()}>
-              Clear History
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

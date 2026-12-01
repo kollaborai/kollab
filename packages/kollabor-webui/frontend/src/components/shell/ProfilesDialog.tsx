@@ -30,14 +30,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 
 type Api = {
   listProfiles: () => Promise<{
@@ -115,6 +109,7 @@ export function ProfilesDialog({
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [providers, setProviders] = useState<string[]>([]);
+  const [providerSearch, setProviderSearch] = useState("");
   const [invalidProfiles, setInvalidProfiles] = useState<Record<string, string>>({});
   const [copyingFrom, setCopyingFrom] = useState<string | null>(null);
   const [originalBaseUrl, setOriginalBaseUrl] = useState("");
@@ -286,7 +281,7 @@ export function ProfilesDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[85vh] overflow-y-auto rounded-3xl sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Profiles</DialogTitle>
           <DialogDescription>
@@ -298,7 +293,7 @@ export function ProfilesDialog({
         {loadWarnings.length > 0 && (
           <div
             role="alert"
-            className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
+              className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
           >
             <p className="font-medium">Some profiles were skipped as invalid.</p>
             <ul className="mt-1 list-inside list-disc text-muted-foreground">
@@ -313,7 +308,7 @@ export function ProfilesDialog({
           {profiles.map((p) => (
             <div
               key={p.name}
-              className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-muted/30 p-2"
+              className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl bg-muted/30 p-2"
             >
               <div className="min-w-0 flex-1 basis-56">
                 <div className="text-sm font-medium break-words">{p.name}</div>
@@ -378,7 +373,7 @@ export function ProfilesDialog({
           )}
         </div>
 
-        <div className="rounded-md bg-muted/30 p-3">
+        <div className="rounded-2xl bg-muted/30 p-3">
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-sm font-semibold">
               {copyingFrom
@@ -420,22 +415,18 @@ export function ProfilesDialog({
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="profile-provider">Provider</Label>
-              <Select
-                value={draft.provider}
-                onValueChange={(v) => setDraft({ ...draft, provider: v })}
-                disabled={Boolean(copyingFrom)}
-              >
-                <SelectTrigger id="profile-provider">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {providerOptions.map((provider) => (
-                    <SelectItem key={provider} value={provider}>
-                      {provider}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {providerOptions.length <= 12 ? (
+                <div className="bg-muted flex max-w-full flex-wrap gap-1 rounded-xl p-1" role="group" aria-label="Provider">
+                  {providerOptions.map((provider) => <Button key={provider} type="button" size="sm" variant="ghost" disabled={Boolean(copyingFrom)} aria-pressed={draft.provider === provider} onClick={() => setDraft({ ...draft, provider })} className={cn("h-auto min-h-8 whitespace-normal px-3 py-1.5 text-xs", draft.provider === provider && "bg-background shadow-sm")}>{provider}</Button>)}
+                </div>
+              ) : (
+                <div className="grid gap-2">
+                  <Input aria-label="Search providers" value={providerSearch} onChange={(event) => setProviderSearch(event.target.value)} placeholder="Search providers…" disabled={Boolean(copyingFrom)} />
+                  <div role="listbox" aria-label="Provider" className="bg-muted/40 grid max-h-40 gap-1 overflow-y-auto rounded-2xl p-2">
+                    {providerOptions.filter((provider) => provider.toLowerCase().includes(providerSearch.toLowerCase())).map((provider) => <Button key={provider} type="button" role="option" aria-selected={draft.provider === provider} variant="ghost" size="sm" disabled={Boolean(copyingFrom)} onClick={() => setDraft({ ...draft, provider })} className={cn("justify-start", draft.provider === provider && "bg-background shadow-sm")}>{provider}</Button>)}
+                  </div>
+                </div>
+              )}
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="profile-model">Model</Label>
@@ -514,26 +505,9 @@ export function ProfilesDialog({
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="profile-effort">Reasoning Effort</Label>
-              <Select
-                value={draft.effort || ""}
-                onValueChange={(v) => setDraft({ ...draft, effort: v })}
-              >
-                <SelectTrigger id="profile-effort">
-                  <SelectValue placeholder="Model Default" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="">Model Default</SelectItem>
-                  {EFFORT_LEVELS.filter(
-                    (level) =>
-                      !sendsAnthropic(draft, savedEffortProvider) ||
-                      (level !== "none" && level !== "minimal"),
-                  ).map((level) => (
-                    <SelectItem key={level} value={level}>
-                      {level === "none" ? "none (no reasoning)" : level}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="bg-muted flex max-w-full flex-wrap gap-1 rounded-xl p-1" role="group" aria-label="Reasoning effort">
+                {["", ...EFFORT_LEVELS.filter((level) => !sendsAnthropic(draft, savedEffortProvider) || (level !== "none" && level !== "minimal"))].map((level) => <Button key={level || "default"} type="button" size="sm" variant="ghost" aria-pressed={(draft.effort || "") === level} onClick={() => setDraft({ ...draft, effort: level })} className={cn("h-auto min-h-8 whitespace-normal px-3 py-1.5 text-xs", (draft.effort || "") === level && "bg-background shadow-sm")}>{level ? level === "none" ? "none (no reasoning)" : level : "Model Default"}</Button>)}
+              </div>
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="profile-description">Description</Label>
@@ -606,7 +580,7 @@ export function ProfilesDialog({
         open={pendingDelete !== null}
         onOpenChange={(next) => !next && setPendingDelete(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="rounded-3xl">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete This Profile?</AlertDialogTitle>
             <AlertDialogDescription>

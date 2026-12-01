@@ -40,9 +40,11 @@ import {
 } from "./panel-model";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { CronJobsPanel } from "./CronJobsPanel";
+import { AgentSettings, type AgentSettingsTab } from "@/proto/AgentSettings";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
+  APP_SETTINGS_TABS,
   SETTINGS_TABS,
   parseExpiry,
   pickerControlNeedsApply,
@@ -51,6 +53,7 @@ import {
   type PanelIntent,
   type PanelTab,
   type SettingsTab,
+  type SettingsScope,
 } from "./panel-model";
 
 type Message = { ok: boolean; text: string };
@@ -209,6 +212,8 @@ export function PanelHost({
   // The Prompts tab renders fully client-side against the prompt-section API.
   const promptsApi = useMemo(() => new PromptsApi(api), [api]);
   const [tabs, setTabs] = useState<TabMap>(freshTabs);
+  const [settingsScope, setSettingsScope] = useState<SettingsScope>(() => tab === "session" ? "agent" : "app");
+  const [agentSettingsTab, setAgentSettingsTab] = useState<AgentSettingsTab>("session");
   const [busy, setBusy] = useState(false);
   const [pluginDraftCount, setPluginDraftCount] = useState(0);
   const [reveal, setReveal] = useState<Reveal | null>(null);
@@ -226,6 +231,10 @@ export function PanelHost({
   useEffect(() => {
     onChangedRef.current = onChanged;
   });
+
+  useEffect(() => {
+    if (tab !== "session") setSettingsScope("app");
+  }, [tab]);
 
   const patchTab = useCallback(
     (target: PanelTab, change: (state: TabState) => TabState) =>
@@ -852,6 +861,16 @@ export function PanelHost({
     );
   };
 
+  const sessionSettings = sessionId ? (
+    <SessionSettings
+      api={api}
+      session={session}
+      displayName={displayName}
+      profiles={profiles}
+      onSessionUpdated={onSessionUpdated}
+    />
+  ) : null;
+
   const body = (
     <>
       <div className="shrink-0 px-4 pt-4 pr-12 sm:px-6 sm:pt-5">
@@ -859,14 +878,41 @@ export function PanelHost({
           Settings
         </DialogTitle>
         <DialogDescription className="mt-1.5 break-words">
-          {top?.panel.scope_note || activeTab.scope}
+          {settingsScope === "agent"
+            ? agentSettingsTab === "session"
+              ? SETTINGS_TABS.find((item) => item.id === "session")?.scope || "This session only, not saved"
+              : `Settings for ${displayName || session.identity || "This Agent"}. Changes apply to this agent.`
+            : top?.panel.scope_note || activeTab.scope}
         </DialogDescription>
-        {tab === "loadouts" && onManageProfiles ? (
-          <Button type="button" variant="ghost" size="sm" className="mt-1 -ml-2.5" onClick={onManageProfiles}>
-            Manage Profiles
-          </Button>
-        ) : null}
+        <div className="bg-muted mt-3 flex w-fit max-w-full flex-wrap rounded-xl p-1" role="group" aria-label="Settings scope">
+          {(["agent", "app"] as const).map((scope) => (
+            <Button
+              key={scope}
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-pressed={settingsScope === scope}
+              onClick={() => {
+                if (scope === "agent") {
+                  setSettingsScope("agent");
+                  setAgentSettingsTab("session");
+                } else {
+                  setSettingsScope("app");
+                  if (tab === "session") onTabChange("configuration");
+                }
+              }}
+              className={cn("h-8 px-3 text-xs", settingsScope === scope && "bg-background text-foreground shadow-sm")}
+            >
+              {scope === "agent" ? "This Agent" : "App"}
+            </Button>
+          ))}
+        </div>
       </div>
+      {settingsScope === "agent" ? (
+        <AgentSettings tab={agentSettingsTab} onTabChange={setAgentSettingsTab} agentName={displayName || session.identity || "This Agent"}>
+          {agentSettingsTab === "session" ? sessionSettings : null}
+        </AgentSettings>
+      ) : (
       <Tabs
         value={tab}
         onValueChange={changeTab}
@@ -874,13 +920,13 @@ export function PanelHost({
       >
         <TabsList
           aria-label="Settings sections"
-          className="mx-4 h-auto w-auto shrink-0 flex-wrap justify-start [scrollbar-width:none] sm:mx-6 [&::-webkit-scrollbar]:hidden"
+          className="bg-muted mx-4 h-auto w-auto shrink-0 flex-wrap justify-start gap-1 rounded-xl p-1 [scrollbar-width:none] sm:mx-6 [&::-webkit-scrollbar]:hidden"
         >
-          {SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id)).map((item) => (
+          {APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id)).map((item) => (
             <TabsTrigger
               key={item.id}
               value={item.id}
-              className="h-9 flex-none px-2.5 sm:px-3 pointer-coarse:min-h-11"
+              className="h-8 flex-none rounded-lg border-0 px-2.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm sm:px-3 pointer-coarse:min-h-11"
             >
               {item.label}
             </TabsTrigger>
@@ -895,15 +941,7 @@ export function PanelHost({
               tab === "session" ? "flex" : "hidden",
             )}
           >
-            {sessionId ? (
-              <SessionSettings
-                api={api}
-                session={session}
-                displayName={displayName}
-                profiles={profiles}
-                onSessionUpdated={onSessionUpdated}
-              />
-            ) : null}
+            {sessionSettings}
           </div>
           <div
             role="tabpanel"
@@ -941,11 +979,17 @@ export function PanelHost({
               aria-label={activeTab.label}
               className="flex min-h-0 w-full flex-1 flex-col"
             >
+              {settingsScope === "app" && tab === "loadouts" && onManageProfiles ? (
+                <div className="shrink-0 px-4 pt-2 sm:px-6">
+                  <Button type="button" variant="secondary" size="sm" onClick={onManageProfiles}>Manage Profiles</Button>
+                </div>
+              ) : null}
               {panelBody()}
             </div>
           ) : null}
         </div>
       </Tabs>
+      )}
     </>
   );
 
@@ -954,7 +998,7 @@ export function PanelHost({
       {isMobile ? (
         <SheetContent
           side="right"
-          className="h-dvh w-full max-w-full gap-0 overflow-hidden p-0 sm:max-w-full"
+          className="h-dvh w-full max-w-full gap-0 overflow-hidden rounded-3xl p-0 sm:max-w-full"
         >
           {body}
         </SheetContent>

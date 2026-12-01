@@ -12,6 +12,7 @@ export type SettingsTab =
   | "plugins"
   | "prompts"
   | "cron";
+export type SettingsScope = "agent" | "app";
 export type PanelTab = Exclude<
   SettingsTab,
   "session" | "phonelink" | "plugins" | "cron"
@@ -64,6 +65,9 @@ export const SETTINGS_TABS: readonly {
     scope: "Scheduled prompts on every live agent",
   },
 ];
+
+/** Shared app-level settings tabs; Session belongs to the agent scope. */
+export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session");
 
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {

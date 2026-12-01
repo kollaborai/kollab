@@ -3,13 +3,7 @@ import type { PanelField } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { optionLabel } from "./panel-model";
@@ -18,6 +12,35 @@ import { optionLabel } from "./panel-model";
 export type Draft = Record<string, unknown>;
 
 const EMPTY_OPTION = "__empty__";
+
+function SearchableOptions({
+  id,
+  label,
+  options,
+  value,
+  disabled,
+  onChange,
+  render,
+}: {
+  id: string;
+  label: string;
+  options: string[];
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  render: (value: string) => string;
+}) {
+  const [query, setQuery] = useState("");
+  const filtered = options.filter((option) => render(option).toLowerCase().includes(query.toLowerCase()));
+  return (
+    <div className="grid min-w-0 gap-2">
+      <Input id={id} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${label.toLowerCase()}…`} disabled={disabled} />
+      <div role="listbox" aria-label={label} className="bg-muted/50 grid max-h-48 gap-1 overflow-y-auto rounded-2xl p-2">
+        {filtered.map((option) => <Button key={option || EMPTY_OPTION} type="button" role="option" aria-selected={value === option} variant="ghost" size="sm" disabled={disabled} onClick={() => onChange(option)} className={cn("justify-start whitespace-normal text-left", value === option && "bg-background text-foreground shadow-sm")}>{render(option)}</Button>)}
+      </div>
+    </div>
+  );
+}
 
 export function fieldValue(field: PanelField, draft: Draft): unknown {
   return field.path in draft ? draft[field.path] : field.value;
@@ -296,25 +319,21 @@ export function FieldRenderer({
     const options = field.options.includes(current) || current === ""
       ? field.options
       : [current, ...field.options];
-    const toItem = (option: string) => (option === "" ? EMPTY_OPTION : option);
+    const selected = (option: string) => current === option;
+    const choose = (option: string) => set(option === EMPTY_OPTION ? "" : option);
     return (
       <FieldShell id={id} field={field} dirty={dirty} error={error}>
-        <Select
-          value={current === "" && !options.includes("") ? "" : toItem(current)}
-          disabled={disabled}
-          onValueChange={(next) => set(next === EMPTY_OPTION ? "" : next)}
-        >
-          <SelectTrigger id={id} className="w-full min-w-0">
-            <SelectValue placeholder="Choose…" />
-          </SelectTrigger>
-          <SelectContent>
+        {options.length <= 12 ? (
+          <div className="bg-muted flex max-w-full flex-wrap gap-1 rounded-xl p-1" role="group" aria-label={field.label}>
             {options.map((option) => (
-              <SelectItem key={option} value={toItem(option)}>
+              <Button key={option || EMPTY_OPTION} type="button" size="sm" variant="ghost" disabled={disabled} aria-pressed={selected(option)} onClick={() => choose(option)} className={cn("h-auto min-h-8 whitespace-normal px-3 py-1.5 text-xs", selected(option) && "bg-background text-foreground shadow-sm")}>
                 {optionLabel(field, option) || "(default)"}
-              </SelectItem>
+              </Button>
             ))}
-          </SelectContent>
-        </Select>
+          </div>
+        ) : (
+          <SearchableOptions id={id} label={field.label} options={options} value={current} disabled={Boolean(disabled)} onChange={choose} render={(option) => optionLabel(field, option) || "(default)"} />
+        )}
       </FieldShell>
     );
   }

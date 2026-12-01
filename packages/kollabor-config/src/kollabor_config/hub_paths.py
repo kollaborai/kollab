@@ -7,6 +7,8 @@ from pathlib import Path
 
 def hub_socket_root() -> Path:
     """Return the common local endpoint root without creating it."""
+    if override := os.environ.get("KOLLAB_PROTO_HUB_ROOT"):
+        return Path(override)
     if os.name == "nt":
         return Path.home() / ".kollab" / "hub-sockets"
     # Keep Unix socket paths short enough for macOS.

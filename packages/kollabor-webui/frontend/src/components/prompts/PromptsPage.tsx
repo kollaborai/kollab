@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  FileText,
   ChevronLeft,
   ChevronRight,
   Library,
@@ -22,6 +23,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { bundleName } from "@/components/panels/panel-model";
 import { cn } from "@/lib/utils";
 import { formatTokens } from "@/components/trajectory/trajectory-format";
@@ -417,8 +419,8 @@ function UnderlineTab({
       aria-selected={active}
       onClick={onClick}
       className={cn(
-        "h-9 shrink-0 border-b-2 px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-        active ? "border-highlight text-foreground" : "text-muted-foreground hover:text-foreground/80 border-transparent",
+        "h-8 shrink-0 rounded-lg px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+        active ? "bg-background text-highlight shadow-sm" : "text-muted-foreground hover:text-foreground/80",
       )}
       {...rest}
     >
@@ -463,6 +465,7 @@ export function PromptsView(props: {
   const { libraries, roles, target, groups, selected, busy } = props;
   const retryingLibraries = props.retryingLibraries ?? false;
   const [filter, setFilter] = useState("");
+  const [targetSearch, setTargetSearch] = useState("");
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const isRole = target.kind === "role";
   const library = !isRole ? libraries?.find((l) => l.name === target.name) : undefined;
@@ -475,34 +478,29 @@ export function PromptsView(props: {
     : groups;
 
   const targetValue = `${target.kind}:${target.name}`;
+  const targets = [
+    ...(libraries ?? []).map((item) => ({ value: `library:${item.name}`, label: libraryLabel(item.name) })),
+    ...roles.map((role) => ({ value: `role:${role}`, label: bundleName(role) })),
+  ];
+  const openTargetValue = (value: string) => {
+    const [kind, ...name] = value.split(":");
+    props.onOpenTarget({ kind: kind as PromptTarget["kind"], name: name.join(":") });
+  };
   const picker = (
     <label className="text-muted-foreground flex flex-col gap-1.5 text-xs font-medium lg:hidden">
       Library or Role
-      <select
-        data-testid="prompts-target-select"
-        value={targetValue}
-        disabled={busy}
-        onChange={(event) => {
-          const [kind, ...name] = event.target.value.split(":");
-          props.onOpenTarget({ kind: kind as PromptTarget["kind"], name: name.join(":") });
-        }}
-        className="bg-muted text-foreground h-11 rounded-lg px-3 text-base"
-      >
-        <optgroup label="Libraries">
-          {libraries?.map((l) => (
-            <option key={l.name} value={`library:${l.name}`}>
-              {libraryLabel(l.name)}
-            </option>
-          ))}
-        </optgroup>
-        <optgroup label="Roles">
-          {roles.map((r) => (
-            <option key={r} value={`role:${r}`}>
-              {bundleName(r)}
-            </option>
-          ))}
-        </optgroup>
-      </select>
+      {targets.length <= 12 ? (
+        <div className="bg-muted flex max-w-full flex-wrap gap-1 rounded-xl p-1" role="group" aria-label="Library or Role">
+          {targets.map((item) => <Button key={item.value} type="button" variant="ghost" size="sm" disabled={busy} aria-pressed={targetValue === item.value} onClick={() => openTargetValue(item.value)} className={cn("h-auto min-h-9 whitespace-normal px-3 py-1.5 text-xs", targetValue === item.value && "bg-background shadow-sm")}>{item.label}</Button>)}
+        </div>
+      ) : (
+        <div className="grid gap-2">
+          <Input aria-label="Search Libraries And Roles" value={targetSearch} onChange={(event) => setTargetSearch(event.target.value)} placeholder="Search libraries and roles…" disabled={busy} />
+          <div role="listbox" aria-label="Library or Role" className="bg-muted/50 grid max-h-48 gap-1 overflow-y-auto rounded-2xl p-2">
+            {targets.filter((item) => item.label.toLowerCase().includes(targetSearch.toLowerCase())).map((item) => <Button key={item.value} type="button" role="option" aria-selected={targetValue === item.value} variant="ghost" size="sm" disabled={busy} onClick={() => openTargetValue(item.value)} className={cn("justify-start whitespace-normal text-left", targetValue === item.value && "bg-background shadow-sm")}>{item.label}</Button>)}
+          </div>
+        </div>
+      )}
     </label>
   );
 
@@ -636,7 +634,7 @@ export function PromptsView(props: {
             )}
           </p>
           {isRole && (
-            <div role="tablist" aria-label="Model variant" className="flex flex-wrap items-center gap-1">
+            <div role="tablist" aria-label="Model variant" className="bg-muted flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl p-1">
               {variantNames(props.composition).map((name) => (
                 <UnderlineTab key={name} active={props.variant === name} onClick={() => props.onVariant(name)}>
                   {variantLabel(name)}
@@ -712,9 +710,19 @@ export function PromptsView(props: {
                                 disabled={!row.checkable || busy}
                                 onChange={(event) => props.onToggleRow(row, event.target.checked)}
                                 aria-label={`Include ${row.title}`}
-                                className="size-4"
-                                style={{ accentColor: "var(--highlight)" }}
+                                className="peer sr-only"
                               />
+                            ) : null}
+                            {row.checkable || row.origin === "per-turn" ? (
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "grid size-7 cursor-pointer place-items-center rounded-lg peer-focus-visible:ring-2 peer-focus-visible:ring-ring/60 peer-disabled:cursor-default peer-disabled:opacity-60",
+                                  row.included ? "bg-highlight text-highlight-foreground" : "bg-muted text-muted-foreground",
+                                )}
+                              >
+                                <FileText className="size-4" />
+                              </span>
                             ) : null}
                           </label>
                         )}
@@ -832,7 +840,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
       </header>
 
       {selected && (
-        <div role="tablist" aria-label="Section view" className="flex gap-1">
+        <div role="tablist" aria-label="Section view" className="bg-muted flex w-fit gap-1 rounded-xl p-1">
           {tabs.map(([id, label]) => (
             <UnderlineTab key={id} active={tab === id} onClick={() => props.onTab(id)}>
               {label}
