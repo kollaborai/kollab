@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -18,6 +19,7 @@ import logging
 import math
 import re
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Awaitable, Callable, Protocol
@@ -85,6 +87,53 @@ class _SessionState:
     link_session_id: str = ""
 
 
+class _SecureRequestLock:
+    """Serialize TLS requests while letting control traffic pass bulk attach data."""
+
+    def __init__(self) -> None:
+        self._locked = False
+        self._control_waiters: deque[asyncio.Future[None]] = deque()
+        self._bulk_waiters: deque[asyncio.Future[None]] = deque()
+
+    def locked(self) -> bool:
+        return self._locked
+
+    @property
+    def _waiters(self) -> list[asyncio.Future[None]]:
+        """Queued request futures in service order, as asyncio.Lock exposed them."""
+        return [*self._control_waiters, *self._bulk_waiters]
+
+    async def acquire(self, *, bulk: bool = False) -> None:
+        if not self._locked and not self._control_waiters and not self._bulk_waiters:
+            self._locked = True
+            return
+        waiter = asyncio.get_running_loop().create_future()
+        (self._bulk_waiters if bulk else self._control_waiters).append(waiter)
+        try:
+            await waiter
+        except BaseException:
+            if waiter.done() and not waiter.cancelled():
+                # A handoff may have completed just before cancellation.
+                self.release()
+            else:
+                with contextlib.suppress(ValueError):
+                    self._control_waiters.remove(waiter)
+                with contextlib.suppress(ValueError):
+                    self._bulk_waiters.remove(waiter)
+            raise
+
+    def release(self) -> None:
+        if not self._locked:
+            raise RuntimeError("release unlocked secure request lock")
+        for waiters in (self._control_waiters, self._bulk_waiters):
+            while waiters:
+                waiter = waiters.popleft()
+                if not waiter.done():
+                    waiter.set_result(None)
+                    return
+        self._locked = False
+
+
 class SecureConversationTransport:
     """Serialize per-peer TLS traffic over RelayClient's private RPC."""
 
@@ -100,7 +149,7 @@ class SecureConversationTransport:
         self._carrying: contextvars.ContextVar[str | None] = contextvars.ContextVar(
             f"secure-carrying-session-{id(self)}", default=None
         )
-        self._request_locks: dict[tuple[str, str, str], asyncio.Lock] = {}
+        self._request_locks: dict[tuple[str, str, str], _SecureRequestLock] = {}
         # Tokens survive individual TLS sessions but not peer revocation or
         # reconnect. A captured channel cannot revive after reapproval.
         self._peer_guard_tokens: dict[str, object] = {}
@@ -192,8 +241,8 @@ class SecureConversationTransport:
 
     @asynccontextmanager
     async def _request_guard(
-        self, key: tuple[str, str, str]
-    ) -> AsyncIterator[asyncio.Lock]:
+        self, key: tuple[str, str, str], *, bulk: bool = False
+    ) -> AsyncIterator[_SecureRequestLock]:
         """Serialize a binding while retaining locks for active callers/waiters.
 
         The held lock is yielded so the session open can verify the lock
@@ -204,11 +253,14 @@ class SecureConversationTransport:
         if request_lock is None:
             if len(self._request_locks) >= MAX_SECURE_SESSIONS:
                 raise RelayError("secure session capacity reached")
-            request_lock = self._request_locks[key] = asyncio.Lock()
+            request_lock = self._request_locks[key] = _SecureRequestLock()
         self._request_lock_users[key] = self._request_lock_users.get(key, 0) + 1
         try:
-            async with request_lock:
+            await request_lock.acquire(bulk=bulk)
+            try:
                 yield request_lock
+            finally:
+                request_lock.release()
         finally:
             # A trust event supersedes a generation by dropping the lock and
             # its counter together. Decrement only when the map still holds
@@ -253,7 +305,9 @@ class SecureConversationTransport:
         try:
             async with asyncio.timeout(timeout):
                 self._prune_expired()
-                async with self._request_guard(key) as request_lock:
+                async with self._request_guard(
+                    key, bulk=method == "attach_data"
+                ) as request_lock:
                     try:
                         state = await self._open_locked(peer_key, key, binding, deadline, request_lock)
                         raw = _encode_frame({"v": 1, "method": method, "payload": payload})

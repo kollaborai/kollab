@@ -657,9 +657,11 @@ lapis@devbox` (which uses SSH), but through the network. The Mac's network owner
 sealed device channel (`attach_open`), the server checks the permission and
 connects to the agent's own socket, and both sides carry that socket's bytes
 in `attach_data` requests (compressed, about 200 ms batches, paced under the
-relay's per-device frame budget, `seq` so a retried send lands once). The Mac
-hands the engine a one-shot private socket that it attaches on like any local
-agent's. Rules on the server: a member device, by trust as above, never a
+relay's per-device frame budget, `seq` so a retried send lands once). The secure
+transport completes an in-flight data request before serving another request,
+but gives other secure operations priority over queued attach data. Each
+channel's frames remain ordered. The Mac hands the engine a one-shot private
+socket that it attaches on like any local agent's. Rules on the server: a member device, by trust as above, never a
 stranger, at most four open agents per device. The server asks these rules
 again while an agent stays open: a `/connect` command that withdraws it
 (`trust manual`, a `deny` of that agent under `trust agents`, `revoke`) closes
