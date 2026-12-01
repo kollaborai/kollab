@@ -8,6 +8,8 @@ import time
 from kollabor_ai.usage_ledger import build_turn_record
 from kollabor_events import EventType, Hook, HookPriority
 
+MAX_TURNS_EXIT_CODE = 125
+
 
 class PipeResult:
     def __init__(self, price_table=None):
@@ -97,7 +99,7 @@ class PipeResult:
         }
 
 
-async def run_json_pipe(app, text, timeout):
+async def run_json_pipe(app, text, timeout, max_turns=None):
     config = getattr(app, "config", None)
     price_table = config.get("plugins.usage_ledger.price_table", {}) if config is not None else {}
     recorder = PipeResult(price_table)
@@ -127,7 +129,12 @@ async def run_json_pipe(app, text, timeout):
     code = 0
     with contextlib.redirect_stdout(io.StringIO()):
         try:
-            await app.start_pipe_mode(text, timeout=timeout)
+            if max_turns is None:
+                await app.start_pipe_mode(text, timeout=timeout)
+            else:
+                await app.start_pipe_mode(
+                    text, timeout=timeout, max_turns=max_turns
+                )
         except SystemExit as exc:
             code = exc.code if isinstance(exc.code, int) else 1
         except Exception as exc:
@@ -163,7 +170,10 @@ async def run_json_pipe(app, text, timeout):
     recorder.error = getattr(app, "_pipe_json_error", None) or recorder.error
     if recorder.acp_stop and recorder.acp_stop != "end_turn" and code != 124:
         recorder.error = recorder.acp_error or f"Harness stopped: {recorder.acp_stop}"
-    if code == 124:
+    if code == MAX_TURNS_EXIT_CODE:
+        status = "max_turns"
+        recorder.error = recorder.error or "Stopped at the turn limit"
+    elif code == 124:
         status = "timeout"
         recorder.error = f"Timeout reached after {timeout}s"
     elif code or recorder.error:
