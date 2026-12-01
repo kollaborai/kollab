@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { harnessRequests, openChatStoreHarness } from "./chat-store-browser.mjs";
 
 const DRAFT = "kollab:webui:composer-draft:v1:acceptance:s1";
-const harness = await openChatStoreHarness("chat-send-retry");
+// Simulate a prior React mount before the harness observes readiness. The
+// readiness condition must accept any positive mount count.
+const harness = await openChatStoreHarness("chat-send-retry", { search: "prior-thread-mount" });
 const { page } = harness;
 try {
   const composer = page.getByRole("textbox", { name: "Message input" });
@@ -46,7 +48,7 @@ try {
   await send("slow switch");
   await boxHolds("");
   await page.evaluate(() => window.chatHarness.remount());
-  await page.waitForFunction(() => window.chatHarness.threadMounts === 2);
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 3);
   await boxHolds("");
   await release(true);
   await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
@@ -54,7 +56,7 @@ try {
   await send("slow switch failure");
   await boxHolds("");
   await page.evaluate(() => window.chatHarness.remount());
-  await page.waitForFunction(() => window.chatHarness.threadMounts === 3);
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 4);
   await boxHolds("");
   await release(false);
   await boxHolds("slow switch failure");
@@ -69,7 +71,7 @@ try {
   await boxHolds("");
   await page.evaluate(() => { window.firstConcurrentRelease = window.chatHarness.release; });
   await page.evaluate(() => window.chatHarness.remount());
-  await page.waitForFunction(() => window.chatHarness.threadMounts === 4);
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 5);
   await boxHolds("");
   await send("slow second concurrent");
   await boxHolds("");
@@ -80,7 +82,7 @@ try {
     return request && window.chatHarness.acceptedInputIds.includes(request.body.id);
   });
   await page.evaluate(() => window.chatHarness.remount());
-  await page.waitForFunction(() => window.chatHarness.threadMounts === 5);
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 6);
   await boxHolds("");
   await page.evaluate(() => window.secondConcurrentRelease(true));
   await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
