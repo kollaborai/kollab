@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from types import SimpleNamespace
 from typing import Any, List, Optional, Tuple
 
 from kollabor.panels.llm import (  # isort: skip
@@ -144,6 +145,10 @@ class LoadoutListAltView(AltView):
         self._catalog_error: str = ""
         self._total_rows: int = 0
         self._unfiltered_rows: int = 0
+        self._session_choices: List[Any] = []
+        self._acp_options: dict = {}
+        self._choice_incomplete: List[str] = []
+        self._choice_discovering: List[str] = []
 
         # spinner
         self._spinner = ["|", "/", "-", "\\"]
@@ -182,7 +187,66 @@ class LoadoutListAltView(AltView):
         if self._manager is not None and not self._catalogs_done:
             self._catalogs_loading = True
             self.spawn_background_task(self._fetch_catalogs(), name="loadout-catalogs")
+        self._start_choice_discovery()
         logger.info("LoadoutListAltView: entered with %d rows", len(self._items))
+
+    def _start_choice_discovery(self, *, force: bool = False) -> None:
+        """Start ACP learning and keep the combined session choices current."""
+        if self._manager is None or self._profile_manager is None:
+            return
+        try:
+            profiles = self._manager.provider_profiles()
+            from kollabor.llm import acp_discovery
+
+            acp_discovery.warm_in_background(profiles, force=force)
+            self._refresh()
+            self.spawn_background_task(self._follow_choice_discovery(), name="llm-choice-discovery")
+        except Exception as exc:  # discovery must not break saved loadouts
+            logger.warning("loadout: model choice discovery unavailable (%s)", type(exc).__name__)
+
+    async def _follow_choice_discovery(self) -> None:
+        """Refresh rows while a harness has an in-flight discovery result."""
+        from kollabor.llm import acp_discovery
+
+        for _ in range(60):
+            outcomes = acp_discovery.known_outcomes(self._manager.provider_profiles())
+            options = {name: outcome.options for name, outcome in outcomes.items()}
+            self._choice_discovering = [name for name, outcome in outcomes.items() if outcome.more]
+            self._choice_incomplete = [
+                name for name, outcome in outcomes.items()
+                if outcome.status != "ready" and not outcome.more
+            ]
+            self._acp_options = options
+            self._session_choices = self._make_session_choices(options)
+            self._refresh()
+            if not any(outcome.more for outcome in outcomes.values()):
+                return
+            await asyncio.sleep(0.5)
+
+    def _make_session_choices(self, acp_options: dict | None = None) -> List[Any]:
+        """Build session-only rows from the same validated choice source as WebUI."""
+        try:
+            rows = self._manager.list_choices(acp_options or {})
+        except Exception as exc:
+            logger.warning("loadout: combined model choices unavailable (%s)", type(exc).__name__)
+            return []
+        return [
+            SimpleNamespace(
+                name=f"{row['model'] or row['profile']} · {row['effort'] or 'default'}",
+                provider_profile=row["profile"],
+                provider=row["provider"],
+                model=row["model"],
+                effort=row["effort"],
+                temperature=None,
+                max_tokens=None,
+                compaction_threshold_k=None,
+                implicit=True,
+                session_only=True,
+                description="session only",
+            )
+            for row in rows
+            if isinstance(row, dict) and row.get("profile") and row.get("provider")
+        ]
 
     async def _fetch_catalogs(self) -> None:
         """Warm every provider's catalog, then re-render with the merged list."""
@@ -222,10 +286,14 @@ class LoadoutListAltView(AltView):
         self._apply_filter()
 
     def _build_sections(self) -> List[Tuple[str, List[Any]]]:
-        return build_sections(self._manager, self._profile_manager)
+        sections = build_sections(self._manager, self._profile_manager)
+        self._session_choices = self._make_session_choices(self._acp_options)
+        sections.insert(1, ("Session choices — session only", self._session_choices))
+        return sections
 
     def _apply_filter(self) -> None:
         q = self._query.lower().strip()
+        terms = q.split()
         view_sections: List[Tuple[str, List[Any], bool]] = []
         items: List[Any] = []
         total = 0
@@ -234,7 +302,14 @@ class LoadoutListAltView(AltView):
             visible = rows
             if q:
                 visible = [
-                    r for r in rows if q in r.name.lower() or q in r.model.lower()
+                    r for r in rows
+                    if all(
+                        term in " ".join(
+                            str(getattr(r, field, ""))
+                            for field in ("name", "model", "provider_profile", "effort")
+                        ).lower()
+                        for term in terms
+                    )
                 ]
             # Unfiltered, an empty section still renders with a placeholder so
             # a provider that serves nothing is visibly distinct from one that
@@ -271,6 +346,24 @@ class LoadoutListAltView(AltView):
             return False
         if not active:
             return False
+        if (
+            getattr(loadout, "session_only", False)
+            and getattr(loadout, "provider", "") == "acp"
+            and getattr(active, "name", None) == loadout.provider_profile
+        ):
+            try:
+                service = self._event_bus.get_service("acp_orchestrator")
+                from kollabor_ai.acp_options import find_option
+
+                options = service.advertised_config_options()
+                model = find_option(options, "model")
+                effort = find_option(options, "thought_level") or find_option(options, "effort")
+                return (
+                    (model.get("currentValue", "") if model else "") == loadout.model
+                    and (effort.get("currentValue", "") if effort else "") == loadout.effort
+                )
+            except Exception:
+                return False
         try:
             active_model = active.get_model() or ""
         except Exception:
@@ -278,6 +371,11 @@ class LoadoutListAltView(AltView):
         return (
             getattr(active, "name", None) == loadout.provider_profile
             and active_model == loadout.model
+            and (
+                not getattr(loadout, "session_only", False)
+                or (getattr(active, "get_effort", lambda: "")() or "")
+                == (getattr(loadout, "effort", "") or "")
+            )
         )
 
     # -- input --------------------------------------------------------------
@@ -318,6 +416,11 @@ class LoadoutListAltView(AltView):
                 return False
             self.result_cancelled = True
             return True
+
+        if not self._query and char == "R" and (self._choice_incomplete or self._choice_discovering):
+            self._note = "retrying model discovery…"
+            self._start_choice_discovery(force=True)
+            return False
 
         if name in ("ArrowUp", "Up"):
             if self._items and self._selected > 0:
@@ -388,6 +491,9 @@ class LoadoutListAltView(AltView):
         if item is None:
             self.result_open_form = False
             return
+        if getattr(item, "session_only", False):
+            self._note = "save a session choice as a loadout with N if you want to keep it."
+            return
         self.result_open_form = True
         self.result_form_base = item
         if item.implicit:
@@ -402,6 +508,9 @@ class LoadoutListAltView(AltView):
         item = self._current_item()
         if item is None:
             self._note = "no loadout selected — choose a model first."
+            return
+        if getattr(item, "session_only", False):
+            self._note = "session choices cannot be saved as the startup default."
             return
         if self._manager is None or not hasattr(self._manager, "set_default"):
             self._note = "could not set startup default — loadout manager unavailable."
@@ -419,6 +528,9 @@ class LoadoutListAltView(AltView):
     def _trigger_delete(self) -> None:
         item = self._current_item()
         if item is None:
+            return
+        if getattr(item, "session_only", False):
+            self._note = "session choices are not saved loadouts and cannot be deleted."
             return
         if item.implicit:
             self._trigger_remove_provider(item)
@@ -506,14 +618,17 @@ class LoadoutListAltView(AltView):
 
     async def _run_activate(self, loadout: Any) -> None:
         try:
-            activated = await asyncio.wait_for(
-                self._manager.activate(loadout, self._event_bus), timeout=20.0
-            )
+            if getattr(loadout, "session_only", False):
+                activated = await asyncio.wait_for(self._apply_session_choice(loadout), timeout=20.0)
+            else:
+                activated = await asyncio.wait_for(
+                    self._manager.activate(loadout, self._event_bus), timeout=20.0
+                )
             if activated:
                 self.result_activated = True
                 self.result_loadout = activated
             else:
-                self._activate_error = f"could not activate '{loadout.name}'."
+                self._activate_error = f"could not verify selection '{loadout.name}'."
         except asyncio.TimeoutError:
             self._activate_error = "activation timed out after 20s."
         except asyncio.CancelledError:
@@ -524,11 +639,106 @@ class LoadoutListAltView(AltView):
         finally:
             self._activating = False
 
+    async def _apply_session_choice(self, choice: Any) -> Any:
+        """Apply a validated model/effort without writing shared profile config."""
+        manager = self._profile_manager
+        profile = manager.get_profile(choice.provider_profile) if manager else None
+        if profile is None or profile.get_provider() != choice.provider:
+            return None
+        if self._event_bus is not None and hasattr(self._event_bus, "get_service"):
+            state = self._event_bus.get_service("state_service")
+            if getattr(state, "_rpc", None) is not None:
+                snapshot = await state.set_active_profile(
+                    choice.provider_profile,
+                    persist=False,
+                    model=choice.model or None,
+                    effort=choice.effort,
+                )
+                actual_name = getattr(snapshot, "name", None)
+                actual_model = getattr(snapshot, "model", None)
+                actual_effort = getattr(snapshot, "effort", None) or ""
+                if (
+                    actual_name != choice.provider_profile
+                    or actual_model != choice.model
+                    or actual_effort != choice.effort
+                ):
+                    return None
+                return choice
+        if choice.provider != "acp":
+            try:
+                current_rows = self._manager.list_choices(self._acp_options)
+            except Exception:
+                return None
+            if not any(
+                row.get("profile") == choice.provider_profile
+                and row.get("model") == choice.model
+                and row.get("effort") == choice.effort
+                for row in current_rows
+                if isinstance(row, dict)
+            ):
+                return None
+        if choice.provider == "acp":
+            service = self._event_bus.get_service("acp_orchestrator") if self._event_bus else None
+            if service is None:
+                return None
+            current = manager.get_active_profile()
+            if current is None or current.name != choice.provider_profile:
+                llm = self._event_bus.get_service("llm_service") if self._event_bus else None
+                switch = getattr(llm, "switch_profile", None)
+                if not callable(switch) or not await switch(choice.provider_profile, persist=False):
+                    return None
+            options = service.advertised_config_options()
+            from kollabor.llm.acp_change_lock import change_lock
+            from kollabor_ai.acp_options import find_option, option_values
+
+            async with change_lock(service):
+                for category, value in (("model", choice.model), ("thought_level", choice.effort)):
+                    if not value:
+                        continue
+                    option = find_option(options, category)
+                    if option is None and category == "thought_level":
+                        option = find_option(options, "effort")
+                    if option is None or value not in option_values(option):
+                        return None
+                    updated = await service.set_config_option(str(option["id"]), value, persist=False)
+                    actual = next(
+                        (item.get("currentValue") for item in updated if item.get("id") == option["id"]),
+                        None,
+                    )
+                    if actual != value:
+                        return None
+                    options = updated
+            return choice
+
+        llm = self._event_bus.get_service("llm_service") if self._event_bus else None
+        previous_model, previous_effort = profile.get_model(), profile.get_effort()
+        if not manager.update_profile(
+            profile.name, model=choice.model, effort=choice.effort, save_to_config=False
+        ):
+            return None
+        switch = getattr(llm, "switch_profile", None)
+        if callable(switch):
+            switched = await switch(profile.name, persist=False)
+        else:
+            api = getattr(llm, "api_service", None)
+            switched = bool(api and await api.reinitialize_provider(profile))
+            if switched and hasattr(llm, "_load_native_tools"):
+                await llm._load_native_tools()
+            if switched:
+                manager.set_active_profile(profile.name)
+        active = manager.get_active_profile()
+        if not switched or active is None or active.name != profile.name:
+            manager.update_profile(profile.name, model=previous_model, effort=previous_effort, save_to_config=False)
+            return None
+        if active.get_model() != choice.model or (active.get_effort() or "") != choice.effort:
+            return None
+        return choice
+
     # -- rendering ------------------------------------------------------
 
     def _render_header(self, width: int, theme: Any) -> None:
         r = self._renderer
-        title = "  Loadouts  "
+        title = "  LLM  "
         r.write_at(0, 0, solid_fg(str(C["half_bottom"]) * width, theme.primary[0]), "")
         r.write_at(
             0,
@@ -547,8 +757,12 @@ class LoadoutListAltView(AltView):
             fg = theme.text
         elif self.result_activated:
             loadout = self.result_loadout
-            label = loadout.name if loadout is not None else ""
-            text = f"  ✓ loadout active: {label} — press any key"
+            if getattr(loadout, "session_only", False):
+                label = f"{loadout.model or loadout.provider_profile} · {loadout.effort or 'default'}"
+                text = f"  ✓ session choice active: {label} — press any key"
+            else:
+                label = loadout.name if loadout is not None else ""
+                text = f"  ✓ loadout active: {label} — press any key"
             fg = theme.success[0]
         elif self._activate_error:
             text = f"  ! {self._activate_error}"
@@ -556,6 +770,12 @@ class LoadoutListAltView(AltView):
         elif self._catalog_error:
             text = f"  ! {self._catalog_error}"
             fg = theme.error[0]
+        elif self._choice_discovering:
+            text = "  learning harness choices…"
+            fg = theme.text_dim
+        elif self._choice_incomplete:
+            text = "  some harness choices are unavailable; press R to retry"
+            fg = theme.text_dim
         elif self._note:
             text = f"  {self._note}"
             fg = theme.text_dim
@@ -651,8 +871,13 @@ class LoadoutListAltView(AltView):
         self, y: int, width: int, loadout: Any, selected: bool, theme: Any
     ) -> None:
         marker = "[*]" if self._is_active(loadout) else "   "
-        base = f"  {marker} {loadout.name}"
-        note = _loadout_note(loadout)
+        if getattr(loadout, "session_only", False):
+            label = f"{loadout.model or loadout.provider_profile} · {loadout.effort or 'default'}"
+            note = f"{loadout.provider_profile} · session only"
+        else:
+            label = loadout.name
+            note = _loadout_note(loadout)
+        base = f"  {marker} {label}"
         plain_len = len(base)
         room = width - plain_len - 3
         if note and room > len(note):

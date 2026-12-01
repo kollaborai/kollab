@@ -180,6 +180,12 @@ class LoadoutCommandHandler(BaseCommandHandler):
 
     @staticmethod
     def _activated_message(loadout: Any, verb: str = "active") -> str:
+        if getattr(loadout, "session_only", False):
+            return (
+                f"Session choice active — {loadout.model or loadout.provider_profile} "
+                f"({loadout.effort or 'model default'}) via {loadout.provider_profile}; "
+                "shared settings unchanged."
+            )
         if loadout is None:
             return f"loadout {verb}."
         return f"Loadout '{loadout.name}' {verb} — {loadout.model} via {loadout.provider_profile}"

@@ -44,15 +44,25 @@ wins.
 
 ## The `/llm` command
 
-`/llm` (aliases `/loadout`, `/ld`) opens a fullscreen picker: saved loadouts first, then
-the implicit models grouped per provider, with context window and pricing
-notes from the registry. The active one is marked `[*]`.
+`/llm` (aliases `/loadout`, `/ld`) opens a fullscreen picker with saved
+loadouts, session-only model choices, and implicit models grouped per
+provider. Session choices combine a configured profile, its advertised model,
+and the effort levels that model accepts; type any part of the choice to
+filter. ACP harness choices come from the harness's advertised options and
+show as discovery completes. Press `R` when discovery is incomplete to retry.
+The active choice is marked `[*]`.
+
+Choosing a session-only row changes the running terminal session without
+writing model or effort changes to shared profile settings. Use `N` on a
+session row to save those settings as a named loadout. Saved loadouts keep
+their existing activation and persistence behavior.
 
 Picker keys:
 
 - Type to filter (all letters — `n`/`e`/`d` act as commands only while the
   filter is empty). `Esc` clears an active filter first, closes second.
-- `Enter` — activate the highlighted loadout.
+- `Enter` — use the highlighted session choice, or activate the highlighted
+  saved loadout.
 - `N` — new loadout, pre-filled from the highlighted row.
 - `E` — edit an explicit loadout; on an implicit row it branches a new one
   (suggested name `<model>-custom`).
