@@ -66,7 +66,7 @@ jobs:
     needs: [validate, source-validation]
     uses: ./.github/workflows/binaries.yml
     with:
-      version: ${{ needs.validate.outputs.tag }}
+      version: ${{ needs.validate.outputs.version }}
       source_ref: ${{ needs.validate.outputs.source_sha }}
 
   build-packages:
