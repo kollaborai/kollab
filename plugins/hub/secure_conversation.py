@@ -98,6 +98,11 @@ class _SecureRequestLock:
     def locked(self) -> bool:
         return self._locked
 
+    @property
+    def _waiters(self) -> list[asyncio.Future[None]]:
+        """Queued request futures in service order, as asyncio.Lock exposed them."""
+        return [*self._control_waiters, *self._bulk_waiters]
+
     async def acquire(self, *, bulk: bool = False) -> None:
         if not self._locked and not self._control_waiters and not self._bulk_waiters:
             self._locked = True
