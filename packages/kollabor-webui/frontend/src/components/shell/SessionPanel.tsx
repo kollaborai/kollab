@@ -656,7 +656,7 @@ export function SessionPanel({
               </Button>
             ) : null}
           </div>
-          <div className="max-h-[50vh] overflow-y-auto">
+          <div className="-mr-3 max-h-[50vh] overflow-y-auto">
             <div className="flex flex-col gap-2 pr-3">
               {allServerNames.length ? (
                 allServerNames.map((name) => {
