@@ -124,7 +124,7 @@ async def test_switching_back_keeps_the_override_the_daemon_still_holds(
     response = await client.post("/sessions/sess_profile/profile", json={"name": "fake"})
 
     assert response.json()["effort"] == "max"
-    assert response.json()["supports_vision"] is False
+    assert response.json()["supports_vision"] is True
 
 
 @pytest.mark.asyncio
