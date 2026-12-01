@@ -1,11 +1,12 @@
 import json
 import socket
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cleanup_hub import cleanup_test_hub, project_socket_key
+from cleanup_hub import cleanup_test_hub, process_start_token, project_socket_key
 
 
 class CleanupTestHubTests(unittest.TestCase):
@@ -39,6 +40,14 @@ class CleanupTestHubTests(unittest.TestCase):
     def cleanup(self):
         with patch("cleanup_hub.process_start_token", return_value=False):
             return cleanup_test_hub(self.home, self.project, self.socket_root)
+
+    def test_macos_missing_process_is_proven_gone(self):
+        import psutil
+
+        with patch("cleanup_hub.sys.platform", "darwin"), patch(
+            "psutil.Process", side_effect=psutil.NoSuchProcess(4321)
+        ):
+            self.assertIs(process_start_token(4321), False)
 
     def test_removes_owned_stale_socket_and_empty_directory(self):
         sock = self.socket_dir / "agent.sock"
