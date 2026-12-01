@@ -4,8 +4,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "@babel/parser";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const intrinsic = new Set(["button", "a", "input", "textarea", "select"]);
-const component = /(?:Button|Trigger|MenuItem|SelectItem|Checkbox|Switch|RadioGroupItem|Link)$/;
+const intrinsic = new Set(["button", "a", "input", "textarea", "select", "summary"]);
+const interactiveAttribute = /^(?:on[A-Z]|role$|tabIndex$)/;
 
 /** Static candidates, not proof that a control is reachable or has been tested. */
 export function extractControlCandidates(text, filename) {
@@ -20,7 +20,14 @@ export function extractControlCandidates(text, filename) {
     if (!node || typeof node !== "object") return;
     if (node.type === "JSXOpeningElement") {
       const tag = tagName(node.name);
-      if (intrinsic.has(tag) || component.test(tag)) {
+      const hasInteractiveAttributeOrSpread = node.attributes.some(
+        (attribute) => attribute.type === "JSXSpreadAttribute"
+          || (attribute.type === "JSXAttribute"
+            && attribute.name.type === "JSXIdentifier"
+            && interactiveAttribute.test(attribute.name.name)),
+      );
+      const isCustomComponent = /^[A-Z]/.test(tag) || tag.includes(".") || tag.includes("-");
+      if (intrinsic.has(tag) || isCustomComponent || hasInteractiveAttributeOrSpread) {
         const attributes = {};
         for (const attribute of node.attributes) {
           if (attribute.type !== "JSXAttribute" || attribute.name.type !== "JSXIdentifier") continue;
