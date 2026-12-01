@@ -1992,7 +1992,7 @@ class TerminalLLMChat:
         permission_manager = getattr(self, "permission_manager", None)
         if permission_manager is not None:
             permission_manager.pipe_mode = True
-        approval_mode = getattr(self.args, "approval", None)
+        approval_mode = getattr(getattr(self, "args", None), "approval", None)
         if approval_mode:
             from kollabor_events.permissions_models import ApprovalMode
 
