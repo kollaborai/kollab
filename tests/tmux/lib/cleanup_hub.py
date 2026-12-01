@@ -97,7 +97,14 @@ def _has_symlink_component(path: Path, boundary: Path) -> bool:
 def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
     """Remove only dead test-owned sockets; leave uncertain records for diagnosis."""
     uncertain = False
-    home = Path(home).resolve()
+    home = Path(home)
+    try:
+        home_info = home.lstat()
+        if not stat.S_ISDIR(home_info.st_mode) or stat.S_ISLNK(home_info.st_mode):
+            return False
+    except OSError:
+        return False
+    home = home.resolve()
     project_root = Path(project_root).resolve()
     socket_root = Path(socket_root)
     socket_dir = socket_root / project_socket_key(project_root)
