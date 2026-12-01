@@ -1502,6 +1502,8 @@ class ToolExecutor:
         # Bundle scope enforcement
         self._bundle_tools: Optional[List[str]] = None
         """If set, only these tool names are allowed. None = all tools allowed."""
+        self._run_tools: Optional[List[str]] = None
+        """Optional per-run scope, intersected with the bundle scope."""
         self._enforce_bundle_scope: bool = True
         """Whether to enforce bundle scope. Can be toggled via config."""
 
@@ -1647,6 +1649,12 @@ class ToolExecutor:
         """Clear bundle scope, allowing all tools."""
         self._bundle_tools = None
 
+    def set_run_tool_scope(self, allowed_tools: Optional[List[str]]) -> None:
+        """Set a per-run tool scope that can only further restrict the bundle."""
+        if allowed_tools is not None and "*" in allowed_tools:
+            allowed_tools = None
+        self._run_tools = list(allowed_tools) if allowed_tools is not None else None
+
     # Internal dispatch types that bypass scope checks. ``mcp_tool`` is
     # deliberately absent: external MCP calls are agent-facing and must be
     # denied when a bounded bundle does not grant them.
@@ -1712,11 +1720,8 @@ class ToolExecutor:
         Returns:
             None if allowed, error message string if denied.
         """
-        if not self._enforce_bundle_scope:
+        if not self._enforce_bundle_scope and self._run_tools is None:
             return None
-
-        if self._bundle_tools is None:
-            return None  # Legacy: all tools allowed
 
         # Internal dispatch types bypass scope
         if tool_type in self._INTERNAL_TYPES:
@@ -1728,27 +1733,21 @@ class ToolExecutor:
         if registry_name is None:
             return None
 
-        # Direct match against bundle tools
-        if registry_name in self._bundle_tools:
-            return None
-
-        # MCP schemas can be scoped to a single tool name as well as to the
-        # generic mcp-tool capability. Keep execution aligned with that list.
-        if tool_type == "mcp_tool" and isinstance(tool_name, str):
-            if tool_name in self._bundle_tools:
-                return None
-            mcp_tool = (
-                self.mcp_integration.tool_registry.get(tool_name)
-                if self.mcp_integration is not None
-                else None
+        if self._run_tools is not None and not self._scope_allows_tool(
+            self._run_tools, registry_name, tool_type, tool_name
+        ):
+            return (
+                f"[{tool_type}] this pipe run does not allow the {registry_name} "
+                f"tool. allowed tools: {', '.join(sorted(set(self._run_tools)))}"
             )
-            server = mcp_tool.get("server", "") if mcp_tool else ""
-            if server and f"mcp:{server}:{tool_name}" in self._bundle_tools:
-                return None
 
-        # Also check the original tool_type (some tools like 'terminal'
-        # are the same in both forms)
-        if tool_type in self._bundle_tools:
+        if self._bundle_tools is None:
+            return None  # Legacy: all bundle tools allowed
+
+        # Direct match against bundle tools
+        if self._scope_allows_tool(
+            self._bundle_tools, registry_name, tool_type, tool_name
+        ):
             return None
 
         # Tool not in scope
@@ -1758,6 +1757,28 @@ class ToolExecutor:
             f"{registry_name} tool. available tools: "
             f"{', '.join(sorted_tools)}"
         )
+
+    def _scope_allows_tool(
+        self,
+        scope: List[str],
+        registry_name: str,
+        tool_type: str,
+        tool_name: Optional[str],
+    ) -> bool:
+        if registry_name in scope or tool_type in scope:
+            return True
+        if tool_type == "mcp_tool" and isinstance(tool_name, str):
+            if tool_name in scope:
+                return True
+            mcp_tool = (
+                self.mcp_integration.tool_registry.get(tool_name)
+                if self.mcp_integration is not None
+                else None
+            )
+            server = mcp_tool.get("server", "") if mcp_tool else ""
+            if server and f"mcp:{server}:{tool_name}" in scope:
+                return True
+        return False
 
     def register_plugin_handler(
         self,

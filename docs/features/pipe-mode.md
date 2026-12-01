@@ -79,8 +79,14 @@ cat code.py | kollab "find bugs" -p
 | Argument | Description | Default |
 |----------|-------------|---------|
 | `-p, --pipe` | Enable pipe mode | Off |
+| `--tools NAMES` | Limit this run to comma-separated registered tool names (for example, `file-read,terminal`). This only narrows the active agent's tool list; `*` keeps the bundle's full list. | All tools allowed by the active agent |
 | `--timeout` | Timeout duration | 2min |
 | `--json` | Emit one JSON result in pipe mode | Off |
+
+Unknown tool names are rejected during CLI argument parsing, before a model
+request. The option applies only to pipe mode. For example, `cat review.txt |
+kollab -p --tools file-read` keeps write tools out of the model's tool list and
+rejects any write-tool call.
 
 ## Exit Behavior
 
