@@ -19,7 +19,7 @@ Two PRs never write the same file, so their entries cannot conflict.
 
 `CHANGELOG.md` and its packaged copy `kollabor/updates/CHANGELOG.md` change only in release PRs (branch
 `release/...` or `codex/release-...`), changelog repair PRs (branch `changelog/...`), and generated
-merge-flow batch PRs (branch `merge-flow/batch-...`) that carry release changes. `ci/standards-check`
+merge-flow batch PRs (branch `merge-flow/batch-...`) only when the root project version changes. `ci/standards-check`
 refuses a direct edit anywhere else and checks every file here (`python scripts/changelog.py check`).
 
 The release PR runs `python scripts/changelog.py build`. It puts each entry first under its heading in

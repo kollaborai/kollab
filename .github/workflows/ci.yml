@@ -602,7 +602,7 @@ jobs:
       - name: Check changelog entries
         # Entries live in changes/<issue>.<section>.md, so two PRs never conflict on CHANGELOG.md
         # (#855). Release and repair branches may edit the changelog copies; generated merge-flow
-        # batch branches preserve that allowance when they carry release changes. On a PR the
+        # batch branches preserve that allowance only when the root project version changes. On a PR the
         # checkout is the merge commit, so HEAD^1 is the base.
         env:
           EVENT_NAME: ${{ github.event_name }}
