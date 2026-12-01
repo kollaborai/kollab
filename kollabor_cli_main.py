@@ -165,9 +165,6 @@ def _prepare_runtime_namespace() -> None:
         os.environ["KOLLAB_RUNTIME_CHANNEL"] = "stable"
 
 
-_prepare_runtime_namespace()
-
-
 def cli_main():
     """Run the interactive app, its headless account-free relay, or `kollab service`."""
     # The model-free relay is an exempt command in halt_runtime.boot_decision.
@@ -190,6 +187,9 @@ def cli_main():
             from plugins.hub.relay_selfhost import main
 
         return main(sys.argv[3:])
+    # Only app commands need Kollab's runtime state; the relay is a standalone
+    # artifact, and importing this module must not change its host process.
+    _prepare_runtime_namespace()
     # Kill switch (spec section 1, "Waiters"): keep argv and the full
     # environment before anything pops KOLLAB_SERVICE or the detached flag,
     # then hold, refuse or wait when this folder is halted.
