@@ -29,6 +29,7 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
     entered = asyncio.Event()
     release = asyncio.Event()
     methods = []
+    bulk_sequences = []
     dispatch = right._receive_secure_application
 
     async def observe_dispatch(dispatch_peer, method, payload):
@@ -39,6 +40,7 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
 
     class SlowAttach:
         async def receive(self, _peer, method, payload):
+            bulk_sequences.append(payload["seq"])
             if not entered.is_set():
                 entered.set()
                 await release.wait()
@@ -72,6 +74,7 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
         await asyncio.wait_for(rpc, 5)
         assert methods[1] == "directory"
         await asyncio.gather(*bulk)
+        assert bulk_sequences == list(range(bulk_count))
     finally:
         release.set()
         for task in (*bulk, rpc):
