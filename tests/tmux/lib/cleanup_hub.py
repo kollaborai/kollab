@@ -69,6 +69,25 @@ def _owned_socket_path(value: object, socket_dir: Path) -> Path | None:
     return candidate
 
 
+def _has_symlink_component(path: Path, boundary: Path) -> bool:
+    try:
+        parts = path.relative_to(boundary).parts
+    except ValueError:
+        return True
+    current = boundary
+    for part in parts:
+        current /= part
+        try:
+            mode = current.lstat().st_mode
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        if stat.S_ISLNK(mode):
+            return True
+    return False
+
+
 def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
     """Remove only dead test-owned sockets; leave uncertain records for diagnosis."""
     uncertain = False
@@ -87,7 +106,11 @@ def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
 
     for directory in _record_paths(home, project_root, socket_dir):
         try:
-            if directory.is_symlink() or not directory.is_dir():
+            boundary = home if directory.is_relative_to(home) else socket_root
+            if _has_symlink_component(directory, boundary):
+                uncertain = True
+                continue
+            if not directory.is_dir():
                 continue
             records = list(directory.glob("*.json"))
         except OSError:
