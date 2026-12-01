@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "workflows": [
+    {
+      "name": "Learn navigation and new-session shell",
+      "controls": ["Learn footer control", "topic navigation", "search", "close", "New Session", "agent selector"],
+      "states": ["open and close", "topic selection", "unknown topic", "narrow layout", "mocked remote selection"],
+      "status": "automated",
+      "suites": ["learn"],
+      "coverage": ["tests/learn-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Learn topic content and walkthrough",
+      "controls": ["topic list", "topic links", "walkthrough playback"],
+      "states": ["all published topics", "video play and close", "invalid topic route"],
+      "status": "automated",
+      "suites": ["learn-topics"],
+      "coverage": ["tests/learn-topics-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Learn default loadouts",
+      "controls": ["loadout selection", "agent launch choices"],
+      "states": ["default loadout", "custom loadout", "empty and invalid data"],
+      "status": "automated",
+      "suites": ["learn-loadouts"],
+      "coverage": ["tests/learn-loadouts-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Learn release notices",
+      "controls": ["Learn notice links", "release notes"],
+      "states": ["visible notice", "dismissed notice", "release navigation"],
+      "status": "automated",
+      "suites": ["learn-notices"],
+      "coverage": ["tests/learn-notices-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Learn retry and model guidance",
+      "controls": ["retry guidance", "model guidance"],
+      "states": ["dismissed retry", "hand-made model changes"],
+      "status": "automated",
+      "suites": ["learn-retries"],
+      "coverage": ["tests/learn-retries-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Provider profile rows",
+      "controls": ["profile rows", "copy and selection controls"],
+      "states": ["available profile", "empty state", "copy feedback"],
+      "status": "partial",
+      "suites": ["profile-rows"],
+      "coverage": ["tests/acceptance/profile-rows.browser.mjs"],
+      "limitation": "Real authentication, keyring, provider failures and provisioned-profile rejection are outside this mocked browser proof."
+    },
+    {
+      "name": "Provider profile copy",
+      "controls": ["copy profile action", "confirmation and cancel"],
+      "states": ["copy", "cancel", "duplicate and malformed profile data"],
+      "status": "partial",
+      "suites": ["profile-copy"],
+      "coverage": ["tests/acceptance/profile-copy.browser.mjs"],
+      "limitation": "Real keyring, provider and provisioned-profile failure cases are not exercised."
+    },
+    {
+      "name": "Plugin controls",
+      "controls": ["plugin list", "plugin actions", "settings controls"],
+      "states": ["loaded", "disabled", "error responses"],
+      "status": "partial",
+      "suites": ["plugins"],
+      "coverage": ["tests/acceptance/plugins.browser.mjs"],
+      "limitation": "The proof uses intercepted API responses; a real plugin service is not connected."
+    },
+    {
+      "name": "Media gallery and viewer",
+      "controls": ["image thumbnails", "media viewer", "close and navigation"],
+      "states": ["open", "close", "missing media"],
+      "status": "automated",
+      "suites": ["gallery"],
+      "coverage": ["tests/gallery-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Editor and terminal scrollbar behavior",
+      "controls": ["editor scroll areas", "terminal scroll area", "document scroll"],
+      "states": ["hidden custom chrome", "positive native-scrollbar control", "overflow on both axes"],
+      "status": "automated",
+      "suites": ["scrollbar-chrome"],
+      "coverage": ["tests/scrollbar-chrome-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Agent sidebar",
+      "controls": ["agent rows", "agent selection", "sidebar collapse"],
+      "states": ["selected", "unselected", "responsive layout"],
+      "status": "partial",
+      "suites": ["agent-sidebar"],
+      "coverage": ["tests/agent-sidebar-glyph-browser-acceptance.mjs"],
+      "limitation": "Agent launch, stop, deletion, permission denial and remote failures are not covered by this suite."
+    },
+    {
+      "name": "Sidebar footer",
+      "controls": ["footer buttons", "sidebar resize"],
+      "states": ["390px and 820px touch layouts", "1280px default and minimum widths", "overflow bounds"],
+      "status": "automated",
+      "suites": ["sidebar-footer"],
+      "coverage": ["tests/sidebar-footer-touch-target-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Team launch sheet",
+      "controls": ["team launch", "folder picker", "launch choices"],
+      "states": ["open", "selection", "invalid or empty response"],
+      "status": "partial",
+      "suites": ["team-launch"],
+      "coverage": ["tests/team-launch-browser-acceptance.mjs"],
+      "limitation": "Live launch, real permissions and service recovery are not exercised."
+    },
+    {
+      "name": "Chat send, receive and session lifecycle",
+      "controls": ["message composer", "Send", "agent and session selector", "history and reconnect actions"],
+      "states": ["send and receive", "switch session and return", "reload and recreate browser profile", "history error with cached messages"],
+      "status": "partial",
+      "suites": ["remote-chat-lifecycle"],
+      "coverage": ["tests/remote-chat-lifecycle-browser-acceptance.mjs"],
+      "limitation": "The suite uses isolated synthetic services; live remote persistence and real service reconnect are not covered."
+    },
+    {
+      "name": "First-run setup guide",
+      "controls": ["setup steps", "provider and network actions", "continue and back"],
+      "states": ["initial", "completed step", "validation error"],
+      "status": "partial",
+      "suites": ["setup-guide"],
+      "coverage": ["tests/setup-guide-browser-acceptance.mjs"],
+      "limitation": "Third-party account setup and real provider authorization are not exercised."
+    },
+    {
+      "name": "Slash command catalog",
+      "controls": ["command catalog", "search and filtering", "command detail"],
+      "states": ["matching", "empty search", "selection"],
+      "status": "automated",
+      "suites": ["slash-command-catalog"],
+      "coverage": ["tests/slash-command-catalog-browser-acceptance.mjs"]
+    },
+    {
+      "name": "What’s New dialog",
+      "controls": ["open What’s New", "release links", "close"],
+      "states": ["open", "empty content", "close and route return"],
+      "status": "automated",
+      "suites": ["whats-new"],
+      "coverage": ["tests/whats-new-browser-acceptance.mjs"]
+    },
+    {
+      "name": "Pending input while an agent is running",
+      "controls": ["composer", "send or queue input"],
+      "states": ["busy turn", "pending input", "turn completion"],
+      "status": "automated",
+      "suites": ["live-pending-input"],
+      "coverage": ["tests/acceptance/live-pending-input.browser.mjs"]
+    },
+    {
+      "name": "Turn completion and composer reset",
+      "controls": ["composer", "send", "clear draft"],
+      "states": ["turn settling", "completed turn", "cleared draft"],
+      "status": "automated",
+      "suites": ["turn-settle", "composer-clear"],
+      "coverage": ["tests/acceptance/turn-settle.browser.mjs", "tests/acceptance/composer-clear-1617.browser.mjs"]
+    },
+    {
+      "name": "Settings and configuration panels",
+      "controls": ["settings navigation", "models, loadouts, MCP, permissions, session properties and version panels"],
+      "states": ["disabled controls", "permission denied", "validation and service errors", "destructive confirmation"],
+      "status": "manual",
+      "suites": [],
+      "coverage": ["No complete browser workflow is registered in the required parallel suite."],
+      "limitation": "Individual component tests exist, but end-to-end panel and permission-denied workflows need isolated browser scenarios."
+    },
+    {
+      "name": "Hub and remote-agent administration",
+      "controls": ["membership", "invitations", "trust and permission actions"],
+      "states": ["approval and denial", "remote errors", "recovery and reconnect"],
+      "status": "manual",
+      "suites": [],
+      "coverage": ["No complete browser workflow is registered in the required parallel suite."],
+      "limitation": "Real remote services and peer membership workflows require isolated service fixtures and are not automated here."
+    },
+    {
+      "name": "Apps, prompts and Gem Studio",
+      "controls": ["app navigation", "prompt actions", "Gem Studio create, edit and remove"],
+      "states": ["empty", "validation error", "save and reload", "delete confirmation"],
+      "status": "manual",
+      "suites": [],
+      "coverage": ["No end-to-end browser workflow is registered in the required parallel suite."],
+      "limitation": "Persistence and error workflows still need isolated browser fixtures."
+    },
+    {
+      "name": "Voice and PhoneLink",
+      "controls": ["voice room", "microphone controls", "PhoneLink pairing"],
+      "states": ["permission denied", "device unavailable", "connect and disconnect"],
+      "status": "manual",
+      "suites": [],
+      "coverage": ["No voice or PhoneLink browser workflow is registered in the required parallel suite."],
+      "limitation": "Physical devices and third-party media services are not covered by headless browser acceptance."
+    }
+  ],
+  "limitations": [
+    "Real remote services are not used by these deterministic browser suites; live service behavior needs an explicit test target and authorization.",
+    "Physical devices, including microphones and PhoneLink devices, are outside automated browser coverage.",
+    "Third-party accounts, provider authentication and real account data are not exercised.",
+    "The TSX control scanner reports static candidates only; it cannot establish runtime reachability, event semantics or hidden permission states."
+  ]
+}

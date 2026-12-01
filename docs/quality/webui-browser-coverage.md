@@ -171,23 +171,35 @@ purpose. Each counter is reported for each flow and runtime; the command exits
 
 ## Current evidence and gaps
 
-- Learn, navigation, new-session shell and mocked remote selection: `learn-browser-acceptance.mjs`; the 11-topic tour, walkthrough video and unknown-topic route in `learn-topics-browser-acceptance.mjs`; the default-loadout scenarios (#957/#961) in `learn-loadouts-browser-acceptance.mjs`; release notes and notice lines (#887/#956) in `learn-notices-browser-acceptance.mjs`; the dismissed-retry and hand-made model changes (#959) in `learn-retries-browser-acceptance.mjs`. Still needed: real remote send/reply, switching, close/reopen, reconnect and history persistence.
-- Profile rows: `acceptance/profile-rows.browser.mjs`. Still needed: full profile lifecycle and real authentication/error paths.
-- Profile copy: `acceptance/profile-copy.browser.mjs`. Still needed: real keyring, provider and provisioned-profile negative cases.
-- Agent sidebar glyphs and responsive layout: `agent-sidebar-glyph-browser-acceptance.mjs`. Still needed: agent launch, stop, deletion and remote failures.
-- Sidebar footer touch targets and desktop fit: `sidebar-footer-touch-target-browser-acceptance.mjs`; checks 44x44px controls at 390px and 820px, and all eight controls fit the desktop row at 1280px.
-- Team launch: `team-launch-browser-acceptance.mjs`. Still needed: live launch, permissions and failure/recovery.
-- Chat: the remote lifecycle suite sends and receives through the UI, switches sessions, reloads and recreates a browser profile, and checks cached messages during synthetic history errors. The history error contrast proof checks the light-theme banner at a 390px phone viewport (`issue-1324-history-error-contrast.browser.mjs`, #1324). A real remote persistence failure is tracked in #927. The composer control layout proof covers a six-line draft at 390, 820 and 1440px in light and dark themes, while idle and running (`issue-1109-composer-controls-browser-acceptance.mjs`, #1109). Session delete errors while a chat stays open are shown by `issue-1384-delete-error-browser-acceptance.mjs` (#1384). Still needed: live reconnection, other busy-turn behavior, attachments and additional errors.
-- Settings and panels: partial profile flows above. Still needed: config, models, loadouts, MCP, permissions, session properties, versions and destructive confirmations.
-- Hub and network: mocked remote selection only. Still needed: membership, invitations, trust, permissions, remote errors and recovery.
-- Apps, prompts and Gem Studio: no end-to-end browser flow in this suite. Still needed: navigation, create/edit/remove actions, persistence and errors.
-- Voice and PhoneLink: not in this parallel suite. Still needed: isolated relay/device flows, media permission failures and physical-device acceptance.
+The machine-checked workflow map is
+[`tests/webui-workflow-inventory.json`](../../packages/kollabor-webui/frontend/tests/webui-workflow-inventory.json).
+It names routes and controls, meaningful actions and states, registered browser
+suites, and explicit limitations. Its test fails when a registered suite is
+missing from the map or an entry refers to an unknown suite. CI assigns all 20
+registered parallel suites to one of its four web UI lanes. The inventory is a
+maintained map of known workflows, not a claim that every conditional runtime
+control has been discovered.
 
-`inventory:controls` parses TSX source and emits candidate locations and labels
-with `coverage: "unverified"`. Dynamic render branches, custom controls, runtime
-permissions and hidden states require separate runtime discovery and human
-classification. It cannot establish that every button has a meaningful test;
-new source candidates must be mapped to workflows and real assertions before
-claiming coverage. Do not automatically click every discovered control against
-an existing installation: actions may send messages, alter settings or remove
-data.
+Coverage includes Learn routes and topic flows, provider profile row and copy
+flows, plugin controls, gallery viewing, editor and terminal scrolling, agent
+sidebar and footer controls, team launch, setup, slash command catalog, What’s
+New, and chat send/receive, session switching, returning to a conversation,
+browser-profile recreation, synthetic history errors, pending input and turn
+settlement. The chat lifecycle proof uses synthetic services and confirms
+history behavior through navigation and a recreated browser profile. Separate
+component or issue-specific browser proofs cover additional chat history errors,
+composer layout and session-delete errors; these are not substitutions for a
+live remote persistence check.
+
+Explicit gaps remain for complete settings and permission-denied workflows,
+Hub membership and trust actions, Apps/Prompts/Gem Studio end-to-end persistence,
+voice and PhoneLink device behavior, real remote services, physical devices,
+and third-party account authentication. The deterministic suites do not use a
+real provider, mutate real data or contact remote services. Add live coverage
+only for a named isolated target and with authorization.
+
+`inventory:controls` parses TSX source and emits static candidates with
+`coverage: "unverified"`. Conditional rendering, custom controls and runtime
+permission states need runtime discovery and human classification. Do not
+automatically click candidates against an existing installation: actions may
+send messages, alter settings or remove data.
