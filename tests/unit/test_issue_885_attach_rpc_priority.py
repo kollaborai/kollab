@@ -1,6 +1,7 @@
 """An attach stream must not starve secure application RPCs."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -69,10 +70,12 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
     await entered.wait()
     await all_started.wait()
     rpc = asyncio.create_task(left.secure_transport.request(peer, "directory", {}, timeout=10))
+    started_at = time.monotonic()
     release.set()
 
     try:
-        await asyncio.wait_for(rpc, 5)
+        await asyncio.wait_for(rpc, 2)
+        assert time.monotonic() - started_at < 2
         assert methods[1] == "directory"
         await asyncio.gather(*bulk)
         assert bulk_sequences == list(range(bulk_count))
