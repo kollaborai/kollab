@@ -157,6 +157,9 @@ def test_cli_stop_all_guard_scans_all_runtime_roots_for_agent_ancestry(
     presence_dir = presence_dirs[presence_location]
     presence_dir.mkdir(parents=True)
     _presence(presence_dir, "inherited-agent", pid=4242)
+    if presence_location == "shared-root":
+        presence_dir.chmod(0o700)
+        shared_root.chmod(0o700)
 
     assert _cli_is_hub_agent_context() is True
 
@@ -189,7 +192,7 @@ def test_cli_stop_all_guard_fails_closed_when_shared_root_scan_fails(
 
     monkeypatch.setattr("kollabor.cli.os.scandir", scandir)
 
-    assert _cli_is_hub_agent_context() is True
+    assert _cli_is_hub_agent_context() is None
 
 
 def test_cli_stop_all_scans_inherited_windows_state_after_terminal_cwd_changes(
@@ -265,7 +268,7 @@ def test_cli_stop_all_fails_closed_for_invalid_windows_state_selection(
     monkeypatch.delenv("KOLLAB_TOOL_SHELL", raising=False)
     monkeypatch.delenv("KOLLAB_AGENT_PID", raising=False)
 
-    assert _cli_is_hub_agent_context() is True
+    assert _cli_is_hub_agent_context() is None
 
 
 def test_cli_stop_all_fails_closed_when_child_overrides_windows_state_selection(
@@ -299,7 +302,7 @@ def test_cli_stop_all_fails_closed_when_child_overrides_windows_state_selection(
     monkeypatch.delenv("KOLLAB_TOOL_SHELL", raising=False)
     monkeypatch.delenv("KOLLAB_AGENT_PID", raising=False)
 
-    assert _cli_is_hub_agent_context() is True
+    assert _cli_is_hub_agent_context() is None
 
 
 def test_cli_stop_all_refuses_when_process_ancestry_cannot_be_read(
@@ -323,7 +326,7 @@ def test_cli_stop_all_refuses_when_process_ancestry_cannot_be_read(
         asyncio.run(_handle_cli_hub(["stop", "all"]))
 
     assert exc.value.code == 2
-    assert "agent-context" in capsys.readouterr().err
+    assert "could not verify caller context" in capsys.readouterr().err
     stop.assert_not_awaited()
 
 
@@ -367,7 +370,7 @@ def test_cli_stop_all_refuses_when_hub_directory_iteration_fails(
         asyncio.run(_handle_cli_hub(["stop", "all"]))
 
     assert exc.value.code == 2
-    assert "agent-context" in capsys.readouterr().err
+    assert "could not verify caller context" in capsys.readouterr().err
     stop.assert_not_awaited()
 
 
@@ -524,4 +527,4 @@ def test_cli_stop_all_guard_denies_unreadable_shared_record(tmp_path, monkeypatc
     monkeypatch.setattr("kollabor.cli._current_process_and_ancestors", lambda: {4242})
     for var in TOOL_SHELL_VARS:
         monkeypatch.delenv(var, raising=False)
-    assert _cli_is_hub_agent_context() is True
+    assert _cli_is_hub_agent_context() is None
