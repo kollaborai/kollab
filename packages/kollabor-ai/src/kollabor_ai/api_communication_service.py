@@ -312,6 +312,8 @@ class APICommunicationService:
     def supports_image_input(self) -> bool:
         """Return whether the active model should receive native image input."""
         if self._provider is not None:
+            if getattr(self._provider, "supports_vision", None) is True:
+                return True
             provider = str(getattr(self._provider, "provider_name", "") or "")
             model = str(getattr(self._provider, "model", self.model) or "")
             return may_support_vision(model, provider)
