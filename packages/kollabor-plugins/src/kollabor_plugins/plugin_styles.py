@@ -165,8 +165,33 @@ def _outside_scope(selector: str, scope: re.Pattern[str]) -> bool:
     return not scope.search(selector)
 
 
-def _find_unscoped(source: str, plugin_id: str, limit: int) -> list[str]:
+def _scope_root_is_plugin(prelude: str, scope: re.Pattern[str]) -> bool:
+    start = prelude.lower().find("@scope") + len("@scope")
+    remainder = prelude[start:].lstrip()
+    if not remainder.startswith("("):
+        return False
+    closing = _function_end(remainder, 0)
+    if closing is None:
+        return False
+    roots = _selectors(remainder[1:closing])
+    return bool(roots) and all(not _outside_scope(root, scope) for root in roots)
+
+
+def _find_unscoped(
+    source: str,
+    plugin_id: str,
+    limit: int,
+    *,
+    within_plugin_scope: bool = False,
+    scope: re.Pattern[str] | None = None,
+) -> list[str]:
     found: list[str] = []
+    if scope is None:
+        scope = re.compile(
+            r"\[\s*data-plugin\s*=\s*(?:\"" + re.escape(plugin_id)
+            + r"\"|'" + re.escape(plugin_id) + r"'|" + re.escape(plugin_id) + r")\s*\]",
+            re.IGNORECASE,
+        )
     cursor = 0
     while cursor < len(source) and len(found) < limit:
         opening = _next_open(source, cursor)
@@ -178,16 +203,22 @@ def _find_unscoped(source: str, plugin_id: str, limit: int) -> list[str]:
         prelude = source[cursor:opening].strip()
         if prelude.startswith("@"):
             at_name = prelude[1:].split(None, 1)[0].split("(", 1)[0].lower()
-            if at_name in {"media", "supports", "container", "layer", "document"}:
-                found.extend(_find_unscoped(source[opening + 1:closing], plugin_id, limit - len(found)))
+            if at_name in {"media", "supports", "container", "layer", "document", "starting-style", "scope"}:
+                nested_scope = within_plugin_scope or (
+                    at_name == "scope" and _scope_root_is_plugin(prelude, scope)
+                )
+                found.extend(
+                    _find_unscoped(
+                        source[opening + 1:closing],
+                        plugin_id,
+                        limit - len(found),
+                        within_plugin_scope=nested_scope,
+                        scope=scope,
+                    )
+                )
         else:
-            scope = re.compile(
-                r"\[\s*data-plugin\s*=\s*(?:\"" + re.escape(plugin_id)
-                + r"\"|'" + re.escape(plugin_id) + r"'|" + re.escape(plugin_id) + r")\s*\]",
-                re.IGNORECASE,
-            )
             for selector in _selectors(prelude):
-                if _outside_scope(selector, scope):
+                if not within_plugin_scope and _outside_scope(selector, scope):
                     found.append(selector if len(selector) <= 160 else selector[:157] + "…")
                     if len(found) >= limit:
                         break
