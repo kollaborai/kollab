@@ -74,3 +74,16 @@ def test_css_scope_check_flags_global_branch_inside_is(tmp_path):
     assert unscoped_css_selectors(root, {"id": "hello", "web": {"style": "web/dist/index.css"}}) == [
         ":is([data-plugin=hello] .inside, button)"
     ]
+
+
+def test_css_scope_check_handles_starting_style_rules(tmp_path):
+    from kollabor_plugins.plugin_styles import unscoped_css_selectors
+
+    root = tmp_path / "plugin"
+    stylesheet = root / "web" / "dist" / "index.css"
+    stylesheet.parent.mkdir(parents=True)
+    stylesheet.write_text("@starting-style { button { color: red } }")
+
+    assert unscoped_css_selectors(root, {"id": "hello", "web": {"style": "web/dist/index.css"}}) == [
+        "button"
+    ]
