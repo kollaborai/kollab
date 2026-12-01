@@ -1,0 +1,44 @@
+"""Plugin installation warns when bundled CSS can affect the host UI."""
+
+import json
+
+
+def test_cli_add_names_unscoped_stylesheet_selectors(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
+    import kollabor_plugins.cli as cli
+
+    def stage(source, destination, version):
+        web = destination / "web" / "dist"
+        web.mkdir(parents=True)
+        (web / "index.css").write_text("button, [data-plugin=hello] .inside { color: red }\n")
+        manifest = {
+            "id": "hello",
+            "name": "Hello",
+            "web": {"style": "web/dist/index.css"},
+        }
+        (destination / "kollab-plugin.json").write_text(json.dumps(manifest))
+        return {
+            "source": source,
+            "ref": None,
+            "commit": "a" * 40,
+            "files_sha256": "b" * 64,
+            "manifest": manifest,
+        }
+
+    monkeypatch.setattr(cli, "stage_git_source", stage)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+
+    assert cli.main(["add", "https://example.invalid/repo"]) == 1
+    assert "button" in capsys.readouterr().out
+
+
+def test_hello_stylesheet_has_no_unscoped_selectors():
+    from kollabor_config.config_utils import _get_bundled_dir
+    from kollabor_plugins.plugin_styles import unscoped_css_selectors
+
+    hello = _get_bundled_dir("plugins") / "hello"
+    manifest = json.loads((hello / "kollab-plugin.json").read_text(encoding="utf-8"))
+
+    assert unscoped_css_selectors(hello, manifest) == []
