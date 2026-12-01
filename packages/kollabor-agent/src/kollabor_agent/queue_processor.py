@@ -818,6 +818,8 @@ class QueueProcessor:
         self._cancel_processing = False
         self._cancel_generation = 0
         self._cancel_origin: CancellationOrigin | None = None
+        self._last_cleared_cancellation: tuple[int, CancellationOrigin] | None = None
+        self._active_drain_cancellation: tuple[int, CancellationOrigin] | None = None
         self.cancellation_message_shown = False
         # Last provider/turn error, for typed outcomes (goal spec 8.6):
         # the goal driver pauses on provider errors instead of burning
@@ -880,6 +882,14 @@ class QueueProcessor:
         if value:
             self.request_cancellation(origin="external")
         else:
+            if not hasattr(self, "_cancel_generation"):
+                self._cancel_generation = 0
+            cancel_origin = getattr(self, "_cancel_origin", None)
+            if getattr(self, "_cancel_processing", False) and cancel_origin is not None:
+                self._last_cleared_cancellation = (
+                    getattr(self, "_cancel_generation", 0),
+                    cancel_origin,
+                )
             self._cancel_processing = False
             self._cancel_origin = None
 
@@ -913,11 +923,57 @@ class QueueProcessor:
         self._cancel_generation += 1
         self._cancel_processing = True
         self._cancel_origin = origin
+        if (
+            self.is_processing
+            and getattr(self, "_active_drain_cancellation", None) is None
+        ):
+            self._active_drain_cancellation = (self._cancel_generation, origin)
         retain_queued = origin == "human" or preserve_queued
         self._restore_unstarted_queue_handoffs(preserve_queued=retain_queued)
         if not retain_queued:
             self._end_queued_chat()
         return self._cancel_generation
+
+    def _clear_cancellation_if_current(
+        self, generation: int, origin: CancellationOrigin
+    ) -> bool:
+        """Clear only the cancellation token still owned by this drain."""
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or self.is_processing
+            or not self._cancel_processing
+            or self._cancel_origin != origin
+            or self._cancel_generation != generation
+        ):
+            return False
+        self._last_cleared_cancellation = (generation, origin)
+        self._cancel_processing = False
+        self._cancel_origin = None
+        return True
+
+    def clear_stale_cancellation(self, generation: int) -> bool:
+        """Release an idle cancellation before it can cancel a later drain."""
+        if (
+            isinstance(generation, bool)
+            or not isinstance(generation, int)
+            or self.is_processing
+            or not self._cancel_processing
+            or self._cancel_generation != generation
+            or self._cancel_origin == "remote_task"
+        ):
+            return False
+        origin = self._cancel_origin
+        if origin is not None:
+            self._last_cleared_cancellation = (generation, origin)
+        self._cancel_processing = False
+        self._cancel_origin = None
+        logger.info(
+            "Cleared stale cancellation latch (origin=%s generation=%d)",
+            origin or "unknown",
+            generation,
+        )
+        return True
 
     async def begin_forced_send(self) -> object:
         """Block ordinary input while a forced stop/admission transaction runs."""
@@ -983,11 +1039,19 @@ class QueueProcessor:
             isinstance(generation, bool)
             or not isinstance(generation, int)
             or self.is_processing
-            or not self._cancel_processing
-            or self._cancel_origin != "human"
             or self._cancel_generation != generation
         ):
             return False
+        if not self._cancel_processing:
+            # The owning drain may already have released this exact Stop.
+            return (
+                self._cancel_origin is None
+                and getattr(self, "_last_cleared_cancellation", None)
+                == (generation, "human")
+            )
+        if self._cancel_origin != "human":
+            return False
+        self._last_cleared_cancellation = (generation, "human")
         self._cancel_processing = False
         self._cancel_origin = None
         return True
@@ -1264,11 +1328,19 @@ class QueueProcessor:
             isinstance(generation, bool)
             or not isinstance(generation, int)
             or self.is_processing
-            or not self._cancel_processing
-            or self._cancel_origin != "remote_task"
             or self._cancel_generation != generation
         ):
             return False
+        if not self._cancel_processing:
+            # The owning drain may already have released this exact token.
+            return (
+                self._cancel_origin is None
+                and getattr(self, "_last_cleared_cancellation", None)
+                == (generation, "remote_task")
+            )
+        if self._cancel_origin != "remote_task":
+            return False
+        self._last_cleared_cancellation = (generation, "remote_task")
         self._cancel_processing = False
         self._cancel_origin = None
         return True
@@ -1954,6 +2026,9 @@ class QueueProcessor:
             process_message_batch_fn: Callable to process message batch
             continue_conversation_fn: Callable to continue conversation
         """
+        if self.cancel_processing:
+            self.clear_stale_cancellation(self.cancel_generation)
+        self._active_drain_cancellation = None
         self.is_processing = True
         self.current_processing_tokens = 0
         self.processing_start_time = time.time()
@@ -2216,6 +2291,10 @@ class QueueProcessor:
                 logger.info("Re-entering queue drain after mid-turn message arrival")
 
         finally:
+            drain_cancellation = self._active_drain_cancellation
+            cancelled = self.cancel_processing
+            cancellation_origin = self.cancel_origin
+            cancellation_generation = self.cancel_generation
             clear_native_turn_context()
             self._finish_active_queue_handoffs()
             self._drained_batch_messages = ()
@@ -2228,8 +2307,18 @@ class QueueProcessor:
             self.current_processing_tokens = 0
             self.processing_start_time = None
 
-            if self.cancel_processing:
-                logger.info("Processing cancelled by user")
+            if cancelled:
+                logger.info(
+                    "Processing cancelled; origin=%s generation=%d",
+                    cancellation_origin or "unknown",
+                    cancellation_generation,
+                )
+                # A remote-task Stop is released only by its relay cleanup.
+                if (
+                    drain_cancellation is not None
+                    and drain_cancellation[1] != "remote_task"
+                ):
+                    self._clear_cancellation_if_current(*drain_cancellation)
                 if not self.cancellation_message_shown:
                     self.cancellation_message_shown = True
                     self.message_display_service.display_cancellation_message()
@@ -2245,6 +2334,7 @@ class QueueProcessor:
                         on_settle()
                     except Exception as settle_exc:
                         logger.debug(f"on_turn_settled hook error: {settle_exc}")
+            self._active_drain_cancellation = None
 
             # Ensure render state is clean so the input box reappears.
             # Multi-tool sequences can leave writing_messages or the
@@ -3042,6 +3132,8 @@ class QueueProcessor:
                 "estimated": False,
             }
 
+            usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
+
             # turn_id binds the initial call and any auto-continuations
             # together in the raw log so a truncated-then-continued
             # response is stitchable. The initial call gets a fresh id;
@@ -3070,6 +3162,11 @@ class QueueProcessor:
 
                 # Accumulate token usage from the truncated call
                 trunc_usage = self.api_service.get_last_token_usage()
+                for key in usage_fields_known:
+                    usage_fields_known[key] &= bool(
+                        trunc_usage and trunc_usage.get(key) is not None
+                        and trunc_usage.get(f"{key}_known", True)
+                    )
                 if trunc_usage:
                     trunc_estimated = (
                         getattr(
@@ -3171,6 +3268,11 @@ class QueueProcessor:
 
             # Update session stats with actual token usage (accumulated across continuations)
             token_usage = self.api_service.get_last_token_usage() or {}
+            for key in usage_fields_known:
+                usage_fields_known[key] &= (
+                    token_usage.get(key) is not None
+                    and token_usage.get(f"{key}_known", True)
+                )
             prompt_tokens = accumulated_tokens["prompt"]
             completion_tokens = accumulated_tokens["completion"]
             cache_creation_tokens = accumulated_tokens["cache_creation"]
@@ -3297,7 +3399,8 @@ class QueueProcessor:
                     or self.session_stats.get("input_tokens_estimated", False)
                     else "session_stats"
                 )
-            elif prompt_tokens or completion_tokens or cache_read_tokens or cache_creation_tokens:
+            elif (prompt_tokens or completion_tokens or cache_read_tokens or cache_creation_tokens
+                  or any(usage_fields_known.values())):
                 usage_source = "estimated" if usage_is_estimated else "provider"
             else:
                 usage_source = "none"
@@ -3309,6 +3412,10 @@ class QueueProcessor:
                     "message_count": len(self.conversation_history),
                     "input_tokens": final_in,
                     "output_tokens": final_out,
+                    "reported_input_tokens": prompt_tokens if usage_fields_known["prompt_tokens"] else None,
+                    "reported_output_tokens": completion_tokens if usage_fields_known["completion_tokens"] else None,
+                    "input_tokens_known": usage_fields_known["prompt_tokens"],
+                    "output_tokens_known": usage_fields_known["completion_tokens"],
                     "cache_creation_tokens": cache_creation_tokens,
                     "cache_read_tokens": cache_read_tokens,
                     "usage_source": usage_source,

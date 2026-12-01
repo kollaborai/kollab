@@ -1,7 +1,7 @@
 ---
 title: "Built-in Tools"
 created: 2026-02-24
-modified: 2026-11-27
+modified: 2026-11-28
 status: active
 ---
 ## Built-in Tools
@@ -12,19 +12,21 @@ note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
 ### Web Fetch
 
 `web-fetch` reads JSON-LD scripts whose media type is
-`application/ld+json`, including types with MIME parameters. It compares
-supported JSON-LD article bodies, standard and social meta descriptions,
-semantic HTML and readable page text before selecting the fullest candidate.
-A meta description or JSON-LD description is used only when it is longer than
-the extracted page text, so metadata does not mask fuller article content. A
-meta description that is no longer than the JSON-LD description is ignored.
+`application/ld+json`, including types with MIME parameters. A standard, Open
+Graph, or Twitter meta description is returned ahead of semantic content when no
+JSON-LD article body is available, even when the page text is longer. The longest
+meta description competes with the JSON-LD description, and a tie keeps the
+JSON-LD description. When a JSON-LD article body is available, it and the meta
+description are compared with semantic HTML and readable page text, and the
+fullest candidate is used. A JSON-LD description is used only when it is longer
+than the extracted page text, so metadata does not mask fuller article content.
 Fallback text extraction removes script, style, `pre`, and `code` bodies. The
-agent package installs
-Beautiful Soup and uses Python's built-in HTML parser; lxml is not required. If
-Beautiful Soup is unavailable, the regex fallback can extract meta descriptions
-and strips script, style, `pre`, and `code` contents, but does not extract
-JSON-LD. Self-closing non-content tags such as SVG icons do not remove text that
-follows them.
+agent package installs Beautiful Soup and uses Python's built-in HTML parser;
+lxml is not required. If Beautiful Soup is unavailable, the regex fallback
+returns the longest meta description ahead of semantic content and strips
+script, style, `pre`, and `code` contents, but does not extract JSON-LD.
+Self-closing non-content tags such as SVG icons do not remove text that follows
+them.
 
 ### Terminal Commands
 
@@ -135,12 +137,19 @@ A bundle that needs Git inspection without general terminal access can grant
 {"tools": ["file-read", "file-grep", "git"]}
 ```
 
-This permits one read-only Git command at a time, such as `git status --short`,
-including through XML `<terminal>` requests. The command uses the same
-parsed-argv policy; aliases, shell syntax, pager or external-helper options,
-credential commands, Git writes (including commits that could run repository
-hooks), remote transports, and other terminal commands are refused. Grant
-`terminal` separately when the bundle needs shell commands or Git writes.
+The dedicated `<git><action>status</action></git>` tool accepts the actions
+`status`, `log`, `diff`, and `show`. Native calls use `git` with an `action`
+argument. It accepts no options, paths, or shell commands. It inspects the
+workspace repository root with isolated Git configuration and without a shell.
+It reads only a repository root with a real `.git` directory. Linked worktrees,
+submodules, and separate Git directories are refused, as are symbolic links in
+the Git metadata, a `commondir` file in a repository directory, and alternate
+object stores. The metadata is then copied through
+descriptors opened without following links, so a link that appears after that check
+refuses the call too, and platforms without that traversal refuse every call. Status
+honors the repository’s `.git/info/exclude` as well as `.gitignore`.
+The output is bounded. Grant `terminal` separately for arbitrary commands or
+Git writes. An empty repository has no history for `log` or `show`.
 
 ### Workspace Switching
 

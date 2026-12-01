@@ -701,6 +701,7 @@ class LLMProfile:
     cwd: str = ""
     workspace: str = ""
     pass_env: tuple[str, ...] = ()
+    session_mode: str = ""
     env: Dict[str, str] = field(default_factory=dict, repr=False)
     install_guidance: str = ""
     model: str = ""
@@ -1140,6 +1141,8 @@ class LLMProfile:
                 result["cwd"] = self.cwd
             if self.workspace:
                 result["workspace"] = self.workspace
+            if self.session_mode:
+                result["session_mode"] = self.session_mode
             if self.pass_env:
                 result["pass_env"] = list(self.pass_env)
             if self.env:
@@ -1230,7 +1233,7 @@ class LLMProfile:
                 isinstance(item, str) and item.strip() for item in pass_env
             ):
                 raise ValueError(f"ACP profile '{name}' pass_env must be string names")
-            for field_name in ("cwd", "workspace"):
+            for field_name in ("cwd", "workspace", "session_mode"):
                 value = data.get(field_name, "")
                 if value and not isinstance(value, str):
                     raise ValueError(f"ACP profile '{name}' {field_name} must be a string")
@@ -1244,6 +1247,7 @@ class LLMProfile:
             cwd=data.get("cwd", "") if provider == "acp" else "",
             workspace=data.get("workspace", "") if provider == "acp" else "",
             pass_env=tuple(pass_env),
+            session_mode=data.get("session_mode", "") if provider == "acp" else "",
             env={str(key): str(value) for key, value in (data.get("env") or {}).items()} if provider == "acp" else {},
             install_guidance=data.get("install_guidance", "") if provider == "acp" else "",
             api_key=data.get("api_key", ""),
@@ -2697,6 +2701,8 @@ class ProfileManager:
                         profile_dict["cwd"] = profile.cwd
                     if profile.workspace is not None:
                         profile_dict["workspace"] = profile.workspace
+                    if profile.session_mode:
+                        profile_dict["session_mode"] = profile.session_mode
                     if profile.pass_env:
                         profile_dict["pass_env"] = list(profile.pass_env)
                     if profile.env:

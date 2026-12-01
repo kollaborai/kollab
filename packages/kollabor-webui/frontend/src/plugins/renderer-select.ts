@@ -12,7 +12,16 @@ export type RendererMatch<Spec extends RendererSpec = RendererSpec> = {
 type ToolRendererSpec = Extract<RendererSpec, { tool: string }>;
 type TagRendererSpec = Extract<RendererSpec, { tag: string }>;
 
-type RendererKind = "tool" | "tag";
+export type RendererKind = "tool" | "tag";
+
+export type RendererConflict = {
+  kind: RendererKind;
+  name: string;
+  pluginId: string;
+  pluginName: string;
+  winnerPluginId: string;
+  winnerName: string;
+};
 
 function rendererOwnerKey(kind: RendererKind, name: string): string {
   return `${kind}\0${name}`;
@@ -23,6 +32,42 @@ function declaredRendererKeys(list: readonly unknown[] | undefined): Set<string>
   for (const name of declaredRendererIds(list, "tool")) keys.add(rendererOwnerKey("tool", name));
   for (const name of declaredRendererIds(list, "tag")) keys.add(rendererOwnerKey("tag", name));
   return keys;
+}
+
+/** Duplicate renderer declarations and their enabled-first owners. */
+export function rendererConflicts(plugins: readonly PluginRecord[]): RendererConflict[] {
+  const owners = new Map<string, PluginRecord>();
+  const conflicts: RendererConflict[] = [];
+  for (const record of pluginsByEnableOrder(plugins)) {
+    if (!record.entry.web?.entry) continue;
+    for (const key of declaredRendererKeys(record.entry.contributes?.renderers)) {
+      const winner = owners.get(key);
+      if (!winner) {
+        owners.set(key, record);
+        continue;
+      }
+      const separator = key.indexOf("\0");
+      conflicts.push({
+        kind: key.slice(0, separator) as RendererKind,
+        name: key.slice(separator + 1),
+        pluginId: record.id,
+        pluginName: record.name,
+        winnerPluginId: winner.id,
+        winnerName: winner.name,
+      });
+    }
+  }
+  return conflicts;
+}
+
+/** Warn which enabled plugin wins each duplicate renderer declaration. */
+export function warnRendererConflicts(conflicts: readonly RendererConflict[]): void {
+  for (const conflict of conflicts) {
+    console.warn(
+      `Plugin ${conflict.kind} renderer ${conflict.name} from ${conflict.pluginName} ` +
+        `(${conflict.pluginId}) is hidden; ${conflict.winnerName} (${conflict.winnerPluginId}) wins.`,
+    );
+  }
 }
 
 function findRenderer<Spec extends RendererSpec>(

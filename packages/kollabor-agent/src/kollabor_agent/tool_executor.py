@@ -5,15 +5,21 @@ file operations with proper error handling, logging, and result processing.
 """
 
 import asyncio
+import contextlib
+import errno
 import logging
 import math
 import os
 import re
 import shlex
+import shutil
+import stat
+import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
 
 from kollabor_events.models import EventType
 
@@ -1272,6 +1278,148 @@ KOLLAB_SPAWN_BLOCK_MESSAGE = (
 )
 
 
+def _has_symlink(path: Path) -> bool:
+    """True when path, or anything beneath it, is a symbolic link."""
+    if os.path.islink(path):
+        return True
+    if not path.is_dir():
+        return False
+    return any(
+        os.path.islink(os.path.join(dirpath, name))
+        for dirpath, dirnames, filenames in os.walk(path)
+        for name in (*dirnames, *filenames)
+    )
+
+
+def _workspace_git_dirs(root: Path) -> Optional[tuple[Path, Path, tuple[int, int]]]:
+    """Return the (git dir, common dir) that provably belong to root, or None.
+
+    The workspace's `.git` is untrusted content. It is accepted only as a real
+    repository directory. A `.git` file can name an administrative directory
+    whose common object store belongs to a different checkout, even when its
+    `gitdir` backlink names this workspace. A `commondir` in a repository
+    directory, a symbolic link, or an alternate object store could also make Git
+    read another repository, so each one refuses.
+    """
+    dotgit = root / ".git"
+    try:
+        dotgit_stat = os.lstat(dotgit)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(dotgit_stat.st_mode):
+        return None
+    gitdir = common = dotgit
+    if os.path.lexists(dotgit / "commondir"):
+        return None
+    if not (gitdir / "HEAD").is_file() or not (common / "objects").is_dir():
+        return None
+    if os.path.lexists(common / "objects" / "info" / "alternates"):
+        return None
+    entries = [
+        gitdir / "HEAD",
+        gitdir / "index",
+        *gitdir.glob("sharedindex.*"),
+        common / "objects",
+        common / "refs",
+        common / "packed-refs",
+        common / "info",
+        common / "config",
+    ]
+    if any(_has_symlink(entry) for entry in entries):
+        return None
+    return gitdir, common, (dotgit_stat.st_dev, dotgit_stat.st_ino)
+
+
+def _open_nofollow(directory_fd: int, relative: str, *, directory: bool) -> int:
+    """Open a relative path one component at a time, refusing a link at every step.
+
+    Each component is opened with O_NOFOLLOW relative to the descriptor before it, so
+    a symbolic link swapped in after validation fails the open instead of being
+    followed out of the workspace's Git metadata. The caller owns the descriptor.
+    """
+    names = relative.split("/")
+    current, owned = directory_fd, False
+    try:
+        for position, name in enumerate(names):
+            if directory or position < len(names) - 1:
+                flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            else:
+                # O_NONBLOCK stops a planted FIFO from blocking the open; fstat rejects it.
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            child = os.open(name, flags, dir_fd=current)
+            if owned:
+                os.close(current)
+            current, owned = child, True
+        return current
+    except BaseException:
+        if owned:
+            os.close(current)
+        raise
+
+
+@contextlib.contextmanager
+def _nofollow_directory(
+    path: Path, *, expected_identity: Optional[tuple[int, int]] = None
+) -> Iterator[int]:
+    """Yield a descriptor for an absolute directory with no link in any component."""
+    anchor_fd = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = _open_nofollow(anchor_fd, path.relative_to(path.anchor).as_posix(), directory=True)
+    finally:
+        os.close(anchor_fd)
+    try:
+        if expected_identity is not None:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != expected_identity:
+                raise OSError(errno.ESTALE, "Git metadata directory changed during inspection")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _copy_file_at(directory_fd: int, relative: str, destination: Path) -> bool:
+    """Copy a regular file beneath directory_fd. Returns False when it does not exist."""
+    try:
+        source_fd = _open_nofollow(directory_fd, relative, directory=False)
+    except FileNotFoundError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(source_fd).st_mode):
+            raise OSError(errno.EINVAL, f"Git metadata {relative} is not a regular file")
+        with os.fdopen(os.dup(source_fd), "rb") as source, open(destination, "xb") as target:
+            shutil.copyfileobj(source, target)
+    finally:
+        os.close(source_fd)
+    return True
+
+
+def _link_or_copy_at(directory_fd: int, name: str, destination: Path) -> None:
+    """Hard-link a file beneath directory_fd, copying it when the link crosses devices."""
+    try:
+        os.link(name, destination, src_dir_fd=directory_fd, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        _copy_file_at(directory_fd, name, destination)
+
+
+def _copy_directory_at(directory_fd: int, relative: str, destination: Path) -> None:
+    """Copy a directory tree beneath directory_fd. Links and special files refuse."""
+    source_fd = _open_nofollow(directory_fd, relative, directory=True)
+    try:
+        destination.mkdir()
+        with os.scandir(source_fd) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    _copy_directory_at(source_fd, entry.name, destination / entry.name)
+                elif entry.is_file(follow_symlinks=False):
+                    _link_or_copy_at(source_fd, entry.name, destination / entry.name)
+                else:
+                    raise OSError(errno.EINVAL, f"Git metadata {entry.name} is a link or special file")
+    finally:
+        os.close(source_fd)
+
+
 class ToolExecutor:
     """Execute tools with unified interface for terminal, MCP, and file operations.
 
@@ -1492,7 +1640,7 @@ class ToolExecutor:
             allowed_tools = None
         self._bundle_tools = allowed_tools
         logger.debug(
-            f"Bundle scope set: {len(allowed_tools) if allowed_tools else 'all'} tools"
+            f"Bundle scope set: {len(allowed_tools) if allowed_tools is not None else 'all'} tools"
         )
 
     def clear_bundle_scope(self) -> None:
@@ -1548,47 +1696,6 @@ class ToolExecutor:
         # Fallback: simple underscore-to-hyphen
         return tool_type.replace("_", "-")
 
-    def _is_git_only_bundle_command(
-        self, command: Optional[str], cwd: Optional[str]
-    ) -> bool:
-        """Accept only read-only Git commands for a Git-only bundle grant."""
-        if not isinstance(command, str) or not command.strip():
-            return False
-        try:
-            if len(command.encode("utf-8")) > MAX_VOICE_COMMAND_BYTES:
-                return False
-        except UnicodeEncodeError:
-            return False
-        if any(char in _SHELL_OPERATOR_CHARS for char in command):
-            return False
-
-        try:
-            argv = tuple(shlex.split(command, posix=True))
-        except ValueError:
-            return False
-        if not argv or any(not token or "\\" in token for token in argv):
-            return False
-        if argv[0] != "git":
-            return False
-
-        try:
-            root = Path(self.workspace or Path.cwd()).expanduser().resolve()
-            command_cwd = self._resolve_terminal_cwd(cwd) or root
-            command_cwd = command_cwd.resolve()
-            command_cwd.relative_to(root)
-        except (OSError, RuntimeError, ValueError):
-            return False
-
-        if any(
-            token.split("=", 1)[0].lower() == "--no-index" for token in argv[1:]
-        ):
-            return False
-        if _git_leaves_project(argv, command_cwd, root):
-            return False
-        return not _is_hard_blocked(argv) and _is_read_only_action(
-            argv, command_cwd, root
-        )
-
     def _check_bundle_scope(
         self,
         tool_type: str,
@@ -1623,16 +1730,6 @@ class ToolExecutor:
 
         # Direct match against bundle tools
         if registry_name in self._bundle_tools:
-            return None
-
-        # ``git`` is documentation for terminal execution, but a Git-only
-        # grant must never inherit the full shell terminal capability.
-        if (
-            tool_type in {"terminal", "terminal_read"}
-            and "git" in self._bundle_tools
-            and "terminal" not in self._bundle_tools
-            and self._is_git_only_bundle_command(command, cwd)
-        ):
             return None
 
         # MCP schemas can be scoped to a single tool name as well as to the
@@ -1821,13 +1918,38 @@ class ToolExecutor:
             begin=True,
         )
 
+        tool_input = (
+            tool_data.get("input")
+            or tool_data.get("arguments")
+            or tool_data.get("params")
+        )
+        if not isinstance(tool_input, dict) or not tool_input:
+            try:
+                from .tool_registry import get_registry
+
+                tool_definition = get_registry().get_by_native_name(
+                    str(tool_data.get("name") or tool_data.get("type") or "")
+                )
+                argument_names = (
+                    {parameter.name for parameter in tool_definition.parameters}
+                    if tool_definition is not None
+                    else set()
+                )
+            except Exception:
+                argument_names = set()
+            tool_input = {
+                key: value
+                for key, value in tool_data.items()
+                if key in argument_names and key not in {"id", "name", "type"}
+            }
+
         publish_semantic(
             self.event_bus,
             "tool_start",
             tool_id=tool_id,
             tool_name=tool_name,
             tool_type=tool_data.get("type", "unknown"),
-            input=tool_data.get("input", tool_data.get("params", {})),
+            input=tool_input,
         )
 
         try:
@@ -1894,48 +2016,6 @@ class ToolExecutor:
         """
         tool_type = tool_data.get("type", "unknown")
         tool_id = tool_data.get("id", "unknown")
-        # Native callers are normalized before reaching this method, but keep
-        # the legacy alias safe for direct/older callers too. The registered
-        # ``git`` definition is documentation for terminal execution, not a
-        # separate executor type.
-        if tool_type == "git":
-            tool_data = {**tool_data, "type": "terminal"}
-            tool_type = "terminal"
-
-        # A Git grant is narrower than terminal access. The documented XML
-        # form is parsed as a terminal dispatch without a tool name, so route
-        # only a single shell-free Git command through the existing read-only
-        # terminal policy. This keeps Git hooks and other command execution
-        # outside the Git-only grant.
-        command = tool_data.get("command")
-        git_bundle_read_only = (
-            tool_type == "terminal"
-            and self._bundle_tools is not None
-            and "git" in self._bundle_tools
-            and "terminal" not in self._bundle_tools
-            and not tool_data.get("background")
-            and isinstance(command, str)
-            and command.strip()
-            and not any(char in _SHELL_OPERATOR_CHARS for char in command)
-        )
-        git_argv: list[str] = []
-        if git_bundle_read_only:
-            try:
-                git_argv = shlex.split(command, posix=True)
-            except ValueError:
-                git_argv = []
-            git_bundle_read_only = bool(
-                git_argv and git_argv[0].lower() in {"git", "git.exe"}
-            )
-        if git_bundle_read_only:
-            if git_argv[0].lower() == "git.exe":
-                tool_data = {
-                    **tool_data,
-                    "command": shlex.join(["git", *git_argv[1:]]),
-                }
-            tool_data = {**tool_data, "type": "terminal_read"}
-            tool_type = "terminal_read"
-
         voice_terminal_plan: VoiceTerminalPlan | None = None
         voice_terminal_timeout = self.terminal_timeout
         if is_voice_origin(execution_context) and not self.trust_all:
@@ -1988,19 +2068,8 @@ class ToolExecutor:
             )
 
         # Check bundle scope — reject tools not in the agent's allowed set
-        # Registered Git calls already carry the narrow ``git`` capability;
-        # XML <terminal> calls have no registered name and must pass the
-        # command-aware exception in _check_bundle_scope.
-        scope_type = (
-            "git"
-            if git_bundle_read_only and tool_data.get("name") == "git"
-            else tool_type
-        )
         scope_error = self._check_bundle_scope(
-            scope_type,
-            tool_data.get("name"),
-            tool_data.get("command"),
-            tool_data.get("cwd"),
+            tool_type, tool_data.get("name"), tool_data.get("command"), tool_data.get("cwd")
         )
         if scope_error:
             logger.warning(f"Tool {tool_id} rejected by bundle scope: {tool_type}")
@@ -2011,17 +2080,6 @@ class ToolExecutor:
                 error=scope_error,
                 metadata={"scope_denied": True},
             )
-
-        git_only_terminal = (
-            self._enforce_bundle_scope
-            and self._bundle_tools is not None
-            and "git" in self._bundle_tools
-            and "terminal" not in self._bundle_tools
-            and tool_type in {"terminal", "terminal_read"}
-        )
-        if git_only_terminal:
-            tool_data = {**tool_data, "type": "terminal_read"}
-            tool_type = "terminal_read"
 
         gate_refusal = self.sandbox_gate.check(tool_data, self.workspace or Path.cwd())
         if gate_refusal:
@@ -2100,29 +2158,10 @@ class ToolExecutor:
                     _plugin_key = tool_type
                     if _plugin_key not in self._plugin_handlers:
                         _plugin_key = tool_type.replace("-", "_")
-                    if git_only_terminal:
+                    if tool_type == "git":
                         mark_tool_execution()
-                        read_only_tool_data = tool_data
-                        if voice_terminal_plan is not None:
-                            read_only_tool_data = {
-                                **tool_data,
-                                "command": shlex.join(
-                                    ("git", *voice_terminal_plan.argv[1:])
-                                ),
-                                "cwd": str(voice_terminal_plan.canonical_cwd),
-                            }
-                        result = await self._execute_read_only_terminal_command(
-                            read_only_tool_data
-                        )
-                        if voice_terminal_plan is not None:
-                            result.metadata.update(
-                                {
-                                    "voice_terminal_plan_id": voice_terminal_plan.plan_id,
-                                    "voice_action_digest": voice_terminal_plan.digest,
-                                    "classification": voice_terminal_plan.classification,
-                                }
-                            )
-                    elif _plugin_key in self._plugin_handlers and not git_bundle_read_only:
+                        result = await self._execute_structured_git(tool_data)
+                    elif _plugin_key in self._plugin_handlers:
                         logger.debug(
                             f"Routing to plugin handler for {_plugin_key}"
                         )
@@ -2140,9 +2179,7 @@ class ToolExecutor:
                             f"About to call _execute_terminal_command for {tool_id}"
                         )
                         mark_tool_execution()
-                        if git_bundle_read_only:
-                            result = await self._execute_terminal_command(tool_data)
-                        elif voice_terminal_plan is not None:
+                        if voice_terminal_plan is not None:
                             result = await self._execute_voice_terminal_plan(
                                 tool_data,
                                 voice_terminal_plan,
@@ -2598,6 +2635,144 @@ class ToolExecutor:
             output=output,
             error=error,
         )
+
+    async def _execute_structured_git(
+        self, tool_data: Dict[str, Any]
+    ) -> ToolExecutionResult:
+        """Run a fixed action against a configuration-free snapshot of Git metadata."""
+        tool_id = tool_data.get("id", "unknown")
+
+        def refuse(message: str) -> ToolExecutionResult:
+            return ToolExecutionResult(tool_id=tool_id, tool_type="git", success=False, error=message)
+
+        allowed_envelope = {"type", "id", "name", "action", "input", "arguments", "raw", "_position"}
+        if set(tool_data) - allowed_envelope:
+            return refuse("Git accepts only an action, with no options or paths")
+        for key in ("input", "arguments"):
+            value = tool_data.get(key)
+            if value is not None and (not isinstance(value, dict) or set(value) - {"action"}):
+                return refuse("Git accepts only an action, with no options or paths")
+        action = tool_data.get("action")
+        actions = {
+            "status": ["status", "--short", "--ignore-submodules=all"],
+            "log": ["log", "--no-show-signature", "--oneline", "-20"],
+            "diff": ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"],
+            "show": ["show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"],
+        }
+        if not isinstance(action, str) or action not in actions:
+            return refuse("Git action must be status, log, diff, or show")
+        root = Path(self.workspace or Path.cwd()).resolve()
+        executable = shutil.which("git", path=os.defpath)
+        if executable is None:
+            return refuse("Git executable is unavailable")
+        if (
+            os.name != "posix" or not hasattr(os, "O_NOFOLLOW")
+            or not hasattr(os, "O_DIRECTORY") or os.scandir not in os.supports_fd
+            or os.open not in os.supports_dir_fd or os.link not in os.supports_dir_fd
+        ):
+            return refuse("Git needs safe directory descriptor traversal, which this platform lacks")
+        try:
+            located = _workspace_git_dirs(root)
+            if located is None:
+                return refuse(
+                    "Workspace must be a Git repository root with a real .git directory, "
+                    "without symbolic links or alternate object stores"
+                )
+            gitdir, common, gitdir_identity = located
+            object_format = "sha1"
+            repository_format_version = "0"
+            with tempfile.TemporaryDirectory(prefix="kollab-git-") as tmp:
+                isolated = Path(tmp)
+                # Every read of the workspace's Git metadata goes through a descriptor
+                # opened with O_NOFOLLOW, so a link planted after validation refuses the
+                # call instead of being followed into another repository.
+                with (
+                    _nofollow_directory(gitdir, expected_identity=gitdir_identity) as gitdir_fd,
+                    _nofollow_directory(common, expected_identity=gitdir_identity) as common_fd,
+                ):
+                    source_config = isolated / "source-config"
+                    if _copy_file_at(common_fd, "config", source_config):
+                        format_result = subprocess.run(
+                            [
+                                executable,
+                                "config",
+                                "--no-includes",
+                                f"--file={source_config}",
+                                "--get",
+                                "extensions.objectformat",
+                            ],
+                            capture_output=True,
+                            check=False,
+                            cwd=root,
+                            env={
+                                "PATH": os.defpath,
+                                "HOME": os.devnull,
+                                "GIT_CONFIG_NOSYSTEM": "1",
+                                "GIT_CONFIG_GLOBAL": os.devnull,
+                            },
+                            text=True,
+                            timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
+                        )
+                        if format_result.returncode == 0:
+                            object_format = format_result.stdout.strip().lower()
+                            repository_format_version = "1"
+                        elif format_result.returncode != 1:
+                            return refuse("Git repository format could not be inspected")
+                    if object_format not in {"sha1", "sha256"}:
+                        return refuse("Git repository uses an unsupported object format")
+                    _copy_directory_at(common_fd, "objects", isolated / "objects")
+                    if _has_symlink(isolated / "objects") or os.path.lexists(
+                        isolated / "objects" / "info" / "alternates"
+                    ):
+                        return refuse("Git object metadata changed while it was being inspected")
+                    if not _copy_file_at(gitdir_fd, "HEAD", isolated / "HEAD"):
+                        return refuse("Git HEAD changed while it was being inspected")
+                    _copy_file_at(gitdir_fd, "index", isolated / "index")
+                    with os.scandir(gitdir_fd) as entries:
+                        shared_indexes = [
+                            entry.name for entry in entries if entry.name.startswith("sharedindex.")
+                        ]
+                    for name in shared_indexes:
+                        _copy_file_at(gitdir_fd, name, isolated / name)
+                    try:
+                        _copy_directory_at(common_fd, "refs", isolated / "refs")
+                    except FileNotFoundError:
+                        (isolated / "refs").mkdir()
+                    if _has_symlink(isolated / "refs"):
+                        return refuse("Git references changed while they were being inspected")
+                    (isolated / "info").mkdir()
+                    _copy_file_at(common_fd, "info/exclude", isolated / "info" / "exclude")
+                    _copy_file_at(common_fd, "packed-refs", isolated / "packed-refs")
+                isolated_config = (
+                    "[core]\n"
+                    f"\trepositoryformatversion = {repository_format_version}\n"
+                    "\tbare = false\n"
+                )
+                if repository_format_version == "1":
+                    isolated_config += (
+                        "[extensions]\n"
+                        f"\tobjectformat = {object_format}\n"
+                    )
+                (isolated / "config").write_text(isolated_config)
+                env = {"PATH": os.defpath, "HOME": tmp, "GIT_CONFIG_NOSYSTEM": "1",
+                       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
+                       "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
+                       "GIT_PAGER": "cat", "LC_ALL": "C"}
+                argv = [str(executable), "--no-pager", f"--git-dir={isolated}",
+                        f"--work-tree={root}", "-c", "core.fsmonitor=false",
+                        "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
+                        "-c", "protocol.allow=never", *actions[action]]
+                async with self._terminal_execution_lock:
+                    result = await self.shell_executor.run_argv(
+                        argv, timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
+                        cwd=root, env=env, max_output_bytes=MAX_VOICE_OUTPUT_BYTES,
+                    )
+            return ToolExecutionResult(tool_id=tool_id, tool_type="git", success=result.success,
+                                       output=result.stdout,
+                                       error=(result.error or result.stderr) if not result.success else "",
+                                       metadata={"exit_code": result.exit_code})
+        except (OSError, ValueError, UnicodeError) as exc:
+            return refuse(f"Git repository could not be inspected: {exc}")
 
     async def _execute_read_only_terminal_command(
         self, tool_data: Dict[str, Any]
@@ -4217,13 +4392,23 @@ class ToolExecutor:
 
             # Playwright fallback: if aiohttp got suspiciously little text
             # from a valid response, render the bounded source and its
-            # byte-budgeted script subresources.
+            # byte-budgeted script subresources. A JSON-LD article body or a
+            # meta description that is the returned text is kept as it is.
             json_ld_body = (
                 self._extract_json_ld_article_body(raw)
                 if extract_main and 0 < len(text) < 500
                 else ""
             )
-            if len(text) < 500 and (not json_ld_body or text != json_ld_body):
+            meta_description = (
+                self._page_meta_description(raw)
+                if extract_main and 0 < len(text) < 500
+                else ""
+            )
+            if (
+                len(text) < 500
+                and not (meta_description and text == meta_description)
+                and (not json_ld_body or text != json_ld_body)
+            ):
                 pw_text = await self._playwright_fetch(
                     raw,
                     page_url=final_url,
@@ -4401,7 +4586,9 @@ class ToolExecutor:
 
         Priority order:
         1. JSON-LD articleBody
-        2. Meta descriptions longer than the JSON-LD description and the extracted page text
+        2. Meta description, when longer than the JSON-LD description. It is
+           returned ahead of semantic HTML when no JSON-LD articleBody exists;
+           otherwise it competes with the articleBody by length.
         3. Semantic HTML5 (<article>, <main>, <section>)
         4. Readability heuristic (highest text-to-tag ratio element)
         5. Longer JSON-LD description, then stripped page text
@@ -4431,6 +4618,8 @@ class ToolExecutor:
                 # Only a meta description longer than the JSON-LD description may
                 # compete; otherwise the JSON-LD description keeps its place.
                 meta_description = ""
+        else:
+            article_body = description = meta_description = ""
 
         # Remove non-content elements entirely
         for tag in soup.find_all(["script", "style", "nav", "footer",
@@ -4439,7 +4628,10 @@ class ToolExecutor:
             tag.decompose()
 
         if extract_main:
-            # Priority 2: Semantic HTML5 — <article>, <main>
+            if meta_description and not article_body:
+                return meta_description
+
+            # Priority 3: Semantic HTML5 — <article>, <main>
             for selector in ["article", "main", "[role='main']"]:
                 element = soup.select_one(selector)
                 if element:
@@ -4540,6 +4732,44 @@ class ToolExecutor:
         soup = BeautifulSoup(html, "html.parser")
         article_body, _ = ToolExecutor._extract_json_ld(soup)
         return article_body
+
+    @staticmethod
+    def _has_meta_description(html: str) -> bool:
+        """Whether HTML has a supported non-empty meta description."""
+        return bool(ToolExecutor._page_meta_description(html))
+
+    @staticmethod
+    def _page_meta_description(html: str) -> str:
+        """Return the longest supported meta description in HTML, or "".
+
+        This is the text `_extract_main_content` returns when it picks the meta
+        description, so a fetch can tell that result from other text. It reads
+        with bs4 when installed and with the regex fallback otherwise.
+        """
+        try:
+            from bs4 import BeautifulSoup
+            from bs4.exceptions import FeatureNotFound
+        except ImportError:
+            return ToolExecutor._regex_meta_description(html)
+
+        try:
+            soup = BeautifulSoup(html, "lxml")
+        except FeatureNotFound:
+            soup = BeautifulSoup(html, "html.parser")
+        return ToolExecutor._extract_meta_description(soup)
+
+    @staticmethod
+    def _regex_meta_description(html: str) -> str:
+        """Longest standard or social meta description, for the no-bs4 fallback."""
+        return max(
+            (
+                " ".join(content.split())
+                for name, content in ToolExecutor._regex_meta_name_content(html)
+                if name in {"description", "og:description", "twitter:description"}
+            ),
+            key=len,
+            default="",
+        )
 
     @staticmethod
     def _extract_json_ld(soup) -> tuple[str, str]:
@@ -4662,6 +4892,34 @@ class ToolExecutor:
         return "\n".join(lines)
 
     @staticmethod
+    def _regex_meta_name_content(html: str) -> list[tuple[str, str]]:
+        """(name or property, content) for each meta tag, for the no-bs4 fallback.
+
+        Attribute names are matched whole and quoted values are consumed as
+        tokens, so `data-name`, `data-content`, or `name=` inside a value cannot
+        stand in for a real attribute. As in HTML, the first duplicate wins.
+        """
+        import html as html_mod
+        import re
+
+        pairs: list[tuple[str, str]] = []
+        for tag in re.findall(
+            r"<meta\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*?>",
+            html,
+            flags=re.IGNORECASE,
+        ):
+            attrs: dict[str, str] = {}
+            for attr, double, single, bare in re.findall(
+                r"([^\s\"'<>/=]+)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+)))?",
+                tag,
+            ):
+                attrs.setdefault(attr.lower(), double or single or bare)
+            name = (attrs.get("name") or attrs.get("property") or "").strip().lower()
+            content = html_mod.unescape(attrs.get("content", "")).strip()
+            pairs.append((name, content))
+        return pairs
+
+    @staticmethod
     def _html_to_text_regex(html: str, extract_main: bool = True) -> str:
         """Regex-based HTML to text fallback (no bs4 dependency).
 
@@ -4670,24 +4928,12 @@ class ToolExecutor:
         import html as html_mod
         import re
 
-        meta_description = ""
         if extract_main:
-            descriptions = []
-            attribute = re.compile(
-                r"([^\s=/>]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))",
-                re.IGNORECASE,
-            )
-            for tag in re.findall(r"<meta\b[^>]*>", html, re.IGNORECASE):
-                attrs = {
-                    key.lower(): next(value for value in values if value is not None)
-                    for key, *values in attribute.findall(tag)
-                }
-                kind = (attrs.get("name") or attrs.get("property") or "").lower()
-                if kind in {"description", "og:description", "twitter:description"}:
-                    content = " ".join(html_mod.unescape(attrs.get("content", "")).split())
-                    if content:
-                        descriptions.append(content)
-            meta_description = max(descriptions, key=len, default="")
+            # The regex fallback reads no JSON-LD, so the longest standard or
+            # social meta description is returned ahead of semantic content.
+            meta_description = ToolExecutor._regex_meta_description(html)
+            if meta_description:
+                return meta_description
 
         # Unterminated script/style content runs to the end; other malformed
         # non-content tags should not erase the rest of the page.
@@ -4753,8 +4999,6 @@ class ToolExecutor:
         lines = [line for line in lines if line]
 
         text = "\n".join(lines)
-        if extract_main and len(meta_description) > len(text):
-            return meta_description
         return text
 
     async def _playwright_fetch(

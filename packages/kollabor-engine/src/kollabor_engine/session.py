@@ -1426,6 +1426,8 @@ class EngineSession:
             "model": model,
             # What the daemon will send next (mirrored by apply_profile_mirror).
             "effort": getattr(self.profile, "effort", "") or "",
+            "model_override_env": getattr(self, "_model_override_env", ""),
+            "effort_override_env": getattr(self, "_effort_override_env", ""),
             "supports_vision": (
                 bool(getattr(self.profile, "supports_vision", False))
                 if provider == "acp" else supports_vision(model, provider)

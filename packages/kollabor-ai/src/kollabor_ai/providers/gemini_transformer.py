@@ -212,6 +212,8 @@ class GeminiResponseTransformer:
         return UsageInfo(
             prompt_tokens=prompt,
             completion_tokens=completion,
+            prompt_tokens_known=metadata.get("promptTokenCount") is not None,
+            completion_tokens_known=metadata.get("candidatesTokenCount") is not None,
             total_tokens=count("totalTokenCount") or prompt + completion,
             cache_read_tokens=count("cachedContentTokenCount"),
         )
