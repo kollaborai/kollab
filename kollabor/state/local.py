@@ -32,7 +32,7 @@ from kollabor_agent.runtime import get_agent_tool_scope
 from kollabor_agent.voice_admission import validate_voice_admission_context
 from kollabor_agent.yes_approval import YesApprovals
 from kollabor_ai.message_content import contains_image_content, content_to_text
-from kollabor_ai.model_registry import supports_vision
+from kollabor_ai.model_registry import declares_vision
 from kollabor_ai.profile_manager import redact_profile_endpoint
 
 from .context import ContextListSnapshot, ConversationContext
@@ -1170,7 +1170,7 @@ class LocalStateService(StateService):
         except Exception:
             effort = getattr(profile, "effort", "")
 
-        image_capability = bool(supports_vision(model or "", provider or ""))
+        image_capability = bool(declares_vision(model or "", provider or ""))
         if is_active and str(provider or "").lower() == "acp":
             supports_images = getattr(self._llm_service, "supports_image_input", None)
             image_capability = bool(callable(supports_images) and supports_images())

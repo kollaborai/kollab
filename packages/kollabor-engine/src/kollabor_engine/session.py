@@ -28,7 +28,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from kollabor.state.remote import ReloadNeededError
 from kollabor.state.snapshots import ProfileSnapshot
 from kollabor_agent.voice_admission import validate_voice_admission_context
-from kollabor_ai.model_registry import supports_vision
+from kollabor_ai.model_registry import declares_vision
 from kollabor_ai.session_naming import session_display_name
 from kollabor_config.config_utils import get_conversations_dir
 from kollabor_events.permissions_models import ApprovalMode
@@ -1430,7 +1430,7 @@ class EngineSession:
             "effort_override_env": getattr(self, "_effort_override_env", ""),
             "supports_vision": (
                 bool(getattr(self.profile, "supports_vision", False))
-                if provider == "acp" else supports_vision(model, provider)
+                if provider == "acp" else declares_vision(model, provider)
             ),
             "agent": agent_name,
             "reload_needed": self.reload_needed is not None,
