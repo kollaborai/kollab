@@ -35,7 +35,13 @@ def process_start_token(pid: int) -> str | bool | None:
             return f"win32:{process.create_time()!r}"
         if sys.platform == "darwin" or sys.platform.startswith("netbsd"):
             return repr(process._proc.create_time(monotonic=True))
-    except (ImportError, OSError, AttributeError, ValueError):
+    except ImportError:
+        return None
+    except psutil.NoSuchProcess:
+        return False
+    except (OSError, AttributeError, ValueError):
+        return None
+    except psutil.Error:
         return None
     return None
 
