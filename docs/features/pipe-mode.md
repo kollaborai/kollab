@@ -34,14 +34,32 @@ Add `--json` to emit one JSON object on stdout instead of reply text:
 echo "say ok" | kollab -p --json
 ```
 
-`result` contains the final reply, `status` is `finished`, `timeout`, `error`,
-or `budget`, and `error` is failure text or null. `tool_calls` lists each tool's
+`result` contains the final reply, `status` is `finished`, `timeout`,
+`max_turns`, `budget`, or `error`, and `error` is failure text or null.
+`tool_calls` lists each tool's
 `name` and `success`. `usage` contains `input_tokens`, `output_tokens`, and
 `cost_usd`; unavailable totals are null, including when any turn has unknown
 usage or pricing. `session` is the conversation session ID or null. Usage uses
 the usage ledger's pricing and honors `plugins.usage_ledger.price_table` even
 when persistent ledger recording is disabled. The default text output is unchanged.
 Consumers should allow additional stop reasons such as `max_turns` and `budget`.
+
+### Limit model requests
+
+Use `--max-turns N` to cap the number of model requests in one pipe run. Each
+request after a tool result counts as another turn:
+
+```bash
+git diff | kollab -p --max-turns 5 "review this diff"
+```
+
+When the cap is reached, Kollab prints the last reply, writes
+`stopped at the turn limit (N)` to stderr, and exits with code 125. In JSON
+mode, the result status is `max_turns` and usage includes completed requests.
+Timeout retry attempts also count toward the cap; if the cap leaves no request
+for a retry, Kollab stops at the cap without retrying. The option requires pipe
+mode and N must be a positive integer. With no cap, the existing timeout
+remains the only run limit.
 
 ### With Timeout
 
@@ -84,6 +102,7 @@ cat code.py | kollab "find bugs" -p
 | `--timeout` | Timeout duration | 2min |
 | `--max-tokens N` | Stop after ledger input plus output tokens reach N | No limit |
 | `--max-cost USD` | Stop after known ledger cost reaches USD | No limit |
+| `--max-turns N` | Stop after N model requests, including tool follow-ups | Unlimited |
 | `--json` | Emit one JSON result in pipe mode | Off |
 
 Both budgets are positive values scoped to one pipe invocation. Token and cost
@@ -109,10 +128,12 @@ rejects any write-tool call.
 Pipe mode exits after:
 1. LLM response is complete
 2. Timeout is reached
-3. Error occurs
+3. The `--max-turns` limit is reached
+4. A token or cost budget is reached after a response
+5. Error occurs
 
-Exit code 0 on success, 124 on timeout, 3 on a budget stop, and non-zero on
-errors. On timeout,
+Exit code 0 on success, 124 on timeout, 125 at the model turn limit, 3 on a
+budget stop, and non-zero on errors. On timeout,
 JSON `result` contains any reply text streamed so far. Each usage count is
 `null` if any contributing request did not report that count; cost is `null`
 when either count or pricing is unknown. Provider-omitted counts remain `null`

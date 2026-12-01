@@ -1979,7 +1979,12 @@ class TerminalLLMChat:
                     "Startup ready set in finally (startup may be incomplete)"
                 )
 
-    async def start_pipe_mode(self, piped_input: str, timeout: float = 120) -> None:
+    async def start_pipe_mode(
+        self,
+        piped_input: str,
+        timeout: float = 120,
+        max_turns: int | None = None,
+    ) -> None:
         """Start in pipe mode: process input and exit after response.
 
         Args:
@@ -2012,6 +2017,11 @@ class TerminalLLMChat:
 
             # Initialize LLM core service
             await self._initialize_llm_core()
+            processor = getattr(self.llm_service, "_queue_processor", None)
+            if processor is not None:
+                processor.pipe_turn_limit = max_turns
+                processor.pipe_turn_count = 0
+                processor.pipe_turn_limit_reached = False
 
             # No CLI args (app not built by cli.py) means no per-run --tools scope
             run_tools = getattr(getattr(self, "args", None), "tools", None)
@@ -2180,6 +2190,13 @@ class TerminalLLMChat:
                     self._pipe_budget_status = "budget"
                     self._pipe_budget_error = pipe_budget.error
                     sys.exit(3)
+                if getattr(processor, "pipe_turn_limit_reached", False):
+                    from kollabor.pipe_json import MAX_TURNS_EXIT_CODE
+
+                    message = f"stopped at the turn limit ({max_turns})"
+                    print(message, file=sys.stderr)
+                    self._pipe_json_error = message
+                    sys.exit(MAX_TURNS_EXIT_CODE)
 
         except KeyboardInterrupt:
             logger.info("Pipe mode interrupted by user")
