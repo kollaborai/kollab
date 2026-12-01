@@ -27,12 +27,13 @@ class _ConfigService:
         self.saved.append(args)
 
 
-def _manager(mode):
+def _manager(mode, config_service=None):
     config = {"kollabor": {"permissions": {"enabled": True, "approval_mode": mode}}}
     return PermissionManager(
         config=config,
         risk_assessor=RiskAssessor(RiskAssessmentRules(), config),
         event_bus=_EventBus(),
+        config_service=config_service,
     )
 
 
@@ -79,7 +80,8 @@ async def test_pipe_approval_modes_apply_without_waiting(mode, tool, allowed):
 async def test_start_pipe_mode_applies_mode_without_saving_config():
     app = TerminalLLMChat.__new__(TerminalLLMChat)
     app.args = SimpleNamespace(approval="confirm_all", json=False)
-    app.permission_manager = _manager("trust_all")
+    config_service = _ConfigService()
+    app.permission_manager = _manager("trust_all", config_service)
     app.renderer = SimpleNamespace(pipe_mode=False)
     app._start_plugin_supervisor = lambda: None
     app._load_config_hooks = _noop
@@ -90,6 +92,7 @@ async def test_start_pipe_mode_applies_mode_without_saving_config():
         await app.start_pipe_mode("hello")
 
     assert app.permission_manager.approval_mode is ApprovalMode.CONFIRM_ALL
+    assert config_service.saved == []
 
 
 async def _noop():
