@@ -2023,6 +2023,47 @@ class TerminalLLMChat:
             # Register LLM hooks (in interactive mode this is done early in start())
             await self.llm_service.register_hooks()
 
+            max_tokens = getattr(self.args, "max_tokens", None)
+            max_cost = getattr(self.args, "max_cost", None)
+            pipe_budget = None
+            if max_tokens is not None or max_cost is not None:
+                from kollabor.pipe_json import PipeBudget
+                from kollabor_events import Hook, HookPriority
+
+                price_table = self.config.get(
+                    "plugins.usage_ledger.price_table", {}
+                )
+                pipe_budget = PipeBudget(
+                    max_tokens=max_tokens,
+                    max_cost=max_cost,
+                    price_table=price_table,
+                )
+                self._pipe_budget = pipe_budget
+                api_service = self.llm_service.api_service
+                preflight_error = pipe_budget.preflight(
+                    getattr(api_service, "provider_type", ""),
+                    getattr(api_service, "model", "unknown"),
+                )
+                if preflight_error:
+                    self._pipe_budget_status = "budget"
+                    self._pipe_budget_error = preflight_error
+                    print(f"Error: {preflight_error}", file=sys.stderr)
+                    sys.exit(3)
+                await self.event_bus.register_hook(Hook(
+                    name="pipe_budget_usage",
+                    plugin_name="pipe_budget",
+                    event_type=EventType.LLM_REQUEST_POST,
+                    priority=HookPriority.POSTPROCESSING.value,
+                    callback=pipe_budget.usage_hook,
+                ))
+                await self.event_bus.register_hook(Hook(
+                    name="pipe_budget_response",
+                    plugin_name="pipe_budget",
+                    event_type=EventType.LLM_RESPONSE,
+                    priority=HookPriority.POSTPROCESSING.value,
+                    callback=pipe_budget.response_hook,
+                ))
+
             # Check if provider has configuration error - exit early in pipe mode
             api_service = self.llm_service.api_service
             if not api_service.is_provider_available():
@@ -2134,6 +2175,10 @@ class TerminalLLMChat:
                 sys.exit(124)
             else:
                 logger.info("Pipe mode processing complete")
+                if pipe_budget is not None and pipe_budget.stop_reason == "budget":
+                    self._pipe_budget_status = "budget"
+                    self._pipe_budget_error = pipe_budget.error
+                    sys.exit(3)
 
         except KeyboardInterrupt:
             logger.info("Pipe mode interrupted by user")

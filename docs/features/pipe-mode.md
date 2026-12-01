@@ -34,8 +34,8 @@ Add `--json` to emit one JSON object on stdout instead of reply text:
 echo "say ok" | kollab -p --json
 ```
 
-`result` contains the final reply, `status` is `finished`, `timeout`, or
-`error`, and `error` is failure text or null. `tool_calls` lists each tool's
+`result` contains the final reply, `status` is `finished`, `timeout`, `error`,
+or `budget`, and `error` is failure text or null. `tool_calls` lists each tool's
 `name` and `success`. `usage` contains `input_tokens`, `output_tokens`, and
 `cost_usd`; unavailable totals are null, including when any turn has unknown
 usage or pricing. `session` is the conversation session ID or null. Usage uses
@@ -82,7 +82,16 @@ cat code.py | kollab "find bugs" -p
 | `--approval MODE` | Choose `confirm_all`, `default`, `auto_approve_edits`, or `trust_all` for this pipe run; does not change saved configuration | Configured mode |
 | `--tools NAMES` | Limit this run to comma-separated registered tool names (for example, `file-read,terminal`). This only narrows the active agent's tool list; `*` keeps the bundle's full list. | All tools allowed by the active agent |
 | `--timeout` | Timeout duration | 2min |
+| `--max-tokens N` | Stop after ledger input plus output tokens reach N | No limit |
+| `--max-cost USD` | Stop after known ledger cost reaches USD | No limit |
 | `--json` | Emit one JSON result in pipe mode | Off |
+
+Both budgets are positive values scoped to one pipe invocation. Token and cost
+totals use the usage-ledger turn records for that run. A model with no known
+price cannot be used with `--max-cost`; Kollab reports the unknown price before
+making a request. A budget stop returns the last reply, JSON status `budget`,
+and exit code 3. Without a budget flag, pipe output and exit behavior are
+unchanged.
 
 When a pipe tool call needs approval under the selected mode, Kollab returns a
 tool result saying it needs approval instead of waiting for an interactive
@@ -102,7 +111,8 @@ Pipe mode exits after:
 2. Timeout is reached
 3. Error occurs
 
-Exit code 0 on success, 124 on timeout, and non-zero on errors. On timeout,
+Exit code 0 on success, 124 on timeout, 3 on a budget stop, and non-zero on
+errors. On timeout,
 JSON `result` contains any reply text streamed so far. Each usage count is
 `null` if any contributing request did not report that count; cost is `null`
 when either count or pricing is unknown. Provider-omitted counts remain `null`

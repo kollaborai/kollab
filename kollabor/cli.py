@@ -295,6 +295,26 @@ def parse_tool_allowlist(value: str) -> list[str]:
     return unique_names
 
 
+def positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def positive_cost(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive USD amount") from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive USD amount")
+    return parsed
+
+
 def parse_arguments(
     plugin_classes: Optional[list] = None,
     argv: Optional[list[str]] = None,
@@ -471,6 +491,22 @@ Telegram bridge setup (run inside interactive mode):
         type=str,
         default="2min",
         help="Timeout for pipe mode processing (e.g., 30s, 2min, 1h). Default: 2min",
+    )
+
+    parser.add_argument(
+        "--max-tokens",
+        type=positive_int,
+        default=None,
+        metavar="N",
+        help="Stop a pipe run after ledger input and output tokens reach N",
+    )
+
+    parser.add_argument(
+        "--max-cost",
+        type=positive_cost,
+        default=None,
+        metavar="USD",
+        help="Stop a pipe run after known ledger cost reaches USD",
     )
 
     parser.add_argument(
@@ -1390,6 +1426,10 @@ async def async_main() -> None:
 
     if getattr(args, "json", False) and not pipe_mode_active:
         print("Error: --json requires pipe mode", file=sys.stderr)
+        sys.exit(1)
+
+    if (args.max_tokens is not None or args.max_cost is not None) and not pipe_mode_active:
+        print("Error: --max-tokens and --max-cost require pipe mode", file=sys.stderr)
         sys.exit(1)
 
     piped_input = None

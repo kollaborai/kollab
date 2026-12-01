@@ -3526,6 +3526,8 @@ class QueueProcessor:
                     parent_uuid=parent_uuid,
                 )
             )
+            pipe_budget_stop = getattr(self, "_response_pipe_budget_stop", False)
+            self._response_pipe_budget_stop = False
             if turn_complete:
                 self.turn_completed = True
                 logger.debug("Plugin requested turn completion")
@@ -3545,7 +3547,8 @@ class QueueProcessor:
             pipe_mode = getattr(self.renderer, "pipe_mode", False) is True
             tool_execution_pending = bool(has_native_tools) or bool(all_tools)
             intermediate_pipe_response = pipe_mode and (
-                tool_execution_pending or not self.turn_completed
+                (tool_execution_pending and not pipe_budget_stop)
+                or (not self.turn_completed and not pipe_budget_stop)
             )
             if suppress_display:
                 logger.info("Hub consumed response, display suppressed")
@@ -3992,7 +3995,9 @@ class QueueProcessor:
             # turn completion happens when the model returns no tool calls, or
             # when a tool ended the turn on purpose (hub_msg wait="true"): the
             # results wait in history and the reply starts the next turn.
-            if self.cancel_processing:
+            if pipe_budget_stop:
+                self.turn_completed = True
+            elif self.cancel_processing:
                 # A Stop or Send Now landed while the tools ran: the cut-off
                 # tool still returns a result, but no model call follows it.
                 self.turn_completed = True
@@ -4440,10 +4445,12 @@ class QueueProcessor:
         """
         suppress_display = False
         turn_complete = False
+        pipe_budget_stop = False
         had_hub_tags = "<hub_msg" in (response_text or "")
         log_tag = f"{log_prefix}_" if log_prefix else ""
 
         if not self.event_bus:
+            self._response_pipe_budget_stop = False
             return clean_response, suppress_display, turn_complete
 
         response_context = await self.event_bus.emit_with_hooks(
@@ -4473,6 +4480,8 @@ class QueueProcessor:
                     suppress_display = True
                 if final_data.get("turn_complete"):
                     turn_complete = True
+                if final_data.get("_pipe_budget_stop"):
+                    pipe_budget_stop = True
                 if "clean_response" in final_data:
                     clean_response = final_data["clean_response"]
                     if had_hub_tags:
@@ -4549,4 +4558,5 @@ class QueueProcessor:
                 # the turn at the call site, as before.
                 self.turn_completed = False
 
+        self._response_pipe_budget_stop = pipe_budget_stop
         return clean_response, suppress_display, turn_complete
