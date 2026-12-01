@@ -566,8 +566,9 @@ What `k` gives a plugin:
 Plugin UI follows the app's rules: text from GitHub, agents or any outside source renders as text or
 through the app's Markdown renderer, never as HTML; controls are real buttons and inputs with labels;
 streamed output sits in an `aria-live="polite"` region. Each plugin view mounts inside
-`<div data-plugin="<id>">` and an error boundary; plugin CSS scopes under that attribute, and
-`kollab plugin add` warns when `index.css` has rules outside it.
+`<div data-plugin="<id>">` and an error boundary; plugin CSS scopes under that attribute. The
+terminal add prompt and web install review warn with the first five selectors when the built
+`index.css` has rules outside the plugin's `[data-plugin="<id>"]` scope.
 
 Loading: at boot the app reads `GET /plugins`, `import()`s every enabled entry in parallel and awaits
 each plugin function. A 5 s limit covers the import and that await; it cannot interrupt a synchronous
