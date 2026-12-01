@@ -87,3 +87,7 @@ def test_dev_relay_dispatch_uses_isolated_state(tmp_path, monkeypatch):
     assert state_dir.is_relative_to(
         tmp_path / "home" / ".kollab-dev" / ".kollab" / "relay"
     )
+
+
+def test_unit_tests_start_with_stable_runtime_channel():
+    assert os.environ.get("KOLLAB_RUNTIME_CHANNEL") == "stable"
