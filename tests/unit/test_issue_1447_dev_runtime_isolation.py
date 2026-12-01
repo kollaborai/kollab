@@ -62,3 +62,28 @@ def test_importing_cli_does_not_select_dev_runtime(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert not (home / ".kollab-dev").exists()
+
+
+def test_dev_relay_dispatch_uses_isolated_state(tmp_path, monkeypatch):
+    import kollabor_cli_main
+    from plugins.hub import relay_selfhost
+    from plugins.hub.dns.discovery import normalize_target
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["kollab", "relay", "serve", "--domain", "example.test"],
+    )
+    monkeypatch.setattr(
+        relay_selfhost,
+        "main",
+        lambda _args: relay_selfhost.default_state_dir(normalize_target("example.test")),
+    )
+
+    state_dir = kollabor_cli_main.cli_main()
+
+    assert state_dir.is_relative_to(
+        tmp_path / "home" / ".kollab-dev" / ".kollab" / "relay"
+    )
