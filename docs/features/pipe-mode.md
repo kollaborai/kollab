@@ -55,8 +55,10 @@ git diff | kollab -p --max-turns 5 "review this diff"
 When the cap is reached, Kollab prints the last reply, writes
 `stopped at the turn limit (N)` to stderr, and exits with code 125. In JSON
 mode, the result status is `max_turns` and usage includes completed requests.
-The option requires pipe mode and N must be a positive integer. With no cap,
-the existing timeout remains the only run limit.
+Timeout retry attempts also count toward the cap; if the cap leaves no request
+for a retry, Kollab stops at the cap without retrying. The option requires pipe
+mode and N must be a positive integer. With no cap, the existing timeout
+remains the only run limit.
 
 ### With Timeout
 

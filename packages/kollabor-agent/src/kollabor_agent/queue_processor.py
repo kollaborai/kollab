@@ -2814,16 +2814,40 @@ class QueueProcessor:
         that exception, so one identical retry is safe. A non-timeout
         failure is re-raised untouched, and so is a second timeout.
         """
+        if self.pipe_turn_limit is not None:
+            self.pipe_turn_count += 1
         try:
-            return await self._goal_scoped_call_llm(**kwargs)
+            response = await self._goal_scoped_call_llm(**kwargs)
         except Exception as exc:
             if not _is_timeout_exception(exc):
+                raise
+            if (
+                self.pipe_turn_limit is not None
+                and self.pipe_turn_count >= self.pipe_turn_limit
+            ):
+                self.pipe_turn_limit_reached = True
                 raise
             logger.warning(
                 "Provider call timed out (%s); retrying the identical request once",
                 type(exc).__name__,
             )
-        return await self._goal_scoped_call_llm(**kwargs)
+            if self.pipe_turn_limit is not None:
+                self.pipe_turn_count += 1
+            try:
+                response = await self._goal_scoped_call_llm(**kwargs)
+            except Exception as retry_exc:
+                if (
+                    _is_timeout_exception(retry_exc)
+                    and self.pipe_turn_limit is not None
+                    and self.pipe_turn_count >= self.pipe_turn_limit
+                ):
+                    self.pipe_turn_limit_reached = True
+                raise
+        if self.pipe_turn_limit is not None:
+            self.pipe_turn_limit_reached = (
+                self.pipe_turn_count >= self.pipe_turn_limit
+            )
+        return response
 
 
     async def _execute_llm_turn(
@@ -3155,12 +3179,6 @@ class QueueProcessor:
                 ),
                 turn_id=root_turn_id,
             )
-            if self.pipe_turn_limit is not None:
-                self.pipe_turn_count += 1
-                self.pipe_turn_limit_reached = (
-                    self.pipe_turn_count >= self.pipe_turn_limit
-                )
-
             # Auto-continue if response was truncated (stop_reason=length)
             continuation_msg_count = 0
             while (
@@ -3256,12 +3274,6 @@ class QueueProcessor:
                     ),
                     parent_turn_id=root_turn_id,
                 )
-                if self.pipe_turn_limit is not None:
-                    self.pipe_turn_count += 1
-                    self.pipe_turn_limit_reached = (
-                        self.pipe_turn_count >= self.pipe_turn_limit
-                    )
-
             # If we continued, merge response and clean up history fragments
             if accumulated_response:
                 # Still cut after the retries, or the continue request came

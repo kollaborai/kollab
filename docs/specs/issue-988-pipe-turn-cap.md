@@ -61,6 +61,8 @@ request. Code 124 remains reserved for timeout.
   cannot be followed by a model request.
 - A provider response truncated at the cap is displayed as returned; another
   continuation request is not sent.
+- A provider attempt that times out at the cap is not retried; the run exits
+  with `max_turns` and no reply from the failed request.
 
 ## Decisions
 
@@ -77,6 +79,8 @@ request. Code 124 remains reserved for timeout.
 
 - Red-first unit test: `tests/unit/test_issue_988_pipe_turn_cap.py` verifies the
   capped tool-bearing reply is displayed and its tool is not run.
+- Red-first unit test: `tests/unit/test_issue_988_pipe_retry_turn_cap.py`
+  verifies the last allowed provider attempt is not retried after timeout.
 - Tmux spec: `tests/tmux/specs/pipe_max_turns.json` runs a local scripted
   provider and verifies one request, the reply, stderr message, and exit code.
 - CLI proof: `kollab --help` lists the new flag.
