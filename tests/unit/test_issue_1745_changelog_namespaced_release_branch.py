@@ -4,6 +4,8 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "changelog.py"
 _spec = importlib.util.spec_from_file_location("changelog_script", SCRIPT)
 changelog = importlib.util.module_from_spec(_spec)
@@ -38,7 +40,11 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
-def test_check_allows_codex_namespaced_release_branch_direct_edits(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "branch",
+    ["codex/release-20261201", "merge-flow/batch-20261201-194349"],
+)
+def test_check_allows_release_branches_direct_edits(tmp_path: Path, branch: str) -> None:
     (tmp_path / "kollabor" / "updates").mkdir(parents=True)
     (tmp_path / "changes").mkdir()
     for copy in changelog.COPIES:
@@ -55,7 +61,7 @@ def test_check_allows_codex_namespaced_release_branch_direct_edits(tmp_path: Pat
 
     assert (
         changelog.main(
-            ["check", "--diff-base", "HEAD~1", "--branch", "codex/release-20261201"],
+            ["check", "--diff-base", "HEAD~1", "--branch", branch],
             root=tmp_path,
         )
         == 0
