@@ -29,11 +29,17 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
     entered = asyncio.Event()
     release = asyncio.Event()
     methods = []
+    dispatch = right._receive_secure_application
+
+    async def observe_dispatch(dispatch_peer, method, payload):
+        methods.append(method)
+        return await dispatch(dispatch_peer, method, payload)
+
+    right._receive_secure_application = observe_dispatch
 
     class SlowAttach:
         async def receive(self, _peer, method, payload):
-            methods.append(method)
-            if len(methods) == 1:
+            if not entered.is_set():
                 entered.set()
                 await release.wait()
             return {"ack": payload["seq"]}
