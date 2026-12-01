@@ -35,7 +35,15 @@ def test_token_budget_uses_usage_rows_and_stops_after_reaching_limit():
 
 
 def test_cost_budget_stops_on_known_ledger_cost():
-    budget = PipeBudget(max_cost=0.00002)
+    budget = PipeBudget(
+        max_cost=0.00002,
+        price_table={
+            "gpt-test": {
+                "prompt_per_million": 1000,
+                "completion_per_million": 1000,
+            }
+        },
+    )
     budget.record_usage({
         "provider": "openai",
         "model": "gpt-test",
