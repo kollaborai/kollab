@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { browserSuites } from "../scripts/browser-acceptance-runner.mjs";
+
+const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("the workflow inventory maps every parallel browser suite and names live limitations", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  assert.equal(inventory.version, 1);
+  assert.ok(Array.isArray(inventory.workflows) && inventory.workflows.length > 0);
+
+  const bySuite = new Map();
+  for (const workflow of inventory.workflows) {
+    assert.ok(workflow.name, "each workflow needs a name");
+    assert.ok(workflow.controls?.length, `${workflow.name} must identify its controls or route`);
+    assert.ok(workflow.states?.length, `${workflow.name} must identify states or actions`);
+    assert.ok(["automated", "partial", "manual"].includes(workflow.status), `${workflow.name} has an invalid status`);
+    assert.ok(workflow.coverage?.length, `${workflow.name} must link tests or explain its limitation`);
+    for (const suiteName of workflow.suites ?? []) {
+      assert.ok(browserSuites.some((suite) => suite.name === suiteName), `${workflow.name} references unknown suite ${suiteName}`);
+      bySuite.set(suiteName, (bySuite.get(suiteName) ?? 0) + 1);
+    }
+    if (workflow.status === "manual") {
+      assert.ok(workflow.limitation, `${workflow.name} needs an explicit live/manual limitation`);
+    }
+  }
+
+  assert.deepEqual(
+    browserSuites.map(({ name }) => name).filter((name) => !bySuite.has(name)),
+    [],
+    "every registered CI browser suite must appear in the maintained workflow inventory",
+  );
+  assert.ok(inventory.limitations.some((item) => /real remote services/i.test(item)));
+  assert.ok(inventory.limitations.some((item) => /physical devices/i.test(item)));
+  assert.ok(inventory.limitations.some((item) => /third-party accounts/i.test(item)));
+});
