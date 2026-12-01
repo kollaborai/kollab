@@ -135,7 +135,9 @@ def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
                     uncertain = True
                     continue
                 current = process_start_token(pid)
-                if current is None or current == token:
+                # Only an absent PID proves the recorded owner has exited. A
+                # different token means the PID was reused by a live process.
+                if current is not False:
                     uncertain = True
                     continue
                 if sock.exists() or sock.is_symlink():
