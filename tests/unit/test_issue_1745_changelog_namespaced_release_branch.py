@@ -47,12 +47,22 @@ def _git(root: Path, *args: str) -> None:
 def test_check_allows_release_branches_direct_edits(tmp_path: Path, branch: str) -> None:
     (tmp_path / "kollabor" / "updates").mkdir(parents=True)
     (tmp_path / "changes").mkdir()
+    if branch.startswith("merge-flow/batch-"):
+        (tmp_path / "pyproject.toml").write_text(
+            '[project]\nname = "kollab"\nversion = "0.23.0"\n',
+            encoding="utf-8",
+        )
     for copy in changelog.COPIES:
         (tmp_path / copy).write_text(BASE, encoding="utf-8")
 
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-q", "-m", "base")
+    if branch.startswith("merge-flow/batch-"):
+        (tmp_path / "pyproject.toml").write_text(
+            '[project]\nname = "kollab"\nversion = "0.24.0"\n',
+            encoding="utf-8",
+        )
     (tmp_path / "CHANGELOG.md").write_text(
         BASE.replace("- Existing fix (#1).", "- Existing fix (#1).\n- Release fix (#2)."),
         encoding="utf-8",
