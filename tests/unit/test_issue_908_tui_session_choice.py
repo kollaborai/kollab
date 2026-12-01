@@ -188,6 +188,72 @@ async def test_attached_terminal_applies_choice_through_daemon_without_persistin
 
 
 @pytest.mark.asyncio
+async def test_acp_choice_with_stale_effort_does_not_partially_change_model():
+    class _ACPProfile:
+        name = "harness"
+        provider = "acp"
+
+        def get_provider(self):
+            return self.provider
+
+    class _ACPProfiles:
+        def __init__(self):
+            self.profile = _ACPProfile()
+
+        def get_profile(self, name):
+            return self.profile if name == self.profile.name else None
+
+        def get_active_profile(self):
+            return self.profile
+
+    class _ACPService:
+        def __init__(self):
+            self.options = [
+                {
+                    "id": "model",
+                    "category": "model",
+                    "options": [{"value": "new"}, {"value": "old"}],
+                    "currentValue": "old",
+                },
+                {
+                    "id": "effort",
+                    "category": "effort",
+                    "options": [{"value": "low"}],
+                    "currentValue": "low",
+                },
+            ]
+
+        def advertised_config_options(self):
+            return self.options
+
+        async def set_config_option(self, key, value, persist=False):
+            for item in self.options:
+                if item["id"] == key:
+                    item["currentValue"] = value
+            return self.options
+
+    class _ACPBus:
+        def __init__(self, service):
+            self.service = service
+
+        def get_service(self, name):
+            return self.service if name == "acp_orchestrator" else None
+
+    profiles = _ACPProfiles()
+    service = _ACPService()
+    view = LoadoutListAltView()
+    view.set_context(manager=object(), profile_manager=profiles, event_bus=_ACPBus(service))
+    choice = SimpleNamespace(
+        provider_profile="harness", provider="acp", model="new", effort="stale"
+    )
+
+    applied = await view._apply_session_choice(choice)
+
+    assert applied is None
+    assert service.options[0]["currentValue"] == "old"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(42, 12), (100, 28)])
 async def test_fullscreen_picker_renders_and_navigates_at_terminal_sizes(size):
     class _Renderer:
