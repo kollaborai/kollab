@@ -1,5 +1,6 @@
 """A session-only native choice reaches the runtime and leaves the saved profile alone (#908)."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -161,3 +162,50 @@ async def test_picker_marks_the_session_choice_the_runtime_holds():
 
     assert view._is_active(session_row) is True
     assert view._is_active(saved_row) is False
+
+
+class _WaitingTransition:
+    def __init__(self, lock, waiting):
+        self.lock, self.waiting = lock, waiting
+
+    async def __aenter__(self):
+        self.waiting.set()
+        await self.lock.acquire()
+
+    async def __aexit__(self, *_):
+        self.lock.release()
+
+
+@pytest.mark.asyncio
+async def test_profile_edit_while_choice_waits_for_transition_is_not_applied():
+    profiles = _Profiles()
+    profiles.profile.api_key = "old"
+    profiles.profile.revision = 1
+    llm = _LLM(profiles)
+    lock, waiting = asyncio.Lock(), asyncio.Event()
+    llm.provider_transition = lambda: _WaitingTransition(lock, waiting)
+    switch_calls = []
+
+    async def switch_profile(_name, *, persist, session_profile=None):
+        switch_calls.append(session_profile.api_key)
+        llm.api_service._profile = session_profile
+        llm.api_service.model = session_profile.model
+        return True
+
+    llm.switch_profile = switch_profile
+    view = LoadoutListAltView()
+    view.set_context(manager=profiles, profile_manager=profiles, event_bus=_Bus(llm))
+    choice = SimpleNamespace(
+        provider_profile="shared", provider="openai", model="gpt-5.6", effort="high"
+    )
+
+    await lock.acquire()
+    task = asyncio.create_task(view._apply_session_choice(choice))
+    await waiting.wait()
+    profiles.profile.api_key = "new"
+    profiles.profile.revision = 2
+    lock.release()
+
+    assert await task is None
+    assert switch_calls == []
+    assert llm.api_service._profile is profiles.profile
