@@ -1988,6 +1988,17 @@ class TerminalLLMChat:
         """
         # Set a flag to indicate we're in pipe mode (plugins can check this)
         self.pipe_mode = True
+        # No permission manager (app not built by __init__) means no pipe gate to set
+        permission_manager = getattr(self, "permission_manager", None)
+        if permission_manager is not None:
+            permission_manager.pipe_mode = True
+        approval_mode = getattr(getattr(self, "args", None), "approval", None)
+        if approval_mode:
+            from kollabor_events.permissions_models import ApprovalMode
+
+            self.permission_manager.set_approval_mode(
+                ApprovalMode[approval_mode.upper()], persist=False
+            )
         self.renderer.pipe_mode = True  # Also set on renderer for llm_service access
         # Propagate pipe_mode to message renderer
         if hasattr(self.renderer, "message_renderer"):

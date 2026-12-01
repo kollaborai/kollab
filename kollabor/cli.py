@@ -444,6 +444,13 @@ Telegram bridge setup (run inside interactive mode):
     )
 
     parser.add_argument(
+        "--approval",
+        choices=("confirm_all", "default", "auto_approve_edits", "trust_all"),
+        metavar="MODE",
+        help="Approval mode for this pipe run (default: configured mode)",
+    )
+
+    parser.add_argument(
         "--tools",
         type=parse_tool_allowlist,
         default=None,
