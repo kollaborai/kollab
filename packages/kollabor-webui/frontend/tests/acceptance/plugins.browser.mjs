@@ -558,9 +558,11 @@ try {
   }
   assert.ok(chatStreamRequests > 0, "the open chat reads its stream from the fixture");
   assert.deepEqual(problems, [], "no page errors or CSP violations");
-  console.log(process.env.PLUGIN_DESKTOP_ONLY === "1"
-    ? "plugins acceptance: desktop Hello view, page and dialog pass at 1440 px"
-    : "plugins acceptance: Hello view, page and dialog pass at 1440, 820 and 390 px; live removal, throwing bundle and plugins=off pass");
+  if (process.env.PLUGIN_CSS_WARNING_ONLY !== "1") {
+    console.log(process.env.PLUGIN_DESKTOP_ONLY === "1"
+      ? "plugins acceptance: desktop Hello view, page and dialog pass at 1440 px"
+      : "plugins acceptance: Hello view, page and dialog pass at 1440, 820 and 390 px; live removal, throwing bundle and plugins=off pass");
+  }
 } catch (error) {
   exitCode = 1;
   console.error(error);
