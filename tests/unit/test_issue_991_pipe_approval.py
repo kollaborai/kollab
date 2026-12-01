@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from kollabor.cli import parse_arguments
 from kollabor.application import TerminalLLMChat
+from kollabor.cli import parse_arguments
 from kollabor_agent.permissions import PermissionManager, RiskAssessor
 from kollabor_events.permissions_models import ApprovalMode, RiskAssessmentRules
 
