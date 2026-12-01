@@ -67,6 +67,8 @@ async def test_fullscreen_picker_renders_and_navigates_at_terminal_sizes(size):
                     provider_profile="codex-cli",
                     provider="openai_responses",
                     implicit=False,
+                    temperature=None,
+                    max_tokens=None,
                 )
             ],
             False,
