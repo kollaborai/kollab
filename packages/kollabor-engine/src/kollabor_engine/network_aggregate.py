@@ -29,6 +29,8 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from kollabor_config.config_utils import get_config_directory
+
 STATE_NAME = "state.json"
 DEVICE_RECORD_NAME = "device.json"
 INDEX_NAME = "index.json"
@@ -40,7 +42,7 @@ STATE_LIMIT = 65536
 
 def _root(home: Optional[Path]) -> Path:
     """``~/.kollab`` unless a caller (a test playing another machine) pins one."""
-    return Path(home) if home is not None else Path.home() / ".kollab"
+    return Path(home) if home is not None else get_config_directory()
 
 
 def _read_json(path: Path, limit: int = STATE_LIMIT) -> Any:

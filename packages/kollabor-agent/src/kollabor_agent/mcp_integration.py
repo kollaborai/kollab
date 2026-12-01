@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from kollabor_config.config_utils import (
-    APP_CONFIG_DIR_NAME,
     get_config_directory_candidates,
+    get_local_config_directory,
 )
 from kollabor_events.models import EventType
 
@@ -767,7 +767,7 @@ class MCPIntegration:
 
         # MCP configuration directories (local project first, then global)
         self.local_mcp_dirs = [
-            self.workspace / APP_CONFIG_DIR_NAME / "mcp",
+            get_local_config_directory(self.workspace) / "mcp",
         ]
         self.global_mcp_dirs = [
             directory / "mcp" for directory in get_config_directory_candidates()

@@ -1578,12 +1578,13 @@ def _hub_config_flag(key: str) -> bool:
     """plugins.hub.<key> from the global then the local config (local wins), for
     CLI paths that skip plugin boot."""
     import json as _json
-    from pathlib import Path as _Path
 
     from kollabor_config.config_utils import get_existing_global_config_path
 
     value = False
-    for path in (get_existing_global_config_path(), _Path.cwd() / ".kollab" / "config.json"):
+    from kollabor_config.config_utils import get_local_config_directory
+
+    for path in (get_existing_global_config_path(), get_local_config_directory() / "config.json"):
         try:
             hub = _json.loads(path.read_text()).get("plugins", {}).get("hub", {})
         except Exception:

@@ -142,6 +142,32 @@ def _prepend_dev_workspace_paths(repo_root: Path = package_dir) -> None:
 _prepend_dev_workspace_paths()
 
 
+def _prepare_runtime_namespace() -> None:
+    """Select isolated state automatically for source and nightly runtimes."""
+    from kollabor_config.config_utils import prepare_runtime_environment
+
+    version = ""
+    if (package_dir / "pyproject.toml").is_file():
+        version = "source"
+    else:
+        try:
+            from kollabor.version import get_kollabor_version
+
+            version = get_kollabor_version()
+        except Exception:
+            version = ""
+    if version == "source" or ".dev" in version or os.environ.get(
+        "KOLLAB_RUNTIME_CHANNEL", ""
+    ).strip().lower() == "dev":
+        os.environ["KOLLAB_RUNTIME_CHANNEL"] = "dev"
+        prepare_runtime_environment()
+    else:
+        os.environ["KOLLAB_RUNTIME_CHANNEL"] = "stable"
+
+
+_prepare_runtime_namespace()
+
+
 def cli_main():
     """Run the interactive app, its headless account-free relay, or `kollab service`."""
     # The model-free relay is an exempt command in halt_runtime.boot_decision.
