@@ -5,7 +5,7 @@ import { parse } from "@babel/parser";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const intrinsic = new Set(["button", "a", "input", "textarea", "select", "summary"]);
-const component = /(?:Button|Trigger|MenuItem|SelectItem|Checkbox|Switch|RadioGroupItem|Link|Input)$/;
+const component = /(?:Button|Trigger|MenuItem|SelectItem|Checkbox|Switch|RadioGroupItem|Link|Input|Close|Cancel|Action)$/;
 const interactiveAttribute = /^(?:on[A-Z]|role$|tabIndex$)/;
 
 /** Static candidates, not proof that a control is reachable or has been tested. */

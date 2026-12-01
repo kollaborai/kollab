@@ -34,10 +34,11 @@ suite is named and that listed suites exist. It also compares the complete set o
 static JSX controls and event-driven components with the manifest's manual
 candidate audit. A new, removed or moved candidate therefore requires an explicit
 inventory update.
-The scanner includes native controls, custom `Input` components, JSX elements
-with event props, interactive roles or `tabIndex`, and elements with prop spreads
-because a spread can supply those attributes indirectly. This keeps event-driven
-wrappers from being silently skipped.
+The scanner includes native controls, custom `Input` components, common action
+primitives ending in `Close`, `Cancel` or `Action`, JSX elements with event props,
+interactive roles or `tabIndex`, and elements with prop spreads because a spread
+can supply those attributes indirectly. This keeps wrapped dialog actions and
+event-driven controls from being silently skipped.
 Candidates remain marked manual until maintainers verify reachability and map
 them to a workflow; the source scan does not prove runtime reachability. CI
 already runs every registered suite through its bounded isolated runner and
@@ -70,6 +71,9 @@ uploads logs/screenshots on failure.
 9. A static JSX candidate is added, removed or moved without updating the audit:
    the inventory test fails; every listed candidate remains an explicit manual
    gap until it is mapped to verified workflow coverage.
+10. A reachable dialog close, cancel or action primitive is added without a
+    workflow disposition: the scanner candidate audit or control workflow test
+    fails.
 
 ## Decisions
 
