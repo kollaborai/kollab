@@ -277,6 +277,45 @@ class APICommunicationService:
             if callable(set_resolver):
                 set_resolver(resolver)
 
+    def _preserve_rejected_image_inputs(self, messages: List[Dict[str, Any]]) -> bool:
+        """Persist managed uploads from a rejected turn under its private session."""
+        if (
+            self.raw_conversations_dir is None
+            or not self.current_session_id
+            or self._media_resolver is None
+        ):
+            return False
+
+        media_ids = {
+            source.get("media_id")
+            for message in messages
+            if isinstance(message, dict) and isinstance(message.get("content"), list)
+            for part in message["content"]
+            if isinstance(part, dict) and part.get("type") == "image"
+            for source in [part.get("source")]
+            if isinstance(source, dict)
+            and source.get("kind") == "managed_upload"
+            and isinstance(source.get("media_id"), str)
+        }
+        if not media_ids:
+            return False
+
+        try:
+            from kollabor_engine.media_store import save_managed_upload_media
+
+            conversations_dir = self.raw_conversations_dir.parent
+            for media_id in media_ids:
+                data_url = self._media_resolver(media_id)
+                if not isinstance(data_url, str):
+                    return False
+                save_managed_upload_media(
+                    conversations_dir, self.current_session_id, media_id, data_url
+                )
+        except Exception:
+            logger.warning("Could not preserve rejected image as a session artifact")
+            return False
+        return True
+
     def set_operation_observer(
         self, observer: Optional[Callable[..., Optional[int]]]
     ) -> None:
@@ -1042,11 +1081,20 @@ class APICommunicationService:
                     duration=time.time() - request_start,
                 )
                 if has_image_input and _is_vision_input_rejection(e):
-                    message = (
-                        "This model rejected image input, and no compatible "
-                        "image-reading connector is available. Choose a model "
-                        "that supports images and resend the attachment."
-                    )
+                    preserved = self._preserve_rejected_image_inputs(messages)
+                    if preserved:
+                        message = (
+                            "This model rejected image input. The attachment was "
+                            "saved as a private artifact in this session, but no "
+                            "compatible image-reading connector is available. "
+                            "Choose a model that supports images and resend it."
+                        )
+                    else:
+                        message = (
+                            "This model rejected image input, and no compatible "
+                            "image-reading connector is available. Choose a model "
+                            "that supports images and resend the attachment."
+                        )
                     raise ProviderError(
                         message,
                         provider_name,

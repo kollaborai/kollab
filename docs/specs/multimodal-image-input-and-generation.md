@@ -57,9 +57,11 @@ Explicit `false` entries reject image turns before provider I/O. Missing or
 stale capability metadata is treated as unknown, so Kollab attempts the
 selected model's native image request and lets the provider confirm support.
 If that request is rejected specifically because images are unsupported,
-Kollab reports that the model rejected the attachment and tells the user to
-choose a model with image support and resend it. Unrelated provider errors
-retain their original classification.
+Kollab preserves managed uploads as private, session-scoped media artifacts,
+then reports that the model rejected the attachment and tells the user to
+choose a model with image support and resend it. If no compatible
+image-reading connector is available, Kollab does not claim the image was
+analyzed. Unrelated provider errors retain their original classification.
 The API-key OpenAI default is
 `gpt-5.6-luna`; the separate ChatGPT OAuth/Codex Responses profile remains on
 its existing transport-specific model path. The durable media upload/read
