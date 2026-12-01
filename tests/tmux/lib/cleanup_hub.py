@@ -128,6 +128,9 @@ def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
                     uncertain = True
                     continue
                 data = json.loads(record.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    uncertain = True
+                    continue
                 pid = data.get("pid")
                 token = data.get("start_token")
                 if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
@@ -155,10 +158,21 @@ def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
                 continue
 
     try:
-        (socket_dir / "presence").rmdir()
+        socket_info = socket_dir.lstat()
+        if not stat.S_ISDIR(socket_info.st_mode) or stat.S_ISLNK(socket_info.st_mode):
+            return False
+    except FileNotFoundError:
+        return not uncertain
     except OSError:
-        pass
+        return False
     try:
+        presence_dir = socket_dir / "presence"
+        try:
+            presence_info = presence_dir.lstat()
+            if stat.S_ISDIR(presence_info.st_mode) and not stat.S_ISLNK(presence_info.st_mode):
+                presence_dir.rmdir()
+        except FileNotFoundError:
+            pass
         socket_dir.rmdir()
     except FileNotFoundError:
         pass
