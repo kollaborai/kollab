@@ -1,7 +1,7 @@
 # Pipe-mode token and cost budgets
 
-Issue: #990  
-Status: Implemented  
+Issue: #990
+Status: Implemented
 Owner: CLI
 
 ## Problem
