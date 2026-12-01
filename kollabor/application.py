@@ -2023,8 +2023,9 @@ class TerminalLLMChat:
             # Register LLM hooks (in interactive mode this is done early in start())
             await self.llm_service.register_hooks()
 
-            max_tokens = getattr(self.args, "max_tokens", None)
-            max_cost = getattr(self.args, "max_cost", None)
+            args = getattr(self, "args", None)
+            max_tokens = getattr(args, "max_tokens", None)
+            max_cost = getattr(args, "max_cost", None)
             pipe_budget = None
             if max_tokens is not None or max_cost is not None:
                 from kollabor.pipe_json import PipeBudget
@@ -2068,7 +2069,7 @@ class TerminalLLMChat:
             api_service = self.llm_service.api_service
             if not api_service.is_provider_available():
                 error_msg = api_service.get_provider_error()
-                if getattr(self.args, "json", False):
+                if getattr(args, "json", False):
                     raise RuntimeError(error_msg or "LLM provider unavailable")
                 if error_msg:
                     print(
