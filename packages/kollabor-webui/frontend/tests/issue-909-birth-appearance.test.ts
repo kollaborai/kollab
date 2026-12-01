@@ -1,0 +1,39 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { GemAppearance } from "@/api";
+import { GEM_LOOK_VOCABULARY } from "@/components/gems/gem-appearance";
+import { resolveGemLook } from "@/components/gems/gem-look";
+
+type BirthCase = {
+  name: string;
+  engine: Record<string, unknown>;
+  browser: Record<string, unknown>;
+};
+
+type Corpus = {
+  version: number;
+  cases: BirthCase[];
+  browserKeys: { key: string; browser: Record<string, unknown> }[];
+};
+
+const corpus = JSON.parse(
+  readFileSync(resolve(process.cwd(), "../../../tests/fixtures/gem-birth-appearance.v1.json"), "utf8"),
+) as Corpus;
+
+describe("versioned gem birth appearance contract", () => {
+  it("pins the browser fallback for each complete corpus appearance", () => {
+    expect(corpus.version).toBe(1);
+    for (const entry of corpus.cases) {
+      const appearance: GemAppearance = { born: { [entry.name]: entry.engine } };
+      expect(resolveGemLook(appearance, entry.name, GEM_LOOK_VOCABULARY), entry.name).toEqual(entry.browser);
+    }
+  });
+
+  it("draws Unicode location keys accepted by the identity key contract", () => {
+    for (const entry of corpus.browserKeys) {
+      expect(resolveGemLook({}, entry.key, GEM_LOOK_VOCABULARY), entry.key).toEqual(entry.browser);
+      expect(resolveGemLook({}, entry.key, GEM_LOOK_VOCABULARY), entry.key).toEqual(entry.browser);
+    }
+  });
+});
