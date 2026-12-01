@@ -1,7 +1,7 @@
 # Plugin message tag stream browser acceptance
 
-Issue: #1468  
-Status: Implemented  
+Issue: #1468
+Status: Implemented
 Owner: Web UI
 
 ## Problem
