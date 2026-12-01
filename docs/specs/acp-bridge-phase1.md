@@ -548,7 +548,7 @@ closed by the fresh private run recorded above, together with the earlier
 actual browser and Codex terminal cases. Controlled SDK and narrow-layout
 evidence remain separately identified. The earlier summary that only Gemini
 remained preceded these actual user-facing acceptance checks and was too broad
-at that time. The user's existing Web UI instance has now been refreshed onto
+at that time. The user's existing Web UI instance was refreshed onto
 the updated engine, as recorded below; earlier private permission/Stop runs
 remain separate from the fresh user-session reply checks.
 

@@ -707,8 +707,8 @@ history, normal follow-up, old-engine refusal and narrow layouts pass. A fresh
 private actual-provider run on `e99fe9d6` now passes Claude and Codex owned
 pending-permission Stop after reload, partial retention, exact opaque choices
 and recovery. Claude terminal input, one-time approval/denial, final rendering
-and Escape during active inference also pass. The user's existing Web UI now
-uses the updated engine on `307390ce`. All six sessions were restored with
+and Escape during active inference also pass. On 2026-10-14 the user's existing
+Web UI was refreshed to the updated engine on `307390ce`. All six sessions were restored with
 their identities, profiles, approval modes and 43 MCP tools preserved; fresh
 Claude and Codex requests through the actual Web UI returned their exact test
 replies. The original 223 non-system messages and all 225 original timestamps,
