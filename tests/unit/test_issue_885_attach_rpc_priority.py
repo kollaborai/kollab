@@ -40,7 +40,8 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
 
     class SlowAttach:
         async def receive(self, _peer, method, payload):
-            bulk_sequences.append(payload["seq"])
+            if method == "attach_data":
+                bulk_sequences.append(payload["seq"])
             if not entered.is_set():
                 entered.set()
                 await release.wait()
