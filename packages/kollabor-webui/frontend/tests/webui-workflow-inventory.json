@@ -327,6 +327,30 @@
       "limitation": "Attachment selection, upload errors, preview and removal still need an isolated browser scenario."
     },
     {
+      "name": "Native disclosure controls",
+      "controls": [
+        "Harness Plan summary",
+        "Recovered tool disclosure",
+        "Hub message fields disclosure",
+        "Full permission request details summary",
+        "Learn recovery disclosure",
+        "Form section disclosure",
+        "Agent version details disclosure",
+        "Online agents disclosure"
+      ],
+      "states": [
+        "collapsed",
+        "expanded",
+        "conditionally available content"
+      ],
+      "status": "manual",
+      "suites": [],
+      "coverage": [
+        "No browser workflow covers native summary disclosure controls."
+      ],
+      "limitation": "These native controls are reachable across chat, Learn, settings and session panels; their expanded content and state changes remain manual."
+    },
+    {
       "name": "Recovered chat row content",
       "controls": [
         "Load full row",
@@ -592,6 +616,7 @@
     "candidates": [
       "src/App.tsx:409:9:SidebarTrigger",
       "src/App.tsx:413:9:Button",
+      "src/App.tsx:429:15:summary",
       "src/App.tsx:443:15:Thread",
       "src/App.tsx:503:9:SessionPanel",
       "src/App.tsx:1429:9:AppSidebar",
@@ -629,6 +654,8 @@
       "src/chat-stream-content.tsx:331:11:span",
       "src/chat-stream-content.tsx:332:11:Button",
       "src/chat-stream-parts.test.tsx:108:23:button",
+      "src/chat-stream-parts.tsx:222:9:summary",
+      "src/chat-stream-parts.tsx:272:13:summary",
       "src/chat-stream-parts.tsx:414:18:p",
       "src/chat-stream-parts.tsx:415:16:p",
       "src/chat-stream-parts.tsx:417:9:Button",
@@ -648,14 +675,18 @@
       "src/components/PermissionTool.tsx:424:18:p",
       "src/components/PermissionTool.tsx:427:18:p",
       "src/components/PermissionTool.tsx:478:7:details",
+      "src/components/PermissionTool.tsx:483:9:summary",
       "src/components/PermissionTool.tsx:511:12:p",
       "src/components/PermissionTool.tsx:517:14:p",
       "src/components/PermissionTool.tsx:522:12:p",
       "src/components/PermissionTool.tsx:561:7:details",
+      "src/components/PermissionTool.tsx:566:9:summary",
       "src/components/PermissionTool.tsx:595:18:p",
       "src/components/PermissionTool.tsx:598:18:p",
       "src/components/PermissionTool.tsx:630:7:details",
+      "src/components/PermissionTool.tsx:639:9:summary",
       "src/components/PermissionTool.tsx:694:7:details",
+      "src/components/PermissionTool.tsx:699:9:summary",
       "src/components/SupervisorAlertBanner.tsx:12:5:div",
       "src/components/SupervisorAlertBanner.tsx:17:11:TooltipIconButton",
       "src/components/Thread.tsx:55:9:span",
@@ -1044,6 +1075,7 @@
       "src/components/learn/LearnPage.tsx:75:26:Button",
       "src/components/learn/LearnPage.tsx:80:9:video",
       "src/components/learn/LearnPage.tsx:100:50:Button",
+      "src/components/learn/LearnPage.tsx:130:13:summary",
       "src/components/learn/LearnPage.tsx:163:7:TooltipIconButton",
       "src/components/learn/LearnPage.tsx:169:41:Button",
       "src/components/learn/LearnPage.tsx:176:41:section",
@@ -1088,6 +1120,7 @@
       "src/components/panels/FormPanel.tsx:111:9:Input",
       "src/components/panels/FormPanel.tsx:136:9:p",
       "src/components/panels/FormPanel.tsx:151:19:button",
+      "src/components/panels/FormPanel.tsx:210:17:summary",
       "src/components/panels/FormPanel.tsx:244:17:Button",
       "src/components/panels/NetworkPanel.tsx:41:13:input",
       "src/components/panels/NetworkPanel.tsx:64:16:p",
@@ -1238,6 +1271,7 @@
       "src/components/shell/AgentSidebarRow.tsx:229:47:ContextMenuItem",
       "src/components/shell/AgentTypeGlyph.tsx:56:5:span",
       "src/components/shell/AgentVersionNotice.tsx:14:7:details",
+      "src/components/shell/AgentVersionNotice.tsx:15:9:summary",
       "src/components/shell/AgentVersionNotice.tsx:143:7:NoticeBar",
       "src/components/shell/AgentVersionNotice.tsx:150:7:NoticeBar",
       "src/components/shell/AgentVersionNotice.tsx:154:18:NoticeAction",
@@ -1373,6 +1407,7 @@
       "src/components/shell/SessionPanel.tsx:810:13:AlertDialogAction",
       "src/components/shell/SessionPanel.tsx:827:7:Dialog",
       "src/components/shell/SessionPanel.tsx:834:9:DialogContent",
+      "src/components/shell/SessionPanel.tsx:850:17:summary",
       "src/components/shell/SessionPanel.tsx:900:13:Button",
       "src/components/shell/SessionPanel.tsx:915:7:AlertDialog",
       "src/components/shell/SessionPanel.tsx:916:9:AlertDialogContent",

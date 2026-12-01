@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "@babel/parser";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const intrinsic = new Set(["button", "a", "input", "textarea", "select"]);
+const intrinsic = new Set(["button", "a", "input", "textarea", "select", "summary"]);
 const component = /(?:Button|Trigger|MenuItem|SelectItem|Checkbox|Switch|RadioGroupItem|Link|Input)$/;
 const interactiveAttribute = /^(?:on[A-Z]|role$|tabIndex$)/;
 

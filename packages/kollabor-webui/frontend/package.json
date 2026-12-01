@@ -32,7 +32,7 @@
     "test:e2e:live-pending-input": "node tests/acceptance/live-pending-input.browser.mjs",
     "test:e2e:turn-settle": "node tests/acceptance/turn-settle.browser.mjs",
     "test:e2e:plugins": "node tests/acceptance/plugins.browser.mjs",
-    "test:e2e:runner": "node --test tests/browser-acceptance-runner.test.mjs tests/inventory-webui-controls.test.mjs tests/inventory-webui-controls-910.test.mjs tests/webui-workflow-inventory.test.mjs tests/recovered-chat-row-inventory-910.test.mjs",
+    "test:e2e:runner": "node --test tests/browser-acceptance-runner.test.mjs tests/inventory-webui-controls.test.mjs tests/inventory-webui-controls-910.test.mjs tests/webui-workflow-inventory.test.mjs tests/recovered-chat-row-inventory-910.test.mjs tests/summary-control-inventory-910.test.mjs tests/native-disclosure-inventory-910.test.mjs",
     "test:e2e:parallel": "node scripts/browser-acceptance-runner.mjs",
     "inventory:controls": "node scripts/inventory-webui-controls.mjs",
     "record:chat": "node scripts/chat-recorder.mjs"
