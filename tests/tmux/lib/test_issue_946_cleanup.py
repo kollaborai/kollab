@@ -37,7 +37,7 @@ class CleanupTestHubTests(unittest.TestCase):
         sock.close()
 
     def cleanup(self):
-        with patch("cleanup_hub.process_start_token", return_value="different-process"):
+        with patch("cleanup_hub.process_start_token", return_value=False):
             return cleanup_test_hub(self.home, self.project, self.socket_root)
 
     def test_removes_owned_stale_socket_and_empty_directory(self):
@@ -106,6 +106,17 @@ class CleanupTestHubTests(unittest.TestCase):
         self.assertTrue(sock.exists())
         self.assertTrue((self.presence / "bad.json").exists())
 
+    def test_preserves_socket_when_pid_has_been_reused(self):
+        sock = self.socket_dir / "reused.sock"
+        self.bind_socket(sock)
+        record = self.record("reused", sock, token="old-process")
+        with patch("cleanup_hub.process_start_token", return_value="reused-live-process"):
+            self.assertFalse(
+                cleanup_test_hub(self.home, self.project, self.socket_root)
+            )
+        self.assertTrue(sock.exists())
+        self.assertTrue(record.exists())
+
     def test_missing_socket_is_harmless(self):
         record = self.record("gone", self.socket_dir / "gone.sock")
         self.assertTrue(self.cleanup())
@@ -126,7 +137,7 @@ class CleanupTestHubTests(unittest.TestCase):
         sock = self.socket_dir / "interrupted.sock"
         self.bind_socket(sock)
         record = self.record("interrupted", sock)
-        with patch("cleanup_hub.process_start_token", return_value="different-process"), patch(
+        with patch("cleanup_hub.process_start_token", return_value=False), patch(
             "pathlib.Path.unlink", side_effect=OSError("interrupted")
         ):
             self.assertFalse(
