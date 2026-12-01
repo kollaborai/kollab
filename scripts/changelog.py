@@ -7,7 +7,8 @@ Two PRs never write the same file, so their entries cannot conflict. See ``chang
 
     python scripts/changelog.py check [--diff-base REV] [--branch NAME]
         Validate the entry files. With --diff-base, also refuse a direct edit of either changelog copy
-        between REV and HEAD, unless the branch starts with release/, changelog/, or codex/release-.
+        between REV and HEAD, unless the branch starts with release/, changelog/, codex/release-, or
+        merge-flow/batch-.
     python scripts/changelog.py build
         Put every entry first under its heading in ``## [Unreleased]`` of both copies (one heading per
         section, Keep a Changelog order), keep the copies byte-identical, and delete the entry files.
@@ -24,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = ("added", "changed", "deprecated", "removed", "fixed", "security")
 COPIES = ("CHANGELOG.md", "kollabor/updates/CHANGELOG.md")
-EDIT_BRANCHES = ("release/", "changelog/", "codex/release-")
+EDIT_BRANCHES = ("release/", "changelog/", "codex/release-", "merge-flow/batch-")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(%s)\.md$" % "|".join(SECTIONS))
 UNRELEASED = "## [Unreleased]"
 

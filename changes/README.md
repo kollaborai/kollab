@@ -18,8 +18,9 @@ Example, `changes/835.security.md`:
 Two PRs never write the same file, so their entries cannot conflict.
 
 `CHANGELOG.md` and its packaged copy `kollabor/updates/CHANGELOG.md` change only in release PRs (branch
-`release/...`) and changelog repair PRs (branch `changelog/...`). `ci/standards-check` refuses a direct edit
-anywhere else and checks every file here (`python scripts/changelog.py check`).
+`release/...` or `codex/release-...`), changelog repair PRs (branch `changelog/...`), and generated
+merge-flow batch PRs (branch `merge-flow/batch-...`) that carry release changes. `ci/standards-check`
+refuses a direct edit anywhere else and checks every file here (`python scripts/changelog.py check`).
 
 The release PR runs `python scripts/changelog.py build`. It puts each entry first under its heading in
 `## [Unreleased]` of both copies, with one heading per section and the newest issue on top. It keeps the two
