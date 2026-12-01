@@ -2002,7 +2002,8 @@ class TerminalLLMChat:
             # Initialize LLM core service
             await self._initialize_llm_core()
 
-            run_tools = getattr(self.args, "tools", None)
+            # No CLI args (app not built by cli.py) means no per-run --tools scope
+            run_tools = getattr(getattr(self, "args", None), "tools", None)
             if run_tools is not None:
                 self.llm_service.tool_executor.set_run_tool_scope(run_tools)
                 self.llm_service.mcp_integration.set_run_tool_scope(run_tools)
