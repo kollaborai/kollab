@@ -130,6 +130,18 @@ let pageCsp;
 let origin;
 let server;
 let browser;
+const cssWarning = 'Plugin CSS has selectors outside [data-plugin="hello"]: button';
+const cssWarningJob = {
+  job_id: "css-warning-review",
+  status: "ready",
+  action: "install",
+  plugin_id: "hello",
+  commit: "a".repeat(40),
+  files_sha256: "b".repeat(64),
+  source: "https://example.invalid/plugin",
+  manifest: { id: "hello", name: "Hello", uses: [] },
+  css_warning: cssWarning,
+};
 
 function sha256(bytes, encoding) {
   return createHash("sha256").update(bytes).digest(encoding);
@@ -190,6 +202,14 @@ function engine(url, req, res) {
   if (pathname === "/engine/plugins" && req.method === "GET") {
     pluginListRequests += 1;
     sendJson(res, { schema: 1, server_time: Math.floor(Date.now() / 1000), plugins: pluginEntries });
+    return true;
+  }
+  if (pathname === "/engine/plugins/install" && req.method === "POST") {
+    sendJson(res, cssWarningJob);
+    return true;
+  }
+  if (pathname === "/engine/plugins/jobs/css-warning-review" && req.method === "GET") {
+    sendJson(res, cssWarningJob);
     return true;
   }
   if (pathname === "/engine/plugins/events") {
@@ -482,6 +502,28 @@ async function pluginsOffFlow() {
   }
 }
 
+async function pluginCssWarningFlow() {
+  const { context, page } = await openApp(1440, 900);
+  try {
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("tab", { name: "Plugins", exact: true }).click();
+    const add = settings.getByRole("button", { name: "Add Plugin", exact: true });
+    await add.waitFor({ state: "visible", timeout: 5000 });
+    await add.click();
+    const review = page.getByRole("dialog", { name: "Add Plugin" });
+    await review.getByLabel("Git URL").fill("https://example.invalid/plugin");
+    await review.getByRole("button", { name: "Review", exact: true }).click();
+    await review.getByRole("alert").filter({ hasText: cssWarning }).waitFor({ timeout: 5000 });
+    if (screenshots) {
+      mkdirSync(screenshots, { recursive: true });
+      await page.screenshot({ path: path.join(screenshots, "plugin-css-warning.png") });
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 let exitCode = 0;
 try {
   buildOut = process.env.PLUGIN_BUILD_OUT
@@ -501,8 +543,13 @@ try {
   origin = `http://127.0.0.1:${server.address().port}`;
   await assertMalformedPathIsGeneric(server.address().port);
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH ?? chromium.executablePath() });
-  await desktopFlow();
-  if (process.env.PLUGIN_DESKTOP_ONLY !== "1") {
+  if (process.env.PLUGIN_CSS_WARNING_ONLY === "1") {
+    await pluginCssWarningFlow();
+    console.log("plugin CSS scope browser proof: install review shows the unscoped selector warning");
+  } else {
+    await desktopFlow();
+  }
+  if (process.env.PLUGIN_CSS_WARNING_ONLY !== "1" && process.env.PLUGIN_DESKTOP_ONLY !== "1") {
     await tabletFlow();
     await phoneFlow();
     await livePluginRemovalFlow();
