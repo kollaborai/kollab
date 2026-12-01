@@ -1863,6 +1863,56 @@ mod tests {
         assert!(!is_nightly_runtime("kollab 0.23.3"));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nightly_prefers_the_bundled_runtime_over_a_newer_installed_stable_runtime() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let executable = std::env::current_exe().unwrap();
+        let bundled = linux_bundled_kollab(&executable).unwrap();
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        assert!(!bundled.exists(), "bundled runtime fixture path is occupied");
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let fixtures = std::env::temp_dir().join(format!(
+            "kollab-desktop-nightly-picker-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&fixtures).unwrap();
+        let installed = fixtures.join("kollab");
+        let shell = fixtures.join("login-shell");
+        let write_executable = |path: &Path, contents: &str| {
+            std::fs::write(path, contents).unwrap();
+            let mut permissions = std::fs::metadata(path).unwrap().permissions();
+            permissions.set_mode(0o700);
+            std::fs::set_permissions(path, permissions).unwrap();
+        };
+        write_executable(&bundled, "#!/bin/sh\nprintf 'kollab 0.23.3.dev202612010900\\n'\n");
+        write_executable(&installed, "#!/bin/sh\nprintf 'kollab 99.0.0\\n'\n");
+        write_executable(&shell, "#!/bin/sh\nprintf '%s\\n' \"$KOLLAB_TEST_INSTALLED\"\n");
+
+        let old_shell = std::env::var_os("SHELL");
+        let old_installed = std::env::var_os("KOLLAB_TEST_INSTALLED");
+        std::env::set_var("SHELL", &shell);
+        std::env::set_var("KOLLAB_TEST_INSTALLED", &installed);
+        let selected = pick_kollab(DesktopChannel::Nightly);
+        match old_shell {
+            Some(value) => std::env::set_var("SHELL", value),
+            None => std::env::remove_var("SHELL"),
+        }
+        match old_installed {
+            Some(value) => std::env::set_var("KOLLAB_TEST_INSTALLED", value),
+            None => std::env::remove_var("KOLLAB_TEST_INSTALLED"),
+        }
+        std::fs::remove_file(&bundled).unwrap();
+        std::fs::remove_dir_all(&fixtures).unwrap();
+
+        assert_eq!(selected, Some(bundled));
+    }
+
     #[cfg(unix)]
     #[test]
     fn kollab_version_reads_the_last_word() {
