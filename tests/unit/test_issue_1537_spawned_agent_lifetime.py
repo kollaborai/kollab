@@ -8,6 +8,7 @@ from plugins.agent_orchestrator.orchestrator import AgentOrchestrator
 
 class StubProcess:
     def __init__(self):
+        self.pid = 12345
         self.returncode = None
         self.terminated = False
 
