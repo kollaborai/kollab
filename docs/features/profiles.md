@@ -137,9 +137,12 @@ KOLLAB_{NAME}_{FIELD}=value
 | `STREAMING` | Stream responses | `true` / `false` |
 | `SUPPORTS_TOOLS` | Enable tool calling | `true` / `false` |
 
-Vision capability is catalog-derived. The bundled model registry carries an
-explicit `supports_vision` value for each model, and image input is allowed
-only when that value is `true`; it is not a profile-level override.
+Vision capability is catalog-derived. An explicit `supports_vision: false`
+entry prevents image input. When model metadata is missing, Kollab treats the
+capability as unknown, enables image attachments, and lets the selected
+provider confirm support. A provider rejection tells the user to choose a
+model that accepts images and resend the attachment. This is not a
+profile-level override.
 
 ### Examples
 
