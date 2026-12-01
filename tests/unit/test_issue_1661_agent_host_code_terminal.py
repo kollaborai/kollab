@@ -3,6 +3,7 @@
 import json
 import os
 import pty
+import select
 import shlex
 import subprocess
 import sys
@@ -81,6 +82,8 @@ def test_agent_host_driving_terminal_is_still_agent_context(tmp_path):
         os.close(ready_write)
         os.close(slave)
         slave = None
+        assert select.select([ready_read], [], [], 5)[0]
+        assert os.read(ready_read, 64).strip().isdigit()
         command = shlex.join([sys.executable, str(caller), str(result), str(config), str(paths)])
         os.write(master, (command + "; exit\n").encode())
         assert process.wait(timeout=30) == 0
