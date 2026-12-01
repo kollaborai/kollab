@@ -37,3 +37,11 @@ test("the workflow inventory maps every parallel browser suite and names live li
   assert.ok(inventory.limitations.some((item) => /physical devices/i.test(item)));
   assert.ok(inventory.limitations.some((item) => /third-party accounts/i.test(item)));
 });
+
+test("the responsive Session Controls panel has an inventory entry", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  assert.ok(
+    inventory.workflows.some((workflow) => workflow.controls.some((control) => /session controls button and session panel/i.test(control))),
+    "the reachable Session Controls button and session panel need a coverage status",
+  );
+});
