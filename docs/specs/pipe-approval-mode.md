@@ -1,7 +1,7 @@
 # Pipe approval mode
 
-Issue: #991  
-Status: Implemented  
+Issue: #991
+Status: Implemented
 Owner: CLI and permissions
 
 ## Problem
