@@ -717,11 +717,12 @@ class LoadoutListAltView(AltView):
                 switch = getattr(llm, "switch_profile", None)
                 if not callable(switch) or not await switch(choice.provider_profile, persist=False):
                     return None
-            options = service.advertised_config_options()
             from kollabor.llm.acp_change_lock import change_lock
             from kollabor_ai.acp_options import find_option, option_values
 
             async with change_lock(service):
+                options = service.advertised_config_options()
+                targets = []
                 for category, value in (("model", choice.model), ("thought_level", choice.effort)):
                     if not value:
                         continue
@@ -730,14 +731,41 @@ class LoadoutListAltView(AltView):
                         option = find_option(options, "effort")
                     if option is None or value not in option_values(option):
                         return None
-                    updated = await service.set_config_option(str(option["id"]), value, persist=False)
-                    actual = next(
-                        (item.get("currentValue") for item in updated if item.get("id") == option["id"]),
-                        None,
-                    )
-                    if actual != value:
-                        return None
-                    options = updated
+                    targets.append((option, value))
+
+                # Preflight the complete selection before changing either setting.
+                # ACP options can also change after selecting a model, so track
+                # attempted writes and restore their prior values if a later
+                # option disappears, is rejected, or cannot be verified.
+                attempted = []
+                try:
+                    for original, value in targets:
+                        options = service.advertised_config_options()
+                        option = next(
+                            (item for item in options if item.get("id") == original.get("id")),
+                            None,
+                        )
+                        if option is None or value not in option_values(option):
+                            raise ValueError("selected ACP option is no longer advertised")
+                        attempted.append((str(option["id"]), option.get("currentValue")))
+                        updated = await service.set_config_option(
+                            str(option["id"]), value, persist=False
+                        )
+                        actual = next(
+                            (item.get("currentValue") for item in updated if item.get("id") == option["id"]),
+                            None,
+                        )
+                        if actual != value:
+                            raise ValueError("ACP option change was not verified")
+                except Exception:
+                    for option_id, previous in reversed(attempted):
+                        if previous is None:
+                            continue
+                        try:
+                            await service.set_config_option(option_id, str(previous), persist=False)
+                        except Exception:
+                            logger.warning("loadout: could not restore ACP option %s", option_id)
+                    return None
             return choice
 
         llm = self._event_bus.get_service("llm_service") if self._event_bus else None
