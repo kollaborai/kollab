@@ -23,6 +23,9 @@ class _ConfigService:
     def __init__(self):
         self.saved = []
 
+    def get(self, _key, default=None):
+        return default
+
     def save_key(self, *args):
         self.saved.append(args)
 
