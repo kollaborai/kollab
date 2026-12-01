@@ -762,6 +762,7 @@ class MCPIntegration:
         self.user_token = user_token
         self.session_id = session_id
         self._agent_manager = agent_manager
+        self._run_tools: Optional[List[str]] = None
         self.workspace = Path(workspace).expanduser().resolve() if workspace else Path.cwd().resolve()
 
         # MCP configuration directories (local project first, then global)
@@ -1849,14 +1850,24 @@ class MCPIntegration:
         """
         # Try to get from agent_manager if available
         agent_manager = getattr(self, '_agent_manager', None)
+        tools = None
         if agent_manager:
             active_agent = agent_manager.get_active_agent()
             tools = get_agent_tool_scope(active_agent)
-            if tools is not None:
-                return tools
 
-        # No bundle — all tools (legacy default)
-        return None
+        # The per-run CLI scope only narrows the bundle's declared list.
+        run_tools = getattr(self, "_run_tools", None)
+        if run_tools is None:
+            return tools
+        if tools is None:
+            return list(run_tools)
+        return [name for name in tools if name in run_tools]
+
+    def set_run_tool_scope(self, allowed_tools: Optional[List[str]]) -> None:
+        """Set a per-run scope used when exposing native tool schemas."""
+        if allowed_tools is not None and "*" in allowed_tools:
+            allowed_tools = None
+        self._run_tools = list(allowed_tools) if allowed_tools is not None else None
 
     def _get_registry_tools(self) -> Optional[List[Dict[str, Any]]]:
         """Get built-in tools from the unified tool registry.

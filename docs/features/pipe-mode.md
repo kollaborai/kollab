@@ -80,6 +80,7 @@ cat code.py | kollab "find bugs" -p
 |----------|-------------|---------|
 | `-p, --pipe` | Enable pipe mode | Off |
 | `--approval MODE` | Choose `confirm_all`, `default`, `auto_approve_edits`, or `trust_all` for this pipe run; does not change saved configuration | Configured mode |
+| `--tools NAMES` | Limit this run to comma-separated registered tool names (for example, `file-read,terminal`). This only narrows the active agent's tool list; `*` keeps the bundle's full list. | All tools allowed by the active agent |
 | `--timeout` | Timeout duration | 2min |
 | `--json` | Emit one JSON result in pipe mode | Off |
 
@@ -88,6 +89,11 @@ tool result saying it needs approval instead of waiting for an interactive
 confirmation. For example, `kollab -p --approval confirm_all` requires approval
 for every tool call. This option only applies to pipe runs; voice and web
 sessions keep their existing approval behavior.
+
+Unknown tool names are rejected during CLI argument parsing, before a model
+request. The option applies only to pipe mode. For example, `cat review.txt |
+kollab -p --tools file-read` keeps write tools out of the model's tool list and
+rejects any write-tool call.
 
 ## Exit Behavior
 

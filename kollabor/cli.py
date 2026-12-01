@@ -273,6 +273,28 @@ def _resolve_font_dir() -> Path | None:
     return None
 
 
+def parse_tool_allowlist(value: str) -> list[str]:
+    """Parse and validate a per-run allowlist against registered tool names."""
+    names = [name.strip() for name in value.split(",")]
+    if not names or any(not name for name in names):
+        raise argparse.ArgumentTypeError(
+            "--tools requires comma-separated tool names"
+        )
+
+    unique_names = list(dict.fromkeys(names))
+    from kollabor_agent.tool_registry import get_registry
+
+    known_names = set(get_registry().names())
+    unknown = [name for name in unique_names if name != "*" and name not in known_names]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"Unknown tool name(s): {', '.join(unknown)}"
+        )
+    if "*" in unique_names:
+        return ["*"]
+    return unique_names
+
+
 def parse_arguments(
     plugin_classes: Optional[list] = None,
     argv: Optional[list[str]] = None,
@@ -426,6 +448,17 @@ Telegram bridge setup (run inside interactive mode):
         choices=("confirm_all", "default", "auto_approve_edits", "trust_all"),
         metavar="MODE",
         help="Approval mode for this pipe run (default: configured mode)",
+    )
+
+    parser.add_argument(
+        "--tools",
+        type=parse_tool_allowlist,
+        default=None,
+        metavar="NAMES",
+        help=(
+            "Comma-separated tool names allowed for this pipe run; narrows the "
+            "active agent's tool list (use * for all bundle tools)"
+        ),
     )
 
     parser.add_argument(
@@ -1351,6 +1384,9 @@ async def async_main() -> None:
         and not is_detached
         and not is_attach
     )
+
+    if getattr(args, "tools", None) is not None and not pipe_mode_active:
+        args._parser.error("--tools requires pipe mode")
 
     if getattr(args, "json", False) and not pipe_mode_active:
         print("Error: --json requires pipe mode", file=sys.stderr)
