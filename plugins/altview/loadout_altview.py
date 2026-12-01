@@ -40,8 +40,10 @@ it rejects output-token overrides entirely.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any, List, Optional, Tuple
 
@@ -336,6 +338,19 @@ class LoadoutListAltView(AltView):
         idx = max(0, min(self._selected, len(self._items) - 1))
         return self._items[idx]
 
+    def _runtime_choice(self) -> Optional[Tuple[str, str, str]]:
+        """(profile, model, effort) the session's runtime is using, or None."""
+        llm = self._event_bus.get_service("llm_service") if self._event_bus else None
+        api = getattr(llm, "api_service", None)
+        runtime = getattr(api, "_profile", None)
+        if runtime is None:
+            return None
+        return (
+            str(getattr(runtime, "name", "") or ""),
+            str(getattr(api, "model", "") or ""),
+            str(runtime.get_effort() or ""),
+        )
+
     def _is_active(self, loadout: Any) -> bool:
         pm = self._profile_manager
         if pm is None:
@@ -364,6 +379,15 @@ class LoadoutListAltView(AltView):
                 )
             except Exception:
                 return False
+        if getattr(loadout, "session_only", False) and getattr(loadout, "provider", "") != "acp":
+            # A native session choice lives on the runtime, not on the saved profile.
+            runtime = self._runtime_choice()
+            if runtime is not None:
+                return runtime == (
+                    loadout.provider_profile,
+                    loadout.model or "",
+                    loadout.effort or "",
+                )
         try:
             active_model = active.get_model() or ""
         except Exception:
@@ -716,28 +740,40 @@ class LoadoutListAltView(AltView):
             return choice
 
         llm = self._event_bus.get_service("llm_service") if self._event_bus else None
-        previous_model, previous_effort = profile.get_model(), profile.get_effort()
-        if not manager.update_profile(
-            profile.name, model=choice.model, effort=choice.effort, save_to_config=False
-        ):
-            return None
         switch = getattr(llm, "switch_profile", None)
-        if callable(switch):
-            switched = await switch(profile.name, persist=False)
-        else:
-            api = getattr(llm, "api_service", None)
-            switched = bool(api and await api.reinitialize_provider(profile))
-            if switched and hasattr(llm, "_load_native_tools"):
-                await llm._load_native_tools()
-            if switched:
-                manager.set_active_profile(profile.name)
-        active = manager.get_active_profile()
-        if not switched or active is None or active.name != profile.name:
-            manager.update_profile(profile.name, model=previous_model, effort=previous_effort, save_to_config=False)
+        api = getattr(llm, "api_service", None)
+        if not callable(switch) or api is None:
             return None
-        if active.get_model() != choice.model or (active.get_effort() or "") != choice.effort:
+        # The runtime is built from a copy that only this session holds. The saved
+        # profile object is never written, so other sessions and later saves
+        # still see the settings as they were saved.
+        session_profile = copy.copy(profile)
+        session_profile.model = choice.model
+        session_profile.effort = choice.effort
+        # The OAuth refresh writes into this dict; keep the saved one untouched.
+        extra_headers = getattr(session_profile, "extra_headers", None)
+        if extra_headers:
+            session_profile.extra_headers = dict(extra_headers)
+        previous_runtime = getattr(api, "_profile", None)
+        previous_active = manager.get_active_profile()
+        transition = getattr(llm, "provider_transition", None)
+        lock = transition() if callable(transition) else nullcontext()
+        async with lock:
+            if not await switch(profile.name, persist=False, session_profile=session_profile):
+                return None
+            # Success counts only once the runtime itself reports the choice.
+            if (
+                getattr(api, "_profile", None) is session_profile
+                and getattr(api, "model", None) == choice.model
+                and (session_profile.get_effort() or "") == (choice.effort or "")
+            ):
+                return choice
+            # The runtime did not take the choice: put back what was running.
+            if previous_runtime is not None:
+                await api.reinitialize_provider(previous_runtime)
+            if previous_active is not None and previous_active.name != profile.name:
+                manager.set_active_profile(previous_active.name, persist=False)
             return None
-        return choice
 
     # -- rendering ------------------------------------------------------
 

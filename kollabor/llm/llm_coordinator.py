@@ -54,6 +54,7 @@ from kollabor_ai.message_content import (
     normalize_message_content,
     serialize_gemini_parts,
 )
+from kollabor_ai.profile_manager import LLMProfile
 from kollabor_ai.providers.registry import ProviderRegistry, create_config_from_profile
 from kollabor_ai.providers.transformers import ToolCallAccumulator
 from kollabor_config import LLMTaskConfig
@@ -2344,7 +2345,13 @@ class LLMService:
             finally:
                 self._provider_transition_owner = None
 
-    async def switch_profile(self, profile_name: str, persist: bool = True) -> bool:
+    async def switch_profile(
+        self,
+        profile_name: str,
+        persist: bool = True,
+        *,
+        session_profile: Optional[LLMProfile] = None,
+    ) -> bool:
         """Switch to a different profile with thread-safe provider reinitialization.
 
         Wrapper pattern: Updates provider system transparently while maintaining
@@ -2360,6 +2367,9 @@ class LLMService:
         Args:
             profile_name: Name of the profile to switch to
             persist: If True, persist as the active/default profile in config
+            session_profile: Optional copy of the named native profile holding a
+                session-only model and effort. The runtime is built from this copy
+                and the saved profile object is never written.
 
         Returns:
             True if switch successful, False otherwise
@@ -2372,10 +2382,17 @@ class LLMService:
                     logger.error("Cannot switch profile: no profile manager")
                     return False
 
-                # Get the profile
-                profile = self.profile_manager.get_profile(profile_name)
-                if not profile:
+                # The saved profile object. A session choice passes its own copy,
+                # and that copy is the only thing the runtime is built from.
+                source = self.profile_manager.get_profile(profile_name)
+                if not source:
                     logger.error(f"Profile not found: {profile_name}")
+                    return False
+                profile = source if session_profile is None else session_profile
+                if session_profile is not None and (
+                    str(getattr(profile, "provider", "") or "").lower() == "acp"
+                ):
+                    logger.error(f"Session choice for {profile_name!r} must be native")
                     return False
 
                 active_profile = self.profile_manager.get_active_profile()
@@ -2474,16 +2491,16 @@ class LLMService:
                                     query_codex_models,
                                 )
 
-                                revision = profile.revision
+                                revision = source.revision
                                 models = await query_codex_models(
                                     tokens.access_token, tokens.account_id
                                 )
                                 # The lookup awaited: an edit or replacement made
                                 # meanwhile wins, so this stale switch is refused.
                                 stale = (
-                                    profile.revision != revision
+                                    source.revision != revision
                                     or self.profile_manager.get_profile(profile_name)
-                                    is not profile
+                                    is not source
                                 )
                                 if stale:
                                     logger.warning(
@@ -2521,13 +2538,13 @@ class LLMService:
                 # ``_provider_error``), so the next turn can still report the
                 # previous profile's error.
                 provider_config = create_config_from_profile(profile.to_dict())
-                revision = profile.revision
+                revision = source.revision
 
 
                 def target_profile_is_stale() -> bool:
                     return (
-                        profile.revision != revision
-                        or self.profile_manager.get_profile(profile_name) is not profile
+                        source.revision != revision
+                        or self.profile_manager.get_profile(profile_name) is not source
                     )
 
                 async def restore_previous_runtime(

@@ -53,16 +53,33 @@ class _Choices:
         return [{"profile": "native", "provider": "openai", "model": "gpt-5.6", "effort": "high"}]
 
 
+class _Runtime:
+    """The API service: the profile object the next request is built from."""
+
+    def __init__(self, profile):
+        self._profile = profile
+        self.model = profile.get_model()
+
+    async def reinitialize_provider(self, profile):
+        self._profile = profile
+        self.model = profile.get_model()
+        return True
+
+
 class _LLM:
     def __init__(self, profiles, result=True):
         self.profiles = profiles
         self.result = result
         self.persist_args = []
+        self.api_service = _Runtime(profiles.profile)
 
-    async def switch_profile(self, name, *, persist):
+    async def switch_profile(self, name, *, persist, session_profile=None):
         self.persist_args.append(persist)
         if self.result:
             self.profiles.active = self.profiles.profile
+            await self.api_service.reinitialize_provider(
+                session_profile or self.profiles.profile
+            )
         return self.result
 
 
@@ -88,10 +105,12 @@ async def test_native_session_choice_is_not_persisted_and_is_verified():
     applied = await view._apply_session_choice(choice)
 
     assert applied is choice
-    assert profiles.profile.model == "gpt-5.6"
-    assert profiles.profile.effort == "high"
-    assert profiles.saved == [False]
+    # The saved profile keeps its settings and is never written, even in memory.
+    assert (profiles.profile.model, profiles.profile.effort) == ("gpt-5", "low")
+    assert profiles.saved == []
     assert llm.persist_args == [False]
+    # The session's runtime holds the choice.
+    assert (llm.api_service.model, llm.api_service._profile.get_effort()) == ("gpt-5.6", "high")
 
 
 @pytest.mark.asyncio
