@@ -55,10 +55,10 @@ def _mirror_profile(monkeypatch, **fields):
     return profile
 
 
-def test_a_fresh_session_reports_no_effort_and_no_vision(live_session):
+def test_a_fresh_session_allows_best_effort_vision_for_unknown_model(live_session):
     state = live_session.to_dict()
     assert state["effort"] == ""
-    assert state["supports_vision"] is False
+    assert state["supports_vision"] is True
 
 
 @pytest.mark.asyncio
