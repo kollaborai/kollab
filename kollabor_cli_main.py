@@ -142,10 +142,8 @@ def _prepend_dev_workspace_paths(repo_root: Path = package_dir) -> None:
 _prepend_dev_workspace_paths()
 
 
-def _prepare_runtime_namespace() -> None:
-    """Select isolated state automatically for source and nightly runtimes."""
-    from kollabor_config.config_utils import prepare_runtime_environment
-
+def _should_use_dev_runtime() -> bool:
+    """Whether this artifact or launch selects the isolated dev channel."""
     version = ""
     if (package_dir / "pyproject.toml").is_file():
         version = "source"
@@ -156,9 +154,16 @@ def _prepare_runtime_namespace() -> None:
             version = get_kollabor_version()
         except Exception:
             version = ""
-    if version == "source" or ".dev" in version or os.environ.get(
+    return version == "source" or ".dev" in version or os.environ.get(
         "KOLLAB_RUNTIME_CHANNEL", ""
-    ).strip().lower() == "dev":
+    ).strip().lower() == "dev"
+
+
+def _prepare_runtime_namespace() -> None:
+    """Select isolated state automatically for source and nightly runtimes."""
+    from kollabor_config.config_utils import prepare_runtime_environment
+
+    if _should_use_dev_runtime():
         os.environ["KOLLAB_RUNTIME_CHANNEL"] = "dev"
         prepare_runtime_environment()
     else:
@@ -171,6 +176,8 @@ def cli_main():
     # Dispatch it before importing the full app's kill-switch runtime: the
     # standalone relay artifact intentionally contains no workspace packages.
     if sys.argv[1:2] == ["relay"]:
+        if _should_use_dev_runtime():
+            _prepare_runtime_namespace()
         if sys.argv[2:3] == ["run"]:
             from plugins.hub.relay_runtime import main
 
