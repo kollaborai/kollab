@@ -284,6 +284,17 @@ verification, the release owner can request the existing manual path:
 `gh workflow run update-kollab-formula.yml --repo kollaborai/homebrew-tap --ref main -f version=X.Y.Z`.
 Check that run and the committed formula before reporting Homebrew complete.
 
+For an optional local check of an existing Homebrew installation, run
+`./scripts/homebrew_smoke_test.sh [EXPECTED_VERSION]` on macOS. This mode tests
+the installed formula and isolates first-run user files in a temporary HOME;
+it does not install or replace the formula. If it is absent, the script exits
+with instructions. `--install` opts into installing an absent formula into the
+selected Homebrew prefix. That prefix is not isolated by the temporary HOME,
+so use `--install` only with a disposable Homebrew installation. The script
+refuses to install over a formula that is already present. Failed runs clean up
+the temporary HOME, cache, and config directories but leave the disposable
+Homebrew prefix for inspection.
+
 ## Post-Release
 
 - [ ] `main` matches current `origin/main`, `git status` lists none of the release's
