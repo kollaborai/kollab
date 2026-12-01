@@ -26,7 +26,7 @@ export function extractControlCandidates(text, filename) {
             && attribute.name.type === "JSXIdentifier"
             && interactiveAttribute.test(attribute.name.name)),
       );
-      const isCustomComponent = /^[A-Z]/.test(tag) || tag.includes(".");
+      const isCustomComponent = /^[A-Z]/.test(tag) || tag.includes(".") || tag.includes("-");
       if (intrinsic.has(tag) || isCustomComponent || hasInteractiveAttributeOrSpread) {
         const attributes = {};
         for (const attribute of node.attributes) {

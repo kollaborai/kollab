@@ -35,12 +35,13 @@ static JSX controls and event-driven components with the manifest's manual
 candidate audit. A new, removed or moved candidate therefore requires an explicit
 inventory update.
 The scanner includes native controls, every uppercase or member-expression JSX
-component, JSX elements with event props, interactive roles or `tabIndex`, and
-elements with prop spreads because a spread can supply those attributes
-indirectly. Treating every custom component as a candidate intentionally permits
-false positives; the inventory keeps them as manual candidates until maintainers
+component, lowercase custom-element tags containing a hyphen, JSX elements with
+event props, interactive roles or `tabIndex`, and elements with prop spreads
+because a spread can supply those attributes indirectly. Treating every custom
+component and custom element as a candidate intentionally permits false
+positives; the inventory keeps them as manual candidates until maintainers
 confirm reachability and map them to a workflow. This avoids silently skipping
-custom action primitives based on their names.
+custom action primitives based on their names or tag casing.
 Candidates remain marked manual until maintainers verify reachability and map
 them to a workflow; the source scan does not prove runtime reachability. CI
 already runs every registered suite through its bounded isolated runner and
