@@ -42,3 +42,22 @@ def test_hello_stylesheet_has_no_unscoped_selectors():
     manifest = json.loads((hello / "kollab-plugin.json").read_text(encoding="utf-8"))
 
     assert unscoped_css_selectors(hello, manifest) == []
+
+
+def test_css_scope_check_handles_comments_negative_scope_and_media_rules(tmp_path):
+    from kollabor_plugins.plugin_styles import unscoped_css_selectors
+
+    root = tmp_path / "plugin"
+    stylesheet = root / "web" / "dist" / "index.css"
+    stylesheet.parent.mkdir(parents=True)
+    stylesheet.write_text(
+        "/* { fake selector [data-plugin=hello] } */ "
+        "button:not([data-plugin=hello]) { color: red } "
+        "@media (min-width: 1px) { a { color: blue } } "
+        "[data-plugin=hello] .inside { color: green }"
+    )
+
+    assert unscoped_css_selectors(root, {"id": "hello", "web": {"style": "web/dist/index.css"}}) == [
+        "button:not([data-plugin=hello])",
+        "a",
+    ]
