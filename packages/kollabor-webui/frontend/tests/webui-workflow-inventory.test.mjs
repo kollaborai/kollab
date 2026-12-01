@@ -45,3 +45,18 @@ test("the responsive Session Controls panel has an inventory entry", async () =>
     "the reachable Session Controls button and session panel need a coverage status",
   );
 });
+
+test("permission prompt decisions and states have an inventory entry", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  const workflow = inventory.workflows.find((item) => item.name === "Permission decision prompts");
+  assert.ok(workflow, "reachable permission prompts need their own workflow entry");
+  for (const control of ["Allow once", "Allow session", "Deny", "Allow Session", "Allow Project", "Always Allow Edits"]) {
+    assert.ok(workflow.controls.includes(control), `${control} must have a coverage status`);
+  }
+  for (const state of ["disabled while submitting", "submission error", "resolved prompt"]) {
+    assert.ok(workflow.states.includes(state), `${state} must be inventoried`);
+  }
+  assert.ok(["automated", "partial", "manual"].includes(workflow.status));
+  assert.ok(workflow.coverage.length > 0);
+  if (workflow.status === "manual") assert.ok(workflow.limitation);
+});
