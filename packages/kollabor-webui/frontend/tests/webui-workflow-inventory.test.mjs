@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { browserSuites } from "../scripts/browser-acceptance-runner.mjs";
+import { inventoryControls } from "../scripts/inventory-webui-controls.mjs";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -36,6 +37,17 @@ test("the workflow inventory maps every parallel browser suite and names live li
   assert.ok(inventory.limitations.some((item) => /real remote services/i.test(item)));
   assert.ok(inventory.limitations.some((item) => /physical devices/i.test(item)));
   assert.ok(inventory.limitations.some((item) => /third-party accounts/i.test(item)));
+});
+
+test("every static control candidate has an explicit inventory disposition", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  const audit = inventory.staticControlCandidates;
+  assert.equal(audit?.status, "manual", "unverified static candidates must remain an explicit manual gap");
+  assert.ok(audit.limitation, "the candidate audit must explain the runtime reachability limitation");
+  const discovered = (await inventoryControls(frontendRoot)).candidates.map(
+    ({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`,
+  );
+  assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition");
 });
 
 test("the responsive Session Controls panel has an inventory entry", async () => {
