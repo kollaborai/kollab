@@ -674,6 +674,7 @@ class LoadoutListAltView(AltView):
         profile = manager.get_profile(choice.provider_profile) if manager else None
         if profile is None or profile.get_provider() != choice.provider:
             return None
+        profile_revision = getattr(profile, "revision", None)
         if self._event_bus is not None and hasattr(self._event_bus, "get_service"):
             state = self._event_bus.get_service("state_service")
             if getattr(state, "_rpc", None) is not None:
@@ -744,21 +745,43 @@ class LoadoutListAltView(AltView):
         api = getattr(llm, "api_service", None)
         if not callable(switch) or api is None:
             return None
-        # The runtime is built from a copy that only this session holds. The saved
-        # profile object is never written, so other sessions and later saves
-        # still see the settings as they were saved.
-        session_profile = copy.copy(profile)
-        session_profile.model = choice.model
-        session_profile.effort = choice.effort
-        # The OAuth refresh writes into this dict; keep the saved one untouched.
-        extra_headers = getattr(session_profile, "extra_headers", None)
-        if extra_headers:
-            session_profile.extra_headers = dict(extra_headers)
-        previous_runtime = getattr(api, "_profile", None)
-        previous_active = manager.get_active_profile()
         transition = getattr(llm, "provider_transition", None)
         lock = transition() if callable(transition) else nullcontext()
         async with lock:
+            # The row and its profile copy may have waited behind another provider
+            # transition. Refuse if the saved profile changed while waiting, and
+            # revalidate the choice before constructing a runtime copy.
+            current_profile = manager.get_profile(choice.provider_profile)
+            if (
+                current_profile is not profile
+                or getattr(current_profile, "revision", None) != profile_revision
+                or current_profile.get_provider() != choice.provider
+            ):
+                return None
+            try:
+                current_rows = self._manager.list_choices(self._acp_options)
+            except Exception:
+                return None
+            if not any(
+                row.get("profile") == choice.provider_profile
+                and row.get("model") == choice.model
+                and row.get("effort") == choice.effort
+                for row in current_rows
+                if isinstance(row, dict)
+            ):
+                return None
+
+            # The runtime is built from a copy that only this session holds. The
+            # saved profile object remains untouched for other sessions and saves.
+            session_profile = copy.copy(current_profile)
+            session_profile.model = choice.model
+            session_profile.effort = choice.effort
+            # The OAuth refresh writes into this dict; keep the saved one untouched.
+            extra_headers = getattr(session_profile, "extra_headers", None)
+            if extra_headers:
+                session_profile.extra_headers = dict(extra_headers)
+            previous_runtime = getattr(api, "_profile", None)
+            previous_active = manager.get_active_profile()
             if not await switch(profile.name, persist=False, session_profile=session_profile):
                 return None
             # Success counts only once the runtime itself reports the choice.
