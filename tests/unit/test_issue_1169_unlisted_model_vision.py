@@ -81,3 +81,53 @@ async def test_unlisted_model_image_reaches_native_provider_request(tmp_path):
 
     assert result == "I can see the image."
     provider.call.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_unlisted_vendor_prefixed_model_reaches_native_provider_request(
+    tmp_path,
+):
+    config = MagicMock()
+    config.get = lambda key, default=None: {
+        "kollabor.llm.enable_streaming": False,
+        "kollabor.llm.use_explicit_tool_accumulation": False,
+        "kollabor.llm.max_retries": 0,
+    }.get(key, default)
+
+    model = "new-vendor/new-vision-model-2026-11"
+    assert supports_vision(model, "openrouter") is True
+
+    profile = MagicMock()
+    profile.provider = "openrouter"
+    profile.name = "unlisted-vendor-vision-test"
+    profile.get_model.return_value = model
+    profile.get_temperature.return_value = 0.7
+    profile.get_max_tokens.return_value = 4096
+    profile.get_timeout.return_value = 30
+
+    service = APICommunicationService(config, tmp_path, profile)
+    provider = MagicMock()
+    provider.provider_name = "openrouter"
+    provider.model = model
+    provider.supports_vision = supports_vision(model, "openrouter")
+    provider.call = AsyncMock(
+        return_value=UnifiedResponse(
+            content=[TextContent(text="I can see the image.")],
+            usage=UsageInfo(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+            model=model,
+            provider=ProviderType.OPENROUTER,
+        )
+    )
+    service._provider = provider
+    service._initialized = True
+
+    store = EphemeralImageStore()
+    content = normalize_message_content(
+        [{"type": "image", "image": "data:image/png;base64,iVBORw0KGgo="}],
+        store,
+    )
+
+    result = await service.call_llm([{"role": "user", "content": content}])
+
+    assert result == "I can see the image."
+    provider.call.assert_awaited_once()
