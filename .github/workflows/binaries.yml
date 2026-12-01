@@ -47,6 +47,12 @@ jobs:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
 
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
+
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
@@ -101,6 +107,12 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -174,6 +186,12 @@ jobs:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
 
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
+
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
@@ -185,6 +203,9 @@ jobs:
 
       - name: Test Apple signing helper and documented build commands
         run: python desktop/tests/test_apple_signing.py
+
+      - name: Test macOS updater parsing, channel selection, and rollback
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml updater::tests
 
       - name: Download the CLI sidecar
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -241,8 +262,8 @@ jobs:
       - name: Package unsigned desktop assets
         env:
           KOLLAB_NO_KEYRING: "1"
+          VERSION: ${{ inputs.version }}
         run: |
-          VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           APP="desktop/src-tauri/target/release/bundle/macos/Kollab.app"
           test -d "$APP"
           # The app carries the CLI unpacked (desktop_release.py stage), never
@@ -258,13 +279,14 @@ jobs:
           test -x "$APP/Contents/Resources/kollab"
           shown="$("$APP/Contents/Resources/kollab" --version)"
           test "${shown##* }" = "$VERSION"
+          TAURI_VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           # The signed extensions load, and running kollab writes nothing into the app.
           # runtime/bin holds only the app's CPython (python3.N, desktop_release.py RUNTIME_PYTHON).
           interpreter=("$APP"/Contents/Resources/runtime/bin/python3.*)
           "${interpreter[0]}" -I -c \
             "import kollabor.application, kollabor_cli_main, kollabor_engine, kollabor_webui, kollabor_voice, plugins"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$TAURI_VERSION"
           mkdir -p dist/desktop
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           ditto -c -k --keepParent "$APP" "dist/desktop/${base}.app.zip"
@@ -285,8 +307,9 @@ jobs:
           ls -lh dist/desktop
 
       - name: Verify the dmg layout (Applications shortcut, sealed app)
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           mount_dir="$(mktemp -d)"
           hdiutil attach "dist/desktop/${base}.dmg" -nobrowse -readonly -mountpoint "$mount_dir"
@@ -308,8 +331,8 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
         run: |
-          VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           export APPLE_SIGNING_STATE_DIR="$RUNNER_TEMP/kollab-apple-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-dmg"
           printf 'APPLE_SIGNING_STATE_DIR=%s\n' "$APPLE_SIGNING_STATE_DIR" >> "$GITHUB_ENV"
@@ -338,6 +361,12 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -436,6 +465,12 @@ jobs:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
 
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
+
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
@@ -528,6 +563,12 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
