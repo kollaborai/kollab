@@ -79,8 +79,15 @@ cat code.py | kollab "find bugs" -p
 | Argument | Description | Default |
 |----------|-------------|---------|
 | `-p, --pipe` | Enable pipe mode | Off |
+| `--approval MODE` | Choose `confirm_all`, `default`, `auto_approve_edits`, or `trust_all` for this pipe run; does not change saved configuration | Configured mode |
 | `--timeout` | Timeout duration | 2min |
 | `--json` | Emit one JSON result in pipe mode | Off |
+
+When a pipe tool call needs approval under the selected mode, Kollab returns a
+tool result saying it needs approval instead of waiting for an interactive
+confirmation. For example, `kollab -p --approval confirm_all` requires approval
+for every tool call. This option only applies to pipe runs; voice and web
+sessions keep their existing approval behavior.
 
 ## Exit Behavior
 

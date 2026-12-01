@@ -422,6 +422,13 @@ Telegram bridge setup (run inside interactive mode):
     )
 
     parser.add_argument(
+        "--approval",
+        choices=("confirm_all", "default", "auto_approve_edits", "trust_all"),
+        metavar="MODE",
+        help="Approval mode for this pipe run (default: configured mode)",
+    )
+
+    parser.add_argument(
         "--json", action="store_true",
         help="Output one machine-readable result for a pipe run",
     )
