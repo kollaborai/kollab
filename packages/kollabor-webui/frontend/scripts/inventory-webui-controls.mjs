@@ -5,7 +5,6 @@ import { parse } from "@babel/parser";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const intrinsic = new Set(["button", "a", "input", "textarea", "select", "summary"]);
-const component = /(?:Button|Trigger|MenuItem|SelectItem|Checkbox|Switch|RadioGroupItem|Link|Input|Close|Cancel|Action)$/;
 const interactiveAttribute = /^(?:on[A-Z]|role$|tabIndex$)/;
 
 /** Static candidates, not proof that a control is reachable or has been tested. */
@@ -27,7 +26,8 @@ export function extractControlCandidates(text, filename) {
             && attribute.name.type === "JSXIdentifier"
             && interactiveAttribute.test(attribute.name.name)),
       );
-      if (intrinsic.has(tag) || component.test(tag) || hasInteractiveAttributeOrSpread) {
+      const isCustomComponent = /^[A-Z]/.test(tag) || tag.includes(".");
+      if (intrinsic.has(tag) || isCustomComponent || hasInteractiveAttributeOrSpread) {
         const attributes = {};
         for (const attribute of node.attributes) {
           if (attribute.type !== "JSXAttribute" || attribute.name.type !== "JSXIdentifier") continue;

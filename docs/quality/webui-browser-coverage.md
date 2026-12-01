@@ -208,7 +208,9 @@ use a real provider, mutate real data or contact remote services. Add live
 coverage only for a named isolated target and with authorization.
 
 `inventory:controls` parses TSX source and emits static candidates with
-`coverage: "unverified"`. Conditional rendering, custom controls and runtime
-permission states need runtime discovery and human classification. Do not
-automatically click candidates against an existing installation: actions may
-send messages, alter settings or remove data.
+`coverage: "unverified"`, including every custom component reference. This
+intentionally includes non-interactive components so custom action primitives
+cannot disappear from the audit based on their names. Conditional rendering and
+runtime permission states still need runtime discovery and human classification.
+Do not automatically click candidates against an existing installation: actions
+may send messages, alter settings or remove data.
