@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.24.0] - 2026-12-01
 
 ### Added
+- Nightly releases now include checksummed desktop packages with commit provenance, and macOS desktop apps update only within their installed release channel (#1446).
+- Pipe mode can stop after a configured number of model requests with `--max-turns` (#988).
+- Add a maintained, checked inventory of Web UI browser workflows and coverage gaps (#910).
 - Document the ACP protocol v2 migration and verification plan (#1649).
 - Pipe runs can choose a process-local tool approval mode with `--approval`; calls that need confirmation return promptly with a needs-approval result (#991).
 - Pipe mode accepts `--tools` to narrow a run to named tools allowed by its agent bundle (#989).
@@ -29,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the built-in PR Chain sidebar, dialog, engine routes, and state reader; use the installable plugin instead (#1672).
 
 ### Fixed
+- `/llm` matches filter words across loadout settings and preserves harness activation errors; session-only selection is excluded (#908).
 - The PR readiness gate accepts branches with a recent merge-base and reports stale or conflicting branches (#1705).
 - The PR overlap bot no longer reports merge-flow batch PRs, which only land other approved PRs, as possible duplicates (#1692).
 - `/hub stop all` remains available to operators in Kollab chat; the CLI refuses Hub agent process trees, including code terminals hosted by an agent daemon, and reports failed caller checks distinctly (#1661).
