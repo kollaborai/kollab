@@ -71,7 +71,8 @@ class TestQueueProcessor(unittest.TestCase):
         # Mock dependencies
         self.task_config = MockTaskConfig()
 
-        self.api_service = AsyncMock()
+        self.api_service = MagicMock()
+        self.api_service.call_llm = AsyncMock()
         self.api_service._provider = None
         self.tool_executor = MagicMock()
         self.response_parser = MagicMock()
