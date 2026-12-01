@@ -188,6 +188,16 @@ def test_trailing_blank_version_lines_fail(
     assert "invalid version output" in result.stderr
 
 
+def test_nul_version_output_fails(smoke_environment: dict[str, str]) -> None:
+    Path(smoke_environment["BREW_STATE"], "installed").touch()
+    Path(smoke_environment["BREW_VERSION_OUTPUT_FILE"]).write_bytes(b"kollab 1.0.1\0\n")
+
+    result = run_smoke(smoke_environment, "1.0.1")
+
+    assert result.returncode != 0
+    assert "invalid version output" in result.stderr
+
+
 def test_failed_formula_test_cleans_temporary_homebrew_user_state(
     smoke_environment: dict[str, str], tmp_path: Path
 ) -> None:
