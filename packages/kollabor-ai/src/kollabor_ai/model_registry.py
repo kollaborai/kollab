@@ -439,7 +439,12 @@ def _vision_capability(model: str, provider: Optional[str] = None) -> Optional[b
         else:
             vendor_provider = _VENDOR_REGISTRY_PROVIDERS.get(vendor)
         if not vendor_provider:
-            return False
+            # An unknown vendor cannot inherit a known model's capability, but
+            # an unknown suffix is still unknown rather than an explicit denial.
+            for candidate in candidates[1:]:
+                if _vision_match(candidate, None) is not None:
+                    return False
+            return None
         if provider_l not in (None, "openrouter", vendor_provider):
             return False
         fallback_provider = vendor_provider
