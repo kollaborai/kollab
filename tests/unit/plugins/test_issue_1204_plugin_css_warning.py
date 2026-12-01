@@ -61,3 +61,16 @@ def test_css_scope_check_handles_comments_negative_scope_and_media_rules(tmp_pat
         "button:not([data-plugin=hello])",
         "a",
     ]
+
+
+def test_css_scope_check_flags_global_branch_inside_is(tmp_path):
+    from kollabor_plugins.plugin_styles import unscoped_css_selectors
+
+    root = tmp_path / "plugin"
+    stylesheet = root / "web" / "dist" / "index.css"
+    stylesheet.parent.mkdir(parents=True)
+    stylesheet.write_text(":is([data-plugin=hello] .inside, button) { color: red }")
+
+    assert unscoped_css_selectors(root, {"id": "hello", "web": {"style": "web/dist/index.css"}}) == [
+        ":is([data-plugin=hello] .inside, button)"
+    ]
