@@ -96,6 +96,12 @@ A refusal names the setting that caused it. Examples:
 - `Read only is on for this agent. Setting: kollabor.code.read_only` (403 `read_only`)
 - `Terminals are turned off for this agent. Setting: kollabor.code.terminal.enabled`
 
+The CLI refuses `kollab --hub stop all` from code terminals hosted by a Hub
+agent daemon. The PTY cannot establish whether a person or the daemon is driving
+its input. To stop every agent as an operator, use `/hub stop all` in Kollab
+chat; that command checks the caller's Hub context. Failed CLI ancestry or Hub
+presence checks also report that caller verification failed.
+
 ## The terminal's hidden variables
 
 A new shell gets only the environment the filters allow. The Terminal view's header shows "Env: N Hidden". Hover it to

@@ -1776,14 +1776,36 @@ def _directory_children(
     return children
 
 
-def _cli_is_hub_agent_context() -> bool:
-    """Whether a mesh-wide CLI stop was launched from a local Hub agent.
+def _cli_hub_presence_pids(extra_dirs: list[Path] | None = None) -> set[int]:
+    """Pids named by every Hub presence record on this machine. An unreadable record raises."""
+    from plugins.hub import presence as hub_presence
 
-    Tool-shell environment markers are a deny-only hint: background terminal
-    commands intentionally strip them. Process ancestry is checked against all
-    known local Hub presence roots, including legacy and shared-socket layouts,
-    so changing the command's working directory or HOME cannot hide its agent
-    parent. If that context cannot be read, fail closed.
+    agent_pids: set[int] = set()
+    presence_dirs = hub_presence.all_presence_dirs(extra_dirs=extra_dirs, strict=True)
+    for presence_dir in presence_dirs:
+        for path in _directory_children(presence_dir):
+            if not path.name.endswith(".json"):
+                continue
+            with path.open() as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                raise ValueError(f"invalid Hub presence record: {path.name}")
+            pid = int(data.get("pid") or 0)
+            if pid > 0:
+                agent_pids.add(pid)
+    return agent_pids
+
+
+def _cli_is_hub_agent_context() -> bool | None:
+    """Whether mesh-wide stop was launched from a local Hub agent.
+
+    Tool-shell markers are deny-only, including when background commands strip
+    them and ancestry must be checked. Process ancestry covers all known local
+    Hub presence roots so HOME and cwd changes cannot hide an agent parent. A
+    code-terminal PTY does not prove who is driving its input, so it cannot
+    grant an operator exception. An unreadable ancestry or presence scan returns
+    ``None`` so callers can refuse with a diagnostic that distinguishes
+    uncertainty from agent access.
     """
 
     from plugins.hub.network_halt import TOOL_SHELL_VARS
@@ -1794,7 +1816,6 @@ def _cli_is_hub_agent_context() -> bool:
     try:
         from kollabor_config import config_utils
         from kollabor_config.config_utils import get_config_directory
-        from plugins.hub import presence as hub_presence
 
         process_ids = _current_process_and_ancestors()
         config_dir = get_config_directory()
@@ -1855,27 +1876,13 @@ def _cli_is_hub_agent_context() -> bool:
                     )
                 hub_dirs.append(selected_hub_dir)
                 extra_presence_dirs.append(selected_hub_dir / "presence")
-        presence_dirs = hub_presence.all_presence_dirs(
-            extra_dirs=extra_presence_dirs, strict=True
-        )
-        agent_pids = set()
-        for presence_dir in presence_dirs:
-            for path in _directory_children(presence_dir):
-                if not path.name.endswith(".json"):
-                    continue
-                with path.open() as fh:
-                    data = json.load(fh)
-                if not isinstance(data, dict):
-                    raise ValueError(f"invalid Hub presence record: {path.name}")
-                pid = int(data.get("pid") or 0)
-                if pid > 0:
-                    agent_pids.add(pid)
+        agent_pids = _cli_hub_presence_pids(extra_presence_dirs)
         return bool(process_ids & agent_pids)
-    except Exception as exc:  # noqa: BLE001 - uncertainty must not grant mesh-wide stop
+    except Exception as exc:  # noqa: BLE001 - uncertainty cannot grant stop-all
         logging.getLogger(__name__).warning(
             "cannot verify Hub CLI caller ancestry; refusing stop all: %s", exc
         )
-        return True
+        return None
 
 
 def _row_is_generation(row: dict, selected: dict) -> bool:
@@ -2446,7 +2453,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
             # markers alone are insufficient because background terminal
             # commands filter them, so also check the caller's process tree.
             # --confirm is argv and cannot grant an agent an override.
-            if _cli_is_hub_agent_context():
+            agent_context = _cli_is_hub_agent_context()
+            if agent_context is None:
+                print(
+                    "refusing `stop all`: could not verify caller context; "
+                    "the ancestry and Hub presence check failed.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if agent_context:
                 print(
                     "refusing `stop all`: agent-context present; agents may "
                     "only stop agents they started (run from an operator shell).",
