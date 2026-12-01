@@ -120,6 +120,15 @@
       "limitation": "The suite uses isolated synthetic services; live remote persistence and real service reconnect are not covered."
     },
     {
+      "name": "Chat attachments",
+      "controls": ["Add Attachment", "attachment preview", "Remove file"],
+      "states": ["empty", "disabled", "file selected", "uploading", "upload error", "removed", "preview open and close"],
+      "status": "manual",
+      "suites": [],
+      "coverage": ["No browser workflow covers attachment selection, upload states, preview or removal."],
+      "limitation": "Attachment selection, upload errors, preview and removal still need an isolated browser scenario."
+    },
+    {
       "name": "First-run setup guide",
       "controls": ["setup steps", "provider and network actions", "continue and back"],
       "states": ["initial", "completed step", "validation error"],

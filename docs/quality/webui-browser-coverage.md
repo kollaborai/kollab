@@ -193,10 +193,11 @@ live remote persistence check.
 
 Explicit gaps remain for complete settings and permission-denied workflows,
 Hub membership and trust actions, Apps/Prompts/Gem Studio end-to-end persistence,
-voice and PhoneLink device behavior, real remote services, physical devices,
-and third-party account authentication. The deterministic suites do not use a
-real provider, mutate real data or contact remote services. Add live coverage
-only for a named isolated target and with authorization.
+chat attachment selection and upload states, voice and PhoneLink device
+behavior, real remote services, physical devices, and third-party account
+authentication. The deterministic suites do not use a real provider, mutate
+real data or contact remote services. Add live coverage only for a named
+isolated target and with authorization.
 
 `inventory:controls` parses TSX source and emits static candidates with
 `coverage: "unverified"`. Conditional rendering, custom controls and runtime

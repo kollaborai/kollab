@@ -55,6 +55,8 @@ suite through its bounded isolated runner and uploads logs/screenshots on failur
 6. Manual status lacks a limitation: the inventory test fails.
 7. External service is unavailable: deterministic suites remain isolated; live
    service coverage is documented as a limitation.
+8. A reachable chat attachment control has no browser proof: the inventory
+   records its add, preview, upload, error and removal states as a manual gap.
 
 ## Decisions
 
