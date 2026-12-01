@@ -4,6 +4,11 @@ Issue #910 tracks a browser-level inventory and verification of the Web UI.
 A static source inventory is a list of candidates, not evidence that controls
 are reachable, usable, or tested. A passing browser suite proves only the paths
 and mocked or live boundaries it actually exercises.
+The workflow inventory also records every candidate emitted by the TSX scanner
+as an explicit manual gap until maintainers verify it and map it to a workflow.
+The inventory test compares candidate file locations with the scanner output, so
+adding, removing or moving a static control requires reviewing that audit. This
+does not discover controls created only at runtime.
 
 ## Running the current browser suites
 

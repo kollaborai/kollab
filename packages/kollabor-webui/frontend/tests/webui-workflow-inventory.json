@@ -3,234 +3,581 @@
   "workflows": [
     {
       "name": "Learn navigation and new-session shell",
-      "controls": ["Learn footer control", "topic navigation", "search", "close", "New Session", "agent selector"],
-      "states": ["open and close", "topic selection", "unknown topic", "narrow layout", "mocked remote selection"],
+      "controls": [
+        "Learn footer control",
+        "topic navigation",
+        "search",
+        "close",
+        "New Session",
+        "agent selector"
+      ],
+      "states": [
+        "open and close",
+        "topic selection",
+        "unknown topic",
+        "narrow layout",
+        "mocked remote selection"
+      ],
       "status": "automated",
-      "suites": ["learn"],
-      "coverage": ["tests/learn-browser-acceptance.mjs"]
+      "suites": [
+        "learn"
+      ],
+      "coverage": [
+        "tests/learn-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Learn topic content and walkthrough",
-      "controls": ["topic list", "topic links", "walkthrough playback"],
-      "states": ["all published topics", "video play and close", "invalid topic route"],
+      "controls": [
+        "topic list",
+        "topic links",
+        "walkthrough playback"
+      ],
+      "states": [
+        "all published topics",
+        "video play and close",
+        "invalid topic route"
+      ],
       "status": "automated",
-      "suites": ["learn-topics"],
-      "coverage": ["tests/learn-topics-browser-acceptance.mjs"]
+      "suites": [
+        "learn-topics"
+      ],
+      "coverage": [
+        "tests/learn-topics-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Learn default loadouts",
-      "controls": ["loadout selection", "agent launch choices"],
-      "states": ["default loadout", "custom loadout", "empty and invalid data"],
+      "controls": [
+        "loadout selection",
+        "agent launch choices"
+      ],
+      "states": [
+        "default loadout",
+        "custom loadout",
+        "empty and invalid data"
+      ],
       "status": "automated",
-      "suites": ["learn-loadouts"],
-      "coverage": ["tests/learn-loadouts-browser-acceptance.mjs"]
+      "suites": [
+        "learn-loadouts"
+      ],
+      "coverage": [
+        "tests/learn-loadouts-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Learn release notices",
-      "controls": ["Learn notice links", "release notes"],
-      "states": ["visible notice", "dismissed notice", "release navigation"],
+      "controls": [
+        "Learn notice links",
+        "release notes"
+      ],
+      "states": [
+        "visible notice",
+        "dismissed notice",
+        "release navigation"
+      ],
       "status": "automated",
-      "suites": ["learn-notices"],
-      "coverage": ["tests/learn-notices-browser-acceptance.mjs"]
+      "suites": [
+        "learn-notices"
+      ],
+      "coverage": [
+        "tests/learn-notices-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Learn retry and model guidance",
-      "controls": ["retry guidance", "model guidance"],
-      "states": ["dismissed retry", "hand-made model changes"],
+      "controls": [
+        "retry guidance",
+        "model guidance"
+      ],
+      "states": [
+        "dismissed retry",
+        "hand-made model changes"
+      ],
       "status": "automated",
-      "suites": ["learn-retries"],
-      "coverage": ["tests/learn-retries-browser-acceptance.mjs"]
+      "suites": [
+        "learn-retries"
+      ],
+      "coverage": [
+        "tests/learn-retries-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Provider profile rows",
-      "controls": ["profile rows", "copy and selection controls"],
-      "states": ["available profile", "empty state", "copy feedback"],
+      "controls": [
+        "profile rows",
+        "copy and selection controls"
+      ],
+      "states": [
+        "available profile",
+        "empty state",
+        "copy feedback"
+      ],
       "status": "partial",
-      "suites": ["profile-rows"],
-      "coverage": ["tests/acceptance/profile-rows.browser.mjs"],
+      "suites": [
+        "profile-rows"
+      ],
+      "coverage": [
+        "tests/acceptance/profile-rows.browser.mjs"
+      ],
       "limitation": "Real authentication, keyring, provider failures and provisioned-profile rejection are outside this mocked browser proof."
     },
     {
       "name": "Provider profile copy",
-      "controls": ["copy profile action", "confirmation and cancel"],
-      "states": ["copy", "cancel", "duplicate and malformed profile data"],
+      "controls": [
+        "copy profile action",
+        "confirmation and cancel"
+      ],
+      "states": [
+        "copy",
+        "cancel",
+        "duplicate and malformed profile data"
+      ],
       "status": "partial",
-      "suites": ["profile-copy"],
-      "coverage": ["tests/acceptance/profile-copy.browser.mjs"],
+      "suites": [
+        "profile-copy"
+      ],
+      "coverage": [
+        "tests/acceptance/profile-copy.browser.mjs"
+      ],
       "limitation": "Real keyring, provider and provisioned-profile failure cases are not exercised."
     },
     {
       "name": "Plugin controls",
-      "controls": ["plugin list", "plugin actions", "settings controls"],
-      "states": ["loaded", "disabled", "error responses"],
+      "controls": [
+        "plugin list",
+        "plugin actions",
+        "settings controls"
+      ],
+      "states": [
+        "loaded",
+        "disabled",
+        "error responses"
+      ],
       "status": "partial",
-      "suites": ["plugins"],
-      "coverage": ["tests/acceptance/plugins.browser.mjs"],
+      "suites": [
+        "plugins"
+      ],
+      "coverage": [
+        "tests/acceptance/plugins.browser.mjs"
+      ],
       "limitation": "The proof uses intercepted API responses; a real plugin service is not connected."
     },
     {
       "name": "Media gallery and viewer",
-      "controls": ["image thumbnails", "media viewer", "close and navigation"],
-      "states": ["open", "close", "missing media"],
+      "controls": [
+        "image thumbnails",
+        "media viewer",
+        "close and navigation"
+      ],
+      "states": [
+        "open",
+        "close",
+        "missing media"
+      ],
       "status": "automated",
-      "suites": ["gallery"],
-      "coverage": ["tests/gallery-browser-acceptance.mjs"]
+      "suites": [
+        "gallery"
+      ],
+      "coverage": [
+        "tests/gallery-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Editor and terminal scrollbar behavior",
-      "controls": ["editor scroll areas", "terminal scroll area", "document scroll"],
-      "states": ["hidden custom chrome", "positive native-scrollbar control", "overflow on both axes"],
+      "controls": [
+        "editor scroll areas",
+        "terminal scroll area",
+        "document scroll"
+      ],
+      "states": [
+        "hidden custom chrome",
+        "positive native-scrollbar control",
+        "overflow on both axes"
+      ],
       "status": "automated",
-      "suites": ["scrollbar-chrome"],
-      "coverage": ["tests/scrollbar-chrome-browser-acceptance.mjs"]
+      "suites": [
+        "scrollbar-chrome"
+      ],
+      "coverage": [
+        "tests/scrollbar-chrome-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Agent sidebar",
-      "controls": ["agent rows", "agent selection", "sidebar collapse"],
-      "states": ["selected", "unselected", "responsive layout"],
+      "controls": [
+        "agent rows",
+        "agent selection",
+        "sidebar collapse"
+      ],
+      "states": [
+        "selected",
+        "unselected",
+        "responsive layout"
+      ],
       "status": "partial",
-      "suites": ["agent-sidebar"],
-      "coverage": ["tests/agent-sidebar-glyph-browser-acceptance.mjs"],
+      "suites": [
+        "agent-sidebar"
+      ],
+      "coverage": [
+        "tests/agent-sidebar-glyph-browser-acceptance.mjs"
+      ],
       "limitation": "Agent launch, stop, deletion, permission denial and remote failures are not covered by this suite."
     },
     {
       "name": "Responsive navigation sidebar",
-      "controls": ["SidebarTrigger"],
-      "states": ["touch target at 390px and 820px", "open and close behavior"],
+      "controls": [
+        "SidebarTrigger"
+      ],
+      "states": [
+        "touch target at 390px and 820px",
+        "open and close behavior"
+      ],
       "status": "partial",
       "suites": [],
-      "coverage": ["tests/thread-scroll-to-bottom-browser-acceptance.mjs"],
+      "coverage": [
+        "tests/thread-scroll-to-bottom-browser-acceptance.mjs"
+      ],
       "limitation": "The standalone proof checks touch target size but does not exercise opening and closing the responsive navigation sidebar."
     },
     {
       "name": "Sidebar footer",
-      "controls": ["footer buttons", "sidebar resize"],
-      "states": ["390px and 820px touch layouts", "1280px default and minimum widths", "overflow bounds"],
+      "controls": [
+        "footer buttons",
+        "sidebar resize"
+      ],
+      "states": [
+        "390px and 820px touch layouts",
+        "1280px default and minimum widths",
+        "overflow bounds"
+      ],
       "status": "automated",
-      "suites": ["sidebar-footer"],
-      "coverage": ["tests/sidebar-footer-touch-target-browser-acceptance.mjs"]
+      "suites": [
+        "sidebar-footer"
+      ],
+      "coverage": [
+        "tests/sidebar-footer-touch-target-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Team launch sheet",
-      "controls": ["team launch", "folder picker", "launch choices"],
-      "states": ["open", "selection", "invalid or empty response"],
+      "controls": [
+        "team launch",
+        "folder picker",
+        "launch choices"
+      ],
+      "states": [
+        "open",
+        "selection",
+        "invalid or empty response"
+      ],
       "status": "partial",
-      "suites": ["team-launch"],
-      "coverage": ["tests/team-launch-browser-acceptance.mjs"],
+      "suites": [
+        "team-launch"
+      ],
+      "coverage": [
+        "tests/team-launch-browser-acceptance.mjs"
+      ],
       "limitation": "Live launch, real permissions and service recovery are not exercised."
     },
     {
       "name": "Chat send, receive and session lifecycle",
-      "controls": ["message composer", "Send", "agent and session selector", "history and reconnect actions"],
-      "states": ["send and receive", "switch session and return", "reload and recreate browser profile", "history error with cached messages"],
+      "controls": [
+        "message composer",
+        "Send",
+        "agent and session selector",
+        "history and reconnect actions"
+      ],
+      "states": [
+        "send and receive",
+        "switch session and return",
+        "reload and recreate browser profile",
+        "history error with cached messages"
+      ],
       "status": "partial",
-      "suites": ["remote-chat-lifecycle"],
-      "coverage": ["tests/remote-chat-lifecycle-browser-acceptance.mjs"],
+      "suites": [
+        "remote-chat-lifecycle"
+      ],
+      "coverage": [
+        "tests/remote-chat-lifecycle-browser-acceptance.mjs"
+      ],
       "limitation": "The suite uses isolated synthetic services; live remote persistence and real service reconnect are not covered."
     },
     {
       "name": "Chat attachments",
-      "controls": ["Add Attachment", "attachment preview", "Remove file"],
-      "states": ["empty", "disabled", "file selected", "uploading", "upload error", "removed", "preview open and close"],
+      "controls": [
+        "Add Attachment",
+        "attachment preview",
+        "Remove file"
+      ],
+      "states": [
+        "empty",
+        "disabled",
+        "file selected",
+        "uploading",
+        "upload error",
+        "removed",
+        "preview open and close"
+      ],
       "status": "manual",
       "suites": [],
-      "coverage": ["No browser workflow covers attachment selection, upload states, preview or removal."],
+      "coverage": [
+        "No browser workflow covers attachment selection, upload states, preview or removal."
+      ],
       "limitation": "Attachment selection, upload errors, preview and removal still need an isolated browser scenario."
     },
     {
       "name": "Recovered chat row content",
-      "controls": ["Load full row", "Load more parts", "Retry", "Expand full part"],
-      "states": ["paged row not loaded", "loading more parts", "load error and retry", "all parts loaded", "row changed while loading", "part preview not loaded", "loading full part", "part load error and retry"],
+      "controls": [
+        "Load full row",
+        "Load more parts",
+        "Retry",
+        "Expand full part"
+      ],
+      "states": [
+        "paged row not loaded",
+        "loading more parts",
+        "load error and retry",
+        "all parts loaded",
+        "row changed while loading",
+        "part preview not loaded",
+        "loading full part",
+        "part load error and retry"
+      ],
       "status": "partial",
       "suites": [],
-      "coverage": ["src/chat-stream-parts.test.tsx", "src/components/assistant-ui/user-text.test.tsx"],
+      "coverage": [
+        "src/chat-stream-parts.test.tsx",
+        "src/components/assistant-ui/user-text.test.tsx"
+      ],
       "limitation": "Component tests cover paging and single-part expansion; no test covers the Retry button or the error alerts, and no browser workflow exercises these controls."
     },
     {
       "name": "First-run setup guide",
-      "controls": ["setup steps", "provider and network actions", "continue and back"],
-      "states": ["initial", "completed step", "validation error"],
+      "controls": [
+        "setup steps",
+        "provider and network actions",
+        "continue and back"
+      ],
+      "states": [
+        "initial",
+        "completed step",
+        "validation error"
+      ],
       "status": "partial",
-      "suites": ["setup-guide"],
-      "coverage": ["tests/setup-guide-browser-acceptance.mjs"],
+      "suites": [
+        "setup-guide"
+      ],
+      "coverage": [
+        "tests/setup-guide-browser-acceptance.mjs"
+      ],
       "limitation": "Third-party account setup and real provider authorization are not exercised."
     },
     {
       "name": "Slash command catalog",
-      "controls": ["command catalog", "search and filtering", "command detail"],
-      "states": ["matching", "empty search", "selection"],
+      "controls": [
+        "command catalog",
+        "search and filtering",
+        "command detail"
+      ],
+      "states": [
+        "matching",
+        "empty search",
+        "selection"
+      ],
       "status": "automated",
-      "suites": ["slash-command-catalog"],
-      "coverage": ["tests/slash-command-catalog-browser-acceptance.mjs"]
+      "suites": [
+        "slash-command-catalog"
+      ],
+      "coverage": [
+        "tests/slash-command-catalog-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "What’s New dialog",
-      "controls": ["open What’s New", "release links", "close"],
-      "states": ["open", "empty content", "close and route return"],
+      "controls": [
+        "open What’s New",
+        "release links",
+        "close"
+      ],
+      "states": [
+        "open",
+        "empty content",
+        "close and route return"
+      ],
       "status": "automated",
-      "suites": ["whats-new"],
-      "coverage": ["tests/whats-new-browser-acceptance.mjs"]
+      "suites": [
+        "whats-new"
+      ],
+      "coverage": [
+        "tests/whats-new-browser-acceptance.mjs"
+      ]
     },
     {
       "name": "Pending input while an agent is running",
-      "controls": ["composer", "send or queue input"],
-      "states": ["busy turn", "pending input", "turn completion"],
+      "controls": [
+        "composer",
+        "send or queue input"
+      ],
+      "states": [
+        "busy turn",
+        "pending input",
+        "turn completion"
+      ],
       "status": "automated",
-      "suites": ["live-pending-input"],
-      "coverage": ["tests/acceptance/live-pending-input.browser.mjs"]
+      "suites": [
+        "live-pending-input"
+      ],
+      "coverage": [
+        "tests/acceptance/live-pending-input.browser.mjs"
+      ]
     },
     {
       "name": "Turn completion and composer reset",
-      "controls": ["composer", "send", "clear draft"],
-      "states": ["turn settling", "completed turn", "cleared draft"],
+      "controls": [
+        "composer",
+        "send",
+        "clear draft"
+      ],
+      "states": [
+        "turn settling",
+        "completed turn",
+        "cleared draft"
+      ],
       "status": "automated",
-      "suites": ["turn-settle", "composer-clear"],
-      "coverage": ["tests/acceptance/turn-settle.browser.mjs", "tests/acceptance/composer-clear-1617.browser.mjs"]
+      "suites": [
+        "turn-settle",
+        "composer-clear"
+      ],
+      "coverage": [
+        "tests/acceptance/turn-settle.browser.mjs",
+        "tests/acceptance/composer-clear-1617.browser.mjs"
+      ]
     },
     {
       "name": "Settings and configuration panels",
-      "controls": ["settings navigation", "models, loadouts, MCP, permissions, session properties and version panels", "Session Controls button and session panel"],
-      "states": ["open and close session panel", "disabled controls", "permission denied", "validation and service errors", "destructive confirmation"],
+      "controls": [
+        "settings navigation",
+        "models, loadouts, MCP, permissions, session properties and version panels",
+        "Session Controls button and session panel"
+      ],
+      "states": [
+        "open and close session panel",
+        "disabled controls",
+        "permission denied",
+        "validation and service errors",
+        "destructive confirmation"
+      ],
       "status": "manual",
       "suites": [],
-      "coverage": ["No complete browser workflow is registered in the required parallel suite."],
+      "coverage": [
+        "No complete browser workflow is registered in the required parallel suite."
+      ],
       "limitation": "The Session Controls panel, end-to-end settings workflows and permission-denied workflows are not automated; they need isolated browser scenarios."
     },
     {
       "name": "Permission decision prompts",
-      "controls": ["Allow once", "Allow session", "Deny", "Allow Session", "Allow Project", "Always Allow Edits"],
-      "states": ["pending permission request", "disabled while submitting", "submission error", "resolved prompt", "built-in and operation-scoped approval choices"],
+      "controls": [
+        "Allow once",
+        "Allow session",
+        "Deny",
+        "Allow Session",
+        "Allow Project",
+        "Always Allow Edits"
+      ],
+      "states": [
+        "pending permission request",
+        "disabled while submitting",
+        "submission error",
+        "resolved prompt",
+        "built-in and operation-scoped approval choices"
+      ],
       "status": "partial",
       "suites": [],
-      "coverage": ["src/chat-stream-parts.test.tsx", "No browser workflow is registered in the required parallel suite."],
+      "coverage": [
+        "src/chat-stream-parts.test.tsx",
+        "No browser workflow is registered in the required parallel suite."
+      ],
       "limitation": "Component tests cover prompt choices and state transitions; browser coverage for pending, disabled, error and operation-specific permission decisions remains manual."
     },
     {
       "name": "Hub and remote-agent administration",
-      "controls": ["membership", "invitations", "trust and permission actions"],
-      "states": ["approval and denial", "remote errors", "recovery and reconnect"],
+      "controls": [
+        "membership",
+        "invitations",
+        "trust and permission actions"
+      ],
+      "states": [
+        "approval and denial",
+        "remote errors",
+        "recovery and reconnect"
+      ],
       "status": "manual",
       "suites": [],
-      "coverage": ["No complete browser workflow is registered in the required parallel suite."],
+      "coverage": [
+        "No complete browser workflow is registered in the required parallel suite."
+      ],
       "limitation": "Real remote services and peer membership workflows require isolated service fixtures and are not automated here."
     },
     {
       "name": "Apps, prompts and Gem Studio",
-      "controls": ["app navigation", "prompt actions", "Gem Studio create, edit and remove"],
-      "states": ["empty", "validation error", "save and reload", "delete confirmation"],
+      "controls": [
+        "app navigation",
+        "prompt actions",
+        "Gem Studio create, edit and remove"
+      ],
+      "states": [
+        "empty",
+        "validation error",
+        "save and reload",
+        "delete confirmation"
+      ],
       "status": "manual",
       "suites": [],
-      "coverage": ["No end-to-end browser workflow is registered in the required parallel suite."],
+      "coverage": [
+        "No end-to-end browser workflow is registered in the required parallel suite."
+      ],
       "limitation": "Persistence and error workflows still need isolated browser fixtures."
     },
     {
       "name": "Voice and PhoneLink",
-      "controls": ["voice room", "microphone controls", "PhoneLink pairing"],
-      "states": ["permission denied", "device unavailable", "connect and disconnect"],
+      "controls": [
+        "voice room",
+        "microphone controls",
+        "PhoneLink pairing"
+      ],
+      "states": [
+        "permission denied",
+        "device unavailable",
+        "connect and disconnect"
+      ],
       "status": "manual",
       "suites": [],
-      "coverage": ["No voice or PhoneLink browser workflow is registered in the required parallel suite."],
+      "coverage": [
+        "No voice or PhoneLink browser workflow is registered in the required parallel suite."
+      ],
       "limitation": "Physical devices and third-party media services are not covered by headless browser acceptance."
+    },
+    {
+      "name": "File browser mutations",
+      "controls": [
+        "New file",
+        "New folder",
+        "Rename",
+        "Delete"
+      ],
+      "states": [
+        "empty workspace",
+        "create validation and mutation errors",
+        "rename validation and mutation errors",
+        "delete confirmation and mutation errors"
+      ],
+      "status": "manual",
+      "suites": [],
+      "coverage": [
+        "No browser workflow covers file creation, folder creation, rename or deletion."
+      ],
+      "limitation": "Workspace file mutations are reachable in the file browser but are not covered by an isolated browser scenario."
     }
   ],
   "limitations": [
@@ -238,5 +585,487 @@
     "Physical devices, including microphones and PhoneLink devices, are outside automated browser coverage.",
     "Third-party accounts, provider authentication and real account data are not exercised.",
     "The TSX control scanner reports static candidates only; it cannot establish runtime reachability, event semantics or hidden permission states."
-  ]
+  ],
+  "staticControlCandidates": {
+    "status": "manual",
+    "limitation": "Static JSX candidates are not proof of runtime reachability or behavior; review each candidate against its workflow, and keep unverified candidates as explicit manual coverage gaps.",
+    "candidates": [
+      "src/App.tsx:409:9:SidebarTrigger",
+      "src/App.tsx:413:9:Button",
+      "src/App.tsx:1631:23:a",
+      "src/App.tsx:1673:17:SidebarTrigger",
+      "src/App.tsx:1711:17:SidebarTrigger",
+      "src/App.tsx:1750:19:Button",
+      "src/App.tsx:1758:19:Button",
+      "src/chat-stream-content.tsx:319:9:Button",
+      "src/chat-stream-content.tsx:332:11:Button",
+      "src/chat-stream-parts.test.tsx:108:23:button",
+      "src/chat-stream-parts.tsx:417:9:Button",
+      "src/components/PermissionTool.tsx:210:11:Button",
+      "src/components/PermissionTool.tsx:221:9:Button",
+      "src/components/PermissionTool.tsx:230:9:Button",
+      "src/components/PermissionTool.tsx:240:9:Button",
+      "src/components/PermissionTool.tsx:252:11:Button",
+      "src/components/PermissionTool.tsx:253:11:Button",
+      "src/components/PermissionTool.tsx:254:88:Button",
+      "src/components/SupervisorAlertBanner.tsx:17:11:TooltipIconButton",
+      "src/components/Thread.tsx:88:5:button",
+      "src/components/Thread.tsx:228:9:CollapsibleTrigger",
+      "src/components/agents/AgentLibrary.tsx:35:5:button",
+      "src/components/agents/AgentLibrary.tsx:74:7:button",
+      "src/components/agents/AgentLibrary.tsx:170:9:Button",
+      "src/components/agents/AgentPicker.tsx:60:5:SelectItem",
+      "src/components/agents/AgentPicker.tsx:77:7:SelectTrigger",
+      "src/components/agents/TeamLaunchSheet.tsx:100:9:Button",
+      "src/components/agents/TeamLaunchSheet.tsx:133:13:SelectTrigger",
+      "src/components/agents/TeamLaunchSheet.tsx:137:15:SelectItem",
+      "src/components/agents/TeamLaunchSheet.tsx:139:17:SelectItem",
+      "src/components/agents/TeamLaunchSheet.tsx:142:17:SelectItem",
+      "src/components/agents/TeamLaunchSheet.tsx:159:13:Button",
+      "src/components/agents/TeamLaunchSheet.tsx:183:19:input",
+      "src/components/agents/TeamLaunchSheet.tsx:230:15:SelectTrigger",
+      "src/components/agents/TeamLaunchSheet.tsx:235:19:SelectItem",
+      "src/components/agents/TeamLaunchSheet.tsx:252:13:textarea",
+      "src/components/agents/TeamLaunchSheet.tsx:318:9:Button",
+      "src/components/apps/AppRow.tsx:42:9:Button",
+      "src/components/apps/AppRow.tsx:50:9:Button",
+      "src/components/apps/AppRow.tsx:63:9:Button",
+      "src/components/apps/AppRow.tsx:85:9:Button",
+      "src/components/apps/AppRow.tsx:120:7:Button",
+      "src/components/apps/AppRow.tsx:133:9:TooltipTrigger",
+      "src/components/apps/AppRow.tsx:147:9:button",
+      "src/components/apps/AppRow.tsx:186:9:a",
+      "src/components/apps/AppsDialog.tsx:329:17:button",
+      "src/components/apps/AppsDialog.tsx:382:13:Button",
+      "src/components/apps/AppsDialog.tsx:397:15:Button",
+      "src/components/apps/AppsDialog.tsx:427:17:Button",
+      "src/components/apps/AppsDialog.tsx:455:27:Button",
+      "src/components/assistant-ui/assistant-modal.tsx:15:9:AssistantModalPrimitive.Trigger",
+      "src/components/assistant-ui/assistant-modal.tsx:16:11:AssistantModalButton",
+      "src/components/assistant-ui/assistant-modal.tsx:38:5:TooltipIconButton",
+      "src/components/assistant-ui/attachment.tsx:110:7:DialogTrigger",
+      "src/components/assistant-ui/attachment.tsx:195:11:TooltipTrigger",
+      "src/components/assistant-ui/attachment.tsx:254:7:TooltipIconButton",
+      "src/components/assistant-ui/attachment.tsx:341:7:TooltipIconButton",
+      "src/components/assistant-ui/markdown-text.tsx:59:7:TooltipIconButton",
+      "src/components/assistant-ui/markdown-text.tsx:160:5:a",
+      "src/components/assistant-ui/markdown-text.tsx:206:7:input",
+      "src/components/assistant-ui/message-timing.tsx:45:9:TooltipTrigger",
+      "src/components/assistant-ui/message-timing.tsx:46:11:button",
+      "src/components/assistant-ui/reasoning.tsx:184:5:CollapsibleTrigger",
+      "src/components/assistant-ui/reasoning.tsx:354:7:ReasoningTrigger",
+      "src/components/assistant-ui/thread.tsx:487:19:Button",
+      "src/components/assistant-ui/thread.tsx:542:7:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1461:15:Button",
+      "src/components/assistant-ui/thread.tsx:1641:11:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1653:11:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1668:9:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1681:11:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1694:9:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1711:9:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1800:21:ToolGroupTrigger",
+      "src/components/assistant-ui/thread.tsx:1816:21:ReasoningTrigger",
+      "src/components/assistant-ui/thread.tsx:1940:11:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:1952:9:ActionBarMorePrimitive.Trigger",
+      "src/components/assistant-ui/thread.tsx:1953:11:TooltipIconButton",
+      "src/components/assistant-ui/thread.tsx:2109:11:TooltipTrigger",
+      "src/components/assistant-ui/thread.tsx:2116:13:TooltipTrigger",
+      "src/components/assistant-ui/thread.tsx:2117:15:Button",
+      "src/components/assistant-ui/thread.tsx:2181:13:Button",
+      "src/components/assistant-ui/thread.tsx:2228:11:TooltipIconButton",
+      "src/components/assistant-ui/tool-fallback.tsx:384:5:CollapsibleTrigger",
+      "src/components/assistant-ui/tool-fallback.tsx:592:11:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:688:11:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:971:11:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:979:11:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:1006:11:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:1018:11:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:1041:7:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:1049:7:Button",
+      "src/components/assistant-ui/tool-fallback.tsx:1160:7:ToolFallbackTrigger",
+      "src/components/assistant-ui/tool-group.tsx:129:5:CollapsibleTrigger",
+      "src/components/assistant-ui/tool-group.tsx:237:7:ToolGroupTrigger",
+      "src/components/assistant-ui/tooltip-icon-button.tsx:27:9:TooltipTrigger",
+      "src/components/assistant-ui/tooltip-icon-button.tsx:28:11:Button",
+      "src/components/code/CodeEditorView.tsx:52:5:Button",
+      "src/components/code/CodeEditorView.tsx:254:9:select",
+      "src/components/code/editor-config.tsx:19:13:button",
+      "src/components/code/editor-config.tsx:28:13:button",
+      "src/components/code/editor-config.tsx:41:15:button",
+      "src/components/code/editor-config.tsx:60:15:button",
+      "src/components/code/editor-config.tsx:87:15:button",
+      "src/components/code/editor-config.tsx:106:15:button",
+      "src/components/code/editor-config.tsx:136:5:button",
+      "src/components/code/editor-pane.tsx:407:11:Button",
+      "src/components/code/editor-pane.tsx:431:13:button",
+      "src/components/code/editor-pane.tsx:442:15:button",
+      "src/components/code/empty-editor-state.tsx:17:32:Button",
+      "src/components/code/file-tree.tsx:598:13:input",
+      "src/components/code/file-tree.tsx:612:11:button",
+      "src/components/code/file-tree.tsx:615:11:button",
+      "src/components/code/file-tree.tsx:618:11:button",
+      "src/components/code/file-tree.tsx:622:13:button",
+      "src/components/code/file-tree.tsx:636:15:button",
+      "src/components/code/file-tree.tsx:645:15:button",
+      "src/components/code/file-tree.tsx:660:15:input",
+      "src/components/code/file-tree.tsx:686:15:input",
+      "src/components/code/file-tree.tsx:762:7:ContextMenuTrigger",
+      "src/components/code/file-tree.tsx:770:13:ContextMenuItem",
+      "src/components/code/file-tree.tsx:773:13:ContextMenuItem",
+      "src/components/code/file-tree.tsx:779:9:ContextMenuItem",
+      "src/components/code/file-tree.tsx:782:9:ContextMenuItem",
+      "src/components/code/file-tree.tsx:939:9:button",
+      "src/components/code/folder-browser.tsx:64:11:input",
+      "src/components/code/folder-browser.tsx:65:11:Button",
+      "src/components/code/folder-browser.tsx:69:58:button",
+      "src/components/code/folder-browser.tsx:70:45:button",
+      "src/components/code/folder-browser.tsx:71:29:button",
+      "src/components/code/folder-browser.tsx:76:11:Button",
+      "src/components/code/folder-browser.tsx:77:11:Button",
+      "src/components/code/git/branch-selector.tsx:245:9:DropdownMenuTrigger",
+      "src/components/code/git/branch-selector.tsx:246:11:button",
+      "src/components/code/git/branch-selector.tsx:275:15:button",
+      "src/components/code/git/branch-selector.tsx:297:19:input",
+      "src/components/code/git/branch-selector.tsx:313:19:Button",
+      "src/components/code/git/branch-selector.tsx:437:5:DropdownMenuItem",
+      "src/components/code/git/branch-selector.tsx:477:9:button",
+      "src/components/code/git/branch-selector.tsx:490:9:button",
+      "src/components/code/git/git-panel.tsx:84:13:button",
+      "src/components/code/git/git-panel.tsx:97:13:button",
+      "src/components/code/git/git-panel.tsx:134:11:button",
+      "src/components/code/git/git-panel.tsx:162:5:button",
+      "src/components/code/git/git-panel.tsx:448:11:TabButton",
+      "src/components/code/git/git-panel.tsx:451:11:TabButton",
+      "src/components/code/git/git-panel.tsx:454:11:TabButton",
+      "src/components/code/git/git-panel.tsx:461:15:button",
+      "src/components/code/git/git-panel.tsx:471:17:button",
+      "src/components/code/git/git-panel.tsx:579:17:Button",
+      "src/components/code/git/git-panel.tsx:593:13:textarea",
+      "src/components/code/git/git-panel.tsx:604:13:Button",
+      "src/components/code/git/stash-selector.tsx:209:9:button",
+      "src/components/code/git/stash-selector.tsx:220:9:button",
+      "src/components/code/git/stash-selector.tsx:286:11:button",
+      "src/components/code/git/stash-selector.tsx:305:13:textarea",
+      "src/components/code/git/stash-selector.tsx:340:11:button",
+      "src/components/code/git/stash-selector.tsx:351:11:button",
+      "src/components/code/git/stash-selector.tsx:407:11:button",
+      "src/components/code/git/stash-selector.tsx:433:11:button",
+      "src/components/code/git/stash-selector.tsx:440:11:button",
+      "src/components/code/git/stash-selector.tsx:505:11:button",
+      "src/components/code/git/stash-selector.tsx:582:11:button",
+      "src/components/code/git/stash-selector.tsx:639:11:button",
+      "src/components/code/git/stash-selector.tsx:689:11:button",
+      "src/components/code/git/stash-selector.tsx:697:11:button",
+      "src/components/code/git/stash-selector.tsx:899:11:button",
+      "src/components/code/git/stash-selector.tsx:911:11:button",
+      "src/components/code/git/stash-selector.tsx:946:13:button",
+      "src/components/code/lazy-file-list.tsx:58:30:button",
+      "src/components/code/lazy-file-list.tsx:60:9:button",
+      "src/components/code/lazy-file-list.tsx:61:9:button",
+      "src/components/code/lazy-file-list.tsx:65:9:button",
+      "src/components/code/lazy-file-list.tsx:74:9:button",
+      "src/components/code/lazy-file-list.tsx:75:9:button",
+      "src/components/code/lazy-file-list.tsx:78:16:button",
+      "src/components/code/quick-open.tsx:172:9:input",
+      "src/components/code/search-panel.tsx:140:9:input",
+      "src/components/code/split-container.tsx:30:11:Button",
+      "src/components/code/tab-bar.tsx:175:15:button",
+      "src/components/code/tab-bar.tsx:188:13:button",
+      "src/components/gems/GemStudio.tsx:86:5:button",
+      "src/components/gems/GemStudio.tsx:258:17:button",
+      "src/components/gems/GemStudio.tsx:330:17:Button",
+      "src/components/gems/GemStudio.tsx:351:28:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:352:31:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:353:31:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:354:31:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:355:31:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:356:31:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:357:19:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:358:27:TabsTrigger",
+      "src/components/gems/GemStudio.tsx:559:25:input",
+      "src/components/gems/GemStudio.tsx:614:13:Button",
+      "src/components/gems/GemStudio.tsx:635:9:Button",
+      "src/components/gems/GemStudio.tsx:638:9:Button",
+      "src/components/gems/GemStudio.tsx:677:9:Switch",
+      "src/components/gems/GemStudio.tsx:716:5:button",
+      "src/components/gems/GemStudio.tsx:748:5:button",
+      "src/components/gems/GemStudio.tsx:788:5:button",
+      "src/components/gems/GemStudio.tsx:859:15:Button",
+      "src/components/gems/GemStudio.tsx:918:9:input",
+      "src/components/gems/GemStudio.tsx:1009:11:button",
+      "src/components/gems/GemStudio.tsx:1025:9:input",
+      "src/components/gems/GemStudio.tsx:1042:9:input",
+      "src/components/learn/LearnPage.tsx:56:7:DialogTrigger",
+      "src/components/learn/LearnPage.tsx:57:9:button",
+      "src/components/learn/LearnPage.tsx:75:26:Button",
+      "src/components/learn/LearnPage.tsx:100:50:Button",
+      "src/components/learn/LearnPage.tsx:163:7:TooltipIconButton",
+      "src/components/learn/LearnPage.tsx:169:41:Button",
+      "src/components/learn/LearnPage.tsx:180:15:Button",
+      "src/components/learn/LearnPage.tsx:184:15:Button",
+      "src/components/learn/LearnPage.tsx:194:28:Button",
+      "src/components/learn/LearnPage.tsx:200:54:TabsTrigger",
+      "src/components/media/gallery-view.tsx:154:11:button",
+      "src/components/media/gallery-view.tsx:177:21:button",
+      "src/components/media/media-view.tsx:153:5:button",
+      "src/components/media/media-view.tsx:279:17:button",
+      "src/components/media/media-view.tsx:293:17:button",
+      "src/components/media/media-view.tsx:304:13:button",
+      "src/components/panels/CronJobsPanel.tsx:63:5:button",
+      "src/components/panels/CronJobsPanel.tsx:238:9:Button",
+      "src/components/panels/FieldRenderer.tsx:238:13:Switch",
+      "src/components/panels/FieldRenderer.tsx:307:11:SelectTrigger",
+      "src/components/panels/FieldRenderer.tsx:312:15:SelectItem",
+      "src/components/panels/FieldRenderer.tsx:325:9:textarea",
+      "src/components/panels/FieldRenderer.tsx:371:13:Button",
+      "src/components/panels/FieldRenderer.tsx:375:13:Button",
+      "src/components/panels/FormPanel.tsx:151:19:button",
+      "src/components/panels/FormPanel.tsx:244:17:Button",
+      "src/components/panels/NetworkPanel.tsx:41:13:input",
+      "src/components/panels/NetworkPanel.tsx:112:9:Button",
+      "src/components/panels/NetworkPanel.tsx:165:9:TabsTrigger",
+      "src/components/panels/NetworkPanel.tsx:166:9:TabsTrigger",
+      "src/components/panels/NetworkPanel.tsx:167:9:TabsTrigger",
+      "src/components/panels/NetworkPanel.tsx:175:15:Button",
+      "src/components/panels/PanelHost.tsx:161:9:Button",
+      "src/components/panels/PanelHost.tsx:637:11:Button",
+      "src/components/panels/PanelHost.tsx:688:13:Button",
+      "src/components/panels/PanelHost.tsx:703:13:Button",
+      "src/components/panels/PanelHost.tsx:865:11:Button",
+      "src/components/panels/PanelHost.tsx:880:13:TabsTrigger",
+      "src/components/panels/PanelSummary.tsx:59:17:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:137:19:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:185:25:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:190:27:a",
+      "src/components/panels/PhoneLinkPanel.tsx:195:25:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:214:25:input",
+      "src/components/panels/PhoneLinkPanel.tsx:230:19:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:254:19:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:294:15:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:327:19:Button",
+      "src/components/panels/PhoneLinkPanel.tsx:363:21:Button",
+      "src/components/panels/PickerList.tsx:123:21:Button",
+      "src/components/panels/PickerList.tsx:150:13:Button",
+      "src/components/panels/PickerList.tsx:224:29:Button",
+      "src/components/panels/PickerList.tsx:278:21:Button",
+      "src/components/panels/SchedulesPanel.tsx:133:13:textarea",
+      "src/components/panels/SchedulesPanel.tsx:144:13:input",
+      "src/components/panels/SchedulesPanel.tsx:158:13:input",
+      "src/components/panels/SchedulesPanel.tsx:167:13:button",
+      "src/components/panels/SchedulesPanel.tsx:185:13:input",
+      "src/components/panels/SchedulesPanel.tsx:206:17:button",
+      "src/components/panels/SchedulesPanel.tsx:232:9:Button",
+      "src/components/panels/SchedulesPanel.tsx:235:9:Button",
+      "src/components/panels/SchedulesPanel.tsx:270:11:Button",
+      "src/components/panels/SchedulesPanel.tsx:273:11:Button",
+      "src/components/panels/SchedulesPanel.tsx:276:11:Button",
+      "src/components/panels/SchedulesPanel.tsx:381:11:Button",
+      "src/components/panels/SchedulesPanel.tsx:385:11:Button",
+      "src/components/panels/SchedulesPanel.tsx:414:15:button",
+      "src/components/panels/SessionSettings.tsx:145:13:SelectTrigger",
+      "src/components/panels/SessionSettings.tsx:155:19:SelectItem",
+      "src/components/panels/SessionSettings.tsx:161:17:SelectItem",
+      "src/components/panels/SessionSettings.tsx:253:11:Button",
+      "src/components/panels/SessionSettings.tsx:261:11:Button",
+      "src/components/panels/SessionSettings.tsx:269:11:Button",
+      "src/components/panels/WizardSteps.tsx:120:19:a",
+      "src/components/panels/WizardSteps.tsx:129:19:Button",
+      "src/components/panels/WizardSteps.tsx:170:11:Button",
+      "src/components/panels/WizardSteps.tsx:181:13:Button",
+      "src/components/panels/WizardSteps.tsx:194:11:Button",
+      "src/components/panels/WizardSteps.tsx:207:15:Button",
+      "src/components/prompts/PromptsPage.tsx:349:7:Button",
+      "src/components/prompts/PromptsPage.tsx:372:9:input",
+      "src/components/prompts/PromptsPage.tsx:383:11:input",
+      "src/components/prompts/PromptsPage.tsx:392:9:Button",
+      "src/components/prompts/PromptsPage.tsx:395:9:Button",
+      "src/components/prompts/PromptsPage.tsx:414:5:button",
+      "src/components/prompts/PromptsPage.tsx:481:7:select",
+      "src/components/prompts/PromptsPage.tsx:523:11:Button",
+      "src/components/prompts/PromptsPage.tsx:556:17:button",
+      "src/components/prompts/PromptsPage.tsx:582:17:button",
+      "src/components/prompts/PromptsPage.tsx:653:13:input",
+      "src/components/prompts/PromptsPage.tsx:672:17:button",
+      "src/components/prompts/PromptsPage.tsx:708:31:input",
+      "src/components/prompts/PromptsPage.tsx:721:25:button",
+      "src/components/prompts/PromptsPage.tsx:814:9:Button",
+      "src/components/prompts/PromptsPage.tsx:829:9:Button",
+      "src/components/prompts/PromptsPage.tsx:872:9:textarea",
+      "src/components/prompts/PromptsPage.tsx:898:15:Button",
+      "src/components/prompts/PromptsPage.tsx:904:15:Button",
+      "src/components/prompts/PromptsPage.tsx:908:13:Button",
+      "src/components/shell/AgentSidebarRow.tsx:188:7:ContextMenuTrigger",
+      "src/components/shell/AgentSidebarRow.tsx:189:9:SidebarMenuItem",
+      "src/components/shell/AgentSidebarRow.tsx:211:13:DropdownMenuTrigger",
+      "src/components/shell/AgentSidebarRow.tsx:218:17:DropdownMenuItem",
+      "src/components/shell/AgentSidebarRow.tsx:220:54:DropdownMenuItem",
+      "src/components/shell/AgentSidebarRow.tsx:227:11:ContextMenuItem",
+      "src/components/shell/AgentSidebarRow.tsx:229:47:ContextMenuItem",
+      "src/components/shell/AppSidebar.tsx:110:11:CollapsibleTrigger",
+      "src/components/shell/AppSidebar.tsx:400:25:SidebarMenuButton",
+      "src/components/shell/AppSidebar.tsx:471:21:SidebarMenuButton",
+      "src/components/shell/AppSidebar.tsx:515:13:TooltipTrigger",
+      "src/components/shell/AppSidebar.tsx:516:15:Button",
+      "src/components/shell/AppSidebar.tsx:534:13:PopoverTrigger",
+      "src/components/shell/AppSidebar.tsx:535:15:Button",
+      "src/components/shell/AppSidebar.tsx:590:19:SelectTrigger",
+      "src/components/shell/AppSidebar.tsx:595:23:SelectItem",
+      "src/components/shell/AppSidebar.tsx:621:15:Button",
+      "src/components/shell/AppSidebar.tsx:641:19:Button",
+      "src/components/shell/AppSidebar.tsx:654:17:Button",
+      "src/components/shell/AppSidebar.tsx:770:29:SidebarMenuButton",
+      "src/components/shell/AppSidebar.tsx:836:19:SidebarMenuItem",
+      "src/components/shell/AppSidebar.tsx:837:21:SidebarMenuButton",
+      "src/components/shell/AppSidebar.tsx:889:13:PopoverTrigger",
+      "src/components/shell/AppSidebar.tsx:890:15:TooltipIconButton",
+      "src/components/shell/AppSidebar.tsx:906:21:Button",
+      "src/components/shell/AppSidebar.tsx:910:36:Button",
+      "src/components/shell/AppSidebar.tsx:913:11:TooltipIconButton",
+      "src/components/shell/AppSidebar.tsx:925:11:TooltipIconButton",
+      "src/components/shell/AppSidebar.tsx:936:11:TooltipIconButton",
+      "src/components/shell/AppSidebar.tsx:948:11:TooltipIconButton",
+      "src/components/shell/AppSidebar.tsx:960:11:TooltipIconButton",
+      "src/components/shell/AppSidebar.tsx:972:11:TooltipIconButton",
+      "src/components/shell/HaltedLine.tsx:33:9:button",
+      "src/components/shell/ModelPicker.tsx:130:7:PopoverTrigger",
+      "src/components/shell/ModelPicker.tsx:131:9:Button",
+      "src/components/shell/ModelPicker.tsx:171:15:Button",
+      "src/components/shell/ModelPicker.tsx:190:13:Button",
+      "src/components/shell/ModelPicker.tsx:201:19:button",
+      "src/components/shell/NoticeBar.tsx:39:9:Button",
+      "src/components/shell/NoticeBar.tsx:49:10:Button",
+      "src/components/shell/ProfilesDialog.tsx:335:15:Button",
+      "src/components/shell/ProfilesDialog.tsx:344:15:Button",
+      "src/components/shell/ProfilesDialog.tsx:353:15:Button",
+      "src/components/shell/ProfilesDialog.tsx:363:15:Button",
+      "src/components/shell/ProfilesDialog.tsx:391:15:Button",
+      "src/components/shell/ProfilesDialog.tsx:428:17:SelectTrigger",
+      "src/components/shell/ProfilesDialog.tsx:433:21:SelectItem",
+      "src/components/shell/ProfilesDialog.tsx:470:21:input",
+      "src/components/shell/ProfilesDialog.tsx:521:17:SelectTrigger",
+      "src/components/shell/ProfilesDialog.tsx:525:19:SelectItem",
+      "src/components/shell/ProfilesDialog.tsx:531:21:SelectItem",
+      "src/components/shell/ProfilesDialog.tsx:552:17:Switch",
+      "src/components/shell/ProfilesDialog.tsx:561:17:Switch",
+      "src/components/shell/ProfilesDialog.tsx:581:11:Button",
+      "src/components/shell/ProfilesDialog.tsx:599:13:Button",
+      "src/components/shell/SessionPanel.tsx:415:11:Button",
+      "src/components/shell/SessionPanel.tsx:453:11:SelectTrigger",
+      "src/components/shell/SessionPanel.tsx:469:15:SelectItem",
+      "src/components/shell/SessionPanel.tsx:497:9:Button",
+      "src/components/shell/SessionPanel.tsx:501:9:Button",
+      "src/components/shell/SessionPanel.tsx:506:9:Button",
+      "src/components/shell/SessionPanel.tsx:509:9:Button",
+      "src/components/shell/SessionPanel.tsx:537:15:TooltipIconButton",
+      "src/components/shell/SessionPanel.tsx:546:11:TooltipIconButton",
+      "src/components/shell/SessionPanel.tsx:550:13:TooltipIconButton",
+      "src/components/shell/SessionPanel.tsx:631:31:Button",
+      "src/components/shell/SessionPanel.tsx:640:31:Button",
+      "src/components/shell/SessionPanel.tsx:652:27:Button",
+      "src/components/shell/SessionPanel.tsx:700:17:Button",
+      "src/components/shell/SessionPanel.tsx:734:15:textarea",
+      "src/components/shell/SessionPanel.tsx:744:17:input",
+      "src/components/shell/SessionPanel.tsx:753:15:Button",
+      "src/components/shell/SessionPanel.tsx:764:13:Button",
+      "src/components/shell/SessionPanel.tsx:773:13:Button",
+      "src/components/shell/SessionPanel.tsx:900:13:Button",
+      "src/components/shell/TodoCard.tsx:53:7:button",
+      "src/components/shell/WaiterChat.tsx:14:13:button",
+      "src/components/shell/WorkspacePicker.tsx:80:5:button",
+      "src/components/shell/WorkspacePicker.tsx:104:7:PopoverTrigger",
+      "src/components/shell/WorkspacePicker.tsx:105:9:Button",
+      "src/components/shell/WorkspacePicker.tsx:163:17:Button",
+      "src/components/shell/WorkspacePicker.tsx:177:17:button",
+      "src/components/shell/WorkspacePicker.tsx:200:13:Button",
+      "src/components/terminal/TerminalView.tsx:112:13:Button",
+      "src/components/terminal/TerminalView.tsx:248:11:Button",
+      "src/components/terminal/TerminalView.tsx:288:13:Button",
+      "src/components/terminal/TerminalView.tsx:315:19:button",
+      "src/components/terminal/TerminalView.tsx:330:19:button",
+      "src/components/terminal/TerminalView.tsx:363:15:Button",
+      "src/components/trajectory/TrajectoryInspector.tsx:159:15:button",
+      "src/components/trajectory/TrajectoryTable.tsx:87:7:button",
+      "src/components/trajectory/TrajectoryTable.tsx:171:17:button",
+      "src/components/trajectory/TrajectoryView.tsx:244:17:button",
+      "src/components/trajectory/TrajectoryView.tsx:272:15:Switch",
+      "src/components/trajectory/TrajectoryView.tsx:280:13:Button",
+      "src/components/ui/alert-dialog.tsx:19:5:AlertDialogPrimitive.Trigger",
+      "src/components/ui/alert-dialog.tsx:155:5:Button",
+      "src/components/ui/alert-dialog.tsx:173:5:Button",
+      "src/components/ui/collapsible.tsx:13:5:CollapsiblePrimitive.CollapsibleTrigger",
+      "src/components/ui/context-menu.tsx:21:5:ContextMenuPrimitive.Trigger",
+      "src/components/ui/dialog.tsx:18:10:DialogPrimitive.Trigger",
+      "src/components/ui/dialog.tsx:116:11:Button",
+      "src/components/ui/dropdown-menu.tsx:27:5:DropdownMenuPrimitive.Trigger",
+      "src/components/ui/dropdown-menu.tsx:210:5:DropdownMenuPrimitive.SubTrigger",
+      "src/components/ui/hover-help.tsx:35:7:TooltipTrigger",
+      "src/components/ui/hover-help.tsx:38:11:button",
+      "src/components/ui/input.tsx:7:5:input",
+      "src/components/ui/popover.tsx:15:10:PopoverPrimitive.Trigger",
+      "src/components/ui/select.tsx:37:5:SelectPrimitive.Trigger",
+      "src/components/ui/select.tsx:77:9:SelectScrollUpButton",
+      "src/components/ui/select.tsx:87:9:SelectScrollDownButton",
+      "src/components/ui/select.tsx:159:5:SelectPrimitive.ScrollUpButton",
+      "src/components/ui/select.tsx:177:5:SelectPrimitive.ScrollDownButton",
+      "src/components/ui/sheet.tsx:15:10:SheetPrimitive.Trigger",
+      "src/components/ui/sidebar.tsx:328:5:Button",
+      "src/components/ui/sidebar.tsx:406:5:button",
+      "src/components/ui/sidebar.tsx:725:7:TooltipTrigger",
+      "src/components/ui/tabs.tsx:42:5:TabsPrimitive.Trigger",
+      "src/components/ui/tooltip.tsx:31:10:TooltipPrimitive.Trigger",
+      "src/components/updates/WhatsNewPage.tsx:23:9:SidebarTrigger",
+      "src/components/updates/WhatsNewPage.tsx:25:9:TooltipIconButton",
+      "src/components/updates/WhatsNewPage.tsx:29:11:a",
+      "src/components/updates/WhatsNewPage.tsx:29:259:ExternalLink",
+      "src/components/updates/WhatsNewPage.tsx:33:172:Button",
+      "src/components/web-queue/QueuePanel.tsx:108:11:Button",
+      "src/components/web-queue/QueuePanel.tsx:122:11:Button",
+      "src/components/web-queue/QueuePanel.tsx:161:15:Button",
+      "src/dev/coat-tuner.tsx:68:11:button",
+      "src/dev/coat-tuner.tsx:77:13:input",
+      "src/dev/coat-tuner.tsx:106:7:button",
+      "src/dev/coat-tuner.tsx:108:9:button",
+      "src/dev/coat-tuner.tsx:124:7:input",
+      "src/dev/coat-tuner.tsx:169:13:button",
+      "src/dev/coat-tuner.tsx:182:17:button",
+      "src/dev/coat-tuner.tsx:190:17:button",
+      "src/dev/gem-lab.tsx:49:5:button",
+      "src/plugins/install.tsx:563:52:Button",
+      "src/plugins/install.tsx:565:21:Button",
+      "src/plugins/install.tsx:566:32:Button",
+      "src/plugins/install.tsx:567:19:Button",
+      "src/plugins/mount.tsx:104:9:Button",
+      "src/plugins/mount.tsx:107:9:Button",
+      "src/plugins/mount.tsx:293:11:TabsTrigger",
+      "src/plugins/renderers.tsx:131:13:a",
+      "src/plugins/settings.tsx:163:9:Button",
+      "src/plugins/settings.tsx:166:24:Button",
+      "src/plugins/settings.tsx:167:13:Button",
+      "src/plugins/settings.tsx:171:11:Button",
+      "src/plugins/settings.tsx:174:11:Button",
+      "src/plugins/settings.tsx:278:13:Switch",
+      "src/plugins/settings.tsx:298:13:Button",
+      "src/plugins/settings.tsx:299:13:Button",
+      "src/plugins/settings.tsx:356:15:Button",
+      "src/plugins/settings.tsx:387:13:Button",
+      "src/plugins/settings.tsx:388:13:Button",
+      "src/plugins/settings.tsx:456:19:Button",
+      "src/plugins/settings.tsx:472:21:Button",
+      "src/plugins/surfaces.test.tsx:466:9:button",
+      "src/plugins/surfaces.tsx:78:5:Button",
+      "src/plugins/surfaces.tsx:143:7:Button",
+      "src/plugins/surfaces.tsx:183:9:SidebarTrigger",
+      "src/plugins/surfaces.tsx:187:9:TooltipIconButton",
+      "src/setup/SetupGuide.tsx:200:11:Button",
+      "src/setup/SetupGuide.tsx:247:13:Button",
+      "src/setup/SetupGuide.tsx:253:15:Button",
+      "src/setup/SetupGuide.tsx:261:13:Button",
+      "src/voice/voice-room.tsx:100:7:Button",
+      "src/voice/voice-room.tsx:171:11:button",
+      "src/voice/voice-room.tsx:228:13:InstallSpeechModelButton",
+      "src/whats-new/WhatsNewDialog.tsx:79:11:Button",
+      "src/whats-new/WhatsNewDialog.tsx:110:11:Button",
+      "src/whats-new/WhatsNewDialog.tsx:113:11:Button"
+    ]
+  }
 }

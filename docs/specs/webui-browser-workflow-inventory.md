@@ -30,8 +30,13 @@ plus workflows that still have manual or live-service gaps.
 The JSON manifest uses version 1. Each workflow has a name, controls, states,
 status, coverage references and suite names when automated. A manual workflow
 must state its limitation. The Node test verifies every registered parallel
-suite is named and that listed suites exist. CI already runs every registered
-suite through its bounded isolated runner and uploads logs/screenshots on failure.
+suite is named and that listed suites exist. It also compares the complete set of
+static JSX control candidates with the manifest's manual candidate audit. A new,
+removed or moved candidate therefore requires an explicit inventory update.
+Candidates remain marked manual until maintainers verify reachability and map
+them to a workflow; the source scan does not prove runtime reachability. CI
+already runs every registered suite through its bounded isolated runner and
+uploads logs/screenshots on failure.
 
 ## Scenarios
 
@@ -57,6 +62,9 @@ suite through its bounded isolated runner and uploads logs/screenshots on failur
    service coverage is documented as a limitation.
 8. A reachable chat attachment control has no browser proof: the inventory
    records its add, preview, upload, error and removal states as a manual gap.
+9. A static JSX candidate is added, removed or moved without updating the audit:
+   the inventory test fails; every listed candidate remains an explicit manual
+   gap until it is mapped to verified workflow coverage.
 
 ## Decisions
 
@@ -69,7 +77,8 @@ suite through its bounded isolated runner and uploads logs/screenshots on failur
 ## Test plan
 
 - `tests/webui-workflow-inventory.test.mjs` validates required fields, status,
-  known suites, complete registered-suite mapping and explicit live limitations.
+  known suites, complete registered-suite mapping, static candidate audit and
+  explicit live limitations.
 - `tests/recovered-chat-row-inventory-910.test.mjs` requires the recovered chat row
   controls (paging, retry and single-part expansion) to have an inventory entry.
 - Existing runner tests verify the suite list, CI lane assignment, worker bound,
