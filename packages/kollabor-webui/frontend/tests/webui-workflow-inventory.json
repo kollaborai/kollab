@@ -94,6 +94,15 @@
       "limitation": "Agent launch, stop, deletion, permission denial and remote failures are not covered by this suite."
     },
     {
+      "name": "Responsive navigation sidebar",
+      "controls": ["SidebarTrigger"],
+      "states": ["touch target at 390px and 820px", "open and close behavior"],
+      "status": "partial",
+      "suites": [],
+      "coverage": ["tests/thread-scroll-to-bottom-browser-acceptance.mjs"],
+      "limitation": "The standalone proof checks touch target size but does not exercise opening and closing the responsive navigation sidebar."
+    },
+    {
       "name": "Sidebar footer",
       "controls": ["footer buttons", "sidebar resize"],
       "states": ["390px and 820px touch layouts", "1280px default and minimum widths", "overflow bounds"],

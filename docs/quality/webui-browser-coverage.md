@@ -182,7 +182,8 @@ control has been discovered.
 
 Coverage includes Learn routes and topic flows, provider profile row and copy
 flows, plugin controls, gallery viewing, editor and terminal scrolling, agent
-sidebar and footer controls, team launch, setup, slash command catalog, What’s
+sidebar, the responsive shell sidebar toggle touch target, and footer controls,
+team launch, setup, slash command catalog, What’s
 New, and chat send/receive, session switching, returning to a conversation,
 browser-profile recreation, synthetic history errors, pending input and turn
 settlement. The chat lifecycle proof uses synthetic services and confirms
