@@ -2,7 +2,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from cleanup_hub import cleanup_test_hub, project_socket_key
 
@@ -40,8 +39,7 @@ class CleanupReviewRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with patch("cleanup_hub.process_start_token", return_value=False):
-                cleanup_test_hub(home, project, socket_root)
+            cleanup_test_hub(home, project, socket_root)
 
             self.assertTrue(record.exists(), "cleanup followed a symlinked HOME root")
 
@@ -76,8 +74,7 @@ class CleanupReviewRegressionTests(unittest.TestCase):
             record = presence / "bad.json"
             record.write_text(json.dumps([]), encoding="utf-8")
 
-            with patch("cleanup_hub.process_start_token", return_value=False):
-                result = cleanup_test_hub(home, project, socket_root)
+            result = cleanup_test_hub(home, project, socket_root)
 
             self.assertFalse(result)
             self.assertTrue(record.exists())
