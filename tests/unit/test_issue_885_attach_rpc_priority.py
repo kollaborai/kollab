@@ -63,7 +63,10 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
         if started == bulk_count:
             all_started.set()
         return await left.secure_transport.request(
-            peer, "attach_data", {**frame, "seq": index}, timeout=10
+            peer,
+            "attach_data",
+            {**frame, "seq": index, "data": "A" * 32_000 if index == 0 else ""},
+            timeout=10,
         )
 
     bulk = [asyncio.create_task(send_bulk(index)) for index in range(bulk_count)]
