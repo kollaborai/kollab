@@ -20,9 +20,11 @@ export const browserSuites = Object.freeze([
   { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
   { name: "remote-chat-lifecycle", script: "tests/remote-chat-lifecycle-browser-acceptance.mjs" },
   { name: "setup-guide", script: "tests/setup-guide-browser-acceptance.mjs" },
+  { name: "slash-command-catalog", script: "tests/slash-command-catalog-browser-acceptance.mjs" },
   { name: "whats-new", script: "tests/whats-new-browser-acceptance.mjs" },
   { name: "live-pending-input", script: "tests/acceptance/live-pending-input.browser.mjs" },
   { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
+  { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

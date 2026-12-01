@@ -1,54 +1,27 @@
-"""Git workflow tool definition.
-
-This is a doc-only tool — git operations are executed via the
-terminal tool. This definition exists so bundle agent.json files
-can list "git" in their tools field without registry warnings.
-"""
+"""Structured read-only repository inspection."""
 
 from ..tool_definition import ToolDefinition, ToolParameter
 from ..tool_registry import get_registry
 
 git_tool = ToolDefinition(
     name="git",
-    description=(
-        "Read-only Git inspection via terminal. A Git-only bundle grant "
-        "allows status, diff, log, and show commands; writes and shell "
-        "commands require the separate terminal grant."
-    ),
+    description="Inspect the current repository using a fixed read-only Git action.",
     category="file_ops",
-    risk_level="medium",
-    requires_permission=False,
-    xml_tag="terminal",
-    xml_form="body",
-    xml_body_param="command",
-    parameters=[
-        ToolParameter(
-            name="command",
-            type="string",
-            description="Git command to execute (e.g. 'git status')",
-            required=True,
-        ),
-    ],
-    examples=[
-        "<terminal>git status</terminal>",
-        "<terminal>git diff</terminal>",
-        "<terminal>git log --oneline -5</terminal>",
-    ],
-    expose_native=False,
-    result_format="Read-only Git output via the terminal read-only command policy.",
-    notes=(
-        "This doc-only tool maps to terminal for bundle scoping. A git "
-        "grant is limited to read-only Git inspection; terminal access "
-        "must be granted separately for shell commands or Git writes."
-    ),
+    risk_level="low",
+    xml_tag="git",
+    xml_form="nested",
+    parameters=[ToolParameter(name="action", type="string", required=True,
+                              enum=["status", "log", "diff", "show"],
+                              description="Read-only action to run in the workspace repository.")],
+    examples=["<git><action>status</action></git>"],
+    notes="No options or paths are accepted. Git writes and arbitrary commands require terminal access.",
+    result_format="Git output, or an error if the action cannot run.",
 )
 
 
 def register_all():
-    """Register git tool definition."""
-    registry = get_registry()
-    registry.register(git_tool)
+    """Register the Git tool."""
+    get_registry().register(git_tool)
 
 
-# Auto-register on import
 register_all()

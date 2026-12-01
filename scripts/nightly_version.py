@@ -6,11 +6,9 @@
 
 For release X.Y.Z in pyproject.toml a nightly is X.Y.(Z+1).devYYYYMMDDHHMM (UTC):
 newer than that release, older than the next one, newer than last night's.
-Stamped: every pyproject.toml version and kollabor-* constraint, and the web
-bundle's package.json version, because the web UI flags a bundle whose version
-differs from the engine's. The desktop app is not built nightly, so
-tauri.conf.json keeps the release version. The stamp is for a build only;
-never commit it.
+Stamped: every pyproject.toml version and kollabor-* constraint, the web
+bundle's package.json version, and the desktop app's SemVer prerelease version
+for the same nightly timestamp. The stamp is for a build only; never commit it.
 """
 
 from __future__ import annotations
@@ -40,20 +38,22 @@ def stamp(root: Path, version: str) -> None:
     release = re.escape(release_version(root))
     pyproject = re.compile(rf'^(version = "|\s*"kollabor-[a-z-]+>=){release}"', re.M)
     package_json = re.compile(rf'^(  "version": "){release}"', re.M)
+    tauri_json = re.compile(rf'("version":\s*"){release}"')
     targets = [
-        (root / "pyproject.toml", pyproject),
-        *((path, pyproject) for path in sorted((root / "packages").glob("*/pyproject.toml"))),
-        (root / FRONTEND_PACKAGE_JSON, package_json),
+        (root / "pyproject.toml", pyproject, version),
+        *((path, pyproject, version) for path in sorted((root / "packages").glob("*/pyproject.toml"))),
+        (root / FRONTEND_PACKAGE_JSON, package_json, version),
     ]
+    tauri_path = root / "desktop/src-tauri/tauri.conf.json"
+    targets.append((tauri_path, tauri_json, version))
     stamped = []
-    for path, pattern in targets:
-        text, count = pattern.subn(rf'\g<1>{version}"', path.read_text(encoding="utf-8"))
+    for path, pattern, stamped_version in targets:
+        text, count = pattern.subn(rf'\g<1>{stamped_version}"', path.read_text(encoding="utf-8"))
         if not count:
             raise SystemExit(f"{path} does not carry the release version; nothing was stamped")
         stamped.append((path, text))
     for path, text in stamped:
         path.write_text(text, encoding="utf-8")
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])

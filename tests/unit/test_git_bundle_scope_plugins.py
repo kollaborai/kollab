@@ -54,6 +54,7 @@ def test_plugin_cannot_replace_git_only_read_only_dispatch(tmp_path):
         )
     )
 
-    assert result.success, result.error
+    assert not result.success
+    assert result.metadata.get("scope_denied")
     plugin_handler.assert_not_awaited()
-    executor.shell_executor.run_argv.assert_awaited_once()
+    executor.shell_executor.run_argv.assert_not_awaited()

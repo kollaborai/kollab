@@ -344,11 +344,11 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome
+            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
-            suites: learn-topics,gallery,live-pending-input,turn-settle
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear
           - lane: notices
             suites: learn-notices,learn-retries
 
@@ -390,7 +390,7 @@ jobs:
       - name: Run web UI browser acceptance
         working-directory: packages/kollabor-webui/frontend
         env:
-          # The core lane has seven suites; cap its concurrent Chromium load.
+          # The core lane has eleven suites; cap its concurrent Chromium load.
           KOLLAB_BROWSER_WORKERS: ${{ matrix.lane == 'core' && '2' || '4' }}
           KOLLAB_BROWSER_SUITES: ${{ matrix.suites }}
           KOLLAB_BROWSER_RESULTS_DIR: ${{ runner.temp }}/kollab-browser-results
@@ -601,8 +601,9 @@ jobs:
 
       - name: Check changelog entries
         # Entries live in changes/<issue>.<section>.md, so two PRs never conflict on CHANGELOG.md
-        # (#855). A PR may not edit either changelog copy unless its branch starts with release/
-        # or changelog/. On a PR the checkout is the merge commit, so HEAD^1 is the base.
+        # (#855). Release and repair branches may edit the changelog copies; generated merge-flow
+        # batch branches preserve that allowance only when the root project version changes. On a PR the
+        # checkout is the merge commit, so HEAD^1 is the base.
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_BRANCH: ${{ github.head_ref }}
