@@ -31,8 +31,12 @@ The JSON manifest uses version 1. Each workflow has a name, controls, states,
 status, coverage references and suite names when automated. A manual workflow
 must state its limitation. The Node test verifies every registered parallel
 suite is named and that listed suites exist. It also compares the complete set of
-static JSX control candidates with the manifest's manual candidate audit. A new,
-removed or moved candidate therefore requires an explicit inventory update.
+static JSX controls and event-driven components with the manifest's manual
+candidate audit. A new, removed or moved candidate therefore requires an explicit
+inventory update.
+The scanner includes native controls, custom `Input` components, and JSX elements
+with event props, interactive roles or `tabIndex` so event-driven wrappers are
+not silently skipped.
 Candidates remain marked manual until maintainers verify reachability and map
 them to a workflow; the source scan does not prove runtime reachability. CI
 already runs every registered suite through its bounded isolated runner and
