@@ -182,7 +182,7 @@ def test_supervisor_started_by_another_process_does_not_exempt_its_shell(tmp_pat
         os.close(master)
 
 
-def test_a_supervisor_the_hub_host_started_is_still_an_operator_shell(tmp_path):
+def test_a_supervisor_the_hub_host_started_is_still_agent_context(tmp_path):
     config, caller, paths, result = _fixture(tmp_path)
     log = tmp_path / "supervisor.log"
     master, slave = pty.openpty()
@@ -207,8 +207,8 @@ def test_a_supervisor_the_hub_host_started_is_still_an_operator_shell(tmp_path):
         finally:
             _stop(supervisor)
         assert result.exists(), log.read_text(errors="replace")
-        # The test process hosts this supervisor, so the shell is an operator shell.
-        assert result.read_text() == "False"
+        # Presence ancestry cannot tell whether an operator or the daemon is driving this PTY.
+        assert result.read_text() == "True"
     finally:
         if supervisor is not None:
             _stop(supervisor)

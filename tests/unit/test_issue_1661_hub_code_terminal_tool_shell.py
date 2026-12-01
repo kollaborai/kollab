@@ -12,7 +12,6 @@ from kollabor.cli import _handle_cli_hub
 def test_tool_shell_is_refused_even_below_code_terminal_supervisor(
     tmp_path, capsys, monkeypatch
 ):
-    monkeypatch.setattr(cli, "_cli_has_code_terminal_supervisor_ancestor", lambda: True)
     monkeypatch.setattr("plugins.hub.presence.get_presence_dir", lambda: tmp_path)
     monkeypatch.setenv("KOLLAB_TOOL_SHELL", "1")
     monkeypatch.delenv("KOLLAB_AGENT_PID", raising=False)

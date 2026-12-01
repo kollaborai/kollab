@@ -7,11 +7,13 @@ import os
 import time
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from kollabor.cli import _handle_cli_hub
 
 
-def test_code_terminal_can_stop_all_when_its_host_daemon_is_an_ancestor(
-    tmp_path, monkeypatch
+def test_code_terminal_cli_does_not_exempt_its_host_daemon(
+    tmp_path, capsys, monkeypatch
 ):
     from kollabor_config import config_utils
     from plugins.hub import presence
@@ -33,10 +35,6 @@ def test_code_terminal_can_stop_all_when_its_host_daemon_is_an_ancestor(
     monkeypatch.setattr(presence, "all_presence_dirs", lambda **_kwargs: [presence_dir])
     monkeypatch.setattr("kollabor.cli._current_process_and_ancestors", lambda: {os.getpid()})
     monkeypatch.setattr(
-        "kollabor.cli._cli_has_code_terminal_supervisor_ancestor", lambda: True,
-        raising=False,
-    )
-    monkeypatch.setattr(
         "kollabor.cli.sys.stdin", Mock(isatty=Mock(return_value=True))
     )
     stop = AsyncMock(return_value=(True, "stopped"))
@@ -45,9 +43,12 @@ def test_code_terminal_can_stop_all_when_its_host_daemon_is_an_ancestor(
     for variable in TOOL_SHELL_VARS:
         monkeypatch.delenv(variable, raising=False)
 
-    asyncio.run(_handle_cli_hub(["stop", "all"]))
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(_handle_cli_hub(["stop", "all"]))
 
-    stop.assert_awaited_once()
+    assert exc.value.code == 2
+    assert "agent-context present" in capsys.readouterr().err
+    stop.assert_not_awaited()
 
 
 def test_non_tty_agent_ancestor_is_not_exempted_by_supervisor_argv(
@@ -75,9 +76,6 @@ def test_non_tty_agent_ancestor_is_not_exempted_by_supervisor_argv(
     monkeypatch.setattr(presence, "all_presence_dirs", lambda **_kwargs: [presence_dir])
     monkeypatch.setattr(
         "kollabor.cli._current_process_and_ancestors", lambda: {os.getpid()}
-    )
-    monkeypatch.setattr(
-        "kollabor.cli._cli_has_code_terminal_supervisor_ancestor", lambda: True
     )
     monkeypatch.setattr("kollabor.cli.sys.stdin", io.StringIO())
     monkeypatch.delenv("KOLLAB_TOOL_SHELL", raising=False)
