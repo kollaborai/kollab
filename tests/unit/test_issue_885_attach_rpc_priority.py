@@ -69,7 +69,9 @@ async def test_directory_rpc_overtakes_queued_attach_frames(bridges):
     bulk = [asyncio.create_task(send_bulk(index)) for index in range(bulk_count)]
     await entered.wait()
     await all_started.wait()
-    rpc = asyncio.create_task(left.secure_transport.request(peer, "directory", {}, timeout=10))
+    rpc = asyncio.create_task(
+        left.secure_transport.request(peer, "directory", {}, timeout=10)
+    )
     started_at = time.monotonic()
     release.set()
 
