@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e:chat-stream-contract": "node tests/chat-stream-contract-browser-acceptance.mjs",
+    "test:e2e:issue-1468-plugin-tag-stream": "node tests/acceptance/issue-1468-plugin-tag-stream.browser.mjs",
     "test:e2e:gallery": "node tests/gallery-browser-acceptance.mjs",
     "test:e2e:scrollbar-chrome": "node tests/scrollbar-chrome-browser-acceptance.mjs",
     "test:e2e:learn": "node tests/learn-browser-acceptance.mjs",
