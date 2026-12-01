@@ -2226,8 +2226,9 @@ class LocalStateService(StateService):
                         name,
                         type(exc).__name__,
                     )
+                    detail = str(exc) or type(exc).__name__
                     raise ValueError(
-                        f"ACP profile {name!r} could not be activated; verify its "
+                        f"ACP profile {name!r} could not be activated ({detail}); verify its "
                         "adapter command and profile settings."
                         + ("" if restored else not_restarted)
                     ) from None
