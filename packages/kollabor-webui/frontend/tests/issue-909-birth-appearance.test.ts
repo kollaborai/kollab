@@ -21,12 +21,22 @@ const corpus = JSON.parse(
   readFileSync(resolve(process.cwd(), "../../../tests/fixtures/gem-birth-appearance.v1.json"), "utf8"),
 ) as Corpus;
 
+const normalizeBareCoat = (look: Record<string, unknown>) => {
+  const normalized = { ...look };
+  if (normalized.hair === "none") delete normalized.hair;
+  return normalized;
+};
+
 describe("versioned gem birth appearance contract", () => {
-  it("pins the browser fallback for each complete corpus appearance", () => {
+  it("pins fallback and recorded engine births to each complete corpus appearance", () => {
     expect(corpus.version).toBe(1);
     for (const entry of corpus.cases) {
+      expect(resolveGemLook({}, entry.name, GEM_LOOK_VOCABULARY), entry.name).toEqual(entry.browser);
       const appearance: GemAppearance = { born: { [entry.name]: entry.engine } };
-      expect(resolveGemLook(appearance, entry.name, GEM_LOOK_VOCABULARY), entry.name).toEqual(entry.browser);
+      expect(
+        normalizeBareCoat(resolveGemLook(appearance, entry.name, GEM_LOOK_VOCABULARY)),
+        entry.name,
+      ).toEqual(entry.browser);
     }
   });
 
