@@ -1428,7 +1428,10 @@ async def async_main() -> None:
         print("Error: --json requires pipe mode", file=sys.stderr)
         sys.exit(1)
 
-    if (args.max_tokens is not None or args.max_cost is not None) and not pipe_mode_active:
+    if (
+        getattr(args, "max_tokens", None) is not None
+        or getattr(args, "max_cost", None) is not None
+    ) and not pipe_mode_active:
         print("Error: --max-tokens and --max-cost require pipe mode", file=sys.stderr)
         sys.exit(1)
 
