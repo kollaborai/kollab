@@ -162,12 +162,12 @@
     },
     {
       "name": "Settings and configuration panels",
-      "controls": ["settings navigation", "models, loadouts, MCP, permissions, session properties and version panels"],
-      "states": ["disabled controls", "permission denied", "validation and service errors", "destructive confirmation"],
+      "controls": ["settings navigation", "models, loadouts, MCP, permissions, session properties and version panels", "Session Controls button and session panel"],
+      "states": ["open and close session panel", "disabled controls", "permission denied", "validation and service errors", "destructive confirmation"],
       "status": "manual",
       "suites": [],
       "coverage": ["No complete browser workflow is registered in the required parallel suite."],
-      "limitation": "Individual component tests exist, but end-to-end panel and permission-denied workflows need isolated browser scenarios."
+      "limitation": "The Session Controls panel, end-to-end settings workflows and permission-denied workflows are not automated; they need isolated browser scenarios."
     },
     {
       "name": "Hub and remote-agent administration",
