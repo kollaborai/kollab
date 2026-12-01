@@ -60,3 +60,14 @@ test("permission prompt decisions and states have an inventory entry", async () 
   assert.ok(workflow.coverage.length > 0);
   if (workflow.status === "manual") assert.ok(workflow.limitation);
 });
+
+test("the chat attachment control has an explicit inventory status", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  const workflow = inventory.workflows.find((item) => item.name === "Chat attachments");
+  assert.ok(workflow, "the reachable Add Attachment control needs its own workflow entry");
+  assert.ok(workflow.controls.includes("Add Attachment"));
+  assert.ok(workflow.states.includes("disabled"));
+  assert.ok(["automated", "partial", "manual"].includes(workflow.status));
+  assert.ok(workflow.coverage.length > 0);
+  if (workflow.status === "manual") assert.ok(workflow.limitation);
+});
