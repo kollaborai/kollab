@@ -67,6 +67,25 @@ class CleanupTestHubTests(unittest.TestCase):
         self.assertTrue(sock.is_symlink())
         self.assertTrue(target.exists())
 
+    def test_preserves_records_reached_through_symlinked_home_parent(self):
+        project_name = (
+            str(self.project.resolve()).replace("/", "_").replace("\\", "_").lstrip("_")
+        )
+        external_presence = self.base / "external" / "projects" / project_name / "hub" / "presence"
+        external_presence.mkdir(parents=True)
+        sock = self.socket_dir / "gone.sock"
+        record = external_presence / "stale.json"
+        record.write_text(
+            json.dumps(
+                {"socket_path": str(sock), "pid": 4321, "start_token": "old-process"}
+            )
+        )
+        (self.home / ".kollab").symlink_to(self.base / "external", target_is_directory=True)
+
+        with patch("cleanup_hub.process_start_token", return_value=False):
+            cleanup_test_hub(self.home, self.project, self.socket_root)
+        self.assertTrue(record.exists(), "cleanup followed a symlinked HOME parent")
+
     def test_rejects_path_traversal(self):
         sock = self.socket_root / "foreign" / "agent.sock"
         sock.parent.mkdir()
