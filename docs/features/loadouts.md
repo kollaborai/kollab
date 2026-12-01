@@ -47,6 +47,11 @@ wins.
 `/llm` (aliases `/loadout`, `/ld`) opens a fullscreen picker: saved loadouts first, then
 the implicit models grouped per provider, with context window and pricing
 notes from the registry. The active one is marked `[*]`.
+Type profile, model, effort, or loadout-name words in any order to filter rows.
+Activation keeps the existing loadout persistence behavior. The terminal picker
+offers saved loadouts and implicit catalog models; session-only combinations
+of profile, model, and effort are outside this change. Use `N` to create a
+named loadout with the desired settings.
 
 Picker keys:
 

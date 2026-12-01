@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/kollaborai/kollab/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/kollaborai/kollab/releases?per_page=30";
 const DOWNLOAD_PAGE: &str = "https://github.com/kollaborai/kollab/releases/latest";
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -31,25 +32,53 @@ pub struct Release {
     pub version: String,
     pub page: String,
     pub zip: Option<(String, String)>, // (zip url, .sha256 url) for this Mac
+    pub provenance: Option<(String, String)>, // nightly provenance JSON and checksum
 }
 
 /// KOLLAB_DESKTOP_RELEASE_URL points the updater at a test release (file:// works).
-fn release_url() -> String {
-    std::env::var("KOLLAB_DESKTOP_RELEASE_URL").unwrap_or_else(|_| LATEST_RELEASE.into())
+fn release_url(nightly: bool) -> String {
+    std::env::var("KOLLAB_DESKTOP_RELEASE_URL")
+        .unwrap_or_else(|_| if nightly { RELEASES.into() } else { LATEST_RELEASE.into() })
 }
 
-pub fn parse_version(text: &str) -> Option<Vec<u32>> {
-    text.trim().trim_start_matches('v').split('.').map(|part| part.parse().ok()).collect()
+pub fn parse_version(text: &str) -> Option<Vec<u64>> {
+    let text = text.trim().trim_start_matches('v');
+    let (core, nightly) = match text.split_once(".dev").or_else(|| text.split_once("-dev.")) {
+        Some((core, stamp)) if stamp.len() == 12 && stamp.bytes().all(|b| b.is_ascii_digit()) => {
+            (core, Some(stamp.parse::<u64>().ok()?))
+        }
+        Some(_) => return None,
+        None => (text, None),
+    };
+    let mut version: Vec<u64> = core.split('.').map(|part| part.parse().ok()).collect::<Option<_>>()?;
+    if version.len() != 3 { return None; }
+    if let Some(stamp) = nightly { version.push(stamp); }
+    Some(version)
+}
+
+fn is_nightly(version: &str) -> bool {
+    version.split_once(".dev").or_else(|| version.split_once("-dev.")).is_some_and(|(_, stamp)| {
+        stamp.len() == 12 && stamp.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 fn platform() -> &'static str {
     if cfg!(target_arch = "aarch64") { "macos-aarch64" } else { "macos-x86_64" }
 }
 
+fn tauri_version(version: &str) -> String {
+    version.replace(".dev", "-dev.")
+}
+
 /// The release's version and, when it has one for `platform`, its app zip + checksum.
 pub fn parse_release(json: &serde_json::Value, platform: &str) -> Option<Release> {
-    let version = json["tag_name"].as_str()?.trim_start_matches('v').to_string();
+    let tag = json["tag_name"].as_str()?;
+    let version = tag.strip_prefix("nightly-").unwrap_or(tag.strip_prefix('v').unwrap_or(tag)).to_string();
     parse_version(&version)?;
+    let nightly = is_nightly(&version);
+    if nightly != (tag.starts_with("nightly-") && json["prerelease"].as_bool() == Some(true)) {
+        return None;
+    }
     let asset = |name: &str| {
         json["assets"].as_array()?.iter()
             .find(|a| a["name"] == name)
@@ -57,8 +86,12 @@ pub fn parse_release(json: &serde_json::Value, platform: &str) -> Option<Release
     };
     let base = format!("kollab-desktop-{platform}-{version}.app.zip");
     let zip = asset(&base).zip(asset(&format!("{base}.sha256")));
+    let provenance = if nightly {
+        asset("nightly-provenance.json").zip(asset("nightly-provenance.json.sha256"))
+    } else { None };
+    if nightly && (zip.is_none() || provenance.is_none()) { return None; }
     let page = json["html_url"].as_str().unwrap_or(DOWNLOAD_PAGE).to_string();
-    Some(Release { version, page, zip })
+    Some(Release { version, page, zip, provenance })
 }
 
 fn curl(url: &str) -> Command {
@@ -67,13 +100,21 @@ fn curl(url: &str) -> Command {
     command
 }
 
-fn fetch_release() -> Result<Release, String> {
-    let out = curl(&release_url()).args(["--max-time", "20"]).output().map_err(|e| e.to_string())?;
+fn fetch_release(nightly: bool) -> Result<Release, String> {
+    let out = curl(&release_url(nightly)).args(["--max-time", "20"]).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(format!("could not reach GitHub: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-    parse_release(&json, platform()).ok_or_else(|| "the latest release has no version".into())
+    if nightly {
+        json.as_array().and_then(|releases| releases.iter()
+            .filter(|item| item["prerelease"].as_bool() == Some(true))
+            .filter_map(|item| parse_release(item, platform()))
+            .max_by(|a, b| parse_version(&a.version).cmp(&parse_version(&b.version))))
+            .ok_or_else(|| "no complete nightly desktop release is available".into())
+    } else {
+        parse_release(&json, platform()).ok_or_else(|| "the latest stable release has no version".into())
+    }
 }
 
 /// Kollab.app/Contents/MacOS/kollab-desktop -> Kollab.app, or None outside a bundle.
@@ -121,7 +162,7 @@ pub fn check(app: &AppHandle, manual: bool) {
     std::thread::spawn(move || {
         let done = || app.state::<Updater>().busy.store(false, Ordering::SeqCst);
         let current = app.package_info().version.to_string();
-        let release = match fetch_release() {
+        let release = match fetch_release(is_nightly(&current)) {
             Ok(release) => release,
             Err(err) => {
                 eprintln!("kollab-desktop: update check failed: {err}");
@@ -235,11 +276,52 @@ impl Staged {
         if expected.len() != 64 || actual != expected {
             return Err(format!("the download's SHA-256 {actual} does not match the release's {expected}"));
         }
+        if let Some((provenance_url, checksum_url)) = &release.provenance {
+            let provenance = staged.dir.join("nightly-provenance.json");
+            run(curl(provenance_url).arg("-o").arg(&provenance), "downloading nightly provenance")?;
+            let expected = run(&mut curl(checksum_url), "downloading the provenance checksum")?;
+            let expected = expected.split_whitespace().next().unwrap_or_default().to_lowercase();
+            let actual = run(Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(&provenance), "checksumming provenance")?;
+            if expected.len() != 64 || actual.split_whitespace().next() != Some(expected.as_str()) {
+                return Err("nightly provenance checksum does not match".into());
+            }
+            let bytes = std::fs::read(&provenance).map_err(|e| e.to_string())?;
+            let evidence: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|e| format!("invalid nightly provenance: {e}"))?;
+            let commit = evidence["source_commit"].as_str().unwrap_or_default();
+            if evidence["version"].as_str() != Some(&release.version)
+                || commit.len() != 40
+                || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || evidence["tested_check"].as_str() != Some("ci/tests")
+            {
+                return Err("nightly provenance does not match the release".into());
+            }
+            let mut object: serde_json::Value = serde_json::from_slice(&run(
+                &mut curl(&format!("https://api.github.com/repos/kollaborai/kollab/git/ref/tags/nightly-{}", release.version)),
+                "checking the nightly tag",
+            )?.into_bytes()).map_err(|e| format!("invalid nightly tag response: {e}"))?;
+            for _ in 0..2 {
+                if object["object"]["type"].as_str() == Some("commit") { break; }
+                if object["object"]["type"].as_str() != Some("tag") { return Err("nightly tag does not name a commit".into()); }
+                let sha = object["object"]["sha"].as_str().ok_or("nightly tag has no object SHA")?;
+                let url = format!("https://api.github.com/repos/kollaborai/kollab/git/tags/{sha}");
+                let response = run(&mut curl(&url), "following the nightly tag")?;
+                object = serde_json::from_slice(response.as_bytes()).map_err(|e| format!("invalid annotated tag response: {e}"))?;
+                if let Some(target) = object.get("object") {
+                    object = serde_json::json!({"object": target});
+                }
+            }
+            if object["object"]["type"].as_str() != Some("commit")
+                || object["object"]["sha"].as_str() != Some(commit)
+            {
+                return Err("nightly artifact provenance does not match its GitHub tag".into());
+            }
+        }
         let unpacked = staged.dir.join("new");
         run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(&unpacked), "unpacking")?;
         let app = unpacked.join(bundle.file_name().ok_or("Kollab.app has no name")?);
         staged.app = if app.is_dir() { app } else { unpacked.join("Kollab.app") };
-        verify(&staged.app, &plist_value(bundle, "CFBundleIdentifier")?, &release.version)?;
+        verify(&staged.app, &plist_value(bundle, "CFBundleIdentifier")?, &tauri_version(&release.version))?;
         Ok(staged)
     }
 
@@ -332,11 +414,39 @@ mod tests {
     }
 
     #[test]
+    fn nightly_release_requires_its_matching_zip_and_provenance_pair() {
+        let version = "0.17.1.dev202612010900";
+        let asset = |name: &str| serde_json::json!({
+            "name": name, "browser_download_url": format!("https://x/{name}")
+        });
+        let json = serde_json::json!({
+            "tag_name": format!("nightly-{version}"), "prerelease": true,
+            "assets": [
+                asset(&format!("kollab-desktop-macos-aarch64-{version}.app.zip")),
+                asset(&format!("kollab-desktop-macos-aarch64-{version}.app.zip.sha256")),
+                asset("nightly-provenance.json"), asset("nightly-provenance.json.sha256"),
+            ],
+        });
+        let release = parse_release(&json, "macos-aarch64").unwrap();
+        assert_eq!(release.version, version);
+        assert!(release.zip.is_some());
+        assert!(release.provenance.is_some());
+        let incomplete = serde_json::json!({
+            "tag_name": format!("nightly-{version}"), "prerelease": true,
+            "assets": [asset("nightly-provenance.json"), asset("nightly-provenance.json.sha256")],
+        });
+        assert!(parse_release(&incomplete, "macos-aarch64").is_none());
+    }
+
+    #[test]
     fn versions_compare_numerically() {
         assert!(parse_version("0.16.10") > parse_version("v0.16.9"));
         assert!(parse_version("0.17.0") > parse_version("0.16.1"));
         assert_eq!(parse_version("0.16.1"), parse_version("v0.16.1"));
         assert_eq!(parse_version("0.17.0-rc1"), None);
+        assert!(parse_version("0.17.1.dev202612010900").is_some());
+        assert_eq!(parse_version("0.17.1.dev202612010900"), parse_version("0.17.1-dev.202612010900"));
+        assert!(parse_version("0.17.1.dev20261201090").is_none());
     }
 
     #[test]
@@ -358,6 +468,24 @@ mod tests {
         exchange(&root.join("b"), &root.join("a")).unwrap();
         assert_eq!(std::fs::read_to_string(root.join("a/marker")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(root.join("b/marker")).unwrap(), "old");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_post_swap_verification_restores_the_previous_app() {
+        let root = std::env::temp_dir().join(format!("kollab-rollback-test-{}", std::process::id()));
+        let bundle = root.join("Kollab.app");
+        let incoming = root.join("new/Kollab.app");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::create_dir_all(&incoming).unwrap();
+        std::fs::write(bundle.join("marker"), "old").unwrap();
+        std::fs::write(incoming.join("marker"), "new").unwrap();
+        let staged = Staged { dir: root.join("new"), app: incoming.clone() };
+        assert!(staged.swap(&bundle).is_err());
+        assert_eq!(std::fs::read_to_string(bundle.join("marker")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(incoming.join("marker")).unwrap(), "new");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

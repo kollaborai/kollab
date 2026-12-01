@@ -602,9 +602,14 @@ class ACPOrchestrator:
                                     and value not in option_values(option))
                     if value and (option is None or option.get("currentValue") != value or unadvertised):
                         reported = option.get("currentValue") if option else None
+                        # _restore_options recorded the harness's own reason for a refused pick.
+                        prefix = f"{label} {value} was not applied: "
+                        reason = next(
+                            (n[len(prefix):] for n in self.restore_notices if n.startswith(prefix)), ""
+                        )
                         raise ValueError(
                             f"ACP loadout {label} {value!r} was not applied "
-                            f"(harness reports {reported!r})"
+                            f"(harness reports {reported!r})" + (f": {reason}" if reason else "")
                         )
             self._announce_restore_notices()
             self.event_bus.register_service("acp_orchestrator", self)
