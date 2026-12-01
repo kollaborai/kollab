@@ -20,11 +20,14 @@ def process_start_token(pid: int) -> str | bool | None:
     if sys.platform.startswith("linux"):
         try:
             stat_line = Path(f"/proc/{int(pid)}/stat").read_text(encoding="ascii")
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return None
+        try:
             ticks = stat_line.rpartition(")")[2].split()[19]
             boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
             return f"linux:{boot_id}:{ticks}"
-        except FileNotFoundError:
-            return False
         except (OSError, IndexError, ValueError):
             return None
     try:
