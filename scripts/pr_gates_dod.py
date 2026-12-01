@@ -148,6 +148,7 @@ class DodConfig:
     checks: list[str] = field(default_factory=lambda: list(ALL_CHECKS))
     docs_paths: dict[str, list[str]] = field(default_factory=dict)
     check_name: str = DEFAULT_CHECK_NAME
+    base_max_age_hours: float = 48
     regression: RegressionProfile = field(default_factory=RegressionProfile)
     spec_or_fix_brief_mode: str = "block"
 
@@ -174,6 +175,13 @@ def load_config(path: str | os.PathLike[str]) -> DodConfig:
 
     enabled = bool(section.get("enabled", False))
     check_name = str(section.get("check_name", DEFAULT_CHECK_NAME))
+    base_max_age_hours = section.get("base_max_age_hours", 48)
+    if (
+        isinstance(base_max_age_hours, bool)
+        or not isinstance(base_max_age_hours, (int, float))
+        or not 0 < base_max_age_hours < float("inf")
+    ):
+        raise ConfigError("pr_gates.dod.base_max_age_hours must be a positive number")
 
     checks = _as_str_tuple(
         section.get("checks", list(ALL_CHECKS)), "pr_gates.dod.checks"
@@ -246,6 +254,7 @@ def load_config(path: str | os.PathLike[str]) -> DodConfig:
         checks=list(checks),
         docs_paths=docs_paths,
         check_name=check_name,
+        base_max_age_hours=float(base_max_age_hours),
         regression=regression,
         spec_or_fix_brief_mode=spec_or_fix_brief_mode,
     )
@@ -275,6 +284,8 @@ class PRData:
     default_branch_head: str
     merge_base_sha: str
     commits_behind_base: int
+    merge_base_age_hours: float = 0
+    mergeable: str | None = None
     changed_file_contents: dict[str, str] = field(default_factory=dict)
     comments: tuple["PRComment", ...] = ()
     reviews: tuple["PRReview", ...] = ()
@@ -397,13 +408,13 @@ def _check_threads_resolved(data: PRData) -> str:
     return ""
 
 
-def _check_base_current(data: PRData) -> str:
-    if data.merge_base_sha != data.default_branch_head:
-        return (
-            f"PR head is {data.commits_behind_base} commit(s) behind "
-            f"{data.default_branch} head {data.default_branch_head[:10]} "
-            f"(merge-base {data.merge_base_sha[:10]}); update the branch from main"
-        )
+def _check_base_current(cfg: DodConfig, data: PRData) -> str:
+    age = data.merge_base_age_hours
+    age_detail = f"merge-base age {age:.1f} hours (limit {cfg.base_max_age_hours:g})"
+    if data.mergeable == "CONFLICTING":
+        return f"GitHub reports merge conflict; {age_detail}"
+    if age > cfg.base_max_age_hours:
+        return f"merge-base exceeds maximum age; {age_detail}"
     return ""
 
 
@@ -761,7 +772,7 @@ def evaluate(cfg: DodConfig, data: PRData) -> DoDReport:
         elif name == "threads_resolved":
             detail = _check_threads_resolved(data)
         elif name == "base_current":
-            detail = _check_base_current(data)
+            detail = _check_base_current(cfg, data)
         elif name == "conventional_title":
             detail = _check_conventional_title(data)
         elif name == "linked_issue":
@@ -1029,11 +1040,25 @@ def collect_pr_data(
 
     default_branch = pull["base"]["ref"]
     branch_info = _gh("api", f"repos/{repo}/branches/{default_branch}")
-    # base_current must judge the PR head, not two base-branch facts: a PR
-    # cut from an old point passes or fails by its merge-base with the
-    # target branch, so compare head against the branch tip.
+    # Compare the PR head with the target branch to obtain its merge-base,
+    # age, and conflict state for the base_current gate.
     head_sha = pull["head"]["sha"]
     compare = _gh("api", f"repos/{repo}/compare/{default_branch}...{head_sha}")
+    merge_base_date = compare["merge_base_commit"]["commit"]["committer"]["date"]
+    try:
+        merge_base_timestamp = datetime.fromisoformat(
+            merge_base_date.replace("Z", "+00:00")
+        )
+        if merge_base_timestamp.tzinfo is None:
+            raise ValueError("merge-base date has no timezone")
+    except (AttributeError, ValueError) as exc:
+        raise RuntimeError(
+            "compare response has no valid merge-base committer date; failing closed"
+        ) from exc
+    merge_base_age_hours = max(
+        0.0,
+        (datetime.now(timezone.utc) - merge_base_timestamp).total_seconds() / 3600,
+    )
 
     threads_query = (
         "query($owner: String!, $name: String!, $pr: Int!, $cursor: String) { "
@@ -1174,6 +1199,8 @@ def collect_pr_data(
         default_branch_head=branch_info["commit"]["sha"],
         merge_base_sha=compare["merge_base_commit"]["sha"],
         commits_behind_base=compare["behind_by"],
+        merge_base_age_hours=merge_base_age_hours,
+        mergeable=pull.get("mergeable"),
         changed_file_contents=contents,
         comments=comment_records,
         reviews=reviews,
