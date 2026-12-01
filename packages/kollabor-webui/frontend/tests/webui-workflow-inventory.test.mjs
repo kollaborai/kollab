@@ -71,3 +71,16 @@ test("the chat attachment control has an explicit inventory status", async () =>
   assert.ok(workflow.coverage.length > 0);
   if (workflow.status === "manual") assert.ok(workflow.limitation);
 });
+
+test("reachable controls remain represented in the workflow inventory", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  const requiredControls = [
+    ["Learn topic content and walkthrough", "walkthrough playback"],
+    ["Responsive navigation sidebar", "SidebarTrigger"],
+  ];
+
+  for (const [workflowName, control] of requiredControls) {
+    const workflow = inventory.workflows.find((item) => item.name === workflowName);
+    assert.ok(workflow?.controls.includes(control), `${control} needs an inventory coverage status`);
+  }
+});
