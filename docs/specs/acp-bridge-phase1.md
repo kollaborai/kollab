@@ -8,7 +8,7 @@ adapter/client runs, browser runs or deployment were performed during this pass,
 by explicit instruction. Earlier results below describe an earlier checkpoint
 and do not qualify these changes.
 
-## Current qualification pass (2026-10-14)
+## Qualification pass (2026-10-14)
 
 Executable qualification was subsequently authorized. Full section 9 remains
 open; the evidence below distinguishes source checks, controlled SDK runs, real
@@ -931,8 +931,8 @@ Earlier fake/unit results below must not be reused as proof of this source pass.
 
 ## Earlier checkpoint
 
-This document records the current implementation checkpoint; the canonical
-phase contract remains in `docs/specs/acp-bridge.md`.
+This section records an earlier implementation checkpoint; the canonical phase
+contract remains in `docs/specs/acp-bridge.md`.
 
 implemented in commits 22da746d, 854d3dbb, 557fdebe, fca1178f,
 30ddd1b0, 02a7b848, 0f112962, a51d658d, ebbf1e2f, and e6951da0:
