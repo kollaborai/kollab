@@ -170,6 +170,15 @@
       "limitation": "The Session Controls panel, end-to-end settings workflows and permission-denied workflows are not automated; they need isolated browser scenarios."
     },
     {
+      "name": "Permission decision prompts",
+      "controls": ["Allow once", "Allow session", "Deny", "Allow Session", "Allow Project", "Always Allow Edits"],
+      "states": ["pending permission request", "disabled while submitting", "submission error", "resolved prompt", "built-in and operation-scoped approval choices"],
+      "status": "partial",
+      "suites": [],
+      "coverage": ["src/chat-stream-parts.test.tsx", "No browser workflow is registered in the required parallel suite."],
+      "limitation": "Component tests cover prompt choices and state transitions; browser coverage for pending, disabled, error and operation-specific permission decisions remains manual."
+    },
+    {
       "name": "Hub and remote-agent administration",
       "controls": ["membership", "invitations", "trust and permission actions"],
       "states": ["approval and denial", "remote errors", "recovery and reconnect"],
