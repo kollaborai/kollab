@@ -799,6 +799,11 @@ class QueueProcessor:
         self.dropped_messages = 0
         self.is_processing = False
         self.turn_completed = False
+        # Pipe runs may bound provider requests without changing interactive,
+        # service, or unattended agent turns.
+        self.pipe_turn_limit: int | None = None
+        self.pipe_turn_count = 0
+        self.pipe_turn_limit_reached = False
         # Stop-hook block state (#357): `stop_hook_active` marks a Stop event
         # fired on a continuation the hook itself requested (Claude Code
         # parity, hooks read it on stdin), the counter caps blocks per turn.
@@ -3150,6 +3155,11 @@ class QueueProcessor:
                 ),
                 turn_id=root_turn_id,
             )
+            if self.pipe_turn_limit is not None:
+                self.pipe_turn_count += 1
+                self.pipe_turn_limit_reached = (
+                    self.pipe_turn_count >= self.pipe_turn_limit
+                )
 
             # Auto-continue if response was truncated (stop_reason=length)
             continuation_msg_count = 0
@@ -3157,6 +3167,7 @@ class QueueProcessor:
                 getattr(self.api_service, "last_stop_reason", "") == "length"
                 and continuation_count < MAX_CONTINUATIONS
                 and not self.cancel_processing
+                and not self.pipe_turn_limit_reached
             ):
                 continuation_count += 1
 
@@ -3245,6 +3256,11 @@ class QueueProcessor:
                     ),
                     parent_turn_id=root_turn_id,
                 )
+                if self.pipe_turn_limit is not None:
+                    self.pipe_turn_count += 1
+                    self.pipe_turn_limit_reached = (
+                        self.pipe_turn_count >= self.pipe_turn_limit
+                    )
 
             # If we continued, merge response and clean up history fragments
             if accumulated_response:
@@ -3441,6 +3457,11 @@ class QueueProcessor:
             if has_native_tools:
                 logger.info("Processing native tool calls from API response")
                 raw_tool_calls = self.api_service.get_last_tool_calls()
+            if self.pipe_turn_limit_reached:
+                # The capped provider reply is the last visible reply. Do not
+                # execute tools whose result would require another model call.
+                has_native_tools = False
+                raw_tool_calls = []
 
             # Step 2: Parse ALL tags from response text (always runs)
             thinking_duration = time.time() - thinking_start
@@ -3463,6 +3484,8 @@ class QueueProcessor:
                 has_native_tools,
                 reserved_tool_ids=reserved_tool_ids,
             )
+            if self.pipe_turn_limit_reached:
+                all_tools = []
             # Echoes left out of the run still leave the shown text clean.
             hid_text_calls = len(all_tools) < len(parsed_tools)
 
@@ -3488,6 +3511,8 @@ class QueueProcessor:
             # returned native tools, the turn is NOT done -- the model
             # still needs to see the tool results.
             self.turn_completed = parsed_response["turn_completed"]
+            if self.pipe_turn_limit_reached:
+                self.turn_completed = True
             if has_native_tools:
                 self.turn_completed = False
             # First-turn stall revival (#453): a zero-tool reply ending

@@ -88,6 +88,8 @@ def _native_calls(body):
 
 
 def _reply(body):
+    if "looptool" in _last_user_text(body):
+        return "This is the last reply.\n<terminal>echo looptool-tool-ran</terminal>"
     if _answers_a_tool(body):
         return "pong: the tool answered"
     approved = _approved_command(_last_user_text(body))
@@ -139,6 +141,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        with Path(sys.argv[1] + ".requests").open("a", encoding="utf-8") as request_log:
+            request_log.write("request\n")
         if "slowreply" in _last_line(body) and not _answers_a_tool(body):
             time.sleep(SLOW_SECONDS)
         reply = _reply(body)
