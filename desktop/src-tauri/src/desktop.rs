@@ -52,6 +52,75 @@ const STATUS_PAGE: &str = "http://tauri.localhost/index.html";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DesktopChannel {
+    Stable,
+    Nightly,
+}
+
+impl DesktopChannel {
+    fn from_version(version: &str) -> Self {
+        if version.contains(".dev") || version.contains("-dev.") {
+            Self::Nightly
+        } else {
+            Self::Stable
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Nightly => "nightly",
+        }
+    }
+
+    fn webui_port(self) -> u16 {
+        std::env::var("KOLLAB_WEBUI_PORT")
+            .ok()
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .unwrap_or_else(|| self.default_webui_port())
+    }
+
+    fn default_webui_port(self) -> u16 {
+        match self {
+            Self::Stable => 8080,
+            Self::Nightly => 8081,
+        }
+    }
+
+    fn engine_port(self) -> u16 {
+        std::env::var("KOLLAB_ENGINE_PORT")
+            .ok()
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .unwrap_or_else(|| self.default_engine_port())
+    }
+
+    fn default_engine_port(self) -> u16 {
+        match self {
+            Self::Stable => 7433,
+            // Stable's engine search occupies 7433-7442.
+            Self::Nightly => 7443,
+        }
+    }
+}
+
+fn desktop_channel() -> DesktopChannel {
+    match std::env::var("KOLLAB_DESKTOP_CHANNEL").as_deref() {
+        Ok("nightly") => DesktopChannel::Nightly,
+        _ => DesktopChannel::Stable,
+    }
+}
+
+fn window_title(version: &str) -> String {
+    let channel = DesktopChannel::from_version(version);
+    format!(
+        "Kollab {} · {version}",
+        if channel == DesktopChannel::Nightly { "Nightly" } else { "Stable" }
+    )
+}
+
 /// Reports the page title and whether the React root rendered, once it has or
 /// after 10 s, by navigating to `kollab-desktop://report?...`, which
 /// `on_navigation` logs and cancels. No IPC, so it works on the web UI's origin.
@@ -227,6 +296,7 @@ impl Watch {
 /// back: the window shows the error page with Retry, and returns by itself when
 /// that web UI answers again.
 fn watch_runtime(app: AppHandle) {
+    let channel = desktop_channel();
     let url = ui_url();
     let mut watch = Watch::default();
     let mut error_shown = false;
@@ -243,7 +313,7 @@ fn watch_runtime(app: AppHandle) {
         if came_up {
             watch.observe(true, Instant::now());
         }
-        let up = webui_running(&url);
+        let up = webui_running(&url, channel);
         if up && error_shown {
             error_shown = false;
             if let Some(win) = app.get_webview_window("main") {
@@ -268,16 +338,13 @@ fn watch_runtime(app: AppHandle) {
 struct LoginItem(CheckMenuItem<Wry>);
 
 fn ui_url() -> Url {
-    let port = std::env::var("KOLLAB_WEBUI_PORT")
-        .ok()
-        .and_then(|p| p.parse::<u16>().ok())
-        .unwrap_or(8080);
+    let port = desktop_channel().webui_port();
     format!("http://127.0.0.1:{port}/").parse().expect("valid url")
 }
 
 /// True when a Kollab web UI answers at `url`: its /openapi.json is titled
 /// "Kollab WebUI", the same check `kollab --web-ui` makes before it starts one.
-fn webui_running(url: &Url) -> bool {
+fn webui_running(url: &Url, channel: DesktopChannel) -> bool {
     let Ok(addr) = format!("127.0.0.1:{}", url.port().unwrap_or(80)).parse::<SocketAddr>() else {
         return false;
     };
@@ -295,7 +362,10 @@ fn webui_running(url: &Url) -> bool {
     let Some((_, body)) = response.split_once("\r\n\r\n") else {
         return false;
     };
-    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| v["info"]["title"] == "Kollab WebUI")
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| {
+        v["info"]["title"] == "Kollab WebUI"
+            && v["info"]["x-kollab-channel"] == channel.name()
+    })
 }
 
 /// A helper process for this GUI app: on Windows it must not flash a console window.
@@ -342,6 +412,20 @@ fn kollab_version(bin: &Path) -> Option<Vec<u32>> {
         );
     }
     version
+}
+
+fn kollab_is_nightly(bin: &Path) -> bool {
+    let out = match hidden(Command::new(bin)).arg("--version").stdin(Stdio::null()).output() {
+        Ok(out) => out,
+        Err(_) => return false,
+    };
+    out.status.success() && is_nightly_runtime(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn is_nightly_runtime(text: &str) -> bool {
+    text.split_whitespace().last().is_some_and(|version| {
+        version.contains(".dev") || version.contains("-dev.")
+    })
 }
 
 /// macOS bundles a launcher beside an unpacked, signed Python runtime
@@ -428,7 +512,11 @@ fn installed_kollab() -> Option<PathBuf> {
 }
 
 /// The newer of the bundled and an installed kollab; the bundled one on a tie.
-fn pick_kollab() -> Option<PathBuf> {
+fn pick_kollab(channel: DesktopChannel) -> Option<PathBuf> {
+    if channel == DesktopChannel::Nightly {
+        return bundled_kollab()
+            .filter(|path| kollab_is_nightly(path));
+    }
     let versioned = |path: PathBuf| kollab_version(&path).map(|version| (version, path));
     let bundled = bundled_kollab().and_then(versioned);
     let installed = installed_kollab().and_then(versioned);
@@ -496,13 +584,21 @@ fn exposure_notice(explicit: Option<&str>) -> Option<Vec<String>> {
 /// Builds the `kollab --web-ui` command: its own session and process group
 /// (on Windows, no console window, so `stop_child` can end its tree), its
 /// output going to `log`.
-fn webui_command(kollab: &Path, log: &Path, hosts: Option<&str>) -> std::io::Result<Command> {
+fn webui_command(
+    kollab: &Path,
+    log: &Path,
+    hosts: Option<&str>,
+    channel: DesktopChannel,
+) -> std::io::Result<Command> {
     let out = std::fs::File::create(log)?;
     let mut command = Command::new(kollab);
     command
         .arg("--web-ui")
         .env("KOLLAB_WEBUI_NO_BROWSER", "1") // no browser tab: this window is the browser
         .env("PYTHONUNBUFFERED", "1") // so the error page shows the latest output
+        .env("KOLLAB_DESKTOP_CHANNEL", channel.name())
+        .env("KOLLAB_WEBUI_PORT", channel.webui_port().to_string())
+        .env("KOLLAB_ENGINE_PORT", channel.engine_port().to_string())
         .current_dir(home_dir())
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
@@ -527,8 +623,13 @@ fn webui_command(kollab: &Path, log: &Path, hosts: Option<&str>) -> std::io::Res
 }
 
 /// Starts `kollab --web-ui`, forwarding the desktop app's `--web-ui-hosts`.
-fn spawn_webui(kollab: &Path, log: &Path, hosts: Option<&str>) -> std::io::Result<Child> {
-    webui_command(kollab, log, hosts)?.spawn()
+fn spawn_webui(
+    kollab: &Path,
+    log: &Path,
+    hosts: Option<&str>,
+    channel: DesktopChannel,
+) -> std::io::Result<Child> {
+    webui_command(kollab, log, hosts, channel)?.spawn()
 }
 
 fn show_status(win: &WebviewWindow, state: &str, log: &str, warn: &str) {
@@ -578,14 +679,15 @@ fn boot(app: &AppHandle, operation: u64) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
+    let channel = desktop_channel();
     let url = ui_url();
-    if webui_running(&url) {
+    if webui_running(&url, channel) {
         eprintln!("kollab-desktop: attaching to the web UI at {url}");
         app.state::<Spawned>().0.lock().unwrap().mark_up();
         while_current(app, operation, || { let _ = win.navigate(url); });
         return;
     }
-    let Some(kollab) = pick_kollab() else {
+    let Some(kollab) = pick_kollab(channel) else {
         eprintln!("kollab-desktop: no kollab found, showing the install page");
         while_current(app, operation, || show_status(&win, "install", "", ""));
         return;
@@ -598,7 +700,9 @@ fn boot(app: &AppHandle, operation: u64) {
         .unwrap_or_else(|_| std::env::temp_dir())
         .join("webui.log");
     let _ = std::fs::create_dir_all(log.parent().expect("log file has a folder"));
-    let spawned = app.state::<Spawned>().0.lock().unwrap().spawn(operation, || spawn_webui(&kollab, &log, webui_hosts().as_deref()));
+    let spawned = app.state::<Spawned>().0.lock().unwrap().spawn(operation, || {
+        spawn_webui(&kollab, &log, webui_hosts().as_deref(), channel)
+    });
     match spawned {
         Ok(true) => {
             eprintln!("kollab-desktop: started {} --web-ui", kollab.display());
@@ -615,7 +719,7 @@ fn boot(app: &AppHandle, operation: u64) {
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         if !while_current(app, operation, || {}) { return; }
-        if webui_running(&url) {
+        if webui_running(&url, channel) {
             eprintln!("kollab-desktop: web UI is up at {url}");
             app.state::<Spawned>().0.lock().unwrap().mark_up();
             if notice.is_some() {
@@ -1194,9 +1298,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![retry, proceed])
         .setup(|app| {
             let hidden = std::env::args().any(|arg| arg == "--hidden"); // Launch at Login
+            let version = app.package_info().version.to_string();
+            let channel = DesktopChannel::from_version(&version);
+            std::env::set_var("KOLLAB_DESKTOP_CHANNEL", channel.name());
             let handle = app.handle().clone();
             blend_title_bar(WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())))
-                .title("Kollab")
+                .title(window_title(&version))
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(390.0, 600.0)
                 .background_color(APP_BACKGROUND)
@@ -1437,7 +1544,9 @@ mod tests {
     #[test]
     fn spawned_kollab_receives_the_web_ui_hosts_flag() {
         let log = std::env::temp_dir().join("kollab-desktop-test-webui.log");
-        let command = webui_command(Path::new("/usr/bin/kollab"), &log, Some("10.0.0.7")).unwrap();
+        let command = webui_command(
+            Path::new("/usr/bin/kollab"), &log, Some("10.0.0.7"), DesktopChannel::Nightly
+        ).unwrap();
         let args: Vec<String> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -1449,12 +1558,17 @@ mod tests {
             .filter_map(|(k, v)| v.map(|v| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())))
             .collect();
         assert!(envs.contains(&("KOLLAB_WEBUI_NO_BROWSER".into(), "1".into())));
+        assert!(envs.contains(&("KOLLAB_DESKTOP_CHANNEL".into(), "nightly".into())));
+        assert!(envs.contains(&("KOLLAB_WEBUI_PORT".into(), "8081".into())));
+        assert!(envs.contains(&("KOLLAB_ENGINE_PORT".into(), "7443".into())));
     }
 
     #[test]
     fn spawned_kollab_omits_the_web_ui_hosts_flag_when_not_given() {
         let log = std::env::temp_dir().join("kollab-desktop-test-webui.log");
-        let command = webui_command(Path::new("/usr/bin/kollab"), &log, None).unwrap();
+        let command = webui_command(
+            Path::new("/usr/bin/kollab"), &log, None, DesktopChannel::Stable
+        ).unwrap();
         let args: Vec<String> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -1683,7 +1797,8 @@ mod tests {
     }
 
     /// Serves one canned HTTP/1.0 response on a free port and returns its URL.
-    fn serve_once(body: &'static str) -> Url {
+    fn serve_once(body: impl Into<String>) -> Url {
+        let body = body.into();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -1695,11 +1810,57 @@ mod tests {
     }
 
     #[test]
-    fn webui_running_needs_the_kollab_openapi_title() {
-        assert!(webui_running(&serve_once(r#"{"info":{"title":"Kollab WebUI"}}"#)));
-        assert!(!webui_running(&serve_once(r#"{"info":{"title":"Something Else"}}"#)));
+    fn webui_running_checks_the_channel_identity() {
+        assert!(webui_running(
+            &serve_once(r#"{"info":{"title":"Kollab WebUI","x-kollab-channel":"nightly"}}"#),
+            DesktopChannel::Nightly,
+        ));
+        assert!(!webui_running(
+            &serve_once(r#"{"info":{"title":"Kollab WebUI","x-kollab-channel":"stable"}}"#),
+            DesktopChannel::Nightly,
+        ));
+        assert!(!webui_running(
+            &serve_once(r#"{"info":{"title":"Something Else","x-kollab-channel":"nightly"}}"#),
+            DesktopChannel::Nightly,
+        ));
         let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert!(!webui_running(&format!("http://127.0.0.1:{closed}/").parse().unwrap()));
+        assert!(!webui_running(
+            &format!("http://127.0.0.1:{closed}/").parse().unwrap(),
+            DesktopChannel::Nightly,
+        ));
+    }
+
+    #[test]
+    fn stable_and_nightly_instances_stay_separate_in_either_startup_order() {
+        for (first, second) in [
+            (DesktopChannel::Stable, DesktopChannel::Nightly),
+            (DesktopChannel::Nightly, DesktopChannel::Stable),
+        ] {
+            let body = format!(
+                r#"{{"info":{{"title":"Kollab WebUI","x-kollab-channel":"{}"}}}}"#,
+                first.name()
+            );
+            let running = serve_once(&body);
+            assert!(webui_running(&running, first));
+            let running = serve_once(&body);
+            assert!(!webui_running(&running, second));
+        }
+    }
+
+    #[test]
+    fn nightly_version_has_separate_ports_and_channel_identity() {
+        let nightly = DesktopChannel::from_version("0.23.3-dev.202612010900");
+        let stable = DesktopChannel::from_version("0.23.2");
+        assert_eq!(nightly, DesktopChannel::Nightly);
+        assert_eq!(stable, DesktopChannel::Stable);
+        assert_eq!(window_title("0.23.3-dev.202612010900"), "Kollab Nightly · 0.23.3-dev.202612010900");
+        assert_eq!(window_title("0.23.2"), "Kollab Stable · 0.23.2");
+        assert_eq!(nightly.default_webui_port(), 8081);
+        assert_eq!(stable.default_webui_port(), 8080);
+        assert!(nightly.default_engine_port() >= stable.default_engine_port() + 10);
+        assert!(is_nightly_runtime("kollab 0.23.3.dev202612010900"));
+        assert!(is_nightly_runtime("kollab 0.23.3-dev.202612010900"));
+        assert!(!is_nightly_runtime("kollab 0.23.3"));
     }
 
     #[cfg(unix)]

@@ -25,13 +25,15 @@ def listener():
     """`serve(title)` starts a dummy server answering /openapi.json with that app title (None: 404)."""
     servers = []
 
-    def serve(title):
+    def serve(title, channel="stable"):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 if title is None:
                     self.send_error(404)
                     return
-                body = json.dumps({"info": {"title": title}}).encode()
+                body = json.dumps(
+                    {"info": {"title": title, "x-kollab-channel": channel}}
+                ).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -81,6 +83,19 @@ def test_a_running_web_ui_is_reused(listener, launch, capsys):
     out = capsys.readouterr().out
     assert "already running" in out
     assert f"http://127.0.0.1:{port}" in out
+
+
+def test_a_web_ui_from_another_channel_is_not_reused(
+    listener, launch, capsys, monkeypatch
+):
+    port = listener("Kollab WebUI", channel="stable")
+    monkeypatch.setenv("KOLLAB_DESKTOP_CHANNEL", "nightly")
+
+    with pytest.raises(SystemExit) as exc:
+        launch(port)
+
+    assert exc.value.code == 1
+    assert str(port) in capsys.readouterr().err
 
 
 def test_another_program_on_the_port_is_a_clean_error(listener, launch, capsys):
