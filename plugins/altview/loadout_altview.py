@@ -628,7 +628,12 @@ class LoadoutListAltView(AltView):
                 self.result_activated = True
                 self.result_loadout = activated
             else:
-                self._activate_error = f"could not verify selection '{loadout.name}'."
+                message = (
+                    "could not verify selection"
+                    if getattr(loadout, "session_only", False)
+                    else "could not activate"
+                )
+                self._activate_error = f"{message} '{loadout.name}'."
         except asyncio.TimeoutError:
             self._activate_error = "activation timed out after 20s."
         except asyncio.CancelledError:
