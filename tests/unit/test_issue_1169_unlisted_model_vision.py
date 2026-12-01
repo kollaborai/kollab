@@ -13,6 +13,28 @@ from kollabor_ai.providers.models import (
 )
 
 
+def test_explicit_provider_vision_support_overrides_catalog_denial(
+    tmp_path, monkeypatch
+):
+    import kollabor_ai.api_communication_service as api_service
+
+    config = MagicMock()
+    config.get = lambda key, default=None: default
+    profile = MagicMock()
+    profile.get_provider.return_value = "openai"
+    profile.get_model.return_value = "gpt-4"
+    service = APICommunicationService(config, tmp_path, profile)
+    provider = MagicMock()
+    provider.provider_name = "openai"
+    provider.model = "gpt-4"
+    provider.supports_vision = True
+    service._provider = provider
+
+    monkeypatch.setattr(api_service, "may_support_vision", lambda *_args: False)
+
+    assert service.supports_image_input() is True
+
+
 @pytest.mark.asyncio
 async def test_unlisted_model_image_reaches_native_provider_request(tmp_path):
     config = MagicMock()
