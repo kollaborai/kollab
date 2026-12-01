@@ -105,39 +105,64 @@ def _selectors(prelude: str) -> list[str]:
     return selectors
 
 
+def _function_end(source: str, opening: int) -> int | None:
+    depth = 1
+    quote: str | None = None
+    escaped = False
+    index = opening + 1
+    while index < len(source):
+        char = source[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
 def _outside_scope(selector: str, scope: re.Pattern[str]) -> bool:
     selector = re.sub(r"/\*.*?\*/", "", selector, flags=re.DOTALL)
     lowered = selector.lower()
     pieces = []
     cursor = 0
     while True:
-        start = lowered.find(":not(", cursor)
-        if start < 0:
+        matches = [position for pseudo in (":not(", ":has(") if (position := lowered.find(pseudo, cursor)) >= 0]
+        if not matches:
             pieces.append(selector[cursor:])
             break
+        start = min(matches)
         pieces.append(selector[cursor:start])
-        depth = 1
-        index = start + len(":not(")
-        quote: str | None = None
-        escaped = False
-        while index < len(selector) and depth:
-            char = selector[index]
-            if quote:
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == quote:
-                    quote = None
-            elif char in "\"'":
-                quote = char
-            elif char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-            index += 1
-        cursor = index
-    return not scope.search("".join(pieces))
+        opening = lowered.find("(", start)
+        closing = _function_end(selector, opening)
+        if closing is None:
+            pieces.append(selector[start:])
+            break
+        cursor = closing + 1
+    selector = "".join(pieces)
+    lowered = selector.lower()
+    matches = [position for pseudo in (":is(", ":where(") if (position := lowered.find(pseudo)) >= 0]
+    if matches:
+        start = min(matches)
+        opening = lowered.find("(", start)
+        closing = _function_end(selector, opening)
+        if closing is not None:
+            alternatives = _selectors(selector[opening + 1:closing])
+            return any(
+                _outside_scope(selector[:start] + alternative + selector[closing + 1:], scope)
+                for alternative in alternatives
+            )
+    return not scope.search(selector)
 
 
 def _find_unscoped(source: str, plugin_id: str, limit: int) -> list[str]:
