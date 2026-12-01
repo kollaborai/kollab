@@ -106,6 +106,8 @@ class OpenAIResponsesTransformer:
         return UsageInfo(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            prompt_tokens_known=any(usage.get(k) is not None for k in ("input_tokens", "prompt_tokens")),
+            completion_tokens_known=any(usage.get(k) is not None for k in ("output_tokens", "completion_tokens")),
             total_tokens=total_tokens,
             cache_creation_tokens=cache_write_tokens,
             cache_read_tokens=cached_tokens,
@@ -152,7 +154,8 @@ class OpenAIResponsesTransformer:
                 f"status={response.get('status', 'unknown') if response else 'N/A'}"
             )
             # Return empty text response instead of crashing
-            usage = UsageInfo(prompt_tokens=0, completion_tokens=0, total_tokens=0)
+            usage = UsageInfo(prompt_tokens=0, completion_tokens=0, total_tokens=0,
+                              prompt_tokens_known=False, completion_tokens_known=False)
             return UnifiedResponse(
                 content=[TextContent(text="")],
                 usage=usage,

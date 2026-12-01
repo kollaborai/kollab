@@ -34,7 +34,6 @@ function ViewLoading() {
   );
 }
 import { AppsDialog } from "@/components/apps/AppsDialog";
-import { PrChainDialog } from "@/components/pr-chain/PrChainDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
@@ -416,7 +415,7 @@ function RuntimeShell({
           variant="outline"
           size="sm"
           aria-label="Session Controls"
-          className="h-8 shrink-0 gap-1.5 px-2"
+          className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
           onClick={() => setPanelSheetOpen(true)}
         >
           <SlidersHorizontal className="size-4" />
@@ -461,7 +460,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
+                queuePanel={<WebQueuePanelMount />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -566,7 +565,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [studioFocus, setStudioFocus] = useState<StudioFocus | null>(null);
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
-  const [prChainOpen, setPrChainOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [agentLibraryInitialTab, setAgentLibraryInitialTab] = useState<"rosters" | "teams">("rosters");
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
@@ -1257,6 +1255,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const deleteSession = async (sessionId: string) => {
     openedRef.current = true;
     const operation = ++operationRef.current;
+    setError(null);
     setBusy(true);
     setBusyMessage("Stopping session…");
     try {
@@ -1280,7 +1279,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       // Otherwise the open chat stays as it is; the session list is already refreshed.
     } catch (reason) {
       if (operation === operationRef.current) {
-        setError(errorText(reason));
+        setError(`This session was not deleted. ${errorText(reason)}`);
       }
     } finally {
       if (operation === operationRef.current) {
@@ -1305,7 +1304,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         : [...sessions, await api.getSession(sessionId)];
       if (operation !== operationRef.current) return false;
       setSessions(nextSessions);
+      // The error notice describes the chat that was open when it happened; opening another clears it.
       setActiveId(sessionId);
+      setError(null);
       setOpening(null);
       return true;
     } catch (reason) {
@@ -1474,7 +1475,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onSettings={() => openSettings()}
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
           onLearn={() => navigateToLearn()}
-          onPrChain={() => setPrChainOpen(true)}
           onWhatsNew={navigateToWhatsNew}
           onStudio={() => {
             setStudioFocus(null);
@@ -1528,7 +1528,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onOpenChange={setWhatsNewDialogOpen}
           onSeeAllChanges={navigateToWhatsNew}
         />
-        <PrChainDialog api={api} open={prChainOpen} onOpenChange={setPrChainOpen} />
         <PluginModalHost />
         {activeSession ? (
           <AppsDialog
@@ -1663,6 +1662,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             </NoticeBar>
           ) : null}
           <PluginNotices />
+          {activeSession && error ? (
+            <NoticeBar urgent onDismiss={() => setError(null)}>
+              {error}
+            </NoticeBar>
+          ) : null}
           {activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">

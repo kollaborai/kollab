@@ -226,6 +226,7 @@ class LoadoutListAltView(AltView):
 
     def _apply_filter(self) -> None:
         q = self._query.lower().strip()
+        terms = q.split()
         view_sections: List[Tuple[str, List[Any], bool]] = []
         items: List[Any] = []
         total = 0
@@ -234,7 +235,14 @@ class LoadoutListAltView(AltView):
             visible = rows
             if q:
                 visible = [
-                    r for r in rows if q in r.name.lower() or q in r.model.lower()
+                    r for r in rows
+                    if all(
+                        term in " ".join(
+                            str(getattr(r, field, ""))
+                            for field in ("name", "model", "provider_profile", "effort")
+                        ).lower()
+                        for term in terms
+                    )
                 ]
             # Unfiltered, an empty section still renders with a placeholder so
             # a provider that serves nothing is visibly distinct from one that
@@ -506,6 +514,13 @@ class LoadoutListAltView(AltView):
 
     async def _run_activate(self, loadout: Any) -> None:
         try:
+            # Session choices have no atomic, session-owned activation contract.
+            # Reject a stale row before consulting any local or attached service.
+            if getattr(loadout, "session_only", False):
+                self._activate_error = (
+                    "Session-only choices are unavailable; select a saved loadout."
+                )
+                return
             activated = await asyncio.wait_for(
                 self._manager.activate(loadout, self._event_bus), timeout=20.0
             )

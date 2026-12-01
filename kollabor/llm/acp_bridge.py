@@ -80,6 +80,7 @@ class ACPProfile:
     pass_env: tuple[str, ...] = ()
     workspace: str | None = None
     mcp_servers: tuple[dict[str, Any], ...] = ()
+    session_mode: str | None = None
 
     BUILTIN_PROFILES: ClassVar[dict[str, dict[str, Any]]] = {
         "claude-code": {
@@ -129,6 +130,7 @@ class ACPProfile:
             pass_env=tuple(str(item) for item in (value.get("pass_env") or ())),
             workspace=value.get("workspace"),
             mcp_servers=tuple(value.get("mcp_servers") or ()),
+            session_mode=value.get("session_mode"),
         )
 
     @classmethod
@@ -766,6 +768,9 @@ class ACPRunner:
         self._permission_cancel_tasks: dict[tuple[str, int], asyncio.Task[None]] = {}
         self.cancel_timeout = 30.0
         self.session_id: str | None = None
+        self.session_modes: dict[str, Any] = {}
+        self.session_mode: str | None = None
+        self.session_mode_callback: Callable[["ACPRunner"], Awaitable[None]] | None = None
         self._connection: Any = None
         self._process: Any = None
         self._group_anchor: socket.socket | None = None
@@ -1012,6 +1017,7 @@ class ACPRunner:
                         or 60
                     ))
                     self.config_options = self._wire_config_options(resumed)
+                    result = resumed
                     self.resume_mode = "resumed"
                 elif self.capabilities.get("loadSession"):
                     loaded = await asyncio.wait_for(self._connection.load_session(
@@ -1023,6 +1029,7 @@ class ACPRunner:
                         or 60
                     ))
                     self.config_options = self._wire_config_options(loaded)
+                    result = loaded
                     self.resume_mode = "loaded"
                 elif managed_upgrade:
                     raise ACPError("the updated Codex adapter does not offer session resume or load")
@@ -1054,6 +1061,12 @@ class ACPRunner:
             ))
             self.session_id = str(result.sessionId)
             self.config_options = self._wire_config_options(result)
+        modes = getattr(result, "modes", None)
+        self.session_modes = (modes.model_dump(by_alias=True, exclude_none=True)
+                              if hasattr(modes, "model_dump") else modes or {})
+        self.session_mode = self.session_modes.get("currentModeId")
+        if self.session_mode_callback is not None:
+            await self.session_mode_callback(self)
         self._resume_binding = None
         self._preface_pending = self.resume_mode == "fresh"
         self.generation = self.generation + 1 if self.generation else 1

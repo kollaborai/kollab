@@ -536,8 +536,10 @@ class OpenAIResponseTransformer:
         if usage and _has_openai_usage_fields(usage):
             cache_read, cache_creation = _openai_cache_tokens(usage)
             usage_info = UsageInfo(
-                prompt_tokens=usage.get("prompt_tokens", 0),
-                completion_tokens=usage.get("completion_tokens", 0),
+                prompt_tokens=usage.get("prompt_tokens", 0) or 0,
+                completion_tokens=usage.get("completion_tokens", 0) or 0,
+                prompt_tokens_known=usage.get("prompt_tokens") is not None,
+                completion_tokens_known=usage.get("completion_tokens") is not None,
                 total_tokens=usage.get("total_tokens", 0),
                 cache_read_tokens=cache_read,
                 cache_creation_tokens=cache_creation,
@@ -737,8 +739,10 @@ class OpenAIResponseTransformer:
         usage_dict = response.get("usage", {})
         cached, cache_creation = _openai_cache_tokens(usage_dict)
         usage = UsageInfo(
-            prompt_tokens=usage_dict.get("prompt_tokens", 0),
-            completion_tokens=usage_dict.get("completion_tokens", 0),
+            prompt_tokens=usage_dict.get("prompt_tokens", 0) or 0,
+            completion_tokens=usage_dict.get("completion_tokens", 0) or 0,
+            prompt_tokens_known=usage_dict.get("prompt_tokens") is not None,
+            completion_tokens_known=usage_dict.get("completion_tokens") is not None,
             total_tokens=usage_dict.get("total_tokens", 0),
             cache_read_tokens=cached,
             cache_creation_tokens=cache_creation,
@@ -870,11 +874,13 @@ class AnthropicResponseTransformer:
             stop_reason = {"max_tokens": "length", "tool_use": "tool_calls"}.get(
                 stop_reason, stop_reason
             )
-            if output_tokens or input_tokens or cache_creation or cache_read:
+            if usage:
                 total_input = input_tokens + cache_creation + cache_read
                 usage_info = UsageInfo(
                     prompt_tokens=total_input,
                     completion_tokens=output_tokens,
+                    prompt_tokens_known=usage.get("input_tokens") is not None,
+                    completion_tokens_known=usage.get("output_tokens") is not None,
                     total_tokens=total_input + output_tokens,
                     cache_creation_tokens=cache_creation,
                     cache_read_tokens=cache_read,
@@ -896,7 +902,7 @@ class AnthropicResponseTransformer:
             cache_creation = usage.get("cache_creation_input_tokens", 0)
             cache_read = usage.get("cache_read_input_tokens", 0)
             # Emit usage if ANY of these counters have data
-            if input_tokens or cache_creation or cache_read:
+            if usage:
                 # cache_read_tokens are NOT included in input_tokens by
                 # anthropic - they're reported separately. Sum for total.
                 total_input = input_tokens + cache_creation + cache_read
@@ -905,6 +911,8 @@ class AnthropicResponseTransformer:
                     usage=UsageInfo(
                         prompt_tokens=total_input,
                         completion_tokens=0,
+                        prompt_tokens_known=usage.get("input_tokens") is not None,
+                        completion_tokens_known=usage.get("output_tokens") is not None,
                         total_tokens=total_input,
                         cache_creation_tokens=cache_creation,
                         cache_read_tokens=cache_read,
@@ -998,6 +1006,8 @@ class AnthropicResponseTransformer:
         usage = UsageInfo(
             prompt_tokens=total_input,
             completion_tokens=output_tokens,
+            prompt_tokens_known=usage_dict.get("input_tokens") is not None,
+            completion_tokens_known=usage_dict.get("output_tokens") is not None,
             total_tokens=total_input + output_tokens,
             cache_creation_tokens=cache_creation,
             cache_read_tokens=cache_read,

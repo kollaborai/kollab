@@ -7,7 +7,8 @@ Two PRs never write the same file, so their entries cannot conflict. See ``chang
 
     python scripts/changelog.py check [--diff-base REV] [--branch NAME]
         Validate the entry files. With --diff-base, also refuse a direct edit of either changelog copy
-        between REV and HEAD, unless the branch starts with release/ or changelog/.
+        between REV and HEAD, unless the branch starts with release/, changelog/, or codex/release-.
+        A merge-flow/batch- branch is exempt only when the root project version changes.
     python scripts/changelog.py build
         Put every entry first under its heading in ``## [Unreleased]`` of both copies (one heading per
         section, Keep a Changelog order), keep the copies byte-identical, and delete the entry files.
@@ -19,12 +20,14 @@ import argparse
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = ("added", "changed", "deprecated", "removed", "fixed", "security")
 COPIES = ("CHANGELOG.md", "kollabor/updates/CHANGELOG.md")
-EDIT_BRANCHES = ("release/", "changelog/")
+EDIT_BRANCHES = ("release/", "changelog/", "codex/release-")
+BATCH_BRANCH = "merge-flow/batch-"
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(%s)\.md$" % "|".join(SECTIONS))
 UNRELEASED = "## [Unreleased]"
 
@@ -62,6 +65,24 @@ def direct_edits(root: Path, base: str) -> list[str]:
         cwd=root, capture_output=True, text=True, check=True,
     ).stdout
     return out.split()
+
+
+def has_release_version_change(root: Path, base: str) -> bool:
+    """Whether the root project's version differs between ``base`` and HEAD."""
+    versions = []
+    for revision in (base, "HEAD"):
+        try:
+            text = subprocess.run(
+                ["git", "show", f"{revision}:pyproject.toml"],
+                cwd=root, capture_output=True, text=True, check=True,
+            ).stdout
+            project = tomllib.loads(text).get("project")
+        except (subprocess.CalledProcessError, tomllib.TOMLDecodeError):
+            return False
+        if not isinstance(project, dict) or not isinstance(project.get("version"), str):
+            return False
+        versions.append(project["version"])
+    return versions[0] != versions[1]
 
 
 def fold(text: str, entries: dict[str, list[str]]) -> str:
@@ -144,7 +165,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         print(f"folded {count} {'entry' if count == 1 else 'entries'} into {' and '.join(COPIES)}")
         return 0
     found = problems(root)
-    if args.diff_base and not args.branch.startswith(EDIT_BRANCHES):
+    release_batch = False
+    if args.diff_base and args.branch.startswith(BATCH_BRANCH):
+        release_batch = has_release_version_change(root, args.diff_base)
+    if args.diff_base and not (args.branch.startswith(EDIT_BRANCHES) or release_batch):
         for copy in direct_edits(root, args.diff_base):
             found.append(
                 f"{copy}: edited directly. Put the entry in changes/<issue>.<section>.md "

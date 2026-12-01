@@ -27,7 +27,12 @@ describe("PhoneLink frame codec", () => {
     expect(new TextDecoder().decode(encoded.subarray(0, PHONE_FRAME_PREFIX.length)))
       .toBe(PHONE_FRAME_PREFIX);
     expect(encoded.byteLength).toBeLessThan(original.byteLength);
-    expect(await decodePhoneFrame(encoded)).toEqual(original);
+    const decoded = await decodePhoneFrame(encoded);
+    // Compare the bytes directly: vitest's toEqual walks every element of this 200 KB array
+    // and runs past the 5 s test timeout by itself.
+    expect(decoded).toBeInstanceOf(Uint8Array);
+    expect(decoded.byteLength).toBe(original.byteLength);
+    expect(decoded.findIndex((byte, index) => byte !== original[index]), "first differing byte").toBe(-1);
   });
 
   it("preserves legacy raw packets and rejects oversized inputs", async () => {

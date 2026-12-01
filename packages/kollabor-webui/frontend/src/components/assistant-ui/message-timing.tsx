@@ -46,7 +46,7 @@ export const MessageTimingBadge: FC = () => {
           <button
             type="button"
             aria-label="Response timing"
-            className="aui-message-timing text-muted-foreground hover:bg-accent hover:text-accent-foreground ms-1 h-6 rounded-md px-1.5 font-mono text-xs tabular-nums transition-colors"
+            className="aui-message-timing text-muted-foreground hover:bg-accent hover:text-accent-foreground ms-1 h-6 rounded-md px-1.5 font-mono text-xs tabular-nums transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             {formatDuration(timing.totalStreamTime)}
           </button>

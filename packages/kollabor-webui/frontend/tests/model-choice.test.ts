@@ -20,14 +20,26 @@ test("every typed word must match: 'codex luna max' finds Codex CLI's luna at ma
 function fakeApi(
   results: Record<string, { ok: boolean; message?: string } | Error> = {},
   running?: { model: string; effort: string },
-  record: { model: string; effort: string; profile?: string } = { model: "old-model", effort: "" },
+  record: {
+    model: string;
+    effort: string;
+    profile?: string;
+    model_override_env?: string;
+    effort_override_env?: string;
+  } = { model: "old-model", effort: "" },
 ) {
   const calls: unknown[][] = [];
   const api = {
     // The engine answers with what the agent now runs: the pick, unless something outranks it.
     setSessionProfile: async (...args: unknown[]) => (
       calls.push(["profile", ...args]),
-      { session_id: "s1", model: running?.model ?? args[2], effort: running?.effort ?? args[3] }
+      {
+        session_id: "s1",
+        model: running?.model ?? args[2],
+        effort: running?.effort ?? args[3],
+        model_override_env: record.model_override_env,
+        effort_override_env: record.effort_override_env,
+      }
     ),
     // A result for "pick:gpt-6-luna" answers only that model's pick; one for "pick", every pick.
     panelAction: async (...args: unknown[]) => {
@@ -106,11 +118,20 @@ test("a default pick sends an empty effort, which clears an earlier level", asyn
   );
 });
 
-test("a native pick an environment variable outranks is an error, not a pick shown as applied", async () => {
-  const { api } = fakeApi({}, { model: "gpt-5.4", effort: "low" });
+test("a native pick names the environment variables that actually outrank it", async () => {
+  const { api } = fakeApi(
+    {},
+    { model: "gpt-5.4", effort: "low" },
+    {
+      model: "gpt-5.4",
+      effort: "low",
+      model_override_env: "KOLLAB_OPENAI_OAUTH_MODEL",
+      effort_override_env: "KOLLAB_EFFORT",
+    },
+  );
   await assert.rejects(
     applyModelChoice(api, { session_id: "s1", profile: "openai-oauth" }, { ...oauthLuna, effort: "high" }),
-    /kept gpt-5\.4 · low\. KOLLAB_OPENAI_OAUTH_MODEL/,
+    /kept gpt-5\.4 · low\. KOLLAB_OPENAI_OAUTH_MODEL and KOLLAB_EFFORT override the selection\./,
   );
   // Amazonite on #553 round 6: the switch applied, but the panel kept the old session.
   const error = await applyModelChoice(api, { session_id: "s1", profile: "openai-oauth" }, oauthLuna).catch((e) => e);

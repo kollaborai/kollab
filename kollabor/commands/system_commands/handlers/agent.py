@@ -590,6 +590,37 @@ Generate ONE file at a time using @@@FILE blocks. Match the quality and depth of
         if not agent:
             return None
 
+        if agent.source != "local":
+            return {
+                "title": f"Edit Agent: {agent_name}",
+                "footer": "Esc close",
+                "sections": [
+                    {
+                        "title": "Editing unavailable",
+                        "widgets": [
+                            {
+                                "type": "label",
+                                "label": "Read-only",
+                                "value": (
+                                    f"This {agent.source} agent is read-only in /agent. "
+                                    "Use the Web UI's System Prompts page to edit "
+                                    "its prompt sections, or create a project agent "
+                                    "to change its settings."
+                                ),
+                            }
+                        ],
+                    }
+                ],
+                "actions": [
+                    {
+                        "key": "Escape",
+                        "label": "Close",
+                        "action": "cancel",
+                        "style": "secondary",
+                    }
+                ],
+            }
+
         # Get available profiles for dropdown
         profile_options = ["(none)"]
         if self.profile_manager:
