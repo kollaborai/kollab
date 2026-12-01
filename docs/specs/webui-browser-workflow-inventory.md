@@ -1,7 +1,7 @@
 # Web UI browser workflow inventory
 
-Issue: #910  
-Status: Implemented  
+Issue: #910
+Status: Implemented
 Owner: Web UI maintainers
 
 ## Problem
