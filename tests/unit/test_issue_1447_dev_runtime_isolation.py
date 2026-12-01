@@ -1,5 +1,9 @@
 """Development runtime state and credential namespace isolation (#1447)."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 from kollabor_ai.providers.security import APIKeyManager
 from kollabor_config.config_utils import get_config_directory, get_local_config_directory
@@ -31,3 +35,30 @@ def test_dev_runtime_uses_separate_keyring_identity(monkeypatch):
     monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
 
     assert APIKeyManager.service_name() == "kollab-dev"
+
+
+def test_importing_cli_does_not_select_dev_runtime(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    env = os.environ.copy()
+    env.update({"HOME": str(home), "USERPROFILE": str(home), "KOLLAB_NO_KEYRING": "1"})
+    env.pop("KOLLAB_RUNTIME_CHANNEL", None)
+    env.pop("KOLLAB_RUNTIME_ENV_PREPARED", None)
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, sys; import kollabor_cli_main; "
+            "assert os.environ.get('KOLLAB_RUNTIME_CHANNEL') is None; "
+            "assert os.environ['HOME'] == sys.argv[1]",
+            str(home),
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not (home / ".kollab-dev").exists()
