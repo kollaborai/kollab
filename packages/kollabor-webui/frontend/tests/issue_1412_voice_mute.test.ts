@@ -51,11 +51,11 @@ it("toggles the desktop microphone without ending the active voice session", asy
 
   await toggleMicrophone.call(controller);
   expect(calls).toEqual(["connect", "mic:true", "mic:false"]);
-  expect(controller.getState()).toMatchObject({ state: "ready", micMuted: true });
+  expect(controller.getState()).toMatchObject({ state: "connecting", micAvailable: true, micMuted: true });
 
   await toggleMicrophone.call(controller);
   expect(calls).toEqual(["connect", "mic:true", "mic:false", "mic:true"]);
-  expect(controller.getState()).toMatchObject({ state: "ready", micMuted: false });
+  expect(controller.getState()).toMatchObject({ state: "connecting", micAvailable: true, micMuted: false });
   expect(calls).not.toContain("session-stop");
 });
 
@@ -67,7 +67,7 @@ it("toggles PhoneLink capture without closing its active call", async () => {
   await toggleMicrophone.call(controller);
   await toggleMicrophone.call(controller);
   expect(calls).toEqual(["phone-start", "phone-muted:true", "phone-muted:false"]);
-  expect(controller.getState()).toMatchObject({ state: "ready", micMuted: false });
+  expect(controller.getState()).toMatchObject({ state: "connecting", micAvailable: true, micMuted: false, view: { voice_session_id: "voice-1" } });
   expect(calls).not.toContain("phone-stop");
   expect(calls).not.toContain("session-stop");
 });
