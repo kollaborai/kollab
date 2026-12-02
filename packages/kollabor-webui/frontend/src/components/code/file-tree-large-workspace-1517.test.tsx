@@ -86,4 +86,15 @@ describe("large workspace file tree (#1517)", () => {
     expect(host.querySelector('[data-file-row-id="/home/user/project/second.ts"]')).not.toBeNull();
     expect(mocks.codeFetch).toHaveBeenCalledWith("/api/fs/list?path=%2Fhome%2Fuser%2Fproject&after=cursor-1");
   });
+
+  it("persists expanded folders when the full workspace tree is too large", async () => {
+    localStorage.clear();
+    await act(async () => root.render(
+      <FileTree sessionId="session" workspace="/home/user" daemonNotice={{ notice: null, busy: false, onRestart: () => {} }} />,
+    ));
+    const folder = host.querySelector('[data-file-row-id="/home/user/project"]') as HTMLElement;
+    await act(async () => folder.click());
+
+    expect(localStorage.getItem("editor-expanded-folders-/home/user")).toBe('["/home/user/project"]');
+  });
 });
