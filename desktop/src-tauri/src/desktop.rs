@@ -75,6 +75,9 @@ impl DesktopChannel {
     }
 
     fn webui_port(self) -> u16 {
+        if self == Self::Nightly {
+            return self.default_webui_port();
+        }
         std::env::var("KOLLAB_WEBUI_PORT")
             .ok()
             .and_then(|port| port.parse::<u16>().ok())
@@ -90,6 +93,9 @@ impl DesktopChannel {
     }
 
     fn engine_port(self) -> u16 {
+        if self == Self::Nightly {
+            return self.default_engine_port();
+        }
         std::env::var("KOLLAB_ENGINE_PORT")
             .ok()
             .and_then(|port| port.parse::<u16>().ok())
