@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { harnessRequests, openChatStoreHarness } from "./chat-store-browser.mjs";
 
 const DRAFT = "kollab:webui:composer-draft:v1:acceptance:s1";
+const outputDir = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : fs.mkdtempSync(path.join(os.tmpdir(), "kollab-composer-clear-1617-"));
+fs.mkdirSync(outputDir, { recursive: true });
 // Simulate a prior React mount before the harness observes readiness. The
 // readiness condition must accept any positive mount count.
 const harness = await openChatStoreHarness("chat-send-retry", { search: "prior-thread-mount" });
@@ -33,6 +40,11 @@ try {
   await boxHolds("");
   await release(false);
   await boxHolds("slow failure");
+  await page.getByText("Could not send this message.", { exact: false }).waitFor();
+  await page.screenshot({
+    path: path.join(outputDir, "composer-clear-restored-after-failed-send.png"),
+    animations: "disabled",
+  });
   await sendButton.click();
   await boxHolds("");
   const posts = (await harnessRequests(page)).filter((request) => request.body?.text === "slow failure");
@@ -116,7 +128,7 @@ try {
   const images = (await harnessRequests(page)).filter((request) => request.body?.text === typed);
   assert.equal(images.length, 2, "the restored image draft sends again");
   assert.equal(images[0].body.id, images[1].body.id, "an image retry keeps the input id");
-  console.log("PASS: the message box clears while a send is in flight and gets the text back if it fails.");
+  console.log("PASS: the message box clears while a send is in flight and gets the text back if it fails; composer proof captured.");
 } finally {
   await harness.close();
 }
