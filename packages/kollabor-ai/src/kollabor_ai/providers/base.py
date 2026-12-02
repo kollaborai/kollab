@@ -10,7 +10,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Optional
 
-from ..model_registry import supports_vision as registry_supports_vision
+from ..model_registry import declares_vision as registry_declares_vision
 from .errors import ProviderError
 from .models import (
     ProviderConfig,
@@ -66,7 +66,7 @@ class LLMProvider(ABC):
         self._provider_name: str = self.provider_type.value
         self._supports_streaming: bool = True
         self._supports_tools: bool = True
-        self._supports_vision: bool = registry_supports_vision(
+        self._supports_vision: bool = registry_declares_vision(
             self.model, self.provider_type.value
         )
         self._media_resolver: Optional[Callable[[str], Optional[str]]] = None
