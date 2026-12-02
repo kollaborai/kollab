@@ -529,34 +529,36 @@ class EngineSession:
 
     async def _read_agent_facts(self) -> None:
         """An adopted agent's profile, approval mode and, on another computer, folder."""
-        # Each fact is read independently: one failed read reports a warning
-        # for that fact only, and the others still land. The daemon's private
-        # error details stay in the log, never in a warning string.
-        try:
-            revision = self._profile_revision
-            profile = await self.state.get_active_profile()
-            # A profile-change event can arrive while this initial RPC waits.
-            if revision == self._profile_revision:
-                self.profile = profile
+        # These facts are independent. In particular, a slow profile or
+        # permission RPC must not hold up the remote daemon's authoritative cwd.
+        async def read_profile() -> None:
+            try:
+                revision = self._profile_revision
+                profile = await self.state.get_active_profile()
+                # A profile-change event can arrive while this initial RPC waits.
+                if revision == self._profile_revision:
+                    self.profile = profile
+                    self._notify_persistence_changed()
+            except Exception as e:
+                logger.debug(
+                    "session %s: could not read its profile: %s", self.session_id, e
+                )
 
-                self._notify_persistence_changed()
-        except Exception as e:
-            logger.debug(
-                "session %s: could not read its profile: %s", self.session_id, e
-            )
-        try:
-            mode = (await self.state.get_permission_state()).approval_mode
-            self.approval_mode = str(mode or "").lower()
-            self.approval_mode_warning = None
-        except Exception as e:
-            self.approval_mode_warning = (
-                "This agent's approval mode could not be read, so it shows as "
-                "unknown. Open the agent again or send it a message to refresh it."
-            )
-            logger.debug(
-                "session %s: could not read its approval mode: %s", self.session_id, e
-            )
-        if self.device:
+        async def read_approval_mode() -> None:
+            try:
+                mode = (await self.state.get_permission_state()).approval_mode
+                self.approval_mode = str(mode or "").lower()
+                self.approval_mode_warning = None
+            except Exception as e:
+                self.approval_mode_warning = (
+                    "This agent's approval mode could not be read, so it shows as "
+                    "unknown. Open the agent again or send it a message to refresh it."
+                )
+                logger.debug(
+                    "session %s: could not read its approval mode: %s", self.session_id, e
+                )
+
+        async def read_workspace() -> None:
             try:
                 # Its folder is on that computer: what its own daemon reports.
                 self.workspace = (await self.state.get_system_info()).cwd or None
@@ -564,6 +566,11 @@ class EngineSession:
                 logger.debug(
                     "session %s: could not read its folder: %s", self.session_id, e
                 )
+
+        reads = [read_profile(), read_approval_mode()]
+        if self.device:
+            reads.append(read_workspace())
+        await asyncio.gather(*reads)
 
     async def shutdown(self, *, stop_daemon: bool = True) -> None:
         """Close session tasks and either stop or detach the daemon.
