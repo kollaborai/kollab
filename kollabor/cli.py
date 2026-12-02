@@ -101,6 +101,17 @@ def parse_timeout(timeout_str: str) -> float:
     return seconds
 
 
+def parse_positive_int(value: str) -> int:
+    """Parse a positive whole number for request-count limits."""
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
 def build_cli_help_text(command_registry: "SlashCommandRegistry") -> str:
     """Build help text showing CLI-invocable commands.
 
@@ -273,6 +284,48 @@ def _resolve_font_dir() -> Path | None:
     return None
 
 
+def parse_tool_allowlist(value: str) -> list[str]:
+    """Parse and validate a per-run allowlist against registered tool names."""
+    names = [name.strip() for name in value.split(",")]
+    if not names or any(not name for name in names):
+        raise argparse.ArgumentTypeError(
+            "--tools requires comma-separated tool names"
+        )
+
+    unique_names = list(dict.fromkeys(names))
+    from kollabor_agent.tool_registry import get_registry
+
+    known_names = set(get_registry().names())
+    unknown = [name for name in unique_names if name != "*" and name not in known_names]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"Unknown tool name(s): {', '.join(unknown)}"
+        )
+    if "*" in unique_names:
+        return ["*"]
+    return unique_names
+
+
+def positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def positive_cost(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive USD amount") from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive USD amount")
+    return parsed
+
+
 def parse_arguments(
     plugin_classes: Optional[list] = None,
     argv: Optional[list[str]] = None,
@@ -422,6 +475,24 @@ Telegram bridge setup (run inside interactive mode):
     )
 
     parser.add_argument(
+        "--approval",
+        choices=("confirm_all", "default", "auto_approve_edits", "trust_all"),
+        metavar="MODE",
+        help="Approval mode for this pipe run (default: configured mode)",
+    )
+
+    parser.add_argument(
+        "--tools",
+        type=parse_tool_allowlist,
+        default=None,
+        metavar="NAMES",
+        help=(
+            "Comma-separated tool names allowed for this pipe run; narrows the "
+            "active agent's tool list (use * for all bundle tools)"
+        ),
+    )
+
+    parser.add_argument(
         "--json", action="store_true",
         help="Output one machine-readable result for a pipe run",
     )
@@ -431,6 +502,30 @@ Telegram bridge setup (run inside interactive mode):
         type=str,
         default="2min",
         help="Timeout for pipe mode processing (e.g., 30s, 2min, 1h). Default: 2min",
+    )
+
+    parser.add_argument(
+        "--max-tokens",
+        type=positive_int,
+        default=None,
+        metavar="N",
+        help="Stop a pipe run after ledger input and output tokens reach N",
+    )
+
+    parser.add_argument(
+        "--max-cost",
+        type=positive_cost,
+        default=None,
+        metavar="USD",
+        help="Stop a pipe run after known ledger cost reaches USD",
+    )
+
+    parser.add_argument(
+        "--max-turns",
+        type=parse_positive_int,
+        metavar="N",
+        default=None,
+        help="Stop pipe mode after N model requests (including tool follow-ups)",
     )
 
     parser.add_argument(
@@ -1345,8 +1440,21 @@ async def async_main() -> None:
         and not is_attach
     )
 
+    if getattr(args, "tools", None) is not None and not pipe_mode_active:
+        args._parser.error("--tools requires pipe mode")
+
+    if getattr(args, "max_turns", None) is not None and not pipe_mode_active:
+        args._parser.error("--max-turns requires pipe mode")
+
     if getattr(args, "json", False) and not pipe_mode_active:
         print("Error: --json requires pipe mode", file=sys.stderr)
+        sys.exit(1)
+
+    if (
+        getattr(args, "max_tokens", None) is not None
+        or getattr(args, "max_cost", None) is not None
+    ) and not pipe_mode_active:
+        print("Error: --max-tokens and --max-cost require pipe mode", file=sys.stderr)
         sys.exit(1)
 
     piped_input = None
@@ -1429,11 +1537,32 @@ async def async_main() -> None:
             if getattr(args, "json", False):
                 from kollabor.pipe_json import run_json_pipe
 
-                exit_code = await run_json_pipe(app, piped_input, timeout_seconds)
+                max_turns = getattr(args, "max_turns", None)
+                if max_turns is None:
+                    exit_code = await run_json_pipe(
+                        app, piped_input, timeout_seconds
+                    )
+                else:
+                    exit_code = await run_json_pipe(
+                        app,
+                        piped_input,
+                        timeout_seconds,
+                        max_turns=max_turns,
+                    )
                 if exit_code:
                     sys.exit(exit_code)
             else:
-                await app.start_pipe_mode(piped_input, timeout=timeout_seconds)
+                max_turns = getattr(args, "max_turns", None)
+                if max_turns is None:
+                    await app.start_pipe_mode(
+                        piped_input, timeout=timeout_seconds
+                    )
+                else:
+                    await app.start_pipe_mode(
+                        piped_input,
+                        timeout=timeout_seconds,
+                        max_turns=max_turns,
+                    )
         else:
             # Interactive mode (with optional initial message)
             ready_event = getattr(app, "_startup_ready", None)
@@ -1776,14 +1905,36 @@ def _directory_children(
     return children
 
 
-def _cli_is_hub_agent_context() -> bool:
-    """Whether a mesh-wide CLI stop was launched from a local Hub agent.
+def _cli_hub_presence_pids(extra_dirs: list[Path] | None = None) -> set[int]:
+    """Pids named by every Hub presence record on this machine. An unreadable record raises."""
+    from plugins.hub import presence as hub_presence
 
-    Tool-shell environment markers are a deny-only hint: background terminal
-    commands intentionally strip them. Process ancestry is checked against all
-    known local Hub presence roots, including legacy and shared-socket layouts,
-    so changing the command's working directory or HOME cannot hide its agent
-    parent. If that context cannot be read, fail closed.
+    agent_pids: set[int] = set()
+    presence_dirs = hub_presence.all_presence_dirs(extra_dirs=extra_dirs, strict=True)
+    for presence_dir in presence_dirs:
+        for path in _directory_children(presence_dir):
+            if not path.name.endswith(".json"):
+                continue
+            with path.open() as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                raise ValueError(f"invalid Hub presence record: {path.name}")
+            pid = int(data.get("pid") or 0)
+            if pid > 0:
+                agent_pids.add(pid)
+    return agent_pids
+
+
+def _cli_is_hub_agent_context() -> bool | None:
+    """Whether mesh-wide stop was launched from a local Hub agent.
+
+    Tool-shell markers are deny-only, including when background commands strip
+    them and ancestry must be checked. Process ancestry covers all known local
+    Hub presence roots so HOME and cwd changes cannot hide an agent parent. A
+    code-terminal PTY does not prove who is driving its input, so it cannot
+    grant an operator exception. An unreadable ancestry or presence scan returns
+    ``None`` so callers can refuse with a diagnostic that distinguishes
+    uncertainty from agent access.
     """
 
     from plugins.hub.network_halt import TOOL_SHELL_VARS
@@ -1794,7 +1945,6 @@ def _cli_is_hub_agent_context() -> bool:
     try:
         from kollabor_config import config_utils
         from kollabor_config.config_utils import get_config_directory
-        from plugins.hub import presence as hub_presence
 
         process_ids = _current_process_and_ancestors()
         config_dir = get_config_directory()
@@ -1855,27 +2005,13 @@ def _cli_is_hub_agent_context() -> bool:
                     )
                 hub_dirs.append(selected_hub_dir)
                 extra_presence_dirs.append(selected_hub_dir / "presence")
-        presence_dirs = hub_presence.all_presence_dirs(
-            extra_dirs=extra_presence_dirs, strict=True
-        )
-        agent_pids = set()
-        for presence_dir in presence_dirs:
-            for path in _directory_children(presence_dir):
-                if not path.name.endswith(".json"):
-                    continue
-                with path.open() as fh:
-                    data = json.load(fh)
-                if not isinstance(data, dict):
-                    raise ValueError(f"invalid Hub presence record: {path.name}")
-                pid = int(data.get("pid") or 0)
-                if pid > 0:
-                    agent_pids.add(pid)
+        agent_pids = _cli_hub_presence_pids(extra_presence_dirs)
         return bool(process_ids & agent_pids)
-    except Exception as exc:  # noqa: BLE001 - uncertainty must not grant mesh-wide stop
+    except Exception as exc:  # noqa: BLE001 - uncertainty cannot grant stop-all
         logging.getLogger(__name__).warning(
             "cannot verify Hub CLI caller ancestry; refusing stop all: %s", exc
         )
-        return True
+        return None
 
 
 def _row_is_generation(row: dict, selected: dict) -> bool:
@@ -2446,7 +2582,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
             # markers alone are insufficient because background terminal
             # commands filter them, so also check the caller's process tree.
             # --confirm is argv and cannot grant an agent an override.
-            if _cli_is_hub_agent_context():
+            agent_context = _cli_is_hub_agent_context()
+            if agent_context is None:
+                print(
+                    "refusing `stop all`: could not verify caller context; "
+                    "the ancestry and Hub presence check failed.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if agent_context:
                 print(
                     "refusing `stop all`: agent-context present; agents may "
                     "only stop agents they started (run from an operator shell).",
@@ -3330,6 +3474,8 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
     import urllib.request
 
     webui_port = int(os.environ.get("KOLLAB_WEBUI_PORT", "8080"))
+    desktop_channel = os.environ.get("KOLLAB_DESKTOP_CHANNEL", "stable")
+    engine_port_start = int(os.environ.get("KOLLAB_ENGINE_PORT", "7433"))
 
     def engine_version(port: int) -> Optional[str]:
         base = f"http://127.0.0.1:{port}"
@@ -3346,10 +3492,14 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
             return "unknown"
 
     def webui_running(port: int) -> bool:
-        """True when a Kollab web UI answers on `port`: its app titles /openapi.json."""
+        """True when the WebUI on `port` belongs to this desktop channel."""
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/openapi.json", timeout=1) as resp:
-                return json.loads(resp.read()).get("info", {}).get("title") == "Kollab WebUI"
+                info = json.loads(resp.read()).get("info", {})
+                return (
+                    info.get("title") == "Kollab WebUI"
+                    and info.get("x-kollab-channel") == desktop_channel
+                )
         except (urllib.error.URLError, OSError, ValueError, AttributeError):
             return False
 
@@ -3381,7 +3531,9 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
             sys.exit(1)
 
     try:
-        engine_port, reuse = _pick_engine_port(__version__, engine_version, _engine_is_ours)
+        engine_port, reuse = _pick_engine_port(
+            __version__, engine_version, _engine_is_ours, port=engine_port_start
+        )
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)

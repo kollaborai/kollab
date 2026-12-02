@@ -667,6 +667,7 @@ class HubPlugin(BasePlugin):
         self._cli_waiter_acp_outcomes: Dict[str, bool] = {}
         # The inbound remote request whose turn this agent is running.
         self._net_turn: Optional[_NetworkTurn] = None
+        self._detached_result_reported = False
         self._rpc_server: Optional[Any] = None  # kollabor_rpc.RpcServer; see _start_hub
         # Daemon-owned WebUI queue intake and attachment custody. Provider
         # dispatch remains disabled until its atomic adapter is composed.
@@ -12773,19 +12774,66 @@ class HubPlugin(BasePlugin):
         # turns can include plain text plus pending tool calls; routing those
         # intermediate progress lines wakes the coordinator repeatedly.
         turn_completed = data.get("turn_completed")
+        if cleaned and not has_pending_tool_work and turn_completed is not False:
+            await self._report_detached_result(cleaned)
+
         if (
             not had_tags
             and cleaned
             and not has_pending_tool_work
             and turn_completed is not False
         ):
-            if not (getattr(self, "_relay_agent", None) and self._relay_agent.active):
+            if (
+                not self._detached_result_reported
+                and not (
+                    getattr(self, "_relay_agent", None)
+                    and self._relay_agent.active
+                )
+            ):
                 await self._maybe_route_to_coordinator(cleaned)
 
         if getattr(self, "_relay_agent", None):
             await self._relay_agent.finish_response(data)
 
         return data
+
+    async def _report_detached_result(self, result: str) -> bool:
+        """Queue a detached child's final result for its spawning Hub identity."""
+        identity = self._identity
+        parent = str(getattr(identity, "parent_identity", "") or "").strip()
+        child = str(getattr(identity, "identity", "") or "").strip()
+        if (
+            self._detached_result_reported
+            or not identity
+            or not parent
+            or parent == child
+        ):
+            return False
+
+        content = redact_secrets(result.strip())[:8000]
+        if not content:
+            return False
+
+        message = HubMessage(
+            action="message",
+            from_agent=identity.agent_id,
+            from_identity=child,
+            to=parent,
+            content=f"[detached agent result: {child}]\n{content}",
+            scope=MessageScope.DIRECT.value,
+            force=True,
+            metadata={"task_report": True, "detached_result": True},
+        )
+        try:
+            rejections = await self._route_message(message)
+        except Exception:
+            logger.warning("detached agent result delivery failed", exc_info=True)
+            return False
+        if rejections:
+            logger.warning("detached agent result rejected: %s", rejections)
+            return False
+        self._detached_result_reported = True
+        return True
 
     def _decide_sender_delivery(self, message: HubMessage):
         """Decide whether this local sender may route a hub message."""

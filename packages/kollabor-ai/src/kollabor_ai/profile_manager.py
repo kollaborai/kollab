@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from kollabor_ai.model_registry import supports_vision
+from kollabor_ai.model_registry import declares_vision
 from kollabor_config.atomic_write import write_text_atomic
 from kollabor_config.config_utils import (
     get_existing_global_config_path,
@@ -1191,7 +1191,7 @@ class LLMProfile:
         # Feature flags
         result["streaming"] = self.get_streaming()
         result["supports_tools"] = self.get_supports_tools()
-        result["supports_vision"] = supports_vision(
+        result["supports_vision"] = declares_vision(
             self.get_model(), self.get_provider()
         )
 

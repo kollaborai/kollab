@@ -42,10 +42,16 @@ jobs:
     name: frontend/shared
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -97,17 +103,23 @@ jobs:
           - platform: linux-aarch64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
 
@@ -169,22 +181,31 @@ jobs:
               ;;
             *) echo 'Unknown Apple signing mode.' >&2; exit 1 ;;
           esac
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
 
       - name: Install uv (desktop_release.py stages the runtime with uvx)
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
 
       - name: Test Apple signing helper and documented build commands
         run: python desktop/tests/test_apple_signing.py
+
+      - name: Test macOS updater parsing, channel selection, and rollback
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml updater::tests
 
       - name: Download the CLI sidecar
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -206,12 +227,12 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform ${{ matrix.platform }} --source dist/bin/kollab-${{ matrix.binary_platform }}
 
-      - name: Build unsigned Kollab.app
+      - name: Build unsigned desktop app
         if: env.APPLE_SIGNING_MODE == 'unsigned'
         working-directory: desktop
         run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles app
 
-      - name: Build the Developer ID signed Kollab.app
+      - name: Build the Developer ID signed desktop app
         if: env.APPLE_SIGNING_MODE == 'developer-id' && github.ref == 'refs/heads/main'
         working-directory: desktop
         shell: bash
@@ -225,14 +246,17 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
         run: |
           export APPLE_SIGNING_STATE_DIR="$RUNNER_TEMP/kollab-apple-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           printf 'APPLE_SIGNING_STATE_DIR=%s\n' "$APPLE_SIGNING_STATE_DIR" >> "$GITHUB_ENV"
+          APP_NAME="Kollab"
+          if [[ "$VERSION" == *.dev* ]]; then APP_NAME="Kollab Nightly"; fi
           # The wrapper runs the build itself (hardened-runtime overlay merged
           # ahead of the release version overlay), adds the staged runtime,
           # signs, notarizes, staples and cleans up its keychain state.
           bash scripts/sign-macos.sh build \
-            "$GITHUB_WORKSPACE/desktop/src-tauri/target/release/bundle/macos/Kollab.app" -- \
+            "$GITHUB_WORKSPACE/desktop/src-tauri/target/release/bundle/macos/$APP_NAME.app" -- \
             npx --yes @tauri-apps/cli@2.12.0 build \
             --config '{"bundle":{"macOS":{"hardenedRuntime":true}}}' \
             --config src-tauri/tauri.release.json \
@@ -241,9 +265,11 @@ jobs:
       - name: Package unsigned desktop assets
         env:
           KOLLAB_NO_KEYRING: "1"
+          VERSION: ${{ inputs.version }}
         run: |
-          VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
-          APP="desktop/src-tauri/target/release/bundle/macos/Kollab.app"
+          APP_NAME="Kollab"
+          if [[ "$VERSION" == *.dev* ]]; then APP_NAME="Kollab Nightly"; fi
+          APP="desktop/src-tauri/target/release/bundle/macos/$APP_NAME.app"
           test -d "$APP"
           # The app carries the CLI unpacked (desktop_release.py stage), never
           # a scie: codesign cannot sign one. sign-macos.sh copies it into
@@ -258,24 +284,25 @@ jobs:
           test -x "$APP/Contents/Resources/kollab"
           shown="$("$APP/Contents/Resources/kollab" --version)"
           test "${shown##* }" = "$VERSION"
+          TAURI_VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           # The signed extensions load, and running kollab writes nothing into the app.
           # runtime/bin holds only the app's CPython (python3.N, desktop_release.py RUNTIME_PYTHON).
           interpreter=("$APP"/Contents/Resources/runtime/bin/python3.*)
           "${interpreter[0]}" -I -c \
             "import kollabor.application, kollabor_cli_main, kollabor_engine, kollabor_webui, kollabor_voice, plugins"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$TAURI_VERSION"
           mkdir -p dist/desktop
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           ditto -c -k --keepParent "$APP" "dist/desktop/${base}.app.zip"
           # The dmg is an install image: the app sits next to an
           # Applications symlink so the standard drag-to-install works (#1083).
           staging="$(mktemp -d)"
-          ditto "$APP" "$staging/Kollab.app"
+          ditto "$APP" "$staging/$APP_NAME.app"
           ln -s /Applications "$staging/Applications"
-          hdiutil create -volname "Kollab" -srcfolder "$staging" \
+          hdiutil create -volname "$APP_NAME" -srcfolder "$staging" \
             -ov -format UDZO "dist/desktop/${base}.dmg"
-          rm -rf "$staging"
+          # The hosted runner is discarded after the job; leave staging intact.
           (
             cd dist/desktop
             for asset in "${base}.app.zip" "${base}.dmg"; do
@@ -285,15 +312,18 @@ jobs:
           ls -lh dist/desktop
 
       - name: Verify the dmg layout (Applications shortcut, sealed app)
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
+          APP_NAME="Kollab"
+          if [[ "$VERSION" == *.dev* ]]; then APP_NAME="Kollab Nightly"; fi
           mount_dir="$(mktemp -d)"
           hdiutil attach "dist/desktop/${base}.dmg" -nobrowse -readonly -mountpoint "$mount_dir"
           test -L "$mount_dir/Applications"
           test "$(readlink "$mount_dir/Applications")" = "/Applications"
-          test -d "$mount_dir/Kollab.app"
-          codesign --verify --deep --strict "$mount_dir/Kollab.app"
+          test -d "$mount_dir/$APP_NAME.app"
+          codesign --verify --deep --strict "$mount_dir/$APP_NAME.app"
           hdiutil detach "$mount_dir"
 
       - name: Notarize and staple the dmg
@@ -308,8 +338,8 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
         run: |
-          VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           export APPLE_SIGNING_STATE_DIR="$RUNNER_TEMP/kollab-apple-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-dmg"
           printf 'APPLE_SIGNING_STATE_DIR=%s\n' "$APPLE_SIGNING_STATE_DIR" >> "$GITHUB_ENV"
@@ -334,10 +364,16 @@ jobs:
       # A scie holds an appended Python archive. Keep its packaged bytes intact.
       NO_STRIP: "1"
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -352,7 +388,7 @@ jobs:
             xvfb xauth dbus-x11 xdotool
 
       - name: Install uv (desktop_release.py stages the runtime with uvx)
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
 
@@ -431,17 +467,23 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
 
       - name: Install uv (the runtime build and staging run uvx)
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
 
@@ -524,10 +566,16 @@ jobs:
     needs: [build, desktop, desktop-linux, desktop-windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+
+      - name: Stamp a nightly package version when requested
+        if: contains(inputs.version, '.dev')
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/nightly_version.py --stamp "$VERSION"
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
