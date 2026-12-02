@@ -16,7 +16,7 @@ def test_dev_runtime_uses_separate_global_and_project_state(tmp_path, monkeypatc
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
 
-    assert get_config_directory() == tmp_path / "home" / ".kollab-dev"
+    assert get_config_directory() == tmp_path / "home" / ".kollab-dev" / ".kollab"
     assert get_local_config_directory() == project / ".kollab-dev"
 
 

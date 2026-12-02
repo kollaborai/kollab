@@ -63,6 +63,17 @@ inside each project for project-local state. Stable installs keep using
 `~/.kollab/` and `.kollab/`. A stable binary can opt into the isolated namespace
 for one launch with `KOLLAB_RUNTIME_CHANNEL=dev`.
 
+The model-free relay uses the same selected state root, including in the
+standalone relay artifact. Its default signing state lives under
+`~/.kollab-dev/.kollab/relay/<domain>/` in dev. It does not prepare provider
+sessions. Calls to the CLI from another Python process restore that process's
+environment when the command returns or raises; launched children inherit the
+command's namespace.
+
+Dev relay services use `kollab-relay:dev-<domain>` as their systemd unit name;
+stable services keep `kollab-relay-<domain>`. Generated units preserve the
+selected channel, and uninstall removes only that channel's unit.
+
 The dev runtime also gets a private home directory at `~/.kollab-dev/`, separate
 XDG config, data, cache, and state directories, and a distinct `kollab-dev`
 keyring identity. It does not fall back to stable provider credentials from

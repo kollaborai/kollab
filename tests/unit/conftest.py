@@ -1,7 +1,5 @@
 """Fixtures shared by several tests/unit modules."""
 
-import os
-
 import pytest
 
 from kollabor_config import config_utils
@@ -9,58 +7,12 @@ from plugins.hub import halt_runtime, presence, relay_client
 from tests.unit.test_relay_agent_bridge import bridges  # noqa: F401
 
 _REAL_CONFIG_DIR = config_utils.get_config_directory()
-_RUNTIME_ENV_NAMES = {
-    "KOLLAB_RUNTIME_CHANNEL",
-    "KOLLAB_RUNTIME_ORIGINAL_HOME",
-    "KOLLAB_RUNTIME_ENV_PREPARED",
-    "KOLLAB_CONFIG_DIR",
-    "KOLLAB_VOICE_ROOT",
-    "HOME",
-    "USERPROFILE",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_STATE_HOME",
-    "HF_HOME",
-    "CODEX_HOME",
-    "CLAUDE_CONFIG_DIR",
-}
-
-
-def _is_runtime_env_name(name):
-    credential_suffixes = (
-        "_API_KEY",
-        "_AUTH_TOKEN",
-        "_ACCESS_TOKEN",
-        "_REFRESH_TOKEN",
-        "_CLIENT_SECRET",
-    )
-    return (
-        name in _RUNTIME_ENV_NAMES
-        or name.startswith("KOLLAB_DEV_")
-        or name.endswith(credential_suffixes)
-    )
-
-
-_BASE_RUNTIME_ENV = {
-    name: value for name, value in os.environ.items() if _is_runtime_env_name(name)
-}
-
-
-def _reset_runtime_env():
-    for name in tuple(os.environ):
-        if _is_runtime_env_name(name):
-            os.environ.pop(name, None)
-    os.environ.update(_BASE_RUNTIME_ENV)
 
 
 @pytest.fixture(autouse=True)
-def _stable_runtime_channel():
-    """Keep per-test runtime bootstrap and credentials from leaking."""
-    _reset_runtime_env()
-    os.environ["KOLLAB_RUNTIME_CHANNEL"] = "stable"
-    yield
-    _reset_runtime_env()
+def _stable_runtime_channel(monkeypatch):
+    """Use stable defaults unless a test explicitly selects dev."""
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")
 
 
 @pytest.fixture(autouse=True)

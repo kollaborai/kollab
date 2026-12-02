@@ -16,6 +16,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, Optional
 
+from kollabor_paths import (
+    APP_CONFIG_DIR_NAME as APP_CONFIG_DIR_NAME,
+)
+from kollabor_paths import (
+    DEV_CONFIG_DIR_NAME,
+    get_config_directory,
+    get_local_config_directory,
+    is_dev_runtime,
+)
+
 from .atomic_write import write_text_atomic
 from .file_lock import locked_file
 
@@ -27,16 +37,6 @@ IS_WINDOWS = sys.platform == "win32"
 _SEED_DIR_FD_SUPPORTED = all(
     function in os.supports_dir_fd for function in (os.open, os.mkdir, os.link, os.unlink)
 )
-
-# Canonical runtime/config roots for the public Kollab app.
-APP_CONFIG_DIR_NAME = ".kollab"
-DEV_CONFIG_DIR_NAME = ".kollab-dev"
-
-
-def is_dev_runtime() -> bool:
-    """Whether this process is running in Kollab's isolated dev channel."""
-    return os.environ.get("KOLLAB_RUNTIME_CHANNEL", "").strip().lower() == "dev"
-
 
 def get_provider_env_value(name: str) -> str | None:
     """Read a provider credential without falling back to a stable shell key."""
@@ -52,6 +52,10 @@ def prepare_runtime_environment() -> None:
     Kollab state itself is always resolved through ``get_config_directory``.
     """
     if not is_dev_runtime():
+        return
+    # Children inherit the prepared environment, including already mapped dev
+    # credentials. Preparing it again must not erase those credentials.
+    if os.environ.get("KOLLAB_RUNTIME_ENV_PREPARED") == "1":
         return
 
     original_home = Path(os.environ.get("KOLLAB_RUNTIME_ORIGINAL_HOME") or Path.home())
@@ -109,28 +113,9 @@ def _is_provider_credential_env(name: str) -> bool:
     )
 
 
-def get_config_directory() -> Path:
-    """Get the global Kollab runtime/config directory."""
-    if is_dev_runtime():
-        if os.environ.get("KOLLAB_RUNTIME_ENV_PREPARED") == "1":
-            return Path.home() / APP_CONFIG_DIR_NAME
-        original_home = Path(os.environ.get("KOLLAB_RUNTIME_ORIGINAL_HOME") or Path.home())
-        return original_home / DEV_CONFIG_DIR_NAME
-    return Path.home() / APP_CONFIG_DIR_NAME
-
-
 def get_config_directory_candidates() -> list[Path]:
     """Return global config roots in read precedence order."""
     return [get_config_directory()]
-
-
-def get_local_config_directory(project_path: Optional[Path] = None) -> Path:
-    """Get the project-local Kollab runtime/config directory.
-
-    Of ``project_path``, or of the current working directory when none is given.
-    """
-    directory_name = DEV_CONFIG_DIR_NAME if is_dev_runtime() else APP_CONFIG_DIR_NAME
-    return (project_path or Path.cwd()) / directory_name
 
 
 def get_local_config_directory_candidates(
