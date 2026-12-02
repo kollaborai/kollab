@@ -279,6 +279,7 @@ class EngineSession:
         self._active_turn_task: Optional[asyncio.Task] = None
         self._event_task: Optional[asyncio.Task] = None
         self._facts_task: Optional[asyncio.Task] = None
+        self._workspace_refresh_after = 0.0
 
     @staticmethod
     def _resolve_workspace(workspace: Optional[str]) -> str:
@@ -558,19 +559,36 @@ class EngineSession:
                     "session %s: could not read its approval mode: %s", self.session_id, e
                 )
 
-        async def read_workspace() -> None:
-            try:
-                # Its folder is on that computer: what its own daemon reports.
-                self.workspace = (await self.state.get_system_info()).cwd or None
-            except Exception as e:
-                logger.debug(
-                    "session %s: could not read its folder: %s", self.session_id, e
-                )
-
         reads = [read_profile(), read_approval_mode()]
         if self.device:
-            reads.append(read_workspace())
+            reads.append(self._read_remote_workspace())
         await asyncio.gather(*reads)
+
+    async def _read_remote_workspace(self) -> None:
+        try:
+            # Its folder is on that computer: what its own daemon reports.
+            self.workspace = (await self.state.get_system_info()).cwd or None
+        except Exception as e:
+            logger.debug(
+                "session %s: could not read its folder: %s", self.session_id, e
+            )
+
+    def _schedule_remote_workspace_refresh(self) -> None:
+        """Retry an empty remote folder when an existing session is reopened."""
+        if not self.device or self.workspace:
+            return
+        if self._facts_task is not None and not self._facts_task.done():
+            return
+
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        if now < self._workspace_refresh_after:
+            return
+        self._workspace_refresh_after = now + 2.0
+        self._facts_task = asyncio.create_task(
+            self._read_remote_workspace(),
+            name=f"session-workspace-{self.session_id}",
+        )
 
     async def shutdown(self, *, stop_daemon: bool = True) -> None:
         """Close session tasks and either stop or detach the daemon.
