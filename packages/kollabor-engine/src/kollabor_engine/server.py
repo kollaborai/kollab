@@ -92,6 +92,9 @@ async def open_named_session(
         return None
     existing = _sessions.get(session_id)
     if existing is not None:
+        refresh_workspace = getattr(existing, "_schedule_remote_workspace_refresh", None)
+        if callable(refresh_workspace):
+            refresh_workspace()
         return existing
     opening = _adopting.get(session_id)
     if opening is None:
@@ -464,11 +467,9 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(artifacts_router)
     app.include_router(teams_router)
 
-    from .routes.pr_chain import router as pr_chain_router
     from .routes.sidebar import router as sidebar_router
     from .routes.workspaces import router as workspaces_router
 
-    app.include_router(pr_chain_router)
     app.include_router(sidebar_router)
     app.include_router(workspaces_router)
 

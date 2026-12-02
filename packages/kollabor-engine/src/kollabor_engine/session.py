@@ -279,6 +279,7 @@ class EngineSession:
         self._active_turn_task: Optional[asyncio.Task] = None
         self._event_task: Optional[asyncio.Task] = None
         self._facts_task: Optional[asyncio.Task] = None
+        self._workspace_refresh_after = 0.0
 
     @staticmethod
     def _resolve_workspace(workspace: Optional[str]) -> str:
@@ -529,41 +530,65 @@ class EngineSession:
 
     async def _read_agent_facts(self) -> None:
         """An adopted agent's profile, approval mode and, on another computer, folder."""
-        # Each fact is read independently: one failed read reports a warning
-        # for that fact only, and the others still land. The daemon's private
-        # error details stay in the log, never in a warning string.
-        try:
-            revision = self._profile_revision
-            profile = await self.state.get_active_profile()
-            # A profile-change event can arrive while this initial RPC waits.
-            if revision == self._profile_revision:
-                self.profile = profile
-
-                self._notify_persistence_changed()
-        except Exception as e:
-            logger.debug(
-                "session %s: could not read its profile: %s", self.session_id, e
-            )
-        try:
-            mode = (await self.state.get_permission_state()).approval_mode
-            self.approval_mode = str(mode or "").lower()
-            self.approval_mode_warning = None
-        except Exception as e:
-            self.approval_mode_warning = (
-                "This agent's approval mode could not be read, so it shows as "
-                "unknown. Open the agent again or send it a message to refresh it."
-            )
-            logger.debug(
-                "session %s: could not read its approval mode: %s", self.session_id, e
-            )
-        if self.device:
+        # These facts are independent. In particular, a slow profile or
+        # permission RPC must not hold up the remote daemon's authoritative cwd.
+        async def read_profile() -> None:
             try:
-                # Its folder is on that computer: what its own daemon reports.
-                self.workspace = (await self.state.get_system_info()).cwd or None
+                revision = self._profile_revision
+                profile = await self.state.get_active_profile()
+                # A profile-change event can arrive while this initial RPC waits.
+                if revision == self._profile_revision:
+                    self.profile = profile
+                    self._notify_persistence_changed()
             except Exception as e:
                 logger.debug(
-                    "session %s: could not read its folder: %s", self.session_id, e
+                    "session %s: could not read its profile: %s", self.session_id, e
                 )
+
+        async def read_approval_mode() -> None:
+            try:
+                mode = (await self.state.get_permission_state()).approval_mode
+                self.approval_mode = str(mode or "").lower()
+                self.approval_mode_warning = None
+            except Exception as e:
+                self.approval_mode_warning = (
+                    "This agent's approval mode could not be read, so it shows as "
+                    "unknown. Open the agent again or send it a message to refresh it."
+                )
+                logger.debug(
+                    "session %s: could not read its approval mode: %s", self.session_id, e
+                )
+
+        reads = [read_profile(), read_approval_mode()]
+        if self.device:
+            reads.append(self._read_remote_workspace())
+        await asyncio.gather(*reads)
+
+    async def _read_remote_workspace(self) -> None:
+        try:
+            # Its folder is on that computer: what its own daemon reports.
+            self.workspace = (await self.state.get_system_info()).cwd or None
+        except Exception as e:
+            logger.debug(
+                "session %s: could not read its folder: %s", self.session_id, e
+            )
+
+    def _schedule_remote_workspace_refresh(self) -> None:
+        """Retry an empty remote folder when an existing session is reopened."""
+        if not self.device or self.workspace:
+            return
+        if self._facts_task is not None and not self._facts_task.done():
+            return
+
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        if now < self._workspace_refresh_after:
+            return
+        self._workspace_refresh_after = now + 2.0
+        self._facts_task = asyncio.create_task(
+            self._read_remote_workspace(),
+            name=f"session-workspace-{self.session_id}",
+        )
 
     async def shutdown(self, *, stop_daemon: bool = True) -> None:
         """Close session tasks and either stop or detach the daemon.
@@ -1426,6 +1451,8 @@ class EngineSession:
             "model": model,
             # What the daemon will send next (mirrored by apply_profile_mirror).
             "effort": getattr(self.profile, "effort", "") or "",
+            "model_override_env": getattr(self, "_model_override_env", ""),
+            "effort_override_env": getattr(self, "_effort_override_env", ""),
             "supports_vision": (
                 bool(getattr(self.profile, "supports_vision", False))
                 if provider == "acp" else supports_vision(model, provider)

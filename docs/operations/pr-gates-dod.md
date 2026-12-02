@@ -58,6 +58,7 @@ code is 0).
 | `pr_gates.dod.enabled` | `false` | Master toggle. Off means no checks run and nothing is posted. |
 | `pr_gates.dod.check_name` | `dod/ready-for-review` | Name of the posted check run. |
 | `pr_gates.dod.checks` | all configured checks | Which checks run. Remove an entry to toggle that check off. |
+| `pr_gates.dod.base_max_age_hours` | `48` | Maximum allowed age of a PR's merge-base with the default branch. |
 | `pr_gates.dod.docs_paths` | `{}` | Maps a regex over changed paths to the doc files that must be updated in the same PR. |
 | `pr_gates.dod.spec_or_fix_brief_mode` | `block` | Missing feature specs or fix briefs warn without failing in `warn` mode; `block` fails the check. |
 | `pr_gates.dod.regression_profile.finding_id_pattern` | `\bF\d+\b` | Generic finding-id shape used to identify review finding IDs. |
@@ -88,12 +89,14 @@ trusted_reviewers = ["owner-login"]
 - `docs_paths`: when a changed path matches a `docs_paths` regex, the
   mapped docs (for example `CHANGELOG.md`) must also be changed.
 - `threads_resolved`: no unresolved review threads.
-- `base_current`: the PR base equals the default branch head; update the
-  branch from main before review (#716).
+- `base_current`: fails when the PR merge-base with the default branch is older
+  than `pr_gates.dod.base_max_age_hours` (default 48 hours) or GitHub reports
+  `mergeable == CONFLICTING`. A PR may be behind the default branch and still
+  pass when its merge-base is recent and it has no conflict.
 - `conventional_title`: the title matches Conventional Commits
   (`fix(scope): ...`).
 - `linked_issue`: the body contains `Fixes #N` / `Closes #N` /
-  `References #N`.
+  `References #N` for an issue other than the pull request itself.
 - `spec_or_fix_brief`: `feat` PRs need a changed `docs/specs/*.md` file or a
   linked issue that links one. `fix` PRs need a `Fix brief` section in the PR
   body or linked issue that names `Root cause` and `Regression test`. Other

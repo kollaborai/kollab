@@ -60,7 +60,7 @@ from .runtime import AgentRuntime
 logger = logging.getLogger(__name__)
 
 # Cache settings
-CACHE_VERSION = 4  # Every agent gets the skills the user added; skills_fingerprint
+CACHE_VERSION = 5  # Every agent gets the skills the user added; skills_fingerprint
 CACHE_TTL_SECONDS = 86400  # 24 hours
 AGENT_CACHE_NAME = "agent_metadata.cache"  # under get_config_directory(), read at use so HOME can change
 
@@ -529,11 +529,7 @@ def _save_cached_agents(
                 "identity": agent.identity,
                 "capabilities": agent.capabilities,
                 "vault_enabled": agent.vault_enabled,
-                "tools": (
-                    list(agent._agent_ref.tools)
-                    if agent._agent_ref and hasattr(agent._agent_ref, "tools")
-                    else []
-                ),
+                "tools": list(agent.tools) if agent.tools is not None else None,
             }
 
         cache_data = {
@@ -594,7 +590,7 @@ class Agent:
     identity: str = ""  # Hub identity, defaults to agent name if empty
     capabilities: List[str] = field(default_factory=list)  # Capability tags
     vault_enabled: bool = True  # Enable persistent memory via hub vault
-    tools: List[str] = field(default_factory=list)
+    tools: Optional[List[str]] = None
     """Tool names from agent.json 'tools' field. Used for bundle scoping."""
 
     @classmethod
@@ -604,6 +600,7 @@ class Agent:
         source: str = "global",
         overrides_global: bool = False,
         skill_library: Optional["SkillLibrary"] = None,
+        load_errors: Optional[Dict[str, str]] = None,
     ) -> Optional["Agent"]:
         """
         Load agent from a directory.
@@ -644,11 +641,19 @@ class Agent:
         identity = ""
         capabilities: List[str] = []
         vault_enabled = True
-        tools: List[str] = []
+        tools: Optional[List[str]] = None
         config_file = agent_dir / "agent.json"
         if config_file.exists():
             try:
                 config = json.loads(config_file.read_text(encoding="utf-8"))
+                if not isinstance(config, dict):
+                    raise ValueError("agent.json must contain an object")
+                if "tools" in config:
+                    tools = config["tools"]
+                    if not isinstance(tools, list) or not all(
+                        isinstance(name, str) for name in tools
+                    ):
+                        raise ValueError("tools must be a list of names")
                 profile = config.get("profile")
                 description = config.get("description", "")
                 default_skills = config.get("default_skills", [])
@@ -656,9 +661,12 @@ class Agent:
                 identity = config.get("identity", "")
                 capabilities = config.get("capabilities", [])
                 vault_enabled = config.get("vault_enabled", True)
-                tools = config.get("tools", [])
             except Exception as e:
-                logger.warning(f"Failed to load agent config for {agent_dir.name}: {e}")
+                message = f"Failed to load agent {agent_dir.name} from {config_file}: {e}"
+                logger.error(message)
+                if load_errors is not None:
+                    load_errors[agent_dir.name] = message
+                return None
 
         # Resolve skills from the centralized library
         skills: Dict[str, Skill] = {}
@@ -969,6 +977,7 @@ class AgentManager:
         self.event_bus = event_bus
         self.project_path = project_path
         self._agents: Dict[str, AgentRuntime] = {}
+        self._load_errors: Dict[str, str] = {}
         self._active_agent_name: Optional[str] = None
         self._on_agent_changed = None  # Callback: fn(agent_or_none) called on activate/clear
 
@@ -1095,7 +1104,7 @@ class AgentManager:
                         identity=cached.get("identity", ""),
                         capabilities=cached.get("capabilities", []),
                         vault_enabled=cached.get("vault_enabled", True),
-                        tools=cached.get("tools", []),
+                        tools=cached.get("tools"),
                     )
 
                     # Reconstruct skills from cache (without full content)
@@ -1136,6 +1145,7 @@ class AgentManager:
                     source=source,
                     overrides_global=overrides_global,
                     skill_library=self.skill_library,
+                    load_errors=self._load_errors,
                 )
                 if loaded and loaded.name not in self._agents:
                     self._agents[loaded.name] = AgentRuntime.from_agent(loaded)
@@ -1200,6 +1210,8 @@ class AgentManager:
         # Trigger lazy load to ensure agent is available
         self._ensure_agents_loaded()
 
+        if name in self._load_errors:
+            raise ValueError(self._load_errors[name])
         if name not in self._agents:
             logger.error(f"Agent not found: {name}")
             return False
@@ -1617,6 +1629,7 @@ class AgentManager:
 
         # Clear and re-discover
         self._agents.clear()
+        self._load_errors.clear()
         self._agent_names.clear()
         self._agents_loaded = False
         self._discover_agent_names()

@@ -34,7 +34,6 @@ function ViewLoading() {
   );
 }
 import { AppsDialog } from "@/components/apps/AppsDialog";
-import { PrChainDialog } from "@/components/pr-chain/PrChainDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
@@ -416,7 +415,7 @@ function RuntimeShell({
           variant="outline"
           size="sm"
           aria-label="Session Controls"
-          className="h-8 shrink-0 gap-1.5 px-2"
+          className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
           onClick={() => setPanelSheetOpen(true)}
         >
           <SlidersHorizontal className="size-4" />
@@ -461,7 +460,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
+                queuePanel={<WebQueuePanelMount />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -524,6 +523,20 @@ function RuntimeShell({
   );
 }
 
+type DesktopUpdateProgress = {
+  stage: "checking" | "downloading" | "verifying" | "installing" | "restarting" | "failed" | "cancelled";
+  error?: string | null;
+};
+
+const desktopUpdateStageText: Record<Exclude<DesktopUpdateProgress["stage"], "failed">, string> = {
+  checking: "Checking for an update…",
+  downloading: "Downloading update… Kollab will restart, and agents it started will stop.",
+  verifying: "Verifying update… Kollab will restart, and agents it started will stop.",
+  installing: "Installing update… Kollab will restart, and agents it started will stop.",
+  restarting: "Restarting Kollab… Agents it started have stopped.",
+  cancelled: "",
+};
+
 export default function App({ contained = false }: { contained?: boolean } = {}) {
   const [pageRoute, setPageRoute] = useState(() => readMainPageRoute(window.location));
   const learnRoute = pageRoute.kind === "learn" ? pageRoute.learn : null;
@@ -566,7 +579,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [studioFocus, setStudioFocus] = useState<StudioFocus | null>(null);
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
-  const [prChainOpen, setPrChainOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [agentLibraryInitialTab, setAgentLibraryInitialTab] = useState<"rosters" | "teams">("rosters");
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
@@ -888,6 +900,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // hit renamed API fields. Warn instead of failing; reload clears it.
   const [versionMismatch, setVersionMismatch] = useState<{ page: string; pageBuild: string; engine: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<Awaited<ReturnType<EngineApi["checkForUpdate"]>> | null>(null);
+  const [desktopUpdateProgress, setDesktopUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
   const [updateCheckError, setUpdateCheckError] = useState(false);
@@ -929,6 +942,21 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => window.clearTimeout(timer);
   }, [updateInfo?.retry_at]);
 
+  useEffect(() => {
+    const onDesktopUpdateProgress = (event: Event) => {
+      const detail = (event as CustomEvent<DesktopUpdateProgress>).detail;
+      if (detail?.stage === "cancelled") {
+        setDesktopUpdateProgress(null);
+        setUpdateBusy(false);
+      } else if (detail && ["checking", "downloading", "verifying", "installing", "restarting", "failed"].includes(detail.stage)) {
+        setDesktopUpdateProgress(detail);
+        setUpdateBusy(detail.stage !== "failed");
+      }
+    };
+    window.addEventListener("kollab-update-progress", onDesktopUpdateProgress);
+    return () => window.removeEventListener("kollab-update-progress", onDesktopUpdateProgress);
+  }, []);
+
   const retryUpdateCheck = async () => {
     setUpdateCheckBusy(true);
     setUpdateRetryFailed(false);
@@ -950,6 +978,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const updateRetryBlocked = updateCheckBusy
     || updateRetryWaiting
     || Boolean(updateInfo?.retry_at && Date.now() < updateInfo.retry_at * 1000);
+  const desktopUpdateActive = desktopUpdateProgress !== null && desktopUpdateProgress.stage !== "failed";
   const updateNoticeMessage = updateCheckBusy
     ? "Checking for updates…"
     : updateStatus === "available"
@@ -963,17 +992,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             : "";
 
   const applyAvailableUpdate = async () => {
+    if (updateBusy || desktopUpdateProgress && desktopUpdateProgress.stage !== "failed") return;
+    setDesktopUpdateProgress(null);
     setUpdateBusy(true);
+    let desktopHandoff = false;
     try {
       const result = await api.applyUpdate();
       const desktop = (window as { kollabDesktop?: { update?: string } }).kollabDesktop;
       // Kollab.app updates whole: inside its window the app installs the update.
-      if (result.method === "app" && desktop?.update) window.location.href = desktop.update;
+      if (result.method === "app" && desktop?.update) {
+        desktopHandoff = true;
+        window.location.href = desktop.update;
+      }
       else if (result.success && result.changed) window.location.reload();
       else window.alert(result.message);
     } catch (error) {
       window.alert(errorText(error));
-    } finally { setUpdateBusy(false); }
+    } finally {
+      if (!desktopHandoff) setUpdateBusy(false);
+    }
   };
 
   // Chats whose stream found an agent older than the chat stream; a new store for the session starts clean.
@@ -1257,6 +1294,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const deleteSession = async (sessionId: string) => {
     openedRef.current = true;
     const operation = ++operationRef.current;
+    setError(null);
     setBusy(true);
     setBusyMessage("Stopping session…");
     try {
@@ -1280,7 +1318,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       // Otherwise the open chat stays as it is; the session list is already refreshed.
     } catch (reason) {
       if (operation === operationRef.current) {
-        setError(errorText(reason));
+        setError(`This session was not deleted. ${errorText(reason)}`);
       }
     } finally {
       if (operation === operationRef.current) {
@@ -1305,7 +1343,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         : [...sessions, await api.getSession(sessionId)];
       if (operation !== operationRef.current) return false;
       setSessions(nextSessions);
+      // The error notice describes the chat that was open when it happened; opening another clears it.
       setActiveId(sessionId);
+      setError(null);
       setOpening(null);
       return true;
     } catch (reason) {
@@ -1474,7 +1514,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onSettings={() => openSettings()}
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
           onLearn={() => navigateToLearn()}
-          onPrChain={() => setPrChainOpen(true)}
           onWhatsNew={navigateToWhatsNew}
           onStudio={() => {
             setStudioFocus(null);
@@ -1528,7 +1567,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onOpenChange={setWhatsNewDialogOpen}
           onSeeAllChanges={navigateToWhatsNew}
         />
-        <PrChainDialog api={api} open={prChainOpen} onOpenChange={setPrChainOpen} />
         <PluginModalHost />
         {activeSession ? (
           <AppsDialog
@@ -1613,18 +1651,32 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {updateStatus ? (
+          {updateStatus || desktopUpdateProgress ? (
             <NoticeBar
+              urgent={desktopUpdateProgress?.stage === "failed"}
               detail={
-                updateStatus === "disabled"
+                desktopUpdateProgress?.stage === "failed"
+                  ? "Kollab is still available. Retry the update or download it from the release page."
+                  : updateStatus === "disabled"
                   ? "Change kollabor.updates.check_enabled in your Kollab configuration."
                   : updateStatus === "available" && updateInfo?.release
                     ? `Kollab ${updateInfo.release.version} is available.`
                     : undefined
               }
-              actions={updateStatus === "disabled" ? undefined : (
+              actions={desktopUpdateActive ? undefined : desktopUpdateProgress?.stage === "failed" ? (
                 <>
-                  <NoticeAction disabled={updateRetryBlocked} onClick={() => void retryUpdateCheck()}>
+                  {updateInfo?.release ? (
+                    <a className="text-foreground underline underline-offset-2" href={updateInfo.release.url} target="_blank" rel="noreferrer">
+                      Release page
+                    </a>
+                  ) : null}
+                  <NoticeAction disabled={updateBusy} onClick={() => void applyAvailableUpdate()}>
+                    Try update again
+                  </NoticeAction>
+                </>
+              ) : updateStatus === "disabled" ? undefined : (
+                <>
+                  <NoticeAction disabled={updateRetryBlocked || desktopUpdateActive} onClick={() => void retryUpdateCheck()}>
                     {updateCheckBusy ? "Checking…" : updateStatus === "failed" ? "Try Again" : "Check Again"}
                   </NoticeAction>
                   {updateStatus === "available" && updateInfo?.release ? (
@@ -1632,20 +1684,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                       <a className="text-foreground underline underline-offset-2" href={updateInfo.release.url} target="_blank" rel="noreferrer">
                         Release notes
                       </a>
-                      <NoticeAction disabled={updateBusy} onClick={() => void applyAvailableUpdate()}>
-                        {updateBusy ? "Updating…" : "Update Now"}
+                      <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={() => void applyAvailableUpdate()}>
+                        {updateBusy || desktopUpdateActive ? "Updating…" : "Update Now"}
                       </NoticeAction>
                     </>
                   ) : null}
                 </>
               )}
-              onDismiss={() => {
+              onDismiss={desktopUpdateActive ? undefined : () => {
                 setUpdateInfo(null);
                 setUpdateCheckError(false);
                 setUpdateRetryFailed(false);
+                setDesktopUpdateProgress(null);
               }}
             >
-              {updateStatus === "available" ? "A Kollab update is available." : updateNoticeMessage}
+              {desktopUpdateProgress?.stage === "failed"
+                ? `Couldn’t update Kollab. ${desktopUpdateProgress.error ?? "Check the release page and try again."}`
+                  : desktopUpdateProgress?.stage
+                  ? desktopUpdateStageText[desktopUpdateProgress.stage]
+                  : updateStatus === "available" ? "A Kollab update is available." : updateNoticeMessage}
             </NoticeBar>
           ) : null}
           {contextCompactionStatus ? (
@@ -1663,6 +1720,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             </NoticeBar>
           ) : null}
           <PluginNotices />
+          {activeSession && error ? (
+            <NoticeBar urgent onDismiss={() => setError(null)}>
+              {error}
+            </NoticeBar>
+          ) : null}
           {activeSession?.halted ? (
             <>
               <ShellHeader className="flex min-h-12 shrink-0 items-center gap-2 px-3 lg:hidden">

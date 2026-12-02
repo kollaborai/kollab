@@ -60,6 +60,7 @@ conversation at a specific message.
 ### Reading History in the Web UI
 
 While reading a long conversation, loading older pages and reconciling compacted history preserves the visible messages and their scroll position.
+If a history refresh fails while saved messages remain visible, the status explains that the saved conversation is shown and offers Retry.
 
 When history cannot load, the error banner's Retry action has a 44px-high hit area on touch screens.
 
@@ -71,7 +72,9 @@ expanded.
 
 Use `/branch <session_id> <message_index>` to start a separate conversation from a saved session. The branch
 includes the selected message and the messages before it. Kollab attempts to save the active conversation first
-when it has messages, then makes the branch active while leaving the saved source available.
+when it has messages, then makes the branch active while leaving the saved source available. Choose `current` to
+branch the live conversation in memory; this preserves structured message content such as images. Hidden messages,
+including voice instructions, are omitted from branch previews and displayed history.
 
 ## Saving Conversations
 

@@ -609,6 +609,7 @@ class ResponseParser:
         # Supports: <terminal>cmd</terminal>
         #           <terminal background="true" name="server">cmd</terminal>
         #           <terminal timeout="5m" cwd="/path">cmd</terminal>
+        self.git_pattern = re.compile(r"<git>\s*<action>(.*?)</action>\s*</git>", re.DOTALL | re.IGNORECASE)
         self.terminal_pattern = re.compile(
             r"<terminal\s*([^>]*?)>(.*?)</terminal>", re.DOTALL | re.IGNORECASE
         )
@@ -1000,6 +1001,12 @@ class ResponseParser:
         )
 
         commands = []
+
+        for i, match in enumerate(self.git_pattern.finditer(text_without_content)):
+            commands.append({
+                "type": "git", "id": f"git_{i}", "action": unescape(match.group(1).strip()),
+                "raw": match.group(0), "_position": match.start(),
+            })
 
         # Extract <terminal> tags with attributes
         for i, match in enumerate(self.terminal_pattern.finditer(text_without_content)):
@@ -1431,6 +1438,7 @@ class ResponseParser:
         cleaned = self._sanitize_thinking_tags(content)
 
         # Remove terminal tags but preserve content structure
+        cleaned = self.git_pattern.sub("", cleaned)
         cleaned = self.terminal_pattern.sub("", cleaned)
         cleaned = self.terminal_status_pattern.sub("", cleaned)
         cleaned = self.terminal_output_pattern.sub("", cleaned)
