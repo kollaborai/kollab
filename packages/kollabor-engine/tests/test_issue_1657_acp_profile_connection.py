@@ -45,7 +45,9 @@ async def test_acp_profile_test_uses_runner_and_reports_prompt_success(monkeypat
         async def close(self):
             calls["closed"] = True
 
-    monkeypatch.setattr(profile_routes, "ACPRunner", Runner, raising=False)
+    import kollabor.llm.acp_bridge as acp_bridge
+
+    monkeypatch.setattr(acp_bridge, "ACPRunner", Runner)
 
     async with AsyncClient(
         transport=ASGITransport(app=create_app()), base_url="http://test"
