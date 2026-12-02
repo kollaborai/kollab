@@ -19,6 +19,7 @@ from pathlib import Path
 import anyio
 import httpx
 from fastapi import FastAPI, Request  # type: ignore[import-not-found]
+from fastapi.openapi.utils import get_openapi  # type: ignore[import-not-found]
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse  # type: ignore[import-not-found]
 
 from .network_security import (
@@ -175,6 +176,20 @@ def create_app(
         await engine.aclose()
 
     app = FastAPI(title="Kollab WebUI", docs_url=None, redoc_url=None, lifespan=lifespan)
+
+    channel = os.environ.get("KOLLAB_DESKTOP_CHANNEL", "stable")
+    if channel not in {"stable", "nightly"}:
+        channel = "unknown"
+
+    def openapi_with_channel_identity():
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+        schema["info"]["x-kollab-channel"] = channel
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi_with_channel_identity
     app.state.update_check_config = _UpdateConfig(update_settings)
     app.state.update_service = None
     app.state.update_service_lock = asyncio.Lock()
