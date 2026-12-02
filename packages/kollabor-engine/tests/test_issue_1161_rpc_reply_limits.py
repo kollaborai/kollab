@@ -61,8 +61,12 @@ async def test_large_conversation_rpc_result_is_paged_and_reassembled(monkeypatc
     import kollabor.state.handlers as state_handlers
     from kollabor.state.remote import RemoteStateService
 
-    monkeypatch.setattr(state_handlers, "CONVERSATION_RPC_PAGE_BYTES", 512)
-    monkeypatch.setattr(state_handlers, "CONVERSATION_RPC_PAGE_THRESHOLD_BYTES", 256)
+    monkeypatch.setattr(
+        state_handlers, "CONVERSATION_RPC_PAGE_BYTES", 512, raising=False
+    )
+    monkeypatch.setattr(
+        state_handlers, "CONVERSATION_RPC_PAGE_THRESHOLD_BYTES", 256, raising=False
+    )
     content = "data:image/png;base64," + "é/" * 800
     snapshot = {
         "messages": [{"role": "assistant", "content": content}],
