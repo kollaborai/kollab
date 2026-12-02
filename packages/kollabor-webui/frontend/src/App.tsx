@@ -523,6 +523,20 @@ function RuntimeShell({
   );
 }
 
+type DesktopUpdateProgress = {
+  stage: "checking" | "downloading" | "verifying" | "installing" | "restarting" | "failed" | "cancelled";
+  error?: string | null;
+};
+
+const desktopUpdateStageText: Record<Exclude<DesktopUpdateProgress["stage"], "failed">, string> = {
+  checking: "Checking for an update…",
+  downloading: "Downloading update… Kollab will restart, and agents it started will stop.",
+  verifying: "Verifying update… Kollab will restart, and agents it started will stop.",
+  installing: "Installing update… Kollab will restart, and agents it started will stop.",
+  restarting: "Restarting Kollab… Agents it started have stopped.",
+  cancelled: "",
+};
+
 export default function App({ contained = false }: { contained?: boolean } = {}) {
   const [pageRoute, setPageRoute] = useState(() => readMainPageRoute(window.location));
   const learnRoute = pageRoute.kind === "learn" ? pageRoute.learn : null;
@@ -886,6 +900,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // hit renamed API fields. Warn instead of failing; reload clears it.
   const [versionMismatch, setVersionMismatch] = useState<{ page: string; pageBuild: string; engine: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<Awaited<ReturnType<EngineApi["checkForUpdate"]>> | null>(null);
+  const [desktopUpdateProgress, setDesktopUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
   const [updateCheckError, setUpdateCheckError] = useState(false);
@@ -927,6 +942,21 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => window.clearTimeout(timer);
   }, [updateInfo?.retry_at]);
 
+  useEffect(() => {
+    const onDesktopUpdateProgress = (event: Event) => {
+      const detail = (event as CustomEvent<DesktopUpdateProgress>).detail;
+      if (detail?.stage === "cancelled") {
+        setDesktopUpdateProgress(null);
+        setUpdateBusy(false);
+      } else if (detail && ["checking", "downloading", "verifying", "installing", "restarting", "failed"].includes(detail.stage)) {
+        setDesktopUpdateProgress(detail);
+        setUpdateBusy(detail.stage !== "failed");
+      }
+    };
+    window.addEventListener("kollab-update-progress", onDesktopUpdateProgress);
+    return () => window.removeEventListener("kollab-update-progress", onDesktopUpdateProgress);
+  }, []);
+
   const retryUpdateCheck = async () => {
     setUpdateCheckBusy(true);
     setUpdateRetryFailed(false);
@@ -948,6 +978,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const updateRetryBlocked = updateCheckBusy
     || updateRetryWaiting
     || Boolean(updateInfo?.retry_at && Date.now() < updateInfo.retry_at * 1000);
+  const desktopUpdateActive = desktopUpdateProgress !== null && desktopUpdateProgress.stage !== "failed";
   const updateNoticeMessage = updateCheckBusy
     ? "Checking for updates…"
     : updateStatus === "available"
@@ -961,17 +992,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             : "";
 
   const applyAvailableUpdate = async () => {
+    if (updateBusy || desktopUpdateProgress && desktopUpdateProgress.stage !== "failed") return;
+    setDesktopUpdateProgress(null);
     setUpdateBusy(true);
+    let desktopHandoff = false;
     try {
       const result = await api.applyUpdate();
       const desktop = (window as { kollabDesktop?: { update?: string } }).kollabDesktop;
       // Kollab.app updates whole: inside its window the app installs the update.
-      if (result.method === "app" && desktop?.update) window.location.href = desktop.update;
+      if (result.method === "app" && desktop?.update) {
+        desktopHandoff = true;
+        window.location.href = desktop.update;
+      }
       else if (result.success && result.changed) window.location.reload();
       else window.alert(result.message);
     } catch (error) {
       window.alert(errorText(error));
-    } finally { setUpdateBusy(false); }
+    } finally {
+      if (!desktopHandoff) setUpdateBusy(false);
+    }
   };
 
   // Chats whose stream found an agent older than the chat stream; a new store for the session starts clean.
@@ -1612,18 +1651,32 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {updateStatus ? (
+          {updateStatus || desktopUpdateProgress ? (
             <NoticeBar
+              urgent={desktopUpdateProgress?.stage === "failed"}
               detail={
-                updateStatus === "disabled"
+                desktopUpdateProgress?.stage === "failed"
+                  ? "Kollab is still available. Retry the update or download it from the release page."
+                  : updateStatus === "disabled"
                   ? "Change kollabor.updates.check_enabled in your Kollab configuration."
                   : updateStatus === "available" && updateInfo?.release
                     ? `Kollab ${updateInfo.release.version} is available.`
                     : undefined
               }
-              actions={updateStatus === "disabled" ? undefined : (
+              actions={desktopUpdateActive ? undefined : desktopUpdateProgress?.stage === "failed" ? (
                 <>
-                  <NoticeAction disabled={updateRetryBlocked} onClick={() => void retryUpdateCheck()}>
+                  {updateInfo?.release ? (
+                    <a className="text-foreground underline underline-offset-2" href={updateInfo.release.url} target="_blank" rel="noreferrer">
+                      Release page
+                    </a>
+                  ) : null}
+                  <NoticeAction disabled={updateBusy} onClick={() => void applyAvailableUpdate()}>
+                    Try update again
+                  </NoticeAction>
+                </>
+              ) : updateStatus === "disabled" ? undefined : (
+                <>
+                  <NoticeAction disabled={updateRetryBlocked || desktopUpdateActive} onClick={() => void retryUpdateCheck()}>
                     {updateCheckBusy ? "Checking…" : updateStatus === "failed" ? "Try Again" : "Check Again"}
                   </NoticeAction>
                   {updateStatus === "available" && updateInfo?.release ? (
@@ -1631,20 +1684,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                       <a className="text-foreground underline underline-offset-2" href={updateInfo.release.url} target="_blank" rel="noreferrer">
                         Release notes
                       </a>
-                      <NoticeAction disabled={updateBusy} onClick={() => void applyAvailableUpdate()}>
-                        {updateBusy ? "Updating…" : "Update Now"}
+                      <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={() => void applyAvailableUpdate()}>
+                        {updateBusy || desktopUpdateActive ? "Updating…" : "Update Now"}
                       </NoticeAction>
                     </>
                   ) : null}
                 </>
               )}
-              onDismiss={() => {
+              onDismiss={desktopUpdateActive ? undefined : () => {
                 setUpdateInfo(null);
                 setUpdateCheckError(false);
                 setUpdateRetryFailed(false);
+                setDesktopUpdateProgress(null);
               }}
             >
-              {updateStatus === "available" ? "A Kollab update is available." : updateNoticeMessage}
+              {desktopUpdateProgress?.stage === "failed"
+                ? `Couldn’t update Kollab. ${desktopUpdateProgress.error ?? "Check the release page and try again."}`
+                  : desktopUpdateProgress?.stage
+                  ? desktopUpdateStageText[desktopUpdateProgress.stage]
+                  : updateStatus === "available" ? "A Kollab update is available." : updateNoticeMessage}
             </NoticeBar>
           ) : null}
           {contextCompactionStatus ? (
