@@ -10,6 +10,9 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
 
+Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
+continued with **Load more**.
+
 ## Gallery
 
 The Gallery sits under Terminal in the session panel and shows for every chat, with or without a folder.
