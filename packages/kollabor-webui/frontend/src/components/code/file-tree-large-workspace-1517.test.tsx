@@ -29,6 +29,7 @@ describe("large workspace file tree (#1517)", () => {
   let root: ReturnType<typeof createRoot>;
 
   beforeEach(() => {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -43,6 +44,16 @@ describe("large workspace file tree (#1517)", () => {
           return response(true, { data: { path, parent: path, entries: [
             { name: "project", path: "/home/user/project", type: "dir" },
           ], next: null } });
+        }
+        if (path === "/home/user/project" && new URL(url, "http://localhost").searchParams.has("after")) {
+          return response(true, { data: { path, parent: "/home/user", entries: [
+            { name: "second.ts", path: `${path}/second.ts`, type: "file" },
+          ], next: null } });
+        }
+        if (path === "/home/user/project") {
+          return response(true, { data: { path, parent: "/home/user", entries: [
+            { name: "main.ts", path: `${path}/main.ts`, type: "file" },
+          ], next: "cursor-1" } });
         }
         return response(true, { data: { path, parent: "/home/user", entries: [
           { name: "main.ts", path: `${path}/main.ts`, type: "file" },
@@ -59,7 +70,7 @@ describe("large workspace file tree (#1517)", () => {
 
   it("renders the usual expandable tree for a workspace whose full tree is too large", async () => {
     await act(async () => root.render(
-      <FileTree sessionId="session" workspace="/home/user" daemonNotice={{ visible: false, message: "" }} />,
+      <FileTree sessionId="session" workspace="/home/user" daemonNotice={{ notice: null, busy: false, onRestart: () => {} }} />,
     ));
     await act(async () => Promise.resolve());
 
@@ -69,5 +80,10 @@ describe("large workspace file tree (#1517)", () => {
     await act(async () => (folder as HTMLElement).click());
     expect(host.querySelector('[data-file-row-id="/home/user/project/main.ts"]')).not.toBeNull();
     expect(host.querySelector('[data-file-row-id="/home/user/project"] svg')).not.toBeNull();
+    const loadMore = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Load more");
+    expect(loadMore).toBeDefined();
+    await act(async () => (loadMore as HTMLButtonElement).click());
+    expect(host.querySelector('[data-file-row-id="/home/user/project/second.ts"]')).not.toBeNull();
+    expect(mocks.codeFetch).toHaveBeenCalledWith("/api/fs/list?path=%2Fhome%2Fuser%2Fproject&after=cursor-1");
   });
 });
