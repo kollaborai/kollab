@@ -117,7 +117,7 @@ class PluginJobs:
         public = {"job_id": job["id"], "status": job["status"], "action": job["action"]}
         for key in (
             "commit", "files_sha256", "manifest", "source", "ref", "error", "plugin_id",
-            "previous_commit", "changed_folders", "warning",
+            "previous_commit", "changed_folders", "warning", "css_warning",
         ):
             if key in job:
                 public[key] = job[key]
