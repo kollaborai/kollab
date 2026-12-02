@@ -3,9 +3,9 @@
 import asyncio
 from types import SimpleNamespace
 
+import kollabor_engine.routes.sessions as sessions_route
 import pytest
 from kollabor_engine import server
-import kollabor_engine.routes.sessions as sessions_route
 from kollabor_engine.session import EngineSession
 
 
