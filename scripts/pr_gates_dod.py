@@ -292,6 +292,7 @@ class PRData:
     pull_author_login: str = ""
     head_sha: str = ""
     linked_issue_bodies: dict[int, str] = field(default_factory=dict)
+    pull_number: int = 0
 
 
 @dataclass(frozen=True)
@@ -425,7 +426,13 @@ def _check_conventional_title(data: PRData) -> str:
 
 
 def _check_linked_issue(data: PRData) -> str:
-    if not LINKED_ISSUE_RE.search(data.body or ""):
+    issue_numbers = {
+        int(match.group("number"))
+        for match in LINKED_ISSUE_RE.finditer(data.body or "")
+    }
+    if data.pull_number and issue_numbers == {data.pull_number}:
+        return f"body must reference an issue other than PR #{data.pull_number}"
+    if not issue_numbers or issue_numbers == {data.pull_number}:
         return "no 'Fixes #N' / 'Closes #N' / 'Refs #N' link in the body"
     return ""
 
@@ -984,7 +991,9 @@ def collect_pr_data(
     title_type = re.match(r"^([a-z]+)(?:\([^)]*\))?!?:", title.strip())
     if need_spec_or_fix_brief and title_type and title_type.group(1) in {"feat", "fix"}:
         issue_numbers = {
-            int(match.group("number")) for match in LINKED_ISSUE_RE.finditer(body)
+            int(match.group("number"))
+            for match in LINKED_ISSUE_RE.finditer(body)
+            if int(match.group("number")) != pr
         }
         for issue_number in sorted(issue_numbers):
             issue = _gh("api", f"repos/{repo}/issues/{issue_number}")
@@ -1207,6 +1216,7 @@ def collect_pr_data(
         pull_author_login=login(pull),
         head_sha=head_sha,
         linked_issue_bodies=linked_issue_bodies,
+        pull_number=pr,
     )
 
 

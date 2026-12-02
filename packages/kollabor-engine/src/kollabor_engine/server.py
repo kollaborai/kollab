@@ -92,6 +92,9 @@ async def open_named_session(
         return None
     existing = _sessions.get(session_id)
     if existing is not None:
+        refresh_workspace = getattr(existing, "_schedule_remote_workspace_refresh", None)
+        if callable(refresh_workspace):
+            refresh_workspace()
         return existing
     opening = _adopting.get(session_id)
     if opening is None:
