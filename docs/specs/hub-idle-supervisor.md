@@ -46,6 +46,10 @@ Decisions:
 
 - `retry_handoff` / `alert_handoff_unacked` — see handoff reliability.
 
+When a task card cannot be read, the supervisor reports that its handoff
+status is unknown through the same alert surfaces. This prevents an unreadable
+card from appearing to be an empty handoff queue.
+
 Turn evidence comes from the display tap: `turn_complete` stamps
 `last_turn_end` and resets the wake counter; `error` records the error
 text. The loop stamps `last_turn_end` at boot so a fresh start needs
@@ -54,7 +58,8 @@ real stall time before alerting.
 Surfaces (issue #283): the alert is logged at ERROR, appended to a
 bounded alert list shown by `/hub status` (the supervisor section lists
 open/stalled counts, wakes without a completed turn, and recent alerts —
-shown while healthy too, not only on alert), published to attached web
+shown while healthy too, not only on alert; it also marks the task ledger
+incomplete when cards cannot be read), published to attached web
 clients as a `supervisor_alert` semantic event, and sent through the
 configured notifier channel when one exists.
 

@@ -28,15 +28,17 @@ def resolve_tap(source: Any) -> Optional["DisplayTap"]:
     if source is None or isinstance(source, DisplayTap):
         return source
 
+    coordinator = getattr(source, "message_coordinator", None)
+    coordinator_tap = getattr(coordinator, "_display_tap", None)
+    if isinstance(coordinator_tap, DisplayTap):
+        return coordinator_tap
     get_service = getattr(source, "get_service", None)
     if callable(get_service):
         try:
             return get_service("display_tap")
         except Exception:
             return None
-
-    coordinator = getattr(source, "message_coordinator", None)
-    return getattr(coordinator, "_display_tap", None)
+    return coordinator_tap
 
 
 # A failed turn's text as clients show it. A provider or harness can fail with

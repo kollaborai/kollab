@@ -288,10 +288,13 @@ class RelayCommands:
         config: Any = None,
         state_dir: Path | None = None,
         agent_bridge=None,
+        resolver=None,
     ):
         from .relay_client import RelayClient
 
-        self.client = RelayClient(workspace=workspace, state_dir=state_dir)
+        self.client = RelayClient(
+            workspace=workspace, state_dir=state_dir, resolver=resolver
+        )
         self.workspace = Path(workspace)
         self.config = config
         self.agent_bridge = agent_bridge

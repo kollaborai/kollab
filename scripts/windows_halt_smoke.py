@@ -66,13 +66,41 @@ def start_agent(kollab: str, project: Path, env: dict[str, str], log: Path) -> s
         )
 
 
-def wait_until(check, timeout: float, what: str) -> None:
+def wait_until(check, timeout: float, what: str, why=None) -> None:
     """Poll `check` every 2 s until it is true; past `timeout`, name what never happened."""
     deadline = time.monotonic() + timeout
     while not check():
         if time.monotonic() > deadline:
-            raise SystemExit(f"windows halt smoke: not within {timeout:.0f}s: {what}")
+            details = f"\n{why()}" if why else ""
+            raise SystemExit(f"windows halt smoke: not within {timeout:.0f}s: {what}{details}")
         time.sleep(2)
+
+
+def waiter_diagnostics(presence_dir: Path, log: Path) -> str:
+    """Summarize presence rows, halted markers, and the detached waiter's log."""
+    rows = []
+    for record in sorted(presence_dir.glob("*.json")):
+        try:
+            data = json.loads(record.read_text(encoding="utf-8"))
+            rows.append(
+                f"  {record.name}: pid={data.get('pid')} project={data.get('project')!r}"
+                f" socket={data.get('socket_path')!r}"
+            )
+        except (OSError, ValueError) as exc:
+            rows.append(f"  {record.name}: unreadable ({exc})")
+    if not rows:
+        rows.append("  (empty or missing)")
+
+    halted = sorted(record.name for record in presence_dir.glob("halted-*.json"))
+    try:
+        log_tail = "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-60:])
+    except OSError as exc:
+        log_tail = f"(unavailable: {exc})"
+    return (
+        "presence rows:\n"
+        + "\n".join(rows)
+        + f"\nhalted markers: {halted or '(none)'}\nwaiter log tail:\n{log_tail or '(empty)'}"
+    )
 
 
 def halt_smoke(kollab: str, project: Path, env: dict[str, str], log: Path) -> None:
@@ -147,7 +175,12 @@ def halt_smoke(kollab: str, project: Path, env: dict[str, str], log: Path) -> No
 
     code = asyncio.run(halt_runtime.cli_control("resume", ["--local"]))
     assert code == 0, f"resume exited {code}"
-    wait_until(lambda: online() and not halted(), 90, "the waiter restarted the agent and removed halted-*.json")
+    wait_until(
+        lambda: online() and not halted(),
+        90,
+        "the waiter restarted the agent and removed halted-*.json",
+        why=lambda: waiter_diagnostics(get_presence_dir(), log),
+    )
     print(f"launch: exit {launch.wait(timeout=60)}; waiter {waiter} restarted it after the resume")
 
 

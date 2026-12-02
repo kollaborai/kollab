@@ -504,6 +504,8 @@ class UsageInfo(BaseModel):
     prompt_tokens: int = Field(..., ge=0)
     completion_tokens: int = Field(..., ge=0)
     total_tokens: int = Field(..., ge=0)
+    prompt_tokens_known: bool = True
+    completion_tokens_known: bool = True
     # Prompt caching metrics (optional, provider-specific)
     # anthropic: cache_creation_input_tokens, cache_read_input_tokens
     # openai: prompt_tokens_details.cached_tokens (mapped to cache_read_tokens)

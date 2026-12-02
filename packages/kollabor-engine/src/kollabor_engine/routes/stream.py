@@ -960,20 +960,46 @@ async def chat_stream(
 
 @router.post("/{session_id}/inputs", status_code=202)
 async def add_input(session_id: str, body: InputRequest):
-    result = await _call_daemon(
-        session_id,
-        "state.chat_stream.add_input",
-        {
-            "id": body.id,
-            "text": body.text,
-            "attachments": [attachment.model_dump() for attachment in body.attachments],
-            **(
-                {"goal_reply_id": body.goal_reply_id}
-                if body.goal_reply_id is not None
-                else {}
-            ),
-        },
-    )
+    try:
+        result = await _call_daemon(
+            session_id,
+            "state.chat_stream.add_input",
+            {
+                "id": body.id,
+                "text": body.text,
+                "attachments": [
+                    attachment.model_dump() for attachment in body.attachments
+                ],
+                **(
+                    {"goal_reply_id": body.goal_reply_id}
+                    if body.goal_reply_id is not None
+                    else {}
+                ),
+            },
+        )
+    except HTTPException as exc:
+        if (
+            exc.status_code != 426
+            or body.attachments
+            or body.goal_reply_id is not None
+        ):
+            raise
+        session = _get_session(session_id)
+        accepted = await session.send_message(body.text, request_id=body.id)
+        if not isinstance(accepted, dict) or not accepted.get("accepted"):
+            reason = (
+                accepted.get("reason", "rejected")
+                if isinstance(accepted, dict)
+                else "rejected"
+            )
+            status = 409 if "in flight" in reason else 400
+            detail = (
+                accepted.get("message") or reason
+                if isinstance(accepted, dict)
+                else reason
+            )
+            raise HTTPException(status_code=status, detail=detail)
+        return {"id": body.id, "state": "started"}
     if isinstance(result, dict) and result.get("error") == (
         "input id is already bound to different content"
     ):

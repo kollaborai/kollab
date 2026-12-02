@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+import psutil
 import pytest
 from nacl.signing import SigningKey
 
@@ -177,6 +178,21 @@ def test_s2_a_known_scope_still_scopes(tmp_path):
 # ---------------------------------------------------------------- B3: process tree
 
 
+def _kill_tool_if_same_process(pid: int, started_at: float) -> bool:
+    """Signal a tool only while its PID still belongs to the process we spawned."""
+    try:
+        if psutil.Process(pid).create_time() != started_at:
+            return False
+    except (OSError, psutil.Error):
+        return False
+
+    try:
+        os.kill(pid, 9)
+    except OSError:
+        return False
+    return True
+
+
 def _spawn_agent_with_untagged_tool(tmp_path):
     """An 'agent' (main.py beside a kollabor dir) that starts a tool in its own session with no tag, no kollab."""
     py = sys._base_executable
@@ -194,11 +210,12 @@ def _spawn_agent_with_untagged_tool(tmp_path):
         if pidfile.exists() and pidfile.read_text():
             break
         time.sleep(0.05)
-    return agent, int(pidfile.read_text())
+    tool = int(pidfile.read_text())
+    return agent, tool, psutil.Process(tool).create_time()
 
 
 def test_b3_the_sweep_walks_the_tree_to_a_tool_with_an_unreadable_environment(tmp_path):
-    agent, tool = _spawn_agent_with_untagged_tool(tmp_path)
+    agent, tool, tool_started_at = _spawn_agent_with_untagged_tool(tmp_path)
     bystander = subprocess.Popen([sys._base_executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
     try:
         assert os.getpgid(tool) == tool != os.getpgid(agent.pid)
@@ -225,8 +242,7 @@ def test_b3_the_sweep_walks_the_tree_to_a_tool_with_an_unreadable_environment(tm
         for c in (agent, bystander):
             c.kill()
             c.wait()
-        with __import__("contextlib").suppress(OSError):
-            os.kill(tool, 9)
+        _kill_tool_if_same_process(tool, tool_started_at)
 
 
 def test_b3_the_tree_walk_never_selects_a_protected_process_or_another_install():

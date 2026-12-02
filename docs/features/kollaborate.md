@@ -48,6 +48,13 @@ spawning agents
     - monitors for completion (idle detection via activity_monitor.py)
     - injects results back into parent session (via message_injector.py)
 
+  Spawned agents are detached and outlive the spawner's clean shutdown or
+  restart by default. Their Hub parent identity remains attached to the child,
+  so Hub messages can reach the same identity when it reconnects. Set
+  `plugins.agent_orchestrator.stop_spawned_on_shutdown: true` to stop children
+  during a clean orchestrator shutdown. This setting does not change explicit
+  `/hub stop` or `/hub stop all` commands.
+
 xml command reference
 
   <agent>

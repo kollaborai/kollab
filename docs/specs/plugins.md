@@ -164,7 +164,9 @@ command without attachments consumes the draft and calls the plugin's `run(args)
 after the session command catalog is ready. While the catalog loads, Kollab keeps the submitted text
 in the composer for at most two seconds; if the catalog is unavailable or the wait expires, Kollab sends
 the text as a normal chat message. A plugin can draw a card for its tool or an inline card for its
-registered tag in assistant message text. Native command names and aliases remain reserved for native
+registered tag in assistant message text. When enabled plugins declare the same tool or tag renderer,
+the first enabled plugin owns it; each later declaration is ignored and logged as a warning. Native
+command names and aliases remain reserved for native
 commands while the session command catalog loads or is unavailable.
 
 **Failures.** A plugin whose code fails while loading keeps its row as `PR Chain  Failed to Load`, and
@@ -175,7 +177,9 @@ renders only, after React commits the fallback. Plugin code runs on the page's m
 loop freezes the tab and cannot be interrupted by the timeout. Plugin render failures and host-managed action
 failures show fixed safe text, with error details written only to the redacted browser log. Plugin-owned UI callbacks,
 including view button `onClick` handlers, are outside the render boundary and do not receive that safe-text handling.
-Event listener throws and rejections are caught and logged with redaction; they do not produce a UI message. A plugin whose last boot never finished (the tab froze
+Event listener throws and rejections are caught and logged with redaction; they do not produce a UI message. Redaction
+recognizes 19-character GitHub tokens unless all 19 suffix characters are exactly identical. A plugin whose last boot
+never finished (the tab froze
 or closed during it) is skipped on the next load with the notice `PR Chain was skipped: it froze the page
 last time.  [Turn On Again]`. `?plugins=off` in the page URL loads the web UI with no plugin code and
 Settings → Plugins says `Plugins are off for this page`. The configured agent-run caps are intended
@@ -522,6 +526,8 @@ View, page-tab, modal-tab, and settings render components receive `{ k, session?
 provided for a `view`. A chat renderer registered with `k.renderer` receives `{ k, toolCall }` for a
 tool renderer or `{ k, tag }` for a tag renderer, never `session`. `toolCall` has `name`, `args`,
 `result`, and `status`; `tag` has `name` and `content`. The `/badge` route answers `{text, hint}`.
+Live tool-call `args` include native call arguments even when the executor receives them as
+top-level fields; call-envelope metadata is excluded.
 Paths in `k.api`, `k.useApi` and `count.path` are relative to `/plugins/{id}/api/`.
 
 Contribution points. Each is one existing component that also reads the plugin registry:
@@ -734,8 +740,7 @@ Update stops processes the same way, swaps the folder, and starts them again.
 
 ### pr-chain as a plugin
 
-The plugin lives in its own repository and installs with `kollab plugin add <git-url>`. Until that
-repository exists, step 4 develops it with `kollab plugin dev`.
+The plugin lives in its own repository and installs with `kollab plugin add <git-url>` (#1669).
 
 | pr-chain today | As a plugin |
 |---|---|
@@ -759,7 +764,7 @@ repository exists, step 4 develops it with `kollab plugin dev`.
 | stage agents as command lines (`codex exec`, `claude -p`) with every tool and no approval prompts | the same, said plainly on the add sheet; a stage can instead name a kollab loadout, which runs through `agents.run` with a read-only tool list for review, audit and UI stages and shows in the sidebar |
 | spend from transcripts and a price table | unchanged, plus one line per command stage appended to `run/usage.jsonl` for the daily cap |
 | a relay process to reach the board from other devices | not needed: the web UI already serves remote devices with auth |
-| `routes/pr_chain.py`, `pr_chain.py` and `components/pr-chain/` in kollab (#1008) | removed from core once the plugin page has parity |
+| `routes/pr_chain.py`, `pr_chain.py` and `components/pr-chain/` in kollab (#1008) | removed from core; PR Chain is provided by the installable plugin (#1672) |
 
 The port adds what today's script lacks: each command stage gets the agent-run environment allowlist
 with a scratch HOME (no gh or ssh config), `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0` (no

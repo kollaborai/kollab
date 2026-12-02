@@ -30,6 +30,9 @@ The guide saves dismissal separately from its current card. If a saved card is
 unknown, it resumes at Welcome while keeping a prior dismissal, so it does not
 auto-open again at startup.
 
+If saved progress names a step that is no longer available, the guide resumes at
+Welcome and keeps any saved dismissal, so it does not reopen on its own.
+
 While the guide is still loading provider facts, **Open provider setup** remains
 available as a direct recovery action. It stays available if `/profiles` fails
 or never responds; **Get Started** does not open Setup until the provider lookup
