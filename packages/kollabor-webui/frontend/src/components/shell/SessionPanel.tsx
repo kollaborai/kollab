@@ -430,6 +430,11 @@ export function SessionPanel({
           </Button>
         ))}
       </div>
+      {session.device && !session.workspace ? (
+        <p role="status" className="text-muted-foreground text-xs">
+          The remote agent has not reported a working directory. Code Editor, Git, and Terminal are unavailable.
+        </p>
+      ) : null}
       <Separator />
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-muted-foreground font-medium">Model and Profile</p>

@@ -1,6 +1,6 @@
 # Code, Git and Terminal views
 
-The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat.
+The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat. An attached remote session gets its workspace from the remote daemon. While that fact is being read, the panel explains that Code Editor, Git and Terminal are unavailable; they appear after the remote daemon reports its working directory.
 
 - **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search.
 - **Git**: status, stage, commit, branches, stash, log, diff. It sits beside the same editor panes.
@@ -9,6 +9,9 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
+
+Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
+continued with **Load more**.
 
 ## Gallery
 

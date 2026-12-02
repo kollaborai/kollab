@@ -161,18 +161,21 @@ pub fn check(app: &AppHandle, manual: bool) {
     let app = app.clone();
     std::thread::spawn(move || {
         let done = || app.state::<Updater>().busy.store(false, Ordering::SeqCst);
+        if manual { report_progress(&app, "checking", None); }
         let current = app.package_info().version.to_string();
         let release = match fetch_release(is_nightly(&current)) {
             Ok(release) => release,
             Err(err) => {
                 eprintln!("kollab-desktop: update check failed: {err}");
                 if manual { tell(&app, "Could not check for updates", &err, MessageDialogKind::Error); }
+                if manual { report_progress(&app, "failed", Some(&err)); }
                 return done();
             }
         };
         eprintln!("kollab-desktop: running {current}, latest release {}", release.version);
         if parse_version(&release.version) <= parse_version(&current) {
             if manual { tell(&app, "Kollab is up to date", &format!("Kollab {current} is the latest version."), MessageDialogKind::Info); }
+            if manual { report_progress(&app, "cancelled", None); }
             return done();
         }
         let later = app.state::<Updater>().later.lock().unwrap().clone();
@@ -194,12 +197,14 @@ pub fn check(app: &AppHandle, manual: bool) {
                 if !accepted {
                     *state.later.lock().unwrap() = Some(release.version);
                     state.busy.store(false, Ordering::SeqCst);
+                    report_progress(&handle, "cancelled", None);
                 } else if installable {
                     let app = handle.clone();
                     std::thread::spawn(move || install(&app, &release));
                 } else {
                     crate::open_external(&release.page.parse().expect("valid url"));
                     state.busy.store(false, Ordering::SeqCst);
+                    report_progress(&handle, "cancelled", None);
                 }
             });
     });
@@ -209,17 +214,31 @@ fn tell(app: &AppHandle, title: &str, text: &str, kind: MessageDialogKind) {
     app.dialog().message(text).title(title).kind(kind).show(|_| {});
 }
 
+fn report_progress(app: &AppHandle, stage: &str, error: Option<&str>) {
+    let detail = serde_json::json!({ "stage": stage, "error": error });
+    let script = format!(
+        "window.dispatchEvent(new CustomEvent('kollab-update-progress', {{ detail: {detail} }}));"
+    );
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(&script);
+    }
+}
+
 /// Never returns on success: the new app is relaunched and this one exits.
 fn install(app: &AppHandle, release: &Release) {
+    super::show_window(app);
+    report_progress(app, "downloading", None);
     let result = (|| {
         let bundle = running_bundle().ok_or("Kollab is not running from Kollab.app")?;
-        let staged = Staged::prepare(&bundle, release)?;
+        let staged = Staged::prepare(&bundle, release, app)?;
+        report_progress(app, "installing", None);
         crate::stop_for_update(app)?;
         if let Err(err) = staged.swap(&bundle) {
             crate::resume_after_update(app);
             return Err(err);
         }
         drop(staged); // the old app; app.exit would cut this cleanup short
+        report_progress(app, "restarting", None);
         relaunch_after_exit(&bundle);
         app.exit(0);
         Ok::<(), String>(())
@@ -228,6 +247,7 @@ fn install(app: &AppHandle, release: &Release) {
         eprintln!("kollab-desktop: update failed: {err}");
         let text = format!("{err}\n\nKollab {} is on the release page: {}", release.version, release.page);
         tell(app, "Could not update Kollab", &text, MessageDialogKind::Error);
+        report_progress(app, "failed", Some(&text));
     }
     app.state::<Updater>().busy.store(false, Ordering::SeqCst);
 }
@@ -260,7 +280,7 @@ fn plist_value(app: &Path, key: &str) -> Result<String, String> {
 }
 
 impl Staged {
-    fn prepare(bundle: &Path, release: &Release) -> Result<Self, String> {
+    fn prepare(bundle: &Path, release: &Release, app: &AppHandle) -> Result<Self, String> {
         let (zip_url, sum_url) = release.zip.as_ref().ok_or("the release has no Kollab.app for this Mac")?;
         let parent = bundle.parent().ok_or("Kollab.app has no folder")?;
         let dir = parent.join(format!(".Kollab-update-{}", std::process::id()));
@@ -270,6 +290,7 @@ impl Staged {
         let zip = staged.dir.join("Kollab.app.zip");
         run(curl(zip_url).arg("-o").arg(&zip), "downloading the update")?;
         let expected = run(&mut curl(sum_url), "downloading its checksum")?;
+        report_progress(app, "verifying", None);
         let expected = expected.split_whitespace().next().unwrap_or_default().to_lowercase();
         let actual = run(Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(&zip), "checksumming")?;
         let actual = actual.split_whitespace().next().unwrap_or_default().to_string();

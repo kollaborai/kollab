@@ -892,6 +892,9 @@ async def list_sessions():
     # A terminal can switch conversations (/new, /resume): keep the name current.
     names = {row.get("session_id"): row.get("name") for row in found}
     for session in registry.values():
+        refresh_workspace = getattr(session, "_schedule_remote_workspace_refresh", None)
+        if callable(refresh_workspace):
+            refresh_workspace()
         if getattr(session, "external", False) and names.get(session.session_id):
             session.display_name = names[session.session_id]
     sessions = [s.to_dict() for s in registry.values()]
