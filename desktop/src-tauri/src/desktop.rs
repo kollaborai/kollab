@@ -1543,6 +1543,10 @@ mod tests {
 
     #[test]
     fn spawned_kollab_receives_the_web_ui_hosts_flag() {
+        let old_webui_port = std::env::var_os("KOLLAB_WEBUI_PORT");
+        let old_engine_port = std::env::var_os("KOLLAB_ENGINE_PORT");
+        std::env::set_var("KOLLAB_WEBUI_PORT", "8080");
+        std::env::set_var("KOLLAB_ENGINE_PORT", "7433");
         let log = std::env::temp_dir().join("kollab-desktop-test-webui.log");
         let command = webui_command(
             Path::new("/usr/bin/kollab"), &log, Some("10.0.0.7"), DesktopChannel::Nightly
@@ -1557,6 +1561,14 @@ mod tests {
             .get_envs()
             .filter_map(|(k, v)| v.map(|v| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())))
             .collect();
+        match old_webui_port {
+            Some(value) => std::env::set_var("KOLLAB_WEBUI_PORT", value),
+            None => std::env::remove_var("KOLLAB_WEBUI_PORT"),
+        }
+        match old_engine_port {
+            Some(value) => std::env::set_var("KOLLAB_ENGINE_PORT", value),
+            None => std::env::remove_var("KOLLAB_ENGINE_PORT"),
+        }
         assert!(envs.contains(&("KOLLAB_WEBUI_NO_BROWSER".into(), "1".into())));
         assert!(envs.contains(&("KOLLAB_DESKTOP_CHANNEL".into(), "nightly".into())));
         assert!(envs.contains(&("KOLLAB_WEBUI_PORT".into(), "8081".into())));
