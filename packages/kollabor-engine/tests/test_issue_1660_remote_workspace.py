@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from kollabor_engine import server
 from kollabor_engine.session import EngineSession
 
 
@@ -49,3 +50,36 @@ async def test_remote_workspace_hydrates_while_profile_and_approval_reads_are_sl
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_existing_remote_session_refreshes_workspace_when_reopened():
+    class State:
+        ready = False
+
+        async def get_active_profile(self):
+            return SimpleNamespace(name="default", model="test", provider="test")
+
+        async def get_permission_state(self):
+            return SimpleNamespace(approval_mode="confirm_all")
+
+        async def get_system_info(self):
+            return SimpleNamespace(cwd="/remote/project" if self.ready else None)
+
+    session = EngineSession(session_id="remote@device", profile=None, workspace=None)
+    session.device = "device"
+    session.daemon = SimpleNamespace(state=State(), alive=True)
+    await session._read_agent_facts()
+    assert session.workspace is None
+    session.daemon.state.ready = True
+    server._sessions[session.session_id] = session
+    try:
+        reopened = await server.open_named_session(
+            SimpleNamespace(path_params={"session_id": session.session_id})
+        )
+        assert reopened is session
+        assert reopened._facts_task is not None
+        await asyncio.wait_for(reopened._facts_task, timeout=5)
+        assert reopened.workspace == "/remote/project"
+    finally:
+        server._sessions.pop(session.session_id, None)
