@@ -282,6 +282,15 @@ export function FileTree({
           setTree([]);
           setNextByPath(new Map());
           await loadFolder(workspace);
+          const expandedPaths = [...loadExpanded(workspace)].sort((a, b) => a.length - b.length);
+          for (const path of expandedPaths) {
+            if (path === workspace) continue;
+            try {
+              await loadFolder(path);
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : `Could not load ${path}`);
+            }
+          }
           if (!initialized) setInitialized(true);
           return;
         }
