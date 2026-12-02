@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from kollabor_engine import server
+import kollabor_engine.routes.sessions as sessions_route
 from kollabor_engine.session import EngineSession
 
 
@@ -33,7 +34,9 @@ async def test_remote_workspace_hydrates_while_profile_and_approval_reads_are_sl
 
     session = EngineSession(session_id="remote@device", profile=None, workspace=None)
     session.device = "device"
-    session.daemon = SimpleNamespace(state=State(), alive=True)
+    session.daemon = SimpleNamespace(
+        state=State(), alive=True, identity="coder", agent_name="coder", pid=0
+    )
     task = asyncio.create_task(session._read_agent_facts())
     try:
         await asyncio.wait_for(profile_started.wait(), timeout=5)
@@ -83,3 +86,41 @@ async def test_existing_remote_session_refreshes_workspace_when_reopened():
         assert reopened.workspace == "/remote/project"
     finally:
         server._sessions.pop(session.session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_remote_workspace_refreshes_during_session_list_reconnect(monkeypatch):
+    class State:
+        ready = False
+
+        async def get_active_profile(self):
+            return SimpleNamespace(name="default", model="test", provider="test")
+
+        async def get_permission_state(self):
+            return SimpleNamespace(approval_mode="confirm_all")
+
+        async def get_system_info(self):
+            return SimpleNamespace(cwd="/remote/project" if self.ready else None)
+
+    session = EngineSession(session_id="remote-list@device", profile=None, workspace=None)
+    session.device = "device"
+    session.daemon = SimpleNamespace(
+        state=State(), alive=True, identity="coder", agent_name="coder", pid=0
+    )
+    await session._read_agent_facts()
+    session.daemon.state.ready = True
+    registry = sessions_route.get_session_registry()
+    registry[session.session_id] = session
+    monkeypatch.setattr(sessions_route.HubBridge, "discover_sessions", lambda self, use_cache=False: [])
+
+    async def no_network(_registry):
+        return {"device": "", "remote": []}
+
+    monkeypatch.setattr(sessions_route, "_network_snapshot", no_network)
+    try:
+        await sessions_route.list_sessions()
+        assert session._facts_task is not None
+        await asyncio.wait_for(session._facts_task, timeout=5)
+        assert session.workspace == "/remote/project"
+    finally:
+        registry.pop(session.session_id, None)
