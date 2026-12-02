@@ -227,12 +227,12 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform ${{ matrix.platform }} --source dist/bin/kollab-${{ matrix.binary_platform }}
 
-      - name: Build unsigned Kollab.app
+      - name: Build unsigned desktop app
         if: env.APPLE_SIGNING_MODE == 'unsigned'
         working-directory: desktop
         run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles app
 
-      - name: Build the Developer ID signed Kollab.app
+      - name: Build the Developer ID signed desktop app
         if: env.APPLE_SIGNING_MODE == 'developer-id' && github.ref == 'refs/heads/main'
         working-directory: desktop
         shell: bash
@@ -246,14 +246,17 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
         run: |
           export APPLE_SIGNING_STATE_DIR="$RUNNER_TEMP/kollab-apple-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           printf 'APPLE_SIGNING_STATE_DIR=%s\n' "$APPLE_SIGNING_STATE_DIR" >> "$GITHUB_ENV"
+          APP_NAME="Kollab"
+          if [[ "$VERSION" == *.dev* ]]; then APP_NAME="Kollab Nightly"; fi
           # The wrapper runs the build itself (hardened-runtime overlay merged
           # ahead of the release version overlay), adds the staged runtime,
           # signs, notarizes, staples and cleans up its keychain state.
           bash scripts/sign-macos.sh build \
-            "$GITHUB_WORKSPACE/desktop/src-tauri/target/release/bundle/macos/Kollab.app" -- \
+            "$GITHUB_WORKSPACE/desktop/src-tauri/target/release/bundle/macos/$APP_NAME.app" -- \
             npx --yes @tauri-apps/cli@2.12.0 build \
             --config '{"bundle":{"macOS":{"hardenedRuntime":true}}}' \
             --config src-tauri/tauri.release.json \
@@ -264,7 +267,9 @@ jobs:
           KOLLAB_NO_KEYRING: "1"
           VERSION: ${{ inputs.version }}
         run: |
-          APP="desktop/src-tauri/target/release/bundle/macos/Kollab.app"
+          APP_NAME="Kollab"
+          if [[ "$VERSION" == *.dev* ]]; then APP_NAME="Kollab Nightly"; fi
+          APP="desktop/src-tauri/target/release/bundle/macos/$APP_NAME.app"
           test -d "$APP"
           # The app carries the CLI unpacked (desktop_release.py stage), never
           # a scie: codesign cannot sign one. sign-macos.sh copies it into
@@ -293,9 +298,9 @@ jobs:
           # The dmg is an install image: the app sits next to an
           # Applications symlink so the standard drag-to-install works (#1083).
           staging="$(mktemp -d)"
-          ditto "$APP" "$staging/Kollab.app"
+          ditto "$APP" "$staging/$APP_NAME.app"
           ln -s /Applications "$staging/Applications"
-          hdiutil create -volname "Kollab" -srcfolder "$staging" \
+          hdiutil create -volname "$APP_NAME" -srcfolder "$staging" \
             -ov -format UDZO "dist/desktop/${base}.dmg"
           # The hosted runner is discarded after the job; leave staging intact.
           (
@@ -311,12 +316,14 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
+          APP_NAME="Kollab"
+          if [[ "$VERSION" == *.dev* ]]; then APP_NAME="Kollab Nightly"; fi
           mount_dir="$(mktemp -d)"
           hdiutil attach "dist/desktop/${base}.dmg" -nobrowse -readonly -mountpoint "$mount_dir"
           test -L "$mount_dir/Applications"
           test "$(readlink "$mount_dir/Applications")" = "/Applications"
-          test -d "$mount_dir/Kollab.app"
-          codesign --verify --deep --strict "$mount_dir/Kollab.app"
+          test -d "$mount_dir/$APP_NAME.app"
+          codesign --verify --deep --strict "$mount_dir/$APP_NAME.app"
           hdiutil detach "$mount_dir"
 
       - name: Notarize and staple the dmg
