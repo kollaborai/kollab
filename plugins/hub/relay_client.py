@@ -11,6 +11,7 @@ import base64
 import contextvars
 import hashlib
 import inspect
+import ipaddress
 import json
 import logging
 import math
@@ -262,7 +263,11 @@ RelayConnectionListener = Callable[[RelayConnectionEvent], None]
 
 class RelayClient:
     def __init__(
-        self, workspace: Path, state_dir: Path | None = None, label: str | None = None
+        self,
+        workspace: Path,
+        state_dir: Path | None = None,
+        label: str | None = None,
+        resolver: dns.asyncresolver.Resolver | None = None,
     ):
         self.workspace = Path(workspace).resolve()
         self._store = RelayStateStore(self.workspace, state_dir)
@@ -301,6 +306,7 @@ class RelayClient:
         self._ws_url = ""
         self._ca = ""
         self._private_cidrs: tuple[str, ...] = ()
+        self._resolver = resolver
         self._knock_handler: Callable[[dict], Awaitable[None]] | None = None
         self._knock_tasks: set[asyncio.Task] = set()
         # One id-less request (a lookup or a links declaration) at a time:
@@ -798,8 +804,11 @@ class RelayClient:
             raise RelayError("run /connect leave before joining another directory")
         await self.close()
         self._ws_url, self._ca, self._private_cidrs = ws_url, ca, tuple(private_cidrs)
-        # Validate operator configuration before starting any background work.
-        _PublicResolver(dns.asyncresolver.Resolver(), self._private_cidrs)
+        # Validate operator configuration before starting any background work. The private
+        # ranges are parsed as _PublicResolver parses them; no resolver is built here, so a
+        # machine with no DNS configured still connects and the retry loop handles DNS errors.
+        for cidr in self._private_cidrs:
+            ipaddress.ip_network(cidr, strict=True)
         ssl.create_default_context(cafile=ca or None)
         self._adopt_bridge_fields()
         self.state.origin, self.state.enabled = origin, True
@@ -957,7 +966,13 @@ class RelayClient:
         context = ssl.create_default_context(cafile=self._ca or None)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         connector = aiohttp.TCPConnector(
-            resolver=_PublicResolver(dns.asyncresolver.Resolver(), self._private_cidrs),
+            resolver=(
+                _PublicResolver(self._resolver, self._private_cidrs)
+                if self._resolver is not None
+                else _PublicResolver(
+                    dns.asyncresolver.Resolver(), self._private_cidrs
+                )
+            ),
             use_dns_cache=False,
             ssl=context,
             limit=1,

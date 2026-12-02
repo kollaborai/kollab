@@ -34,6 +34,14 @@ import sys
 import tomllib
 from pathlib import Path
 
+if __package__:
+    from .build_binary import run_with_retry
+else:
+    try:
+        from build_binary import run_with_retry
+    except ModuleNotFoundError:
+        from scripts.build_binary import run_with_retry
+
 ROOT = Path(__file__).resolve().parent.parent
 CLI_PLATFORMS = ("macos-aarch64", "macos-x86_64", "linux-x86_64", "linux-aarch64")
 # kollabor/binary.py reads this marker in sys.prefix: the app's runtime starts
@@ -81,11 +89,16 @@ WINDOWS_TARGETS = {
 def release_version(value: str = "") -> str:
     source = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     version = value.removeprefix("v") if value else source
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:(?:\.dev\d+)|(?:[-+][A-Za-z0-9.-]+))?", version):
         raise ValueError(f"invalid release version: {version!r}")
     if version != source:
         raise ValueError(f"tag version {version} differs from source version {source}")
     return version
+
+
+def tauri_version(version: str) -> str:
+    """Map the Python nightly version to the equivalent SemVer prerelease."""
+    return version.replace(".dev", "-dev.")
 
 
 def digest(path: Path) -> str:
@@ -203,10 +216,19 @@ def unpack_runtime(scie: Path, destination: Path) -> Path:
     # an inherited __PEX_EXE__ then runs the kollab app, which exits 0 on the
     # unknown flag and hides the failure until copytree finds no venv.
     venv_dir = work / "venv"
-    result = subprocess.run(
-        [*PEX_TOOLS_CMD, str(work / "split/pex"), "venv", "--site-packages-copies", str(venv_dir)],
-        env=scie_env(),
-    )
+    try:
+        result = run_with_retry(
+            [
+                *PEX_TOOLS_CMD,
+                str(work / "split/pex"),
+                "venv",
+                "--site-packages-copies",
+                str(venv_dir),
+            ],
+            env=scie_env(),
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"pex-tools venv failed with exit code {exc.returncode}") from exc
     if result.returncode != 0:
         raise ValueError(f"pex-tools venv failed with exit code {result.returncode}")
     if not (venv_dir / "lib" / RUNTIME_PYTHON / "site-packages").is_dir():
@@ -242,7 +264,7 @@ def stage(platform: str, source: Path, version: str) -> Path:
         # sign-macos.sh copies this tree into the built app and signs it.
         target = MACOS_TARGETS[platform]
         launcher = unpack_runtime(source, ROOT / "desktop/src-tauri/binaries" / f"app-runtime-{target}")
-        return check_staged(launcher, version, {"version": version, "bundle": {"targets": ["app"]}})
+        return check_staged(launcher, version, {"version": tauri_version(version), "bundle": {"targets": ["app"]}})
     if platform in WINDOWS_TARGETS:
         target, packages = WINDOWS_TARGETS[platform]
         destination = ROOT / "desktop/src-tauri/binaries" / f"kollab-{target}.exe"
@@ -256,7 +278,7 @@ def stage(platform: str, source: Path, version: str) -> Path:
         }
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
-        return check_staged(destination, version, {"version": version, "bundle": bundle})
+        return check_staged(destination, version, {"version": tauri_version(version), "bundle": bundle})
     target, packages = TARGETS[platform]
     # linuxdeploy rewrites ELFs under usr/bin and usr/lib, including a
     # scie's appended archive. Keep the verified CLI opaque under usr/share.
@@ -270,7 +292,7 @@ def stage(platform: str, source: Path, version: str) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
     destination.chmod(0o755)
-    return check_staged(destination, version, {"version": version, "bundle": bundle})
+    return check_staged(destination, version, {"version": tauri_version(version), "bundle": bundle})
 
 
 def check_staged(destination: Path, version: str, release_config: dict) -> Path:

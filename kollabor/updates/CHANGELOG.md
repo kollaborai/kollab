@@ -7,6 +7,150 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-01
+
+### Added
+- Nightly releases now include checksummed desktop packages with commit provenance, and macOS desktop apps update only within their installed release channel (#1446).
+- Pipe mode can stop after a configured number of model requests with `--max-turns` (#988).
+- Add a maintained, checked inventory of Web UI browser workflows and coverage gaps (#910).
+- Document the ACP protocol v2 migration and verification plan (#1649).
+- Pipe runs can choose a process-local tool approval mode with `--approval`; calls that need confirmation return promptly with a needs-approval result (#991).
+- Pipe mode accepts `--tools` to narrow a run to named tools allowed by its agent bundle (#989).
+- Pipe mode can emit a JSON result with status, tool calls, usage, and session ID using `--json` (#890).
+- Scheduled hub jobs persist across restarts, sync to joined devices, and fire prompts to their agents on a fixed grid. The web UI Schedules tab adds, edits, pauses and deletes them, and still lists each agent's in-memory hub cron jobs (#612).
+
+### Changed
+- Spawned agents now outlive their spawner's clean shutdown by default, with an opt-in setting to stop them (#1537).
+- Testing rules: a PR's new tests go in a new test file named for its issue, so PRs that add tests stop clashing in shared test files (#1506).
+- Clarify that workspace filename discovery is bounded only through `file-find`; general terminal commands are not a workspace sandbox (#1421).
+- ACP harness chats now expose Send Now for queued inputs (#1371).
+- Clarify that Hub rebirth acknowledges historical stream events without replaying them and uses the TaskLedger for current assignments (#1004).
+- Clarify ACP profile setup and date the adapter-specific qualification evidence (#943).
+- Tests now compare complete engine and browser gem birth appearances against one shared fixture (#909).
+
+### Removed
+- Removed the built-in PR Chain sidebar, dialog, engine routes, and state reader; use the installable plugin instead (#1672).
+
+### Fixed
+- `/llm` matches filter words across loadout settings and preserves harness activation errors; session-only selection is excluded (#908).
+- The PR readiness gate accepts branches with a recent merge-base and reports stale or conflicting branches (#1705).
+- The PR overlap bot no longer reports merge-flow batch PRs, which only land other approved PRs, as possible duplicates (#1692).
+- `/hub stop all` remains available to operators in Kollab chat; the CLI refuses Hub agent process trees, including code terminals hosted by an agent daemon, and reports failed caller checks distinctly (#1661).
+- ACP sessions start in a sandbox mode chosen from the current Approval Mode, and an ACP profile can opt into another advertised mode with `session_mode` (#1648).
+- Hub-triggered restarts keep detached agents detached and resume their current conversation (#1621).
+- Web UI: the message box clears as soon as a sent message shows in the chat, including for agents on another computer. A failed send puts the text and images back. (#1617)
+- Plain-text Web UI messages and slash commands can reach older running agents (#1535).
+- Agent restarts keep the active provider profile and model and resume the existing conversation after the harness starts (#1516).
+- Settled stale cancellations no longer drop later queued messages or Send Now, a remote-task Stop still waits for its relay cleanup, held Send Now items explain when dispatch is unavailable, and cancellation logs name their origin and generation (#1515).
+- Tests: the detached ACP child test waits for a slow-starting driver up to the driver's own 45 s alarm instead of 8 s, and a timeout reports what it saw (#1511).
+- Tests: the process enumeration fuzz test no longer fails when the test worker's own pid is one of the pids it generates (#1509).
+- Hub: connecting to a relay no longer fails when the machine has no DNS configured; the private-range check no longer builds a resolver, and the web UI source-archive test builds with the installed hatchling instead of downloading it (#1508).
+- Session-readiness child-process checks now allow for cold startup while preserving their behavior assertions (#1492).
+- Type submitted media slots to allow failed image placeholders alongside stored refs (#1491).
+- Browser acceptance tests no longer time out while loading their helper modules (#1487).
+- Learn browser event tests allow their child Node processes enough time to complete (#1486).
+- The native Learn browser-event tests allow acceptance child processes time to start before their own behavior deadlines are checked (#1485).
+- Learn session readiness checks start without eagerly loading browser runtime dependencies (#1484).
+- The session-readiness regression checks allow the browser helper enough time to load (#1483).
+- The deferred ACP lifecycle cleanup check runs with its required host process scan in sanctioned CI (#1480).
+- The deferred ACP lifecycle integration test runs with its sanctioned process-scan authorization (#1478).
+- The desktop Hello View browser proof waits for the plugin tab to finish loading before clicking it (#1470).
+- The PR-chain binary-mode check now ignores unrelated file opens during route requests (#1457).
+- Learn browser acceptance deadline checks no longer time out while loading browser-only dependencies (#1456).
+- Web plugin icons, long names, failure titles, and renderer conflict reporting handle renderer review follow-ups (#1444).
+- Live plugin tool renderers receive native tool call arguments when the call starts (#1443).
+- The Web UI reports the effective model and effort without guessing that an environment override caused every mismatch, and restarting the agent preserves its active profile and model selection (#1442).
+- Web UI MCP server names now truncate before their connection status on phone screens (#1440).
+- Preserve non-Linux voice transcription files while detached Whisper writers may still be active (#1438).
+- Non-Linux Telegram voice transcription stops Whisper descendants that are still attached to it when a transcription times out or is cancelled (#1437).
+- Visual text-wrapping test output now points to its source issue (#1306) (#1423).
+- Run the slash command catalog browser acceptance proof in the web UI CI suite (#1419).
+- Chat thread controls now provide 44px touch targets on coarse pointers (#1418).
+- The welcome guide keeps its dismissed state when saved progress points to an unknown step (#1386).
+- Show session deletion failures in the active chat while leaving the session open (#1384).
+- Branching the active conversation preserves image content and hides internal voice instructions from previews and displayed history (#1369).
+- Setup guide and What's New browser acceptance suites run in CI (#1360).
+- Cached nightly releases retain their original tag and prerelease status (#1354).
+- `/goal` status now shows the correct resume option after automatic time and turn limits (#1345).
+- `web-fetch` reads JSON-LD scripts with MIME parameters, including graph-wrapped articles (#1341).
+- Web fetch now uses page description metadata when it contains more text than the extracted page content (#1340).
+- The web-fetch regex fallback preserves page text after self-closing SVG icons (#1339).
+- Web-fetch extracts HTML meta descriptions ahead of semantic page content (#1338).
+- Voice transcription cancellation no longer waits indefinitely for detached descendants to close inherited pipes (#1337).
+- Correct the unified tool loading RFC to document the 120-second foreground terminal default (#1334).
+- Timed-out foreground commands terminate background children left in their process group (#1333).
+- Cancelling a running terminal call also stops later calls in the same tool batch (#1332)
+- The unified tool loading RFC now gives the correct 120-second default for foreground terminal commands (#1331).
+- Corrected the unified tool loading RFC's foreground terminal timeout description (#1330).
+- Shortened the saved conversation history error status beside its Retry button (#1326).
+- Darkened the light-theme error text token so history errors meet contrast requirements (#1324).
+- Surface unreadable task cards in handoff supervision and preserve their task messages during compaction (#1323).
+- Rebirth context identifies unreadable TaskLedger cards instead of reporting that no work is assigned (#1322).
+- `/hub status` marks the idle-supervisor task counts incomplete when task cards cannot be read (#1321).
+- `/hub work` marks partial TaskLedger results as unavailable and never reports unreadable cards as an empty queue (#1320).
+- `/hub work` marks its open-card count partial when task cards cannot be read (#1319).
+- Hub JSON captures keep each Hub box once and retain rendered output beside state markers (#1311).
+- Agent prompts and Settings preserve saved shared header instructions after an upgrade (#1310).
+- Hub session state updates report unknown fields instead of silently ignoring them (#1307).
+- The `/agent` editor explains why global and bundled agents are read-only and no longer offers a failing Save action (#1304).
+- MCP startup failure handling is resilient to a concurrent connection close while stderr is draining (#1298).
+- The slow-MCP integration test now formats its temporary directories consistently and documents the Windows cleanup window accurately (#1297).
+- Hub agents restore saved session context on their first model request after restart (#1296).
+- CI fails tests when an unawaited coroutine hides an assertion (#934)
+- The local Homebrew smoke test no longer replaces an installed formula by default and checks exact CLI versions (#932).
+- Give Git-only agent bundles a structured read-only Git tool without granting terminal access; linked worktrees are refused because their shared object store can expose another checkout (#895).
+- Empty agent tool lists now deny all tools, and invalid agent metadata prevents loading (#893).
+- Secure RPCs no longer wait behind queued network attach stream frames (#885).
+- Network membership revocation tests use the relay transport without starting nested TLS mesh exchanges (#884).
+- The F6 kill-switch test checks a tool PID's start time before cleanup signals it, avoiding kills to a reused PID (#879).
+- ACP Hub binding tests inspect real adapter process arguments when the adapters are installed (#860).
+- Windows halt smoke timeouts now include presence, halted waiter, and waiter log diagnostics (#840).
+
+### Security
+- Mixed-case 19-character GitHub tokens are detected and redacted in plugin diagnostics (#1460).
+
+## [0.23.2] - 2026-11-27
+
+### Added
+- The weekly PR throughput report shows CI runs per merged PR: pull request `ci.yml` run attempts in the window divided by PRs merged in it (#1496).
+- Web UI plugins can render tool-call cards and inline cards for registered tags in assistant message text. Their slash commands appear in the composer palette and run locally from the composer (#1028).
+
+### Changed
+- Web UI test discovery uses stable patterns, and tool calling guidance is split by section to reduce unrelated edit conflicts (#1474).
+- CI now repeats changed tests on pull requests, tracks red-to-green flakes, and runs quarantined tests in a non-blocking lane (#1471).
+- Retired the `ci/base-fresh` workflow and its operations page while keeping the blast-radius analysis script (#1471).
+
+### Fixed
+- Invalid GitHub API JSON marks affected KPI metrics missing and keeps the report running (#1499).
+- Native input terminal outcomes retry transient history write failures and warn when the result cannot be saved (#1497).
+- Merge-flow window pull requests no longer trigger overlap notices with their source pull requests (#1495).
+- External cancellation outcome coverage waits for its persistence task (#1494).
+- Test files are selected by their `node:test` or Vitest import syntax (#1482).
+- Capturing a background terminal session right after its command exits returns the command's full output instead of sometimes nothing (#1465).
+- The Telegram voice cleanup tests pass on macOS: their fake whisper process now stops the way the non-Linux path stops it (#1463).
+- A chat stream that cannot reconnect now shows a plain retry notice instead of leaving a raw stream error in the conversation (#1452).
+- Web UI chat follows one daemon-owned transcript, so sent messages, replies and turn status stay in place as the stream updates (#1451).
+- Clearing history publishes the new conversation to every connected chat client so the prior transcript disappears immediately (#1451).
+- System initialization prompts stay in model context and are excluded from visible chat snapshots (#1451).
+- Transcript reloads hide model-only tool batches, HUD text and compaction summaries while preserving structured hub notes, native tool results, reply segments and private goal input IDs (#1451).
+- Keep native goal attempts associated with their running chat turns across a web page reload (#1451). Expose the persisted goal and attempt binding through an authenticated conversation-scoped engine read.
+- Web UI chat groups a turn's tool steps again, opens a saved picture in the viewer, shows a reopened chat's saved
+  messages while it cannot connect, and tells you how to restart an agent that runs older code than the chat (#1451).
+- Send Now and Stop during a tool call end the running turn, a message sent from the queue shows where its turn
+  starts, and a failed tool call no longer marks the whole step group as an error (#1451).
+- Send Now stops the running turn at once, even mid tool call, and starts the queued message as the next turn; the
+  stopped reply shows as cancelled and its tool results stay in the conversation (#1451).
+- A message removed from the queue leaves the chat, and the note that asks the model to continue a cut-off reply no
+  longer shows as your message (#1451).
+- A web chat whose connection drops for more than about half a minute, such as while the engine restarts, keeps
+  checking and comes back on its own; until then it says the connection is lost, with a Retry. A queued message's
+  stopped or finished state is now saved, so a reload no longer shows a stopped message as finished (#1451).
+- With an ACP agent, Send Now saves the stopped turn's reply and tool calls before your new message, so a reloaded
+  chat shows them in the order they happened. Queued slash commands move below the earlier turn like messages (#1451).
+- Hide visible scrollbar chrome across the web UI — native scrollbars (both axes, including portaled dialogs), the shared Radix ScrollArea scrollbar, Monaco editor and minimap sliders, and xterm's own scrollback scrollbar — while scrolling itself stays fully available through wheel, trackpad, touch, keyboard, and script (#1174).
+- Plugin commands reserve built-in names and follow declared enable order. Malformed contribution refreshes retain last-good declarations; dropped declarations count as omissions, and each contribution row binds exactly one identity. Renderer recovery tracks streamed args, unload ignores late failures, and tag renderers preserve code across lazy blockquote continuations. Inventory exposes all six normalized contributions; error logs redact suffixed credential names and PEM private-key blocks (#1028).
+- Plugin slash submits stay with their original draft during session switches, returned contribution updates take effect, and common credential formats are redacted consistently in the browser and plugin logs (#1028).
+
 ## [0.23.1] - 2026-11-24
 
 ### Added

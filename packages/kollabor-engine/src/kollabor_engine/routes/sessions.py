@@ -892,6 +892,9 @@ async def list_sessions():
     # A terminal can switch conversations (/new, /resume): keep the name current.
     names = {row.get("session_id"): row.get("name") for row in found}
     for session in registry.values():
+        refresh_workspace = getattr(session, "_schedule_remote_workspace_refresh", None)
+        if callable(refresh_workspace):
+            refresh_workspace()
         if getattr(session, "external", False) and names.get(session.session_id):
             session.display_name = names[session.session_id]
     sessions = [s.to_dict() for s in registry.values()]
@@ -1047,6 +1050,8 @@ def apply_profile_mirror(
             selected = snapshot
         elif selected is None and getattr(snapshot, "name", None):
             selected = snapshot
+        session._model_override_env = getattr(snapshot, "model_override_env", "") or ""
+        session._effort_override_env = getattr(snapshot, "effort_override_env", "") or ""
         if selected is not None:
             session.profile = selected
             session._profile_revision = getattr(session, "_profile_revision", 0) + 1

@@ -399,20 +399,18 @@ def _vision_match(model: str, provider_l: Optional[str]) -> Optional[bool]:
     return result
 
 
-def supports_vision(model: str, provider: Optional[str] = None) -> bool:
-    """Whether the catalog explicitly allows image input for a model.
+def _vision_capability(model: str, provider: Optional[str] = None) -> Optional[bool]:
+    """Return an explicit vision capability, or ``None`` when it is unknown.
 
-    Unknown models are treated as unsupported so a pasted image is never sent
-    to an endpoint that has not declared a vision contract. Provider surfaces
-    that serve OpenAI models (Azure and the Responses API) use the OpenAI
-    catalog through :func:`registry_provider_for`. Aggregator model strings
-    (``openrouter`` and known ``vendor/model`` prefixes) fall back to the
-    stripped underlying entry, whose vendor names the real provider.
+    Provider surfaces that serve OpenAI models (Azure and the Responses API)
+    use the OpenAI catalog through :func:`registry_provider_for`. Aggregator
+    model strings (``openrouter`` and known ``vendor/model`` prefixes) fall
+    back to the stripped underlying entry, whose vendor names the real provider.
     """
     provider_l = registry_provider_for(provider or "") if provider else None
     candidates = _lookup_candidates(model, provider.lower() if provider else None)
     if not candidates:
-        return False
+        return False if not (model or "").strip() else None
     exact = _registry_section("models").get(candidates[0])
     if exact is not None:
         if not isinstance(exact, dict):
@@ -420,12 +418,14 @@ def supports_vision(model: str, provider: Optional[str] = None) -> bool:
         exact_provider = str(exact.get("provider") or "").lower()
         if provider_l and exact_provider != provider_l:
             return False
-        # An exact entry owns its silence as well as an explicit bool. It must
-        # not fall through to a less-specific stripped model name.
-        return exact.get("supports_vision") is True
+        # An exact entry owns its missing value and must not inherit from a
+        # less-specific stripped model name, but silence is unknown rather
+        # than an explicit denial.
+        value = exact.get("supports_vision")
+        return value if isinstance(value, bool) else None
     result = _vision_match(candidates[0], provider_l)
     if result is not None or len(candidates) == 1:
-        return result is True
+        return result
     # A stripped model name is only safe when its vendor identifies the same
     # provider as the matching catalog entry. OpenRouter's exact vendor/model
     # entries were checked above; unknown vendors cannot borrow a native
@@ -433,17 +433,54 @@ def supports_vision(model: str, provider: Optional[str] = None) -> bool:
     fallback_provider = provider_l
     if "/" in (model or ""):
         vendor = model.lower().split("/", 1)[0].strip()
-        vendor_provider = _VENDOR_REGISTRY_PROVIDERS.get(vendor)
+        if vendor == "openrouter" and provider_l == "openrouter":
+            fallback_provider = "openrouter"
+            vendor_provider = fallback_provider
+        else:
+            vendor_provider = _VENDOR_REGISTRY_PROVIDERS.get(vendor)
         if not vendor_provider:
-            return False
+            # An unknown vendor cannot inherit a known model's capability, but
+            # an unknown suffix is still unknown rather than an explicit denial.
+            for candidate in candidates[1:]:
+                if _vision_match(candidate, None) is not None:
+                    return False
+            return None
         if provider_l not in (None, "openrouter", vendor_provider):
             return False
         fallback_provider = vendor_provider
+        # A known vendor prefix cannot borrow a capability from a cataloged
+        # model that belongs to a different provider.
+        for candidate in candidates[1:]:
+            if _vision_match(candidate, None) is not None and _vision_match(
+                candidate, fallback_provider
+            ) is None:
+                return False
     for candidate in candidates[1:]:
         scoped = _vision_match(candidate, fallback_provider)
         if scoped is not None:
-            return scoped is True
-    return False
+            return scoped
+    return None
+
+
+def declares_vision(model: str, provider: Optional[str] = None) -> bool:
+    """Whether the catalog explicitly declares image input for a model."""
+    return _vision_capability(model, provider) is True
+
+
+def supports_vision(model: str, provider: Optional[str] = None) -> bool:
+    """Whether native image input should be attempted for this model.
+
+    An explicit catalog denial is authoritative. Missing or stale metadata is
+    unknown, so the provider request determines whether the model accepts an
+    image. Catalog consumers that need a declared capability should continue
+    to use :func:`declares_vision`.
+    """
+    return _vision_capability(model, provider) is not False
+
+
+def may_support_vision(model: str, provider: Optional[str] = None) -> bool:
+    """Alias describing the best-effort behavior of :func:`supports_vision`."""
+    return supports_vision(model, provider)
 
 
 def resolve_default_model(provider: str) -> Optional[str]:

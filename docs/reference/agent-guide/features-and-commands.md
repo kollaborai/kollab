@@ -16,6 +16,7 @@ this page holds the reference for one area. Read it before you change that area.
 - `kollab "query"` - Single query and exit
 - `echo "query" | kollab -p` - Read from stdin
 - `kollab --timeout 5min "task"` - Configurable timeout
+- `kollab -p --json` emits a single structured result with status, tools, usage and session; see `docs/features/pipe-mode.md`
 - Suppresses interactive UI elements
 - Full plugin support (`app.pipe_mode` flag)
 

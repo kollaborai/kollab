@@ -19,6 +19,8 @@ checks = [
   "spec_or_fix_brief",
 ]
 spec_or_fix_brief_mode = "warn"
+# Fail base_current when the PR merge-base is older than this threshold.
+base_max_age_hours = 48
 
 # Maps a regex over changed paths to the docs that must also be updated in
 # the same PR. Un-comment to require e.g. CHANGELOG.md for package changes.

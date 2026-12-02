@@ -85,8 +85,9 @@ terminal_tool = ToolDefinition(
         "foreground values may shorten but not exceed it; voice calls may use "
         "a stricter limit. Background sessions have no automatic timeout "
         "unless one is set. Use file-find for workspace filename discovery. "
-        "General terminal commands and session input run with the user's filesystem access; "
-        "they do not enforce a workspace sandbox."
+        "Only file-find confines filename discovery to the workspace. Terminal commands, "
+        "including find and scripts, and session input run with the user's filesystem "
+        "access; they do not enforce a workspace sandbox."
     ),
     safety_features=[
         "background sessions run as subprocesses with auto-kill timeouts",

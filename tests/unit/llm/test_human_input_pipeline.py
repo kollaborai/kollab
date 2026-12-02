@@ -221,6 +221,9 @@ async def test_pipe_input_uses_same_pipeline_and_stops_on_pre_cancellation():
     app._initialize_plugins = AsyncMock()
     app.cleanup = AsyncMock()
 
+    # This partial app has no CLI arguments and therefore no pipe budget.
+    assert not hasattr(app, "args")
+
     with pytest.raises(SystemExit) as exc_info:
         await app.start_pipe_mode("do not process")
 

@@ -14,6 +14,7 @@ import pytest
 
 import kollabor_ai.model_registry as model_registry
 from kollabor_ai.model_registry import (
+    declares_vision,
     get_model_registry,
     list_models_for_provider,
     resolve_context_window,
@@ -68,7 +69,8 @@ def test_vision_capability_is_explicit_and_provider_scoped():
     assert supports_vision("gpt-5.6-luna", "openai") is True
     assert supports_vision("gpt-5.6-luna", "openai_responses") is True
     assert supports_vision("gpt-5.6-luna", "custom") is False
-    assert supports_vision("model-that-is-not-cataloged", "openai") is False
+    assert declares_vision("model-that-is-not-cataloged", "openai") is False
+    assert supports_vision("model-that-is-not-cataloged", "openai") is True
 
 
 def test_openai_default_model_comes_from_catalog():
@@ -124,7 +126,8 @@ def test_vendor_prefixed_model_strings_resolve_the_underlying_entry():
     assert supports_vision("gpt-5.6-luna", "openai") is True
 
     # A prefixed string whose vendor-stripped name is unknown stays unsupported.
-    assert supports_vision("openrouter/no-such-model", "openrouter") is False
+    assert declares_vision("openrouter/no-such-model", "openrouter") is False
+    assert supports_vision("openrouter/no-such-model", "openrouter") is True
 
 
 def test_exact_entry_silence_blocks_prefix_inheritance():
@@ -165,7 +168,7 @@ def test_malformed_catalog_shapes_use_safe_defaults(monkeypatch, catalog):
     monkeypatch.setattr(model_registry, "_REGISTRY", catalog)
 
     assert supports_sampling("gpt-6-luna-latest") is True
-    assert supports_vision("gpt-6-luna-latest", "openai") is False
+    assert declares_vision("gpt-6-luna-latest", "openai") is False
     assert resolve_context_window("gpt-6-luna-latest", "openai") is None
 
 
@@ -185,7 +188,7 @@ def test_exact_prefixed_entry_silence_blocks_stripped_fallback(monkeypatch):
         },
     )
 
-    assert supports_vision("openrouter/silent-model", "openrouter") is False
+    assert declares_vision("openrouter/silent-model", "openrouter") is False
 
 
 def test_exact_prefixed_silence_does_not_inherit_sampling(monkeypatch):

@@ -433,8 +433,10 @@ class CustomProvider(LLMProvider):
         usage_info = response_data.get("usage") or {}
         cache_read, cache_creation = _openai_cache_tokens(usage_info)
         usage = UsageInfo(
-            prompt_tokens=usage_info.get("prompt_tokens", 0),
-            completion_tokens=usage_info.get("completion_tokens", 0),
+            prompt_tokens=usage_info.get("prompt_tokens", 0) or 0,
+            completion_tokens=usage_info.get("completion_tokens", 0) or 0,
+            prompt_tokens_known=usage_info.get("prompt_tokens") is not None,
+            completion_tokens_known=usage_info.get("completion_tokens") is not None,
             total_tokens=usage_info.get("total_tokens", 0),
             cache_read_tokens=cache_read,
             cache_creation_tokens=cache_creation,
@@ -583,8 +585,10 @@ class CustomProvider(LLMProvider):
                             usage = data["usage"] or {}
                             cache_read, cache_creation = _openai_cache_tokens(usage)
                             usage_info = UsageInfo(
-                                prompt_tokens=usage.get("prompt_tokens", 0),
-                                completion_tokens=usage.get("completion_tokens", 0),
+                                prompt_tokens=usage.get("prompt_tokens", 0) or 0,
+                                completion_tokens=usage.get("completion_tokens", 0) or 0,
+                                prompt_tokens_known=usage.get("prompt_tokens") is not None,
+                                completion_tokens_known=usage.get("completion_tokens") is not None,
                                 total_tokens=usage.get("total_tokens", 0),
                                 cache_read_tokens=cache_read,
                                 cache_creation_tokens=cache_creation,

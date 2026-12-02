@@ -61,22 +61,50 @@ async def _stop_transcriber(proc, communication_task: asyncio.Task) -> None:
     except ProcessLookupError:
         pass
     await proc.wait()
-    # The owner is the sole holder of its stdout/stderr pipes. Its children use
-    # private regular files, so reaping it also guarantees pipe EOF.
+    # A detached descendant can inherit the owner's pipes and keep communicate()
+    # pending after the owner exits. Its private artifacts are owned and removed
+    # by the reaped process, so do not make cancellation wait for pipe EOF.
+    communication_task.cancel()
     await asyncio.gather(communication_task, return_exceptions=True)
+
+
+def _stop_whisper_tree(proc) -> None:
+    """Kill Whisper and the descendants still attached to it.
+
+    The descendants are listed before Whisper is killed, because a child that
+    outlives its parent is reparented and can no longer be found through it. A
+    writer that already left the tree is not stopped; that is a platform limit.
+    """
+    import psutil
+
+    try:
+        descendants = psutil.Process(proc.pid).children(recursive=True)
+    except psutil.Error:
+        descendants = []
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
+    for child in descendants:
+        try:
+            child.kill()
+        except psutil.Error:
+            pass
 
 
 async def _transcribe_unsupervised(audio: bytes, suffix: str) -> str:
     """Transcribe with a direct whisper run where no child subreaper exists.
 
-    macOS and Windows cannot enumerate detached descendants, so this path kills
-    and reaps only the whisper process it starts. Audio and transcript live in a
-    private directory that is removed after that process has exited.
+    macOS and Windows cannot adopt detached descendants, so the private directory
+    is kept once Whisper starts: a detached writer may still be active. On timeout
+    or cancellation, Whisper and the descendants still attached to it are stopped.
     """
     import shutil
     import tempfile
 
     run_dir = tempfile.mkdtemp(prefix="kollab-telegram-voice-")
+    transcript_path = None
+    proc_started = False
     try:
         audio_path = Path(run_dir) / f"voice{suffix}"
         audio_path.write_bytes(audio)
@@ -95,13 +123,12 @@ async def _transcribe_unsupervised(audio: bytes, suffix: str) -> str:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
+        proc_started = True
+        transcript_path = audio_path.with_suffix(".txt")
         try:
             stdout_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
         except BaseException:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
+            _stop_whisper_tree(proc)
             _, interrupted = await _await_shielded_task(asyncio.create_task(proc.wait()))
             if interrupted:
                 raise asyncio.CancelledError
@@ -109,7 +136,6 @@ async def _transcribe_unsupervised(audio: bytes, suffix: str) -> str:
         if proc.returncode != 0:
             logger.error("Voice transcription whisper failed (exit %s)", proc.returncode)
             return "[voice message - transcription failed]"
-        transcript_path = audio_path.with_suffix(".txt")
         transcription = ""
         if transcript_path.exists():
             transcript = transcript_path.read_text(encoding="utf-8", errors="replace")
@@ -124,7 +150,14 @@ async def _transcribe_unsupervised(audio: bytes, suffix: str) -> str:
         logger.info("Telegram voice transcription completed")
         return f"[voice] {transcription or '[voice message - whisper returned empty]'}"
     finally:
-        shutil.rmtree(run_dir)
+        if proc_started:
+            # This platform has no subreaper to prove that the private directory
+            # is no longer in use, even when a transcript already exists.
+            logger.warning(
+                "Retaining private voice transcription files because detached writers cannot be tracked"
+            )
+        else:
+            shutil.rmtree(run_dir)
 
 
 # Seconds to back off after an inbound poll conflict (e.g. Telegram HTTP 409).

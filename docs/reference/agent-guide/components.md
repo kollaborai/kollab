@@ -39,9 +39,30 @@ this page holds the reference for one area. Read it before you change that area.
 Workspace filename discovery uses the agent package's `file-find` tool and
 `FileOperationsExecutor._execute_find`: a basename glob, a pinned workspace
 directory, and no subprocess or symlink traversal. Its result explicitly reports
-truncation. General terminal commands and session input remain unrestricted;
-see [File Operations](../../features/tools/built-in-tools.md#file-operations)
+truncation. This is the only capability that confines filename discovery to the
+workspace. General terminal commands (including `find`, wrappers and scripts)
+and session input retain the user's filesystem access; a command-text check
+cannot provide filesystem isolation. Keep general terminal confinement separate
+from the bounded search contract. See
+[File Operations](../../features/tools/built-in-tools.md#file-operations)
 for the search contract and platform limits.
+
+### Structured Git inspection (`kollabor_agent`)
+
+The `git` bundle capability dispatches `status`, `log`, `diff`, and `show`
+through its own tool, without granting `terminal`. The executor constructs a
+temporary, configuration-free view of the workspace root's repository metadata
+and runs fixed Git argv with an isolated environment. The workspace's `.git` is
+untrusted: `_workspace_git_dirs` accepts it only as a real repository directory,
+and refuses linked worktrees because their shared object store can belong to
+another checkout. It also
+refuses the call on any symbolic link in that metadata, on a `commondir` in a
+repository directory, or on `objects/info/alternates`. The copy then opens each
+metadata path component by component with `O_NOFOLLOW` (`_nofollow_directory`,
+`_copy_file_at`, `_copy_directory_at`), so a link swapped in after validation refuses
+the call too. Platforms without descriptor-relative traversal refuse it, as the
+workspace search in `file_operations_executor.py` does. Keep the action allowlist
+and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
 
 ### Terminal UI Package (`kollabor_tui`)
 
@@ -108,9 +129,10 @@ An engine route that takes a folder (`workspace`, `folder`, the picker's `path`)
 
 The authenticated Code routes are an exception for folders on a session's daemon, which may be on another computer: the engine proxies the selection and never opens that path locally. The daemon resolves and validates the selected absolute directory on its own machine before serving files or Git (`docs/specs/floating-code-shell.md`).
 
-### PR Chain dialog
+### PR Chain
 
-The sidebar footer's PR Chain button opens a read-only dialog (`PrChainDialog.tsx`, helpers in `prChain.ts`) fed by `GET /pr-chain` and `GET /pr-chain/{kind}/{number}` (`routes/pr_chain.py`). The routes read the state folder of an external runner through `kollabor_engine/pr_chain.py`: `KOLLAB_PR_CHAIN_ROOT`, default `~/backups/pr-chain`, holding `ledger.jsonl`, `prs/<n>/STATE.json`, `issues/<n>/STATE.json` and `claims/`. A missing folder answers `root_found: false`, never an error. The engine never writes there. The folder is not trusted: a symlink at any step below the root is refused, only regular files are read, and a poll examines at most `MAX_SCAN` entries and returns the `MAX_ITEMS` highest numbers of each kind, with `truncated: true` when anything was left out (the dialog says "Some items are not listed.", also when nothing could be shown; at the scan cap the order is the filesystem's, so the note does not claim the newest were kept). Where `dir_fd` exists each step is opened relative to the previous folder's descriptor with `O_NOFOLLOW`, so a folder swapped for a symlink mid-read cannot redirect the read. Without it (Windows) no step can be pinned: every step is `lstat`-checked (a link or reparse point is refused) before the open and again after it, the opened file must be the same `(st_dev, st_ino)` the path names, and Windows is asked where the opened handle really points (`GetFinalPathNameByHandleW`), which catches a swap that is undone between the two `lstat` checks. A file with more than one hard link is refused on every platform, and on POSIX so is a file whose owner is not the owner of the root folder (an unlink right after the open hides a hard link from the link count, but not the file's owner; a link to a file the same user owns stays readable, which that user could read anyway). Contract: the runner writes the folder as the user running the engine and every writer of the folder is trusted with that user's read access; a file written by another user is hidden on purpose, not shown, so a mixed-owner folder shows nothing for those files. Folder reads without `dir_fd` use a path `scandir` after the same check, and each item read is verified again. Files open in binary mode (`O_BINARY`) so a `0x1a` byte does not end a read on Windows, and a claim's `pid` is checked with the Windows process table, never `os.kill(pid, 0)`, which would send Ctrl+C there. Tests: `packages/kollabor-engine/tests/test_pr_chain_routes.py`, `frontend/tests/pr-chain.test.ts`.
+PR Chain is provided by an installable plugin. The built-in sidebar, dialog, routes,
+and state reader were removed (#1672); plugin implementation details live with the plugin.
 
 ### Web UI Learn
 
