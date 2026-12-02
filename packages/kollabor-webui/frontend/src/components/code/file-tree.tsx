@@ -224,6 +224,7 @@ export function FileTree({
         ? cursor ? [...old, ...children] : children
         : replaceChildren(old, path, children, cursor !== null));
       setNextByPath((old) => new Map(old).set(path, page.next));
+      return page;
     } finally {
       setLoadingPaths((old) => {
         const next = new Set(old);
@@ -281,12 +282,48 @@ export function FileTree({
           setLargeTree(true);
           setTree([]);
           setNextByPath(new Map());
-          await loadFolder(workspace);
+          const rootPage = await loadFolder(workspace);
+          const entriesByPath = new Map<string, Set<string>>([
+            [workspace, new Set(rootPage.entries.map((entry) => entry.path))],
+          ]);
+          const cursorsByPath = new Map<string, string | null>([[workspace, rootPage.next]]);
+          const ensureEntry = async (parent: string, child: string) => {
+            if (!entriesByPath.has(parent)) {
+              const page = await loadFolder(parent);
+              entriesByPath.set(parent, new Set(page.entries.map((entry) => entry.path)));
+              cursorsByPath.set(parent, page.next);
+            }
+            const entries = entriesByPath.get(parent)!;
+            let cursor = cursorsByPath.get(parent) ?? null;
+            while (!entries.has(child) && cursor) {
+              const page = await loadFolder(parent, cursor);
+              for (const entry of page.entries) entries.add(entry.path);
+              cursor = page.next;
+              cursorsByPath.set(parent, cursor);
+            }
+            return entries.has(child);
+          };
           const expandedPaths = [...loadExpanded(workspace)].sort((a, b) => a.length - b.length);
           for (const path of expandedPaths) {
             if (path === workspace) continue;
             try {
-              await loadFolder(path);
+              if (!path.startsWith(workspace === "/" ? "/" : `${workspace}/`)) continue;
+              const parts = path.slice(workspace.length).split("/").filter(Boolean);
+              let parent = workspace;
+              let found = true;
+              for (const part of parts) {
+                const child = parent === "/" ? `/${part}` : `${parent}/${part}`;
+                if (!await ensureEntry(parent, child)) {
+                  found = false;
+                  break;
+                }
+                parent = child;
+              }
+              if (found && parts.length > 0) {
+                const page = await loadFolder(path);
+                entriesByPath.set(path, new Set(page.entries.map((entry) => entry.path)));
+                cursorsByPath.set(path, page.next);
+              }
             } catch (reason) {
               setError(reason instanceof Error ? reason.message : `Could not load ${path}`);
             }
