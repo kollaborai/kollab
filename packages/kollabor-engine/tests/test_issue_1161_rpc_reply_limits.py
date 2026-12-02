@@ -4,9 +4,11 @@ import asyncio
 import json
 import os
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 from kollabor_engine.daemon_pool import DaemonHandle
+from kollabor_rpc import RpcServer
 
 
 @pytest.mark.asyncio
@@ -51,3 +53,54 @@ async def test_oversized_rpc_reply_log_names_method_and_request_id(monkeypatch, 
         handle._closed = True
         handle._read_task.cancel()
         server.close()
+
+
+@pytest.mark.asyncio
+async def test_large_conversation_rpc_result_is_paged_and_reassembled(monkeypatch):
+    import kollabor.state.handlers as state_handlers
+    from kollabor.state.remote import RemoteStateService
+
+    monkeypatch.setattr(state_handlers, "CONVERSATION_RPC_PAGE_BYTES", 512)
+    monkeypatch.setattr(state_handlers, "CONVERSATION_RPC_PAGE_THRESHOLD_BYTES", 256)
+    content = "data:image/png;base64," + "é/" * 800
+    snapshot = {
+        "messages": [{"role": "assistant", "content": content}],
+        "session_id": "session-1161",
+        "started_at": "",
+        "message_count": 1,
+        "metadata": {},
+        "since": None,
+        "anchor": "anchor",
+    }
+
+    class State:
+        async def get_conversation(self, **kwargs):
+            return SimpleNamespace(to_dict=lambda: snapshot)
+
+    rpc_server = RpcServer()
+    state_handlers.register_state_handlers(rpc_server, State())
+
+    class LocalRpc:
+        calls = 0
+
+        async def call(self, method, params, *, timeout):
+            self.calls += 1
+            reply = await rpc_server.handle_wire(
+                {
+                    "action": "rpc_request",
+                    "request_id": str(self.calls),
+                    "method": method,
+                    "params": params,
+                }
+            )
+            wire_size = len(json.dumps(reply).encode("utf-8"))
+            assert wire_size < 1024
+            if reply.get("error"):
+                raise RuntimeError(reply["error"])
+            return reply.get("result")
+
+    rpc = LocalRpc()
+    result = await RemoteStateService(rpc).get_conversation()
+
+    assert result.messages[0].content == content
+    assert rpc.calls > 1
