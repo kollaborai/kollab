@@ -72,5 +72,5 @@ def test_staging_worker_reads_built_stylesheet_and_names_selectors(monkeypatch, 
     assert plugin_stage.main() == 0
     response = json.loads(stdout.buffer.getvalue())
     assert response["preview"]["css_warning"] == (
-        'Plugin CSS has selectors outside [data-plugin="hello"]: button'
+        'Plugin CSS may affect elements outside [data-plugin="hello"]: button'
     )

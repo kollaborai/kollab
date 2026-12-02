@@ -31,7 +31,9 @@ def test_cli_add_names_unscoped_stylesheet_selectors(tmp_path, monkeypatch, caps
     monkeypatch.setattr("builtins.input", lambda _: "no")
 
     assert cli.main(["add", "https://example.invalid/repo"]) == 1
-    assert "button" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "button" in output
+    assert "plugin CSS may affect elements outside" in output
 
 
 def test_hello_stylesheet_has_no_unscoped_selectors():
