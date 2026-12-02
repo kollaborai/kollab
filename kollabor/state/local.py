@@ -1170,8 +1170,13 @@ class LocalStateService(StateService):
         except Exception:
             effort = getattr(profile, "effort", "")
 
-        image_capability = bool(supports_vision(model or "", provider or ""))
-        if is_active and str(provider or "").lower() == "acp":
+        provider_name = str(provider or "").lower()
+        image_capability = (
+            bool(supports_vision(model or "", provider_name))
+            if provider_name != "acp"
+            else False
+        )
+        if is_active and provider_name == "acp":
             supports_images = getattr(self._llm_service, "supports_image_input", None)
             image_capability = bool(callable(supports_images) and supports_images())
 
@@ -2162,8 +2167,9 @@ class LocalStateService(StateService):
                         name,
                         type(exc).__name__,
                     )
+                    detail = str(exc) or type(exc).__name__
                     raise ValueError(
-                        f"ACP profile {name!r} could not be activated; verify its "
+                        f"ACP profile {name!r} could not be activated ({detail}); verify its "
                         "adapter command and profile settings."
                         + ("" if restored else not_restarted)
                     ) from None
