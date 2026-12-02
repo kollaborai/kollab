@@ -488,7 +488,7 @@ def main(argv: list[str]) -> int:
             unscoped = unscoped_css_selectors(stage, manifest)
             if unscoped:
                 print(
-                    f'Warning: plugin CSS has selectors outside [data-plugin="{manifest["id"]}"]: '
+                    f'Warning: plugin CSS may affect elements outside [data-plugin="{manifest["id"]}"]: '
                     + ", ".join(unscoped)
                 )
             print("Uses: " + _format_uses(manifest.get("uses", [])))

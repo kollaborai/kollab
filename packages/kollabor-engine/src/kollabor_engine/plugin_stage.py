@@ -24,7 +24,7 @@ def main() -> int:
         if unscoped:
             plugin_id = result["manifest"]["id"]
             preview["css_warning"] = (
-                f'Plugin CSS has selectors outside [data-plugin="{plugin_id}"]: '
+                f'Plugin CSS may affect elements outside [data-plugin="{plugin_id}"]: '
                 + ", ".join(unscoped)
             )
         if request.get("update") is not None:
