@@ -1,0 +1,20 @@
+{
+  "harness-empty-desktop-dark": false,
+  "harness-filled-desktop-dark": false,
+  "harness-long-desktop-dark": false,
+  "harness-empty-desktop-light": false,
+  "harness-filled-desktop-light": false,
+  "harness-long-desktop-light": false,
+  "harness-empty-tablet-dark": false,
+  "harness-filled-tablet-dark": false,
+  "harness-long-tablet-dark": false,
+  "harness-empty-tablet-light": false,
+  "harness-filled-tablet-light": false,
+  "harness-long-tablet-light": false,
+  "harness-empty-phone-dark": false,
+  "harness-filled-phone-dark": false,
+  "harness-long-phone-dark": false,
+  "harness-empty-phone-light": false,
+  "harness-filled-phone-light": false,
+  "harness-long-phone-light": false
+}
