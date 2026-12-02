@@ -172,7 +172,7 @@ def build_turn_record(
         "cache_read_tokens": int(cache_read_tokens or 0) if has_counts else None,
         "cache_write_tokens": int(cache_write_tokens or 0) if has_counts else None,
         "wall_ms": int(wall_ms) if wall_ms is not None else None,
-        "cost_usd": round(cost, 8) if cost is not None else None,
+        "cost_usd": cost,
         "cost_status": cost_status,
     }
 
