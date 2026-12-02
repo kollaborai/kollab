@@ -108,4 +108,41 @@ describe("large workspace file tree (#1517)", () => {
     expect(host.querySelector('[data-file-row-id="/home/user/project/main.ts"]')).not.toBeNull();
     expect(mocks.codeFetch).toHaveBeenCalledWith("/api/fs/list?path=%2Fhome%2Fuser%2Fproject");
   });
+
+  it("restores an expanded folder that appears on a later root page", async () => {
+    localStorage.setItem("editor-expanded-folders-/home/user", '["/home/user/project"]');
+    mocks.codeFetch.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/fs/tree")) {
+        return response(false, { error: { code: "tree_too_large", message: "too large" } });
+      }
+      const params = new URL(url, "http://localhost").searchParams;
+      const path = params.get("path");
+      if (path === "/home/user" && params.has("after")) {
+        return response(true, { data: { path, parent: path, entries: [
+          { name: "project", path: "/home/user/project", type: "dir" },
+        ], next: null } });
+      }
+      if (path === "/home/user") {
+        return response(true, { data: { path, parent: path, entries: [
+          { name: "first", path: "/home/user/first", type: "dir" },
+        ], next: "root-cursor" } });
+      }
+      if (path === "/home/user/project") {
+        return response(true, { data: { path, parent: "/home/user", entries: [
+          { name: "main.ts", path: `${path}/main.ts`, type: "file" },
+        ], next: null } });
+      }
+      return response(true, { data: { status: {} } });
+    });
+
+    await act(async () => root.render(
+      <FileTree sessionId="session" workspace="/home/user" daemonNotice={{ notice: null, busy: false, onRestart: () => {} }} />,
+    ));
+    await act(async () => Promise.resolve());
+    const rootLoadMore = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Load more");
+    expect(rootLoadMore).toBeDefined();
+    await act(async () => (rootLoadMore as HTMLButtonElement).click());
+
+    expect(host.querySelector('[data-file-row-id="/home/user/project/main.ts"]')).not.toBeNull();
+  });
 });
