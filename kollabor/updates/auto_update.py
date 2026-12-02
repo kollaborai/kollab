@@ -407,7 +407,9 @@ def _upgrade_binary(binary: Path) -> AutoUpdateResult:
     return AutoUpdateResult(True, f"Kollab upgraded: v{current} -> v{latest} (via binary).", "binary")
 
 
-def run_auto_update(repo_root: Path | None = None) -> AutoUpdateResult:
+def run_auto_update(
+    repo_root: Path | None = None, *, latest_version: str | None = None
+) -> AutoUpdateResult:
     """Update the running Kollab install.
 
     A single-file binary swaps in the latest release's binary. Source checkouts
@@ -463,6 +465,16 @@ def run_auto_update(repo_root: Path | None = None) -> AutoUpdateResult:
 
     after = _installed_version()
     if after == before:
+        if latest_version and is_newer_version(after, latest_version):
+            return AutoUpdateResult(
+                False,
+                (
+                    f"Kollab v{latest_version} is available, but v{after} remains installed. "
+                    f"The newer release could not be installed with Python {platform.python_version()}."
+                ),
+                method,
+                changed=False,
+            )
         return AutoUpdateResult(
             True, f"Kollab is already up to date (v{after}).", method, changed=False
         )

@@ -1304,8 +1304,40 @@ Platform: {version_info['platform']}"""
 
             from ....updates import run_auto_update
 
+            # Reuse the release cache that produced the startup update notice.
+            # A successful pip command can still leave an older release
+            # installed when no compatible Kollab distribution is available.
+            latest_version = None
+            config_service_getter = getattr(self, "_get_mode_config_service", None)
+            config_service = config_service_getter() if config_service_getter else None
+            if config_service is not None:
+                cached_version = config_service.get(
+                    "kollabor.updates.cached_latest_version", ""
+                )
+                cached_prereleases = (
+                    config_service.get(
+                        "kollabor.updates.cached_include_prereleases", False
+                    )
+                    is True
+                )
+                include_prereleases = (
+                    config_service.get("kollabor.updates.include_prereleases", False)
+                    is True
+                )
+                if (
+                    isinstance(cached_version, str)
+                    and cached_version
+                    and cached_prereleases == include_prereleases
+                ):
+                    latest_version = cached_version
+
             # run_auto_update is blocking (subprocess calls) - run in thread
-            result = await asyncio.to_thread(run_auto_update)
+            if latest_version:
+                result = await asyncio.to_thread(
+                    run_auto_update, latest_version=latest_version
+                )
+            else:
+                result = await asyncio.to_thread(run_auto_update)
 
             if not result.success:
                 message = (
