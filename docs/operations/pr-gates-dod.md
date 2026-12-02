@@ -96,7 +96,7 @@ trusted_reviewers = ["owner-login"]
 - `conventional_title`: the title matches Conventional Commits
   (`fix(scope): ...`).
 - `linked_issue`: the body contains `Fixes #N` / `Closes #N` /
-  `References #N`.
+  `References #N` for an issue other than the pull request itself.
 - `spec_or_fix_brief`: `feat` PRs need a changed `docs/specs/*.md` file or a
   linked issue that links one. `fix` PRs need a `Fix brief` section in the PR
   body or linked issue that names `Root cause` and `Regression test`. Other
