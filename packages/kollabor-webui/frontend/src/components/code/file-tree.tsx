@@ -282,6 +282,7 @@ export function FileTree({
           setTree([]);
           setNextByPath(new Map());
           await loadFolder(workspace);
+          if (!initialized) setInitialized(true);
           return;
         }
         setError(envelopeError(raw, "Failed to load"));
