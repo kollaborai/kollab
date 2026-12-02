@@ -101,6 +101,17 @@ def parse_timeout(timeout_str: str) -> float:
     return seconds
 
 
+def parse_positive_int(value: str) -> int:
+    """Parse a positive whole number for request-count limits."""
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
 def build_cli_help_text(command_registry: "SlashCommandRegistry") -> str:
     """Build help text showing CLI-invocable commands.
 
@@ -295,6 +306,26 @@ def parse_tool_allowlist(value: str) -> list[str]:
     return unique_names
 
 
+def positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def positive_cost(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive USD amount") from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive USD amount")
+    return parsed
+
+
 def parse_arguments(
     plugin_classes: Optional[list] = None,
     argv: Optional[list[str]] = None,
@@ -471,6 +502,30 @@ Telegram bridge setup (run inside interactive mode):
         type=str,
         default="2min",
         help="Timeout for pipe mode processing (e.g., 30s, 2min, 1h). Default: 2min",
+    )
+
+    parser.add_argument(
+        "--max-tokens",
+        type=positive_int,
+        default=None,
+        metavar="N",
+        help="Stop a pipe run after ledger input and output tokens reach N",
+    )
+
+    parser.add_argument(
+        "--max-cost",
+        type=positive_cost,
+        default=None,
+        metavar="USD",
+        help="Stop a pipe run after known ledger cost reaches USD",
+    )
+
+    parser.add_argument(
+        "--max-turns",
+        type=parse_positive_int,
+        metavar="N",
+        default=None,
+        help="Stop pipe mode after N model requests (including tool follow-ups)",
     )
 
     parser.add_argument(
@@ -1388,8 +1443,18 @@ async def async_main() -> None:
     if getattr(args, "tools", None) is not None and not pipe_mode_active:
         args._parser.error("--tools requires pipe mode")
 
+    if getattr(args, "max_turns", None) is not None and not pipe_mode_active:
+        args._parser.error("--max-turns requires pipe mode")
+
     if getattr(args, "json", False) and not pipe_mode_active:
         print("Error: --json requires pipe mode", file=sys.stderr)
+        sys.exit(1)
+
+    if (
+        getattr(args, "max_tokens", None) is not None
+        or getattr(args, "max_cost", None) is not None
+    ) and not pipe_mode_active:
+        print("Error: --max-tokens and --max-cost require pipe mode", file=sys.stderr)
         sys.exit(1)
 
     piped_input = None
@@ -1472,11 +1537,32 @@ async def async_main() -> None:
             if getattr(args, "json", False):
                 from kollabor.pipe_json import run_json_pipe
 
-                exit_code = await run_json_pipe(app, piped_input, timeout_seconds)
+                max_turns = getattr(args, "max_turns", None)
+                if max_turns is None:
+                    exit_code = await run_json_pipe(
+                        app, piped_input, timeout_seconds
+                    )
+                else:
+                    exit_code = await run_json_pipe(
+                        app,
+                        piped_input,
+                        timeout_seconds,
+                        max_turns=max_turns,
+                    )
                 if exit_code:
                     sys.exit(exit_code)
             else:
-                await app.start_pipe_mode(piped_input, timeout=timeout_seconds)
+                max_turns = getattr(args, "max_turns", None)
+                if max_turns is None:
+                    await app.start_pipe_mode(
+                        piped_input, timeout=timeout_seconds
+                    )
+                else:
+                    await app.start_pipe_mode(
+                        piped_input,
+                        timeout=timeout_seconds,
+                        max_turns=max_turns,
+                    )
         else:
             # Interactive mode (with optional initial message)
             ready_event = getattr(app, "_startup_ready", None)
