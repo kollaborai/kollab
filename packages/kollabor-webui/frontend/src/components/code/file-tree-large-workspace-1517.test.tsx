@@ -117,10 +117,13 @@ describe("large workspace file tree (#1517)", () => {
       }
       const params = new URL(url, "http://localhost").searchParams;
       const path = params.get("path");
-      if (path === "/home/user" && params.has("after")) {
+      if (path === "/home/user" && params.get("after") === "root-cursor") {
         return response(true, { data: { path, parent: path, entries: [
           { name: "project", path: "/home/user/project", type: "dir" },
-        ], next: null } });
+        ], next: "root-cursor-2" } });
+      }
+      if (path === "/home/user" && params.has("after")) {
+        return response(true, { data: { path, parent: path, entries: [], next: null } });
       }
       if (path === "/home/user") {
         return response(true, { data: { path, parent: path, entries: [
