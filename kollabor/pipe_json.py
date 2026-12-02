@@ -5,7 +5,7 @@ import io
 import json
 import time
 
-from kollabor_ai.usage_ledger import build_turn_record
+from kollabor_ai.usage_ledger import build_turn_record, resolve_pricing
 from kollabor_events import EventType, Hook, HookPriority
 
 MAX_TURNS_EXIT_CODE = 125
@@ -99,6 +99,93 @@ class PipeResult:
         }
 
 
+class PipeBudget:
+    """Evaluate per-invocation limits from usage-ledger turn rows."""
+
+    def __init__(self, max_tokens=None, max_cost=None, price_table=None):
+        self.max_tokens = max_tokens
+        self.max_cost = max_cost
+        self.price_table = price_table if isinstance(price_table, dict) else {}
+        self.rows = []
+        self.stop_reason = None
+        self.error = None
+
+    @property
+    def token_total(self):
+        totals = [
+            (row.get("tokens_in"), row.get("tokens_out")) for row in self.rows
+        ]
+        if not totals or any(a is None or b is None for a, b in totals):
+            return None
+        return sum(a + b for a, b in totals)
+
+    @property
+    def cost_total(self):
+        costs = [row.get("cost_usd") for row in self.rows]
+        if not costs or any(cost is None for cost in costs):
+            return None
+        return sum(costs)
+
+    @property
+    def request_count(self):
+        return len(self.rows)
+
+    def preflight(self, provider, model):
+        if self.max_cost is None:
+            return None
+        if resolve_pricing(provider, model, self.price_table) is None:
+            self.stop_reason = "budget"
+            self.error = (
+                f"Cannot enforce --max-cost: no known price for "
+                f"{provider or 'unknown provider'}/{model or 'unknown model'}"
+            )
+            return self.error
+        return None
+
+    def record_usage(self, data):
+        row = build_turn_record(
+            ts=time.time(), agent="", lane="", pr="",
+            provider=str(data.get("provider") or ""),
+            model=str(data.get("model") or "unknown"),
+            usage_source=str(data.get("usage_source") or "none"),
+            input_tokens=data.get("input_tokens"),
+            output_tokens=data.get("output_tokens"),
+            cache_read_tokens=data.get("cache_read_tokens"),
+            cache_write_tokens=data.get("cache_creation_tokens"),
+            wall_ms=None, price_table=self.price_table,
+        )
+        for field, key in (("input_tokens_known", "tokens_in"),
+                            ("output_tokens_known", "tokens_out")):
+            if data.get(field) is False:
+                row[key] = None
+        if row["tokens_in"] is None or row["tokens_out"] is None:
+            row["cost_usd"] = None
+        self.rows.append(row)
+
+    async def usage_hook(self, data, event):
+        self.record_usage(data)
+        return data
+
+    def response(self, data):
+        reached = (
+            self.max_tokens is not None
+            and self.token_total is not None
+            and self.token_total >= self.max_tokens
+        ) or (
+            self.max_cost is not None
+            and self.cost_total is not None
+            and self.cost_total >= self.max_cost
+        )
+        if reached:
+            self.stop_reason = "budget"
+            data["turn_complete"] = True
+            data["_pipe_budget_stop"] = True
+        return data
+
+    async def response_hook(self, data, event):
+        return self.response(data)
+
+
 async def run_json_pipe(app, text, timeout, max_turns=None):
     config = getattr(app, "config", None)
     price_table = config.get("plugins.usage_ledger.price_table", {}) if config is not None else {}
@@ -176,6 +263,10 @@ async def run_json_pipe(app, text, timeout, max_turns=None):
     elif code == 124:
         status = "timeout"
         recorder.error = f"Timeout reached after {timeout}s"
+    elif getattr(app, "_pipe_budget_status", None) == "budget":
+        status = "budget"
+        code = 3
+        recorder.error = getattr(app, "_pipe_budget_error", None)
     elif code or recorder.error:
         status = "error"
         recorder.error = recorder.error or f"Pipe run exited with status {code}"

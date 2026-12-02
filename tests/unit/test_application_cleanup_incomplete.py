@@ -170,6 +170,9 @@ async def test_start_surfaces_unconfirmed_cleanup(monkeypatch):
 async def test_cli_retries_incomplete_start_cleanup(monkeypatch, cleanup_result):
     monkeypatch.setattr(application, "EventDrivenRenderLoop", _RenderLoop)
     args = _cli_args()
+    # Pipe-budget options are optional and are absent from this minimal namespace.
+    assert not hasattr(args, "max_tokens")
+    assert not hasattr(args, "max_cost")
     cleanup_calls = []
     app = _build_start_app(args, [False, cleanup_result], cleanup_calls)
     _configure_cli(monkeypatch, args, app)
