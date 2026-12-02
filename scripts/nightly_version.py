@@ -14,6 +14,7 @@ for the same nightly timestamp. The stamp is for a build only; never commit it.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -54,6 +55,15 @@ def stamp(root: Path, version: str) -> None:
         stamped.append((path, text))
     for path, text in stamped:
         path.write_text(text, encoding="utf-8")
+
+    tauri_path = root / "desktop/src-tauri/tauri.conf.json"
+    tauri = json.loads(tauri_path.read_text(encoding="utf-8"))
+    nightly = ".dev" in version
+    tauri["productName"] = "Kollab Nightly" if nightly else "Kollab"
+    tauri["identifier"] = (
+        "ai.kollabor.kollab.nightly" if nightly else "ai.kollabor.kollab"
+    )
+    tauri_path.write_text(json.dumps(tauri, indent=2) + "\n", encoding="utf-8")
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])

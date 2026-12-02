@@ -3474,6 +3474,8 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
     import urllib.request
 
     webui_port = int(os.environ.get("KOLLAB_WEBUI_PORT", "8080"))
+    desktop_channel = os.environ.get("KOLLAB_DESKTOP_CHANNEL", "stable")
+    engine_port_start = int(os.environ.get("KOLLAB_ENGINE_PORT", "7433"))
 
     def engine_version(port: int) -> Optional[str]:
         base = f"http://127.0.0.1:{port}"
@@ -3490,10 +3492,14 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
             return "unknown"
 
     def webui_running(port: int) -> bool:
-        """True when a Kollab web UI answers on `port`: its app titles /openapi.json."""
+        """True when the WebUI on `port` belongs to this desktop channel."""
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/openapi.json", timeout=1) as resp:
-                return json.loads(resp.read()).get("info", {}).get("title") == "Kollab WebUI"
+                info = json.loads(resp.read()).get("info", {})
+                return (
+                    info.get("title") == "Kollab WebUI"
+                    and info.get("x-kollab-channel") == desktop_channel
+                )
         except (urllib.error.URLError, OSError, ValueError, AttributeError):
             return False
 
@@ -3525,7 +3531,9 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
             sys.exit(1)
 
     try:
-        engine_port, reuse = _pick_engine_port(__version__, engine_version, _engine_is_ours)
+        engine_port, reuse = _pick_engine_port(
+            __version__, engine_version, _engine_is_ours, port=engine_port_start
+        )
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
