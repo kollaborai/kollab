@@ -1,7 +1,7 @@
 # Computer and folder network membership
 
 Issue: #1844 (design source: #158 sections 4a and 6; related: #1663)  
-Status: Approved. One-click join and wording implemented; grouping under the computer not built yet  
+Status: Approved and built: one-click join, wording, grouping under the computer  
 Owner: Hub networking
 
 ## Problem
@@ -124,28 +124,27 @@ Owner: `plugins/hub/enrollment_client.py`, `plugins/hub/relay_commands.py`.
 
 ### Grouping under the computer (hub and engine)
 
-Not built yet: a second PR for #1844. Until it lands, a joined folder shows on
-other computers as its own device, named for its computer and folder (for
-example `laptop-kollab`).
-
-Owners: `plugins/hub/relay_agent.py` (directory reply and `network_status`),
+Owners: `plugins/hub/device_record.py` (`computer_keys`),
+`plugins/hub/relay_agent.py` (directory reply, receiver, `remote_agents`),
 `packages/kollabor-engine/src/kollabor_engine/network_aggregate.py`.
 
-- A folder is on the same computer as member M when M's public key is the key
-  of another folder's state on this machine
-  (`~/.kollab/workspaces/*/networks/<slug>/device.key`, same user, read only).
-- A directory reply opted in with `{"computer": true}` adds, per reply:
-  `computer` = the public key of the member that invited this folder when that
-  member is on the same computer, else no field; `folder` = this folder's
-  name (last path part, 1-63 characters).
-- A receiver honors `computer: K` from device D only when K is an approved
-  member and K vouched for D (`vouched_by[D]` has K) or K is D's inviter as
-  this device knows it. Then D's rows carry `device` = the receiver's name for
-  K and `workspace` = `folder`. A claim that fails the check is dropped and D
-  shows as its own device. Rows whose computer is this device itself are
-  skipped like its own rows: the engine already lists those folders locally.
-- `network_aggregate` already groups by `device`, then `workspace`; no change
-  there beyond reading the honored fields.
+- This computer's keys: the public keys of every network key file under
+  `~/.kollab/` (`workspaces/*/networks/*/device.key`, `network/*/device.key`,
+  `device/networks/*/key`), read only; a bad file is skipped.
+- Sender: a directory reply to a member (never a stranger) adds to each row
+  `computer` = this folder's inviter's public key and `folder` = this folder's
+  name (last path part, 1-63 printable characters), only when the inviter is
+  one of this computer's keys and not this folder's own. No opt-in: a receiver
+  that does not know the fields keeps only the fields it knows.
+- Receiver: honors `computer: K` from device D only when K is 64 hex, not its
+  own key, an approved member, and K vouched for D (`vouched_by[D]` has K). A
+  member lists only devices it accepted itself, so K is the folder that
+  brought D in. Then D's rows carry `computer` = this device's name for K
+  (`peer_devices[K]`) and `workspace` = `folder`. The key never enters a row.
+  A claim that fails is dropped and D shows as its own device. `device` stays
+  D's own name, so handles and opening an agent do not change.
+- Engine: `network_aggregate` puts a row with `computer` under that device
+  row (unless it is this device's own name), in folder row `workspace`.
 
 ## Scenarios
 
@@ -217,15 +216,15 @@ Red-first, new files named for the issue:
   the code appears in no response.
 - `tests/unit/test_issue_1844_computer_grouping.py`: the directory reply adds
   `computer` only for a same-computer inviter; a receiver honors a vouched
-  claim and drops a forged one.
+  claim and drops a forged or malformed one; the engine groups the row under
+  the computer.
 - `tests/tmux/specs/network-guided-setup-*.json` keep passing with the new
   wording.
 - Live: `tests/live/computer-network/proof.sh` (Linux namespace, real
   kollabor.ai relay): folder A starts a network, folder B clicks Use This
   Computer's Network, gets `Joined <network>.` in about 12 s, each folder sees
-  the other's agent, and no log holds a code. Grouping's live check (a second
-  computer's sidebar shows the folder under the first computer) comes with its
-  PR.
+  the other's agent, a second computer that joined by code lists B's agents
+  under A's computer in folder row B, and no log holds a code.
 
 Sweep: the terminal guided setup and Connect screen wording, the web UI
 Network panel overview, `docs/specs/agent-network-simple-flow.md`,
