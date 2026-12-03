@@ -16,7 +16,7 @@ const SESSION = {
   session_id: "issue-1908-composer-touch-slot",
   name: "Touch slot",
   agent: "coder",
-  identity: "local-coder",
+  identity: "a-long-agent-identity-for-a-phone-composer",
   profile: "default",
   workspace: "/composer-touch-slot",
   external: false,
@@ -44,7 +44,7 @@ const measure = (labels) => {
   const controls = labels.flatMap((label) => [...row.querySelectorAll(`[aria-label="${label}"]`)])
     .filter((node) => node.getClientRects().length && getComputedStyle(node).visibility === "visible")
     .map((node) => ({ label: node.getAttribute("aria-label"), ...box(node) }));
-  return { coarse: matchMedia("(pointer: coarse)").matches, row: box(row), input: box(input), controls };
+  return { width: innerWidth, coarse: matchMedia("(pointer: coarse)").matches, row: box(row), input: box(input), controls };
 };
 
 const outputDir = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), "kollab-composer-touch-slot-1908"));
@@ -61,6 +61,7 @@ async function check(page, size, state) {
   });
   console.log(`Composer geometry ${where}: ${JSON.stringify(layout)}`);
 
+  assert.equal(layout.width, size.width, `${where}: the page lays out ${layout.width} px wide, not ${size.width} px`);
   assert.equal(layout.coarse, size.touch, `${where}: the page should ${size.touch ? "" : "not "}see a touch screen`);
   const labels = layout.controls.map((control) => control.label);
   const slotButtons = state === "running" ? ["Send message while generating", "Stop generating"] : ["Send message"];
@@ -103,13 +104,34 @@ try {
       await view.page.evaluate(() => document.documentElement.classList.add("dark"));
       const input = view.page.getByRole("textbox", { name: "Message input" });
       await input.waitFor({ state: "visible" });
-      const empty = await input.evaluate((node) => ({
-        placeholder: node.placeholder,
-        height: node.getBoundingClientRect().height,
-        oneLine: Number.parseFloat(getComputedStyle(node).lineHeight)
-          + Number.parseFloat(getComputedStyle(node).paddingTop) + Number.parseFloat(getComputedStyle(node).paddingBottom),
-      }));
+      const empty = await input.evaluate((node) => {
+        const style = getComputedStyle(node);
+        const shown = getComputedStyle(node, "::placeholder");
+        const pen = document.createElement("canvas").getContext("2d");
+        pen.font = style.font;
+        return {
+          placeholder: node.placeholder,
+          height: node.getBoundingClientRect().height,
+          oneLine: Number.parseFloat(style.lineHeight) + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom),
+          textWidth: pen.measureText(node.placeholder).width,
+          room: node.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
+          whiteSpace: shown.whiteSpace,
+          textOverflow: shown.textOverflow,
+          overflow: shown.overflowX,
+        };
+      });
       console.log(`Empty composer ${size.width}px: ${JSON.stringify(empty)}`);
+      if (size.touch) {
+        assert.ok(
+          empty.textWidth > empty.room,
+          `${size.width}px: the placeholder (${empty.textWidth} px) must not fit its ${empty.room} px, or this proves nothing`,
+        );
+      }
+      // WebKit also draws an ellipsis; Chromium reports text-overflow "clip" for a textarea placeholder and cuts it.
+      assert.deepEqual(
+        [empty.whiteSpace, empty.overflow], ["nowrap", "hidden"],
+        `${size.width}px: the placeholder stays on one line and is cut at the edge`,
+      );
       assert.ok(
         empty.height <= empty.oneLine + 1,
         `${size.width}px: the empty composer is ${empty.height} px tall, more than one line (${empty.oneLine} px)`,
@@ -130,7 +152,8 @@ try {
 for (const size of SIZES) {
   const harness = await openChatStoreHarness("live-pending-input", {
     viewport: { width: size.width, height: size.height },
-    isMobile: size.touch,
+    // The fixture page has no viewport meta tag, so mobile emulation would lay it out 980 px wide and scale it
+    // down. Touch alone keeps the real width and still makes the pointer coarse.
     hasTouch: size.touch,
   });
   try {
