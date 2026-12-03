@@ -18,7 +18,8 @@ from pathlib import Path
 class SmokeUI(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/openapi.json"):
-            body, mime = b'{"info":{"title":"Kollab WebUI"}}', "application/json"
+            # The app attaches only to a web UI that names its own release channel (#1448).
+            body, mime = b'{"info":{"title":"Kollab WebUI","x-kollab-channel":"stable"}}', "application/json"
         else:
             body, mime = (
                 b'<!doctype html><title>Kollab package smoke</title><div id="root"><p>Ready</p></div>',
@@ -75,7 +76,7 @@ def main() -> None:
                     # session also interrupts AppImage's extraction wrapper,
                     # whose -SIGINT status says nothing about the app's exit.
                     windows = subprocess.check_output(
-                        ["xdotool", "search", "--onlyvisible", "--name", "^Kollab$"], text=True, timeout=5
+                        ["xdotool", "search", "--onlyvisible", "--name", "^Kollab Stable "], text=True, timeout=5
                     ).split()
                     if len(windows) != 1:
                         raise RuntimeError(f"expected one visible Kollab window, found {windows}")
