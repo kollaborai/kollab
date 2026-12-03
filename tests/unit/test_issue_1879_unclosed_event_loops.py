@@ -31,7 +31,50 @@ def _same_target(left: ast.expr, right: ast.expr) -> bool:
     )
 
 
-def _closes(scope: ast.AST, targets: list[ast.expr]) -> bool:
+def _closes(
+    scope: ast.AST,
+    targets: list[ast.expr],
+    created: ast.Call,
+    creator: ast.AST,
+) -> bool:
+    def position(node: ast.AST) -> tuple[int, int]:
+        return (getattr(node, "lineno", -1), getattr(node, "col_offset", -1))
+
+    def end_position(node: ast.AST) -> tuple[int, int]:
+        return (
+            getattr(node, "end_lineno", getattr(node, "lineno", -1)),
+            getattr(node, "end_col_offset", getattr(node, "col_offset", -1)),
+        )
+
+    def reassigned_between(
+        root: ast.AST,
+        target: ast.expr,
+        after: tuple[int, int],
+        before: tuple[int, int] | None,
+    ) -> bool:
+        def contains_reassignment(node: ast.AST) -> bool:
+            if node is not root and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+                return False
+            if isinstance(node, ast.If):
+                if contains_reassignment(node.test):
+                    return True
+                if isinstance(node.test, ast.Constant):
+                    branch = node.body if bool(node.test.value) else node.orelse
+                    return any(contains_reassignment(child) for child in branch)
+            if isinstance(node, ast.Assign | ast.AnnAssign):
+                value = node.value
+                assigned = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if (
+                    position(node) > after
+                    and (before is None or position(node) < before)
+                    and not (value is not None and _same_target(value, target))
+                    and any(_same_target(item, target) for item in assigned)
+                ):
+                    return True
+            return any(contains_reassignment(child) for child in ast.iter_child_nodes(node))
+
+        return contains_reassignment(root)
+
     def contains_reachable_close(node: ast.AST, root: ast.AST) -> bool:
         if node is not root and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
             return False
@@ -40,8 +83,25 @@ def _closes(scope: ast.AST, targets: list[ast.expr]) -> bool:
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "close"
             and any(_same_target(node.func.value, target) for target in targets)
+            and (root is not creator or position(node) > end_position(created))
         ):
-            return True
+            close_position = position(node)
+            return any(
+                not (
+                    reassigned_between(
+                        creator,
+                        target,
+                        end_position(created),
+                        close_position if root is creator else None,
+                    )
+                    or (
+                        root is not creator
+                        and reassigned_between(root, target, (-1, -1), close_position)
+                    )
+                )
+                for target in targets
+                if _same_target(node.func.value, target)
+            )
         if isinstance(node, ast.If):
             if contains_reachable_close(node.test, root):
                 return True
@@ -82,10 +142,10 @@ def _unclosed(tree: ast.Module) -> list[int]:
                 # a function may leave closing to its class (setUp and tearDown)
                 if owners:
                     owner_closes = any(
-                        _closes(owner, targets) for owner in owners[-2:]
+                        _closes(owner, targets, node, owners[-1]) for owner in owners[-2:]
                     )
                 else:
-                    owner_closes = _closes(tree, targets)
+                    owner_closes = _closes(tree, targets, node, tree)
                 if not held or not owner_closes:
                     lines.append(node.lineno)
 
