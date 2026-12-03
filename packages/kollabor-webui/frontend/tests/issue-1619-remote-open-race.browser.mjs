@@ -60,10 +60,17 @@ async function main() {
       });
 
       await view.page.locator('[data-sidebar="sidebar"] button[title="Open Remote Coder on remote-build"]').click();
-      await Promise.race([
-        pollStarted,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("remote wait-path poll did not start")), timeout)),
-      ]);
+      let pollTimeout;
+      try {
+        await Promise.race([
+          pollStarted,
+          new Promise((_, reject) => {
+            pollTimeout = setTimeout(() => reject(new Error("remote wait-path poll did not start")), timeout);
+          }),
+        ]);
+      } finally {
+        clearTimeout(pollTimeout);
+      }
       await localRow.click();
       await waitForSessionReady(view.page, {
         sidebarTitleIncludes: "Second Chat",
@@ -72,12 +79,13 @@ async function main() {
         timeout,
       });
 
-      const remoteAttach = view.page.waitForResponse((response) =>
+      const releasedPoll = view.page.waitForResponse((response) =>
         response.request().method() === "GET"
-        && new URL(response.url()).pathname.endsWith("/sessions/remote-session-1"),
+        && new URL(response.url()).pathname.endsWith("/sessions"),
       { timeout });
       releasePoll();
-      await remoteAttach;
+      await releasedPoll;
+      await view.page.waitForTimeout(250);
       await waitForSessionReady(view.page, {
         sidebarTitleIncludes: "Second Chat",
         sessionHeading: "Local Coder",
