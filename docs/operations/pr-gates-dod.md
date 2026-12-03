@@ -59,6 +59,8 @@ code is 0).
 | `pr_gates.dod.check_name` | `dod/ready-for-review` | Name of the posted check run. |
 | `pr_gates.dod.checks` | all configured checks | Which checks run. Remove an entry to toggle that check off. |
 | `pr_gates.dod.base_max_age_hours` | `48` | Maximum allowed age of a PR's merge-base with the default branch. |
+| `pr_gates.dod.linked_issue_exempt_authors` | `[]` | GitHub logins (normalized across `app/<bot>` and `<bot>[bot]`) exempt from `linked_issue` (for dependency-update bots). |
+| `pr_gates.dod.linked_issue_exempt_batch_authors` | `[]` | Merger logins whose non-fork `merge-flow/` batch PRs carrying a valid merge-flow marker are exempt from `linked_issue`. |
 | `pr_gates.dod.docs_paths` | `{}` | Maps a regex over changed paths to the doc files that must be updated in the same PR. |
 | `pr_gates.dod.spec_or_fix_brief_mode` | `block` | Missing feature specs or fix briefs warn without failing in `warn` mode; `block` fails the check. |
 | `pr_gates.dod.regression_profile.finding_id_pattern` | `\bF\d+\b` | Generic finding-id shape used to identify review finding IDs. |
