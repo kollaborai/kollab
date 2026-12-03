@@ -57,11 +57,14 @@ class StandIn:
         output: Any,
         raw_input: Any = None,
         content: list[dict[str, Any]] | None = None,
+        locations: list[dict[str, str]] | None = None,
     ) -> None:
         self.counter += 1
         call_id = f"demo-{self.role}-{self.counter}"
         payload = {"toolCallId": call_id, "title": title, "kind": kind,
                    "status": "in_progress", "rawInput": raw_input or {}}
+        if locations:
+            payload["locations"] = locations
         self.update({"sessionUpdate": "tool_call", **payload})
         update = {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
                   "status": "completed", "rawOutput": output}
@@ -79,14 +82,14 @@ class StandIn:
         self.completed = True
         cwd = self.cwd
         self.tool("Read shop/cart.py", "read", "Read the cart subtotal implementation.",
-                  {"path": "shop/cart.py"})
+                  {"path": "shop/cart.py"}, locations=[{"path": "shop/cart.py"}])
         self.tool("Read tests/test_cart.py", "read", "Read the checkout expectations and coupon case.",
-                  {"path": "tests/test_cart.py"})
+                  {"path": "tests/test_cart.py"}, locations=[{"path": "tests/test_cart.py"}])
         self.tool("python -m unittest -v 2>&1 | tail -30", "execute",
                   "Ran 5 tests.\nFAILED (failures=1)",
                   {"command": "python -m unittest -v 2>&1 | tail -30"})
         self.tool("Read shop/checkout.py", "read", "Found discount_for rounding down with integer division.",
-                  {"path": "shop/checkout.py"})
+                  {"path": "shop/checkout.py"}, locations=[{"path": "shop/checkout.py"}])
         target = cwd / "shop" / "checkout.py"
         source = target.read_text(encoding="utf-8")
         old = "return subtotal * percent // 100"
@@ -97,7 +100,8 @@ class StandIn:
             target.write_text(source.replace(old, new), encoding="utf-8")
         diff = [{"type": "diff", "path": "shop/checkout.py", "oldText": old, "newText": new}]
         self.tool("Edit shop/checkout.py", "edit", "Updated discount_for.",
-                  {"path": "shop/checkout.py", "edit": "discount_for"}, content=diff)
+                  {"path": "shop/checkout.py", "edit": "discount_for"}, content=diff,
+                  locations=[{"path": "shop/checkout.py"}])
         self.tool("python -m unittest 2>&1 | tail -4", "execute",
                   "Ran 5 tests.\nOK", {"command": "python -m unittest 2>&1 | tail -4"})
         answer = (

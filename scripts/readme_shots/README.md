@@ -21,3 +21,7 @@ Output files:
 - `manifest.json`: output filenames, pixel dimensions, byte sizes, Kollab version, and source commit.
 
 If Pillow is unavailable, the runner uses `cwebp` when installed; with neither converter it retains PNG deliverables and records those filenames in the manifest. Scratch config disables update checks to keep update notices out of the captures. The roster shot is a narrow sidebar crop. The scripted ACP harnesses are stand-ins: their tool cards and the checkout edit are real local runtime events, while their reasoning text is deterministic demo content. Reduced-motion emulation is enabled for gem blink handling because the UI does not expose a stable blink-state hook.
+
+## Known blemishes
+
+The current WebUI renders generic ACP tool titles for these harness updates, and the expanded Edit card shows its input and plain result instead of the typed Before/After diff. The capture records the stand-in's ACP update with the typed diff, but the live card does not receive it. The Claude shot also retains the startup presence notice and human-message echo above the tool list, plus an empty trailing row. Live harness names appear lowercase with the generic grey dot in the sidebar. These are product/UI behaviors and remain unmodified by this screenshot lane; the relevant rendering code is `packages/kollabor-webui/frontend/src/components/assistant-ui/tool-fallback.tsx`.

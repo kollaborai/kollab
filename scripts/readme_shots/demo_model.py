@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-STATE = {"stage": 0}
+STATE = {"stage": 0, "lapis_replied": False}
 
 
 def text_of(message: dict) -> str:
@@ -24,6 +24,11 @@ def answer(route: str, body: dict) -> str:
     last = messages[-1] if messages else {}
     text = text_of(last)
     result = last.get("role") == "tool" or "tool result: [terminal]" in text.lower()
+    if (not STATE["lapis_replied"] and not result
+            and "review the uncommitted checkout diff" in text.lower()):
+        STATE["lapis_replied"] = True
+        return ('Reviewed the diff: "return subtotal * percent // 100" changes to '
+                '"return subtotal * percent / 100". One line changed. Approve.')
     if route.endswith("/koordinator/v1"):
         stage = STATE["stage"]
         suite = "<terminal>python -m unittest 2>&1 | grep -E '^(FAIL|AssertionError|Ran|FAILED|OK)'</terminal>"
@@ -37,8 +42,7 @@ def answer(route: str, body: dict) -> str:
                     "then run the tests. Report the result.</hub_msg>")
         if stage == 2 and "[hub:claude->koordinator]" in text:
             STATE["stage"] = 3
-            return ("Claude Code CLI finished. The diff changes `shop/checkout.py:9`, replacing `//` with `/`.\n"
-                    "<terminal>git diff</terminal>")
+            return "Claude is done. Checking what changed before the review.\n<terminal>git diff</terminal>"
         if stage == 3 and result:
             STATE["stage"] = 4
             return ('Git Diff confirms one changed line. Lapis will review the patch.\n'
@@ -56,13 +60,9 @@ def answer(route: str, body: dict) -> str:
                 return (f"Done. All {count} checkout tests pass.\n"
                         "- Claude Code CLI: fixed coupon rounding\n- Lapis: reviewed the diff")
             return "The checkout suite still has a failure."
-    if "git diff" in text.lower() and not result:
-        return "<terminal>git diff</terminal>"
-    if result and "diff --git" in text:
-        return ("Reviewed the diff: `shop/checkout.py:9` changes "
-                "`return subtotal * percent // 100` to `return subtotal * percent / 100`. "
-                "One line, nothing else touched. Approve.")
-    return "The checkout fix is ready for review."
+    # Presence notes, startup traffic, and anything outside the scripted turns
+    # must not become plausible looking demo replies.
+    return ""
 
 
 class Handler(BaseHTTPRequestHandler):

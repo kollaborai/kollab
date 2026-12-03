@@ -6,6 +6,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -134,7 +135,7 @@ def wait_http(url: str, process: subprocess.Popen, timeout: float = 60) -> None:
     raise TimeoutError(f"service did not become ready: {url}")
 
 
-def script_story(port: int, llm_port: int) -> None:
+def script_story(port: int, llm_port: int, engine_port: int, engine_token: str) -> None:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -157,6 +158,41 @@ def script_story(port: int, llm_port: int) -> None:
             print(f"story blocking dialog {dialogs.first.inner_text()[:1200]}", flush=True)
         dismiss_notices(page)
         page.get_by_role("button", name="Koordinator").first.click(timeout=20000)
+        print("story waiting for all agents and a quiet chat", flush=True)
+        deadline = time.monotonic() + 90
+        quiet_since: float | None = None
+        quiet_signature: tuple[str, ...] | None = None
+        expected = {"koordinator", "lapis", "claude", "codex"}
+        while time.monotonic() < deadline:
+            response = page.request.get(
+                f"http://127.0.0.1:{engine_port}/hub/agents?refresh=true",
+                headers={"Authorization": f"Bearer {engine_token}"},
+                timeout=5000,
+            )
+            if not response.ok:
+                raise RuntimeError(f"hub presence probe failed with HTTP {response.status}")
+            presence = response.json()
+            online = {
+                str(agent.get("identity") or agent.get("name") or "").lower()
+                for agent in presence.get("agents", [])
+                if isinstance(agent, dict)
+            }
+            notices = page.locator('[data-slot="kollab_online-notice"]')
+            signature = tuple(notices.all_inner_texts())
+            now = time.monotonic()
+            if expected <= online and signature == quiet_signature:
+                quiet_since = quiet_since or now
+                if now - quiet_since >= 15:
+                    print("story all four agents online; startup notices quiet for 15s", flush=True)
+                    break
+            else:
+                quiet_since = now if expected <= online else None
+                quiet_signature = signature
+            page.wait_for_timeout(250)
+        else:
+            raise TimeoutError(
+                "agents did not all come online and settle before the story prompt"
+            )
         page.locator("textarea").first.fill(STORY)
         page.keyboard.press("Enter")
         status_url = f"http://127.0.0.1:{llm_port}/status"
@@ -175,6 +211,17 @@ def script_story(port: int, llm_port: int) -> None:
                 last = stage
             if stage >= 6:
                 page.wait_for_timeout(2500)
+                report = page.get_by_text("Fixed discount_for in shop/checkout.py:9", exact=False)
+                if report.count():
+                    report.first.scroll_into_view_if_needed()
+                    page.mouse.move(950, 400)
+                    page.mouse.wheel(0, 145)
+                    page.wait_for_timeout(300)
+                request_cards = page.get_by_role("button", name=re.compile(r"^Hub Message"))
+                if request_cards.count() < 2:
+                    raise RuntimeError("Koordinator chat is missing the scripted Lapis request card")
+                request_cards.last.click()
+                page.wait_for_timeout(300)
                 context.close()
                 browser.close()
                 return
@@ -470,7 +517,8 @@ def main() -> int:
                 raise RuntimeError(f"could not start demo agent {identity}: {run.stderr[-600:]}")
             print(f"agent ready {identity}", flush=True)
 
-        script_story(ui_port, llm_port)
+        engine_token = (home / ".kollab/engine.token").read_text(encoding="utf-8").strip()
+        script_story(ui_port, llm_port, engine_port, engine_token)
         print("stage scripted story completed", flush=True)
         capture(out, ui_port)
         print("stage five PNG captures saved", flush=True)

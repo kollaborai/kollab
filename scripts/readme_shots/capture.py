@@ -127,10 +127,11 @@ def capture(out: Path, port: int) -> None:
         if not (composer.get_attribute("placeholder") or "").startswith("Message Koordinator"):
             raise RuntimeError("hero composer is not scoped to Koordinator")
         composer.fill(
-            "Nice. Commit it with a clear message,\n\n"
+            "Nice. Commit it with a clear message,\n"
             "then open a PR against main.\n\n"
             "Link the issue in the first line."
         )
+        scroll_bottom(page)
         page.wait_for_timeout(500)
         dismiss_notices(page)
         save(page, output / "hero-dark.png", deny)
@@ -146,16 +147,29 @@ def capture(out: Path, port: int) -> None:
         page.keyboard.press("Escape")
         page.get_by_role("button", name=re.compile("Claude Code CLI", re.I)).first.click(timeout=20000)
         page.wait_for_timeout(700)
-        scroll_bottom(page)
         cards = page.get_by_text(re.compile(r"^\d+ tool calls?$")).last
         if cards.count():
             cards.click()
             page.wait_for_timeout(500)
-        edit = page.get_by_role("button", name="Edit shop/checkout.py", exact=False)
-        if edit.count():
-            edit.last.click()
-            edit.last.scroll_into_view_if_needed()
-            page.wait_for_timeout(500)
+        first_tool = page.get_by_role("button", name=re.compile(r"cart\.py", re.I))
+        if not first_tool.count():
+            raise RuntimeError("Claude chat has no first ACP file card")
+        scroll_bottom(page)
+        first_tool.first.focus()
+        page.keyboard.press("PageDown")
+        page.wait_for_timeout(400)
+        first_tool.first.scroll_into_view_if_needed()
+        checkout_tools = page.get_by_role("button", name=re.compile(r"checkout\.py", re.I))
+        if checkout_tools.count() < 2:
+            raise RuntimeError("Claude chat has no read and edit cards for checkout.py")
+        checkout_tools.last.click()
+        checkout_tools.last.scroll_into_view_if_needed()
+        page.wait_for_timeout(500)
+        diff_visible = page.get_by_text("Before", exact=True).count() and page.get_by_text(
+            "After", exact=True
+        ).count()
+        if not diff_visible:
+            print("ACP edit diff metadata is not rendered in the expanded tool card", flush=True)
         dismiss_notices(page)
         save(page, output / "shot-acp-dark.png", deny)
 
