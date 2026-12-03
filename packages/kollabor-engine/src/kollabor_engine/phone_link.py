@@ -61,7 +61,9 @@ PHONE_PROTOCOL = "kollab-phonelink/1"
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
-CHUNK = 160 * 1024
+# A relayed reply carries its chunk about 1.78 times over (base64, seal, base64 again). The relay
+# backplane refuses any message over 64 KiB, so 32 KiB keeps every download reply near 59 KB.
+CHUNK = 32 * 1024
 APP_CHUNK = CHUNK
 PHONE_FRAME_MAX_BYTES = 256 * 1024
 _PHONE_FRAME_MAGIC = b"KLPZ1"
@@ -1050,11 +1052,10 @@ class PhoneLink:
             coalesce_reads = payload.get("coalesce_reads") is True
             zero_body_autorun = payload.get("zero_body_autorun") is True
             requested_chunk = payload.get("max_chunk")
-            chunk_size = (
-                requested_chunk
-                if type(requested_chunk) is int and LEGACY_CHUNK <= requested_chunk <= CHUNK
-                else LEGACY_CHUNK
-            )
+            if type(requested_chunk) is int and requested_chunk >= LEGACY_CHUNK:
+                chunk_size = min(requested_chunk, CHUNK)
+            else:
+                chunk_size = LEGACY_CHUNK
             self.sessions[identifier] = PhoneSession(
                 SecretBox(incoming),
                 SecretBox(outgoing),

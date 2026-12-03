@@ -13,9 +13,12 @@ interface, only the transport differs.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
+import secrets
+import time
 from typing import Any
 
 from .chat_stream import register_chat_stream_handlers
@@ -23,6 +26,11 @@ from .interface import ProfileActivationError, enrollment_result, offer_failure
 from .local import LocalStateService
 
 logger = logging.getLogger(__name__)
+
+CONVERSATION_RPC_PAGE_THRESHOLD_BYTES = 8 * 1024 * 1024
+CONVERSATION_RPC_PAGE_BYTES = 8 * 1024 * 1024
+_CONVERSATION_RPC_PAGE_TTL_SECONDS = 60.0
+_CONVERSATION_RPC_PAGE_CACHE_BYTES = 512 * 1024 * 1024
 
 
 def _error_result(exc: Exception) -> dict[str, Any]:
@@ -111,12 +119,61 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.code_call               (code editor files, git and terminal, #987)
     """
 
+    conversation_pages: dict[str, tuple[float, bytes]] = {}
+
+    def _conversation_page(page_id: str, index: int) -> dict[str, Any]:
+        entry = conversation_pages.get(page_id)
+        if entry is None:
+            raise ValueError("conversation RPC page expired")
+        _, payload = entry
+        page_count = (len(payload) + CONVERSATION_RPC_PAGE_BYTES - 1) // CONVERSATION_RPC_PAGE_BYTES
+        if index < 0 or index >= page_count:
+            raise ValueError("invalid conversation RPC page")
+        start = index * CONVERSATION_RPC_PAGE_BYTES
+        chunk = payload[start : start + CONVERSATION_RPC_PAGE_BYTES]
+        if index == page_count - 1:
+            conversation_pages.pop(page_id, None)
+        else:
+            conversation_pages[page_id] = (time.monotonic(), payload)
+        return {
+            "_rpc_paged": True,
+            "page_id": page_id,
+            "page_index": index,
+            "page_count": page_count,
+            "page": base64.b64encode(chunk).decode("ascii"),
+        }
+
     async def _get_conversation(params: dict[str, Any]) -> dict[str, Any]:
+        page_id = params.get("_rpc_page_id")
+        if page_id is not None:
+            if not isinstance(page_id, str):
+                raise ValueError("invalid conversation RPC page id")
+            index = params.get("_rpc_page_index")
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise ValueError("invalid conversation RPC page index")
+            return _conversation_page(page_id, index)
+
+        now = time.monotonic()
+        for key, (created, _) in list(conversation_pages.items()):
+            if now - created > _CONVERSATION_RPC_PAGE_TTL_SECONDS:
+                conversation_pages.pop(key, None)
         kwargs = {"since": params.get("since"), "anchor": params.get("anchor")}
         if params.get("expected_conversation_uid") is not None:
             kwargs["expected_conversation_uid"] = params["expected_conversation_uid"]
         snapshot = await state_service.get_conversation(**kwargs)
-        return snapshot.to_dict()
+        result = snapshot.to_dict()
+        payload = json.dumps(result, default=str, separators=(",", ":")).encode("utf-8")
+        if len(payload) <= CONVERSATION_RPC_PAGE_THRESHOLD_BYTES:
+            return result
+        cached_bytes = sum(len(value) for _, value in conversation_pages.values())
+        if (
+            len(payload) > _CONVERSATION_RPC_PAGE_CACHE_BYTES
+            or cached_bytes + len(payload) > _CONVERSATION_RPC_PAGE_CACHE_BYTES
+        ):
+            raise ValueError("conversation is too large for RPC paging")
+        page_id = secrets.token_urlsafe(24)
+        conversation_pages[page_id] = (now, payload)
+        return _conversation_page(page_id, 0)
 
     async def _save_conversation(params: dict[str, Any]) -> dict[str, Any]:
         format_name = params.get("format", "transcript")
