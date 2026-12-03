@@ -1510,8 +1510,10 @@ const Composer: FC<{
               <ComposerPrimitive.Input
                 placeholder={lock || placeholder}
                 disabled={Boolean(lock)}
-                className="aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
+                className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
                 rows={1}
+                // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
+                maxRows={composerText ? undefined : 1}
                 autoFocus
                 enterKeyHint="send"
                 aria-label="Message input"
