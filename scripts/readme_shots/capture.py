@@ -107,7 +107,9 @@ def capture(out: Path, port: int) -> None:
                 "if (location.origin !== 'null') {"
                 "window.localStorage.setItem('kollab.session-panel', 'closed');"
                 "window.localStorage.setItem('kollab.setup-guide.v1', "
-                "JSON.stringify({step: 'done', dismissed: true}));}"
+                "JSON.stringify({step: 'done', dismissed: true}));"
+                "window.localStorage.setItem('kollab.whats-new.v1', "
+                "JSON.stringify({seenVersion: '999.0.0'}));}"
             )
             page = context.new_page()
             page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)

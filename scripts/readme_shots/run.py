@@ -143,7 +143,9 @@ def script_story(port: int, llm_port: int) -> None:
                                       reduced_motion="reduce")
         context.add_init_script(
             "if (location.origin !== 'null') window.localStorage.setItem("
-            "'kollab.setup-guide.v1', JSON.stringify({step: 'done', dismissed: true}))"
+            "'kollab.setup-guide.v1', JSON.stringify({step: 'done', dismissed: true}));"
+            "if (location.origin !== 'null') window.localStorage.setItem("
+            "'kollab.whats-new.v1', JSON.stringify({seenVersion: '999.0.0'}))"
         )
         page = context.new_page()
         page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)
@@ -459,8 +461,8 @@ def main() -> int:
         print("stage model, engine, and UI ready on runtime-selected ports", flush=True)
 
         cli_env = {**base_env, "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{engine_port}"}
-        for identity, profile in (("lapis", "lapis"), ("claude", "claude-code"),
-                                  ("codex", "codex-cli")):
+        for identity, profile in (("koordinator", "koordinator"), ("lapis", "lapis"),
+                                  ("claude", "claude-code"), ("codex", "codex-cli")):
             argv = [sys.executable, str(repo_root / "main.py"), "--as", identity,
                     "--llm", profile, "--detached"]
             run = subprocess.run(argv, cwd=repo, env=cli_env, capture_output=True, text=True, timeout=45)
