@@ -13,18 +13,21 @@ def valid_manifest():
             "evidence": [
                 {
                     "id": "sender-task",
+                    "event": "sender_task",
                     "task_id": "task-1",
                     "sender": "sender",
                     "receiver": "receiver",
                 },
                 {
                     "id": "receiver-tool",
+                    "event": "receiver_tool",
                     "task_id": "task-1",
                     "tool": "file_create",
                     "receiver": "receiver",
                 },
                 {
                     "id": "sender-result",
+                    "event": "sender_result",
                     "task_id": "task-1",
                     "result": "completed",
                     "sender": "sender",
@@ -106,6 +109,21 @@ def test_acceptance_manifest_requires_correlated_task_tool_and_final_result():
 def test_acceptance_manifest_requires_source_and_installed_runs():
     manifest = valid_manifest()
     manifest["runs"].pop()
+
+    assert verify_manifest(manifest)
+
+
+def test_acceptance_manifest_rejects_collapsed_task_evidence_roles():
+    manifest = valid_manifest()
+    records = manifest["runs"][0]["checks"]["task_reply"]["evidence"]
+    for record in records:
+        record.update(
+            event="sender_task",
+            sender="sender",
+            receiver="receiver",
+            tool="file_create",
+            result="completed",
+        )
 
     assert verify_manifest(manifest)
 
