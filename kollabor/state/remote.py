@@ -15,6 +15,8 @@ holding.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import re
 from typing import Any
@@ -149,14 +151,54 @@ class RemoteStateService(StateService):
         params = {} if since is None else {"since": since, "anchor": anchor or ""}
         if expected_conversation_uid is not None:
             params["expected_conversation_uid"] = expected_conversation_uid
-        result = await self._rpc.call(
-            "state.get_conversation", params, timeout=self._timeout
-        )
+        result = await self._rpc.call("state.get_conversation", params, timeout=self._timeout)
+        if isinstance(result, dict) and result.get("_rpc_paged") is True:
+            page_id = result.get("page_id")
+            page_count = result.get("page_count")
+            if (
+                not isinstance(page_id, str)
+                or isinstance(page_count, bool)
+                or not isinstance(page_count, int)
+                or page_count < 1
+            ):
+                raise TypeError("state.get_conversation returned invalid page metadata")
+            pages = [self._conversation_page_bytes(result, page_id, 0, page_count)]
+            for page_index in range(1, page_count):
+                page = await self._rpc.call(
+                    "state.get_conversation",
+                    {"_rpc_page_id": page_id, "_rpc_page_index": page_index},
+                    timeout=self._timeout,
+                )
+                pages.append(
+                    self._conversation_page_bytes(page, page_id, page_index, page_count)
+                )
+            try:
+                result = json.loads(b"".join(pages))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise TypeError("state.get_conversation returned invalid pages") from error
         if not isinstance(result, dict):
             raise TypeError(
                 f"state.get_conversation expected dict, got {type(result).__name__}"
             )
         return ConversationSnapshot.from_dict(result)
+
+    @staticmethod
+    def _conversation_page_bytes(
+        page: Any, page_id: str, page_index: int, page_count: int
+    ) -> bytes:
+        if (
+            not isinstance(page, dict)
+            or page.get("_rpc_paged") is not True
+            or page.get("page_id") != page_id
+            or page.get("page_index") != page_index
+            or page.get("page_count") != page_count
+            or not isinstance(page.get("page"), str)
+        ):
+            raise TypeError("state.get_conversation returned invalid page metadata")
+        try:
+            return base64.b64decode(page["page"], validate=True)
+        except (ValueError, base64.binascii.Error) as error:
+            raise TypeError("state.get_conversation returned invalid page data") from error
 
     async def get_goal_state(self) -> dict:
         result = await self._rpc.call("state.get_goal_state", {}, timeout=self._timeout)

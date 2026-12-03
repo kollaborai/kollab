@@ -141,7 +141,10 @@ The base config is divided into sections:
     "interactive_shell": true
   },
   "tools": {
-    "block_kollab_terminal_spawn": false
+    "block_kollab_terminal_spawn": false,
+    "agent_shell_sandbox": {
+      "network": false
+    }
   },
   "input": {
     "ctrl_c_exit": true,
@@ -160,6 +163,11 @@ The base config is divided into sections:
   }
 }
 ```
+
+Agent terminal shells use the OS sandbox on Linux and macOS, with writes
+limited to the run folder and network access off by default. Set
+`tools.agent_shell_sandbox.network` to `true` to allow network access. If the
+OS sandbox is unavailable, agent shell commands fail closed.
 
 ### Accessing Config Values
 
@@ -241,6 +249,10 @@ Kollab.app installs ignore `include_prereleases` and stay on releases. To
 install one nightly directly, run `KOLLAB_VERSION=<version> bash install.sh`;
 to go back, turn the setting off and run
 `KOLLAB_VERSION=<release> bash install.sh`.
+
+If `/upgrade` has a newer release cached but the package installer leaves the
+older Kollab version in place, it reports the available and installed versions
+and the Python version used for the attempted upgrade.
 
 ## Project Data Directory
 

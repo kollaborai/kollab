@@ -6,6 +6,7 @@ one-time join code. Nothing from a request body or a daemon error is logged
 or echoed in a 502; payloads can hold secrets.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -15,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 
 from kollabor.panels import PanelError
+from kollabor.panels.base import error_result, ok_result
 from kollabor.user_input_source import UserInputSource
 
 from ..server import get_session_registry
@@ -112,6 +114,10 @@ def _network_panel(name: str) -> bool:
     return name == "connect" or name.startswith("connect-")
 
 
+def _folder(session: EngineSession) -> str:
+    return getattr(session, "workspace", None) or os.getcwd()  # the daemon's cwd
+
+
 async def _network_owner(
     session: EngineSession,
 ) -> Optional[Tuple[EngineSession, Dict[str, Any]]]:
@@ -125,16 +131,13 @@ async def _network_owner(
     opened on another computer shows that computer's network, so it neither
     asks this computer's chats nor answers for them.
     """
-    def folder(s: EngineSession) -> str:
-        return getattr(s, "workspace", None) or os.getcwd()  # the daemon's cwd
-
     peers = [] if getattr(session, "device", "") else [
         other
         for other in get_session_registry().values()
         if other is not session
         and other.alive
         and not getattr(other, "device", "")
-        and folder(other) == folder(session)
+        and _folder(other) == _folder(session)
     ]
     for candidate in (session, *peers):
         try:
@@ -149,6 +152,167 @@ async def _network_owner(
     return None
 
 
+# ------------------------------------------- Use This Computer's Network (#1844)
+# Spec: docs/specs/computer-network-membership.md. A folder with no network
+# joins a network another folder on this computer runs, through the ordinary
+# one-device code: that folder makes the offer, this folder submits it, and
+# that folder accepts the one request made with that offer. The code stays in
+# this process: never in a response, a log or an event.
+
+USE_COMPUTER_NETWORK = "use_computer_network"
+_POLL_SECONDS = 0.5
+_REQUEST_WAIT_SECONDS = 20.0
+_APPROVAL_WAIT_SECONDS = 30.0
+_joining: set = set()
+
+
+def _no_network(panel: Dict[str, Any]) -> bool:
+    """The connect panel of a folder with no network: it offers to start one."""
+    return any(
+        isinstance(action, dict) and action.get("id") == "new_network"
+        for action in panel.get("toolbar_actions") or []
+    )
+
+
+def _network_label(panel: Dict[str, Any]) -> str:
+    for row in panel.get("summary") or []:
+        if isinstance(row, dict) and row.get("label") == "Network":
+            return str(row.get("value") or "").strip()
+    return ""
+
+
+async def _computer_networks(session: EngineSession) -> list:
+    """(owner session, network name, label) for each network on this computer."""
+    if getattr(session, "device", ""):
+        return []
+    here, found, seen = _folder(session), [], set()
+    for other in list(get_session_registry().values()):
+        if (
+            other is session
+            or not other.alive
+            or getattr(other, "device", "")
+            or _folder(other) == here
+        ):
+            continue
+        try:
+            panel = await other.state.get_panel("connect", {})
+        except Exception:
+            continue
+        label = "" if panel.get("read_only") else _network_label(panel)
+        name = label.split("  via ", 1)[0].strip()
+        if name and label not in seen:
+            seen.add(label)
+            found.append((other, name, label))
+    return found
+
+
+async def _with_computer_networks(
+    session: EngineSession, panel: Dict[str, Any]
+) -> Dict[str, Any]:
+    """A no-network connect panel, plus one Use button per computer network."""
+    if not isinstance(panel, dict) or not _no_network(panel):
+        return panel
+    networks = await _computer_networks(session)
+    if not networks:
+        return panel
+    one = len(networks) == 1
+    name_counts = {
+        name: sum(1 for _, other_name, _ in networks if other_name == name)
+        for _, name, _ in networks
+    }
+
+    def visible_name(name: str, label: str) -> str:
+        if name_counts[name] == 1:
+            return name
+        _, separator, domain = label.partition("  via ")
+        return f"{name} ({domain})" if separator else label
+
+    shown = [visible_name(name, label) for _, name, label in networks]
+    uses = [
+        {
+            "id": f"{USE_COMPUTER_NETWORK}:{owner.session_id}",
+            "label": "Use This Computer's Network" if one else f"Use {shown_name}",
+        }
+        for (owner, _, _), shown_name in zip(networks, shown)
+    ]
+    on = ", ".join(shown)
+    notice = f"{panel.get('notice') or ''} This computer is on {on}.".strip()
+    return {**panel, "notice": notice, "toolbar_actions": uses + list(panel["toolbar_actions"])}
+
+
+async def _poll(check, limit: float):
+    """``check()`` until it answers something, or once more after ``limit`` s."""
+    deadline = asyncio.get_running_loop().time() + limit
+    while True:
+        found = await check()
+        if found is not None or asyncio.get_running_loop().time() >= deadline:
+            return found
+        await asyncio.sleep(_POLL_SECONDS)
+
+
+async def _use_computer_network(session: EngineSession, owner_id: str) -> Dict[str, Any]:
+    if session.session_id in _joining:
+        return error_result("This folder is already joining a network.")
+    _joining.add(session.session_id)
+    try:
+        return await _join_computer_network(session, owner_id)
+    finally:
+        _joining.discard(session.session_id)
+
+
+async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[str, Any]:
+    match = next(
+        (item for item in await _computer_networks(session) if item[0].session_id == owner_id),
+        None,
+    )
+    if match is None:
+        return error_result("That network is no longer running on this computer.")
+    if not _no_network(await session.state.get_panel("connect", {})):
+        return error_result("This folder is already on a network.")
+    owner, network, _ = match
+    where = os.path.basename(_folder(owner).rstrip("/")) or _folder(owner)
+    domain = str((await owner.state.hub_connect_snapshot()).get("domain") or "")
+    offer = await owner.state.hub_enrollment_offer(domain)
+    if offer.get("status") != "offered":
+        reason = offer.get("reason") or "try again"
+        return error_result(f"Could not create a join code in {where}: {reason}.")
+    offer_id = offer["offer_id"]
+    sent = await session.state.hub_enroll(domain, offer.pop("code"))
+    if sent.get("status") not in ("pending", "approved"):
+        return error_result("This folder could not send its join request.")
+    if sent["status"] == "pending":
+        unmatched = []
+
+        async def ours():
+            rows = (await owner.state.hub_connect_snapshot()).get("requests") or []
+            unmatched[:] = [row for row in rows if not row.get("offer_id")]
+            return next((row for row in rows if row.get("offer_id") == offer_id), None)
+
+        request = await _poll(ours, _REQUEST_WAIT_SECONDS)
+        if request is None:
+            message = f"{network} did not receive this folder's request. Try again, or use a join code."
+            if unmatched:  # a daemon too old to say which offer a request used
+                message += f" Update kollab in {where}."
+            return error_result(message)
+        reason = await owner.state.hub_connect_decide(request["enrollment_id"], "accept")
+        if reason:
+            return error_result(f"Could not accept this folder in {where}: {reason}.")
+
+        async def approved():
+            status = (await session.state.hub_enroll_status(sent["receipt_id"])).get("status")
+            return None if status == "pending" else status
+
+        status = await _poll(approved, _APPROVAL_WAIT_SECONDS)
+        if status is None:
+            return ok_result(
+                f"Accepted in {where}. This folder is still connecting; reopen Network in a moment."
+            )
+        if status != "approved":
+            return error_result("The join request was not approved.")
+    fresh = await _with_computer_networks(session, await session.state.get_panel("connect", {}))
+    return ok_result(f"Joined {network}.", panel=fresh)
+
+
 @router.get("/{session_id}/panels/{name}")
 async def describe_panel(session_id: str, name: str, request: Request):
     session = _live_session(session_id)
@@ -160,8 +324,11 @@ async def describe_panel(session_id: str, name: str, request: Request):
             if owner is not None:
                 target, probe = owner
                 if name == "connect" and not params:
+                    probe = await _with_computer_networks(session, probe)
                     return JSONResponse(probe, headers=_NO_STORE)
         panel = await target.state.get_panel(name, params)
+        if name == "connect":
+            panel = await _with_computer_networks(session, panel)
     except Exception as exc:
         return _failure(session_id, exc)
     return JSONResponse(panel, headers=_NO_STORE)
@@ -174,12 +341,19 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
         payload = await _json_body(request)
         if name == "connect-join":
             payload["_kollab_input_source"] = UserInputSource.WEBUI.value
+        if name == "connect" and action.startswith(USE_COMPUTER_NETWORK + ":"):
+            outcome = await _use_computer_network(
+                session, action[len(USE_COMPUTER_NETWORK) + 1 :]
+            )
+            return JSONResponse(outcome, headers=_NO_STORE)
         target = session
         if _network_panel(name):
             owner = await _network_owner(session)
             if owner is not None:
                 target = owner[0]
         outcome = await target.state.panel_action(name, action, payload)
+        if name == "connect" and isinstance(outcome.get("panel"), dict):
+            outcome = {**outcome, "panel": await _with_computer_networks(session, outcome["panel"])}
     except Exception as exc:
         return _failure(session_id, exc)
     await _refresh_profile_mirror(session)

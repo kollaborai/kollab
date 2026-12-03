@@ -566,6 +566,9 @@ class TestToolExecutor(unittest.IsolatedAsyncioTestCase):
         from kollabor_agent.tool_call_contract import normalize_native_tool_call
 
         plugin = MagicMock()
+        plugin.get_session_status = AsyncMock(
+            return_value={"success": True, "sandbox_state": "active"}
+        )
         plugin.send_to_session.return_value = {
             "success": True,
             "message": "Input sent to session 'terminal'",
@@ -754,7 +757,11 @@ class TestToolExecutor(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.success)
         self.executor.tmux_plugin.execute_foreground.assert_awaited_once_with(
-            command="sleep 60", timeout=30, cwd=None
+            command="sleep 60",
+            timeout=30,
+            cwd=None,
+            agent_sandbox=True,
+            network_access=False,
         )
 
     async def test_execute_tool_rejects_timeout_above_configured_limit_without_tmux(self):

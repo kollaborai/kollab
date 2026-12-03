@@ -108,6 +108,8 @@ class TerminalSession:
     ring_buffer: Optional[RingBuffer] = None
     pid: int = 0
     created_at: datetime = field(default_factory=datetime.now)
+    sandbox_state: str = "inactive"
+    network_access: bool = False
     # The thread that copies the process's output into ring_buffer.
     reader: Optional[threading.Thread] = None
 
@@ -464,7 +466,11 @@ Aliases: /t, /term, /tmux"""
         lines = ["tip: use /hub console for agent management", "", "Terminal Sessions:"]
         for name, session in self.sessions.items():
             status = "ALIVE" if session.is_alive() else "DEAD"
-            lines.append(f"[{status}] {name} (pid={session.pid}) -- {session.command}")
+            network = "on" if session.network_access else "off"
+            lines.append(
+                f"[{status}] {name} (pid={session.pid}) -- {session.command} "
+                f"[OS sandbox: {session.sandbox_state}; network: {network}]"
+            )
 
         return CommandResult(
             success=True, message="\n".join(lines), display_type="info"
@@ -769,7 +775,12 @@ Aliases: /t, /term, /tmux"""
     # ===== Public API for ToolExecutor Integration =====
 
     async def execute_foreground(
-        self, command: str, timeout: int = 90, cwd: Optional[str] = None
+        self,
+        command: str,
+        timeout: int = 90,
+        cwd: Optional[str] = None,
+        agent_sandbox: bool = False,
+        network_access: bool = False,
     ) -> Dict[str, Any]:
         """Execute command asynchronously, capture output, return result."""
         from kollabor_agent.shell_executor import ShellExecutor
@@ -782,7 +793,9 @@ Aliases: /t, /term, /tmux"""
                 "KOLLAB_ROOT_SOCKET", Path.cwd().name
             )
 
-            executor = ShellExecutor()
+            executor = ShellExecutor(
+                agent_sandbox=agent_sandbox, network_access=network_access
+            )
             self._active_executor = executor
             try:
                 result = await executor.run(
@@ -824,6 +837,8 @@ Aliases: /t, /term, /tmux"""
         name: Optional[str] = None,
         timeout: Optional[str] = None,
         cwd: Optional[str] = None,
+        agent_sandbox: bool = False,
+        network_access: bool = False,
     ) -> Dict[str, Any]:
         """Execute command in a persistent background session."""
         if not name:
@@ -854,6 +869,15 @@ Aliases: /t, /term, /tmux"""
                 cmd_parts = _windows_terminal_cmd(command)
             else:
                 cmd_parts = [env.get("SHELL", "/bin/sh"), "-c", command]
+            if agent_sandbox:
+                from kollabor_agent.os_sandbox import sandbox_argv
+
+                cmd_parts, env = sandbox_argv(
+                    cmd_parts,
+                    Path(effective_cwd),
+                    env,
+                    network_access=network_access,
+                )
             proc = subprocess.Popen(
                 cmd_parts,
                 stdin=subprocess.PIPE,
@@ -874,6 +898,8 @@ Aliases: /t, /term, /tmux"""
                 proc=proc,
                 ring_buffer=ring_buf,
                 pid=proc.pid,
+                sandbox_state="active" if agent_sandbox else "inactive",
+                network_access=network_access if agent_sandbox else False,
             )
             self.sessions[name] = session
             loop = asyncio.get_running_loop()
@@ -927,6 +953,8 @@ Aliases: /t, /term, /tmux"""
                         "command": session.command,
                         "created_at": session.created_at.isoformat(),
                         "status": "alive" if session.is_alive() else "dead",
+                        "sandbox_state": session.sandbox_state,
+                        "network_access": session.network_access,
                     }
                 )
             return {"success": True, "sessions": sessions_info}
@@ -939,6 +967,8 @@ Aliases: /t, /term, /tmux"""
                     "command": found.command,
                     "created_at": found.created_at.isoformat(),
                     "status": "alive" if found.is_alive() else "dead",
+                    "sandbox_state": found.sandbox_state,
+                    "network_access": found.network_access,
                 }
             return {"success": False, "message": f"Session '{name}' not found"}
 
