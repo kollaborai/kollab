@@ -1223,6 +1223,49 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return result
 
+    async def send_message_batch(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        expected_active_request_ids: tuple[str, ...],
+        on_attempt: Any = None,
+        on_admission: Any = None,
+    ) -> dict[str, Any]:
+        """Admit a forced message batch through the daemon's queue gate."""
+        if not isinstance(messages, list) or not messages:
+            return {
+                "accepted": False,
+                "complete": False,
+                "accepted_count": 0,
+                "reason": "invalid_force_batch",
+                "results": [],
+            }
+        # The daemon performs admission atomically; conservatively mark every
+        # member as attempted so cancellation of this RPC retains each request
+        # ID for event handover and avoids resubmission.
+        if on_attempt is not None:
+            for index in range(len(messages)):
+                on_attempt(index)
+        result = await self._rpc.call(
+            "state.send_message_batch",
+            {
+                "messages": messages,
+                "expected_active_request_ids": list(expected_active_request_ids),
+            },
+            # The daemon's forced native stop may take up to 35 seconds.
+            timeout=max(self._timeout, 45.0),
+        )
+        if not isinstance(result, dict):
+            raise TypeError("state.send_message_batch expected a result dict")
+        if result.get("error"):
+            _raise_for_error(result)
+        raw_results = result.get("results")
+        if on_admission is not None and isinstance(raw_results, list):
+            for index, item in enumerate(raw_results[: len(messages)]):
+                if isinstance(item, dict):
+                    on_admission(index, item)
+        return result
+
     async def cancel_current_request(self, voice_turn_id: str | None = None) -> dict[str, Any]:
         """Ask the daemon to cancel the currently processing LLM request (with
         `voice_turn_id`, only while that voice turn is the one running)."""

@@ -774,6 +774,31 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         except Exception as e:
             return _error_result(e)
 
+    async def _send_message_batch(params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            messages = params.get("messages")
+            expected_ids = params.get("expected_active_request_ids")
+            if (
+                not isinstance(messages, list)
+                or not isinstance(expected_ids, list)
+                or any(not isinstance(request_id, str) for request_id in expected_ids)
+            ):
+                return {
+                    "accepted": False,
+                    "complete": False,
+                    "accepted_count": 0,
+                    "reason": "invalid_force_batch",
+                    "results": [],
+                }
+            return await state_service.send_message_batch(
+                messages,
+                expected_active_request_ids=tuple(expected_ids),
+                on_attempt=None,
+                on_admission=None,
+            )
+        except Exception as e:
+            return _error_result(e)
+
     async def _poll_goal_reply(params: dict[str, Any]) -> dict[str, Any]:
         reply_id = params.get("reply_id")
         mailbox = getattr(state_service, "_goal_reply_mailbox", None)
@@ -957,6 +982,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.cancel_current_request": _cancel_current_request,
         # Input: submit a user turn (engine / web UI clients)
         "state.send_message": _send_message,
+        "state.send_message_batch": _send_message_batch,
     }
 
     async def _acp_submit(params):

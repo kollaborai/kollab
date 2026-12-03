@@ -879,3 +879,14 @@ class StateService(Protocol):
             service is wired or a turn is already in flight.
         """
         ...
+
+    async def send_message_batch(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        expected_active_request_ids: tuple[str, ...],
+        on_attempt: Any = None,
+        on_admission: Any = None,
+    ) -> dict[str, Any]:
+        """Admit an ordered batch after the captured active turn settles."""
+        ...
