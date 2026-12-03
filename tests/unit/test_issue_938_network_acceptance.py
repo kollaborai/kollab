@@ -19,6 +19,12 @@ def valid_manifest():
                     "receiver": "receiver",
                 },
                 {
+                    "id": "authorization-grant",
+                    "event": "authorization_grant",
+                    "task_id": "task-1",
+                    "sender": "sender",
+                },
+                {
                     "id": "receiver-tool",
                     "event": "receiver_tool",
                     "task_id": "task-1",

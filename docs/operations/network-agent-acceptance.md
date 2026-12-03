@@ -110,10 +110,12 @@ reconnect records the recovered task and sender result; TLS binding has both
 `changed_binding_rejected` and `valid_binding_verified` records for the same
 peer. Within each `task_reply`, the records
 share a non-empty string `task_id` and include separate `event` categories:
-`sender_task` with a non-empty `sender`, `receiver_tool` with non-empty
-`receiver` and `tool`, and `sender_result` with non-empty `sender` and
-`result`. The sender value must match between `sender_task` and `sender_result`,
-and the receiver value must match between `sender_task` and `receiver_tool`.
+`sender_task` and `authorization_grant` with a non-empty `sender`,
+`receiver_tool` with non-empty `receiver` and `tool`, and `sender_result`
+with non-empty `sender` and `result`. The sender value must match between
+`sender_task` and `sender_result`, and the receiver value must match between
+`sender_task` and `receiver_tool`. The grant record documents the explicit
+human authorization on the sender.
 One event category cannot stand in for another. Cancellation sets
 `late_tool_effect` to the JSON boolean `false` in both runs.
 

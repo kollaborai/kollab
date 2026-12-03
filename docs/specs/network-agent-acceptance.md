@@ -34,10 +34,12 @@ run records: one source run with full commit and version, and one installed run
 with verification and version. Each run records at least two controlled
 endpoints and all named checks. Every evidence row has a unique opaque ID.
 Each `task_reply` check must reach the application boundary and include
-separate `sender_task`, `receiver_tool`, and `sender_result` event records
-sharing one task ID. Each category must carry its role-specific fields.
-The sender identity must match between `sender_task` and `sender_result`, and
-the receiver identity must match between `sender_task` and `receiver_tool`.
+separate `sender_task`, `authorization_grant`, `receiver_tool`, and
+`sender_result` event records sharing one task ID. The grant record must carry
+the sender identity for the explicit human authorization. Each category must
+carry its role-specific fields. The sender identity must match between
+`sender_task` and `sender_result`; the receiver identity must match between
+`sender_task` and `receiver_tool`.
 Every negative/recovery check must also carry its scenario-specific event
 category and fields: receiver rejection and reason, replay record, duplicate
 task, correlated cancellation and no-effect events, recovered task and result,
@@ -56,6 +58,8 @@ records.
   evidence for both source and installed runs, then verification succeeds.
 - If task evidence is missing, has mismatched task IDs, repeats an evidence ID,
   or collapses multiple roles into one event category, then verification fails.
+- If task evidence has no correlated `authorization_grant` event, then
+  verification fails.
 - If the positive case contains only a transport ping or claims a transport
   boundary, then verification fails.
 - If wrong-workspace evidence stops at sender lookup, then it cannot be

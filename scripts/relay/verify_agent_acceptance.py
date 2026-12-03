@@ -116,9 +116,10 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
     if not _is_object(task_check) or task_check.get("boundary") != "application":
         errors.append(f"{task_name}: proof must reach the application boundary")
     all_evidence.extend(task_evidence)
-    if len(task_evidence) < 3:
+    if len(task_evidence) < 4:
         errors.append(
-            f"{task_name}: sender, receiver-tool, and sender-result evidence are required"
+            f"{task_name}: sender-task, authorization-grant, receiver-tool, and "
+            "sender-result evidence are required"
         )
     else:
         task_ids = [record.get("task_id") for record in task_evidence]
@@ -129,6 +130,7 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
             errors.append(f"{task_name}: evidence must share one task_id")
         role_fields = {
             "sender_task": ("sender", "receiver"),
+            "authorization_grant": ("sender",),
             "receiver_tool": ("receiver", "tool"),
             "sender_result": ("sender", "result"),
         }
