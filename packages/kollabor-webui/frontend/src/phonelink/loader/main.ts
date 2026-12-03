@@ -166,11 +166,14 @@ async function run(stored: Stored) {
 async function main() {
   let activeTransport: PhoneTransport | null = null;
   let failureEvent: "load_failure" | "render_failure" = "load_failure";
+  // Set once a failure is on screen; later transport states must not repaint over it (#1798).
+  let failed = false;
   try {
     const identity = await phoneIdentity();
     const fingerprint = await hostFingerprint(identity.host);
     let running = false;
     const transport = new PhoneTransport(identity, (state, code) => {
+      if (failed) return;
       if (running) return banner(
         state === "offline" || state === "connecting" ? "Reconnecting to your computer… Keep Kollab running there."
           : state === "temporary" ? "Connected for this window. Browser storage is unavailable, so this link cannot be remembered." : "");
@@ -215,6 +218,7 @@ async function main() {
     failureEvent = "render_failure";
     await run(app);
   } catch (error) {
+    failed = true;
     activeTransport?.reportDiagnostic(failureEvent);
     screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
   }
