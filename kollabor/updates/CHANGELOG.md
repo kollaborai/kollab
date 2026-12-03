@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-03
+
+### Added
+- A workflow stages a scripted demo after each published release and captures the five README screenshots with no login (#1846).
+- Voice mode can mute and resume its microphone without ending the session (#1412).
+
+### Fixed
+- On touch screens the composer's voice, send and stop buttons stay inside the input box and one line of text
+  sits level with them. An empty composer stays one line tall: a placeholder that does not fit is cut at the
+  edge (with an ellipsis in Safari) instead of wrapping (#1908).
+- The coordinator reports exact-build live acceptance as incomplete when a required source-mode or installed-package run is missing, failed, or unverifiable (#1884).
+- Release reviews validate the model directory snapshot prepared with the release instead of checking against changing live catalogs (#1861).
+- Network-agent work cannot be reported complete without exact-build source and installed-package acceptance runs (#1843).
+- Send Now batches now forward through the engine to daemon-backed agents (#1802).
+- The composer-clear browser acceptance harness now accepts repeated thread mounts (#1732).
+- Define safe failure and concurrency contracts for user and agent state, and serialize concurrent scratchpad updates across instances (#951).
+
 ## [0.25.1] - 2026-12-03
 
 ### Added
