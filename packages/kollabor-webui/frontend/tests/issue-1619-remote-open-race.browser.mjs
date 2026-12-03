@@ -104,6 +104,65 @@ async function main() {
         animations: "disabled",
       });
       assert.deepEqual(view.pageErrors, []);
+
+      fixtures.network.live = false;
+      fixtures.network.networks[0].live = false;
+      await view.page.unroute(/\/sessions$/);
+      let releaseFailure;
+      const failureHeld = new Promise((resolve) => { releaseFailure = resolve; });
+      let signalFailurePoll;
+      const failurePollStarted = new Promise((resolve) => { signalFailurePoll = resolve; });
+      let failureReads = 0;
+      await view.page.route(/\/sessions$/, async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        failureReads += 1;
+        const result = fixtures.session();
+        result.network.live = false;
+        result.network.networks[0].live = false;
+        if (failureReads === 1) {
+          return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(result) });
+        }
+        signalFailurePoll();
+        await failureHeld;
+        return route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "synthetic remote wait failure" }),
+        });
+      });
+
+      await view.page.locator('[data-sidebar="sidebar"] button[title="Open Remote Coder on remote-build"]').click();
+      let failurePollTimeout;
+      try {
+        await Promise.race([
+          failurePollStarted,
+          new Promise((_, reject) => {
+            failurePollTimeout = setTimeout(() => reject(new Error("remote failure poll did not start")), timeout);
+          }),
+        ]);
+      } finally {
+        clearTimeout(failurePollTimeout);
+      }
+      await localRow.click();
+      await waitForSessionReady(view.page, {
+        sidebarTitleIncludes: "Second Chat",
+        sessionHeading: "Local Coder",
+        sessionName: "Second Chat",
+        timeout,
+      });
+      const failedPoll = view.page.waitForResponse((response) =>
+        response.status() === 503 && new URL(response.url()).pathname.endsWith("/sessions"),
+      { timeout });
+      releaseFailure();
+      await failedPoll;
+      await view.page.evaluate(() => new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }));
+      const activeAfterFailure = await view.page.locator('[data-sidebar="sidebar"] button[data-active="true"]').evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute("title")),
+      );
+      assert.ok(activeAfterFailure.some((title) => title?.includes("Second Chat")));
+      assert.equal(await view.page.getByText("synthetic remote wait failure", { exact: true }).count(), 0);
       console.log("Issue 1619 remote-open race browser proof passed; screenshot: issue-1619-newer-chat-stays-selected.png");
     } finally {
       await view.context.close();
