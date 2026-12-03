@@ -61,7 +61,8 @@ This folder is not on a network yet. This computer is on laptop-net.
 ```
 
 - With two or more networks on this computer the first button becomes one per
-  network: `Use laptop-net`, `Use work-net`.
+  network: `Use laptop-net`, `Use work-net`. Networks with the same name show
+  their directory in the action label, for example `Use shared (relay-a.example)`.
 - Clicking it shows the busy state, then the panel refreshes to the joined
   network with the message `Joined laptop-net.`
 - When no folder on this computer runs a network, the screen is unchanged
@@ -90,8 +91,9 @@ Owner: `packages/kollabor-engine/src/kollabor_engine/routes/panels.py`.
 
 - Computer networks for a session S: every other live engine session on this
   computer (no `device`), in a different folder, whose `connect` panel has a
-  network and is not read-only. One entry per network name, first session
-  wins.
+  network and is not read-only. One entry per network label (network name and
+  directory), first session wins. Same-name networks on different directories
+  remain separate and their labels include the directory.
 - `GET /api/sessions/{id}/panels/connect`: when S's panel has no network and
   the list is not empty, the engine prepends one toolbar action per network
   and extends the notice. Action id: `use_computer_network:<owner session id>`.

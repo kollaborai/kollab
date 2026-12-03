@@ -173,16 +173,15 @@ def _no_network(panel: Dict[str, Any]) -> bool:
     )
 
 
-def _network_name(panel: Dict[str, Any]) -> str:
+def _network_label(panel: Dict[str, Any]) -> str:
     for row in panel.get("summary") or []:
         if isinstance(row, dict) and row.get("label") == "Network":
-            return str(row.get("value") or "").split("  via ", 1)[0].strip()
+            return str(row.get("value") or "").strip()
     return ""
 
 
 async def _computer_networks(session: EngineSession) -> list:
-    """(owner session, network name) for every network another folder on this
-    computer runs in this engine, one per network, first session wins."""
+    """(owner session, network name, label) for each network on this computer."""
     if getattr(session, "device", ""):
         return []
     here, found, seen = _folder(session), [], set()
@@ -198,10 +197,11 @@ async def _computer_networks(session: EngineSession) -> list:
             panel = await other.state.get_panel("connect", {})
         except Exception:
             continue
-        name = "" if panel.get("read_only") else _network_name(panel)
-        if name and name not in seen:
-            seen.add(name)
-            found.append((other, name))
+        label = "" if panel.get("read_only") else _network_label(panel)
+        name = label.split("  via ", 1)[0].strip()
+        if name and label not in seen:
+            seen.add(label)
+            found.append((other, name, label))
     return found
 
 
@@ -215,14 +215,26 @@ async def _with_computer_networks(
     if not networks:
         return panel
     one = len(networks) == 1
+    name_counts = {
+        name: sum(1 for _, other_name, _ in networks if other_name == name)
+        for _, name, _ in networks
+    }
+
+    def visible_name(name: str, label: str) -> str:
+        if name_counts[name] == 1:
+            return name
+        _, separator, domain = label.partition("  via ")
+        return f"{name} ({domain})" if separator else label
+
+    shown = [visible_name(name, label) for _, name, label in networks]
     uses = [
         {
             "id": f"{USE_COMPUTER_NETWORK}:{owner.session_id}",
-            "label": "Use This Computer's Network" if one else f"Use {name}",
+            "label": "Use This Computer's Network" if one else f"Use {shown_name}",
         }
-        for owner, name in networks
+        for (owner, _, _), shown_name in zip(networks, shown)
     ]
-    on = ", ".join(name for _, name in networks)
+    on = ", ".join(shown)
     notice = f"{panel.get('notice') or ''} This computer is on {on}.".strip()
     return {**panel, "notice": notice, "toolbar_actions": uses + list(panel["toolbar_actions"])}
 
@@ -256,7 +268,7 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
         return error_result("That network is no longer running on this computer.")
     if not _no_network(await session.state.get_panel("connect", {})):
         return error_result("This folder is already on a network.")
-    owner, network = match
+    owner, network, _ = match
     where = os.path.basename(_folder(owner).rstrip("/")) or _folder(owner)
     domain = str((await owner.state.hub_connect_snapshot()).get("domain") or "")
     offer = await owner.state.hub_enrollment_offer(domain)
