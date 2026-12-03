@@ -329,17 +329,9 @@ def main() -> int:
         work = args.work.expanduser().resolve()
         work.mkdir(parents=True, exist_ok=True)
         reusable = {"python-deps", "browsers"}
-        generated = {"home", "project", "logs", "checkout", "frontend-dist", "site"}
-        unexpected = [entry.name for entry in work.iterdir()
-                      if entry.name not in reusable | generated]
+        unexpected = [entry.name for entry in work.iterdir() if entry.name not in reusable]
         if unexpected:
-            raise SystemExit(f"work directory has unexpected entries: {unexpected}")
-        for name in generated:
-            path = work / name
-            if path.is_dir():
-                shutil.rmtree(path)
-            elif path.exists():
-                path.unlink()
+            raise SystemExit(f"work directory must be empty except reusable caches: {unexpected}")
         cleanup_work = False
     else:
         rv = Path.home() / ".rv"
