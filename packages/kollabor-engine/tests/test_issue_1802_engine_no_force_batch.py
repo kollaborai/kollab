@@ -123,7 +123,8 @@ async def test_issue_1802_assistant_route_submits_ordered_send_now_batch(monkeyp
 
 @pytest.mark.asyncio
 async def test_issue_1802_rpc_timeout_reports_batch_members_as_uncertain(monkeypatch):
-    session = _FakeSession([])
+    monkeypatch.setattr(messages, "EVENT_IDLE_TIMEOUT_SECONDS", 0.01)
+    session = _FakeSession([{"type": "turn_complete", "request_ids": ["queued-b"]}])
 
     async def timeout_batch(items, *, expected_active_request_ids, on_attempt, on_admission):
         assert expected_active_request_ids == ("active-a",)
