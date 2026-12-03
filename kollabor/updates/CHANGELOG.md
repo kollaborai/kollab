@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-03
+
+### Added
+- A folder on a computer that is already on a network joins it in one click: Settings > Network offers
+  Use This Computer's Network, with no join code to make or type. The screen now says "This folder is not on a
+  network yet" where it used to say "This computer" (#1844).
+- Other computers show a folder that joined through its computer under that computer, in a row named for the
+  folder, instead of as a device of its own (#1844).
+
+### Changed
+- Documented source and installed-package network acceptance records tied to exact source and artifact identities (#1811).
+
+### Fixed
+- The Linux and Windows desktop app builds pass their start-up check again: the check now serves a web UI the app recognizes as its own release channel (#1867).
+- CI jobs now stop after bounded timeouts so hung steps cannot hold required checks indefinitely (#1821).
+- The PhoneLink browser proof now follows the chat stream for recent and older messages and lazy tool output (#1820).
+- Coordinator completion reports require both live source-mode and installed-package acceptance runs when specified (#1814).
+
+### Security
+- Agent terminal shells run in an OS sandbox with writes limited to the run folder, credential stores hidden, network off by default, and sandbox state shown in session lists (#1037).
+
 ## [0.25.0] - 2026-12-02
 
 ### Added
