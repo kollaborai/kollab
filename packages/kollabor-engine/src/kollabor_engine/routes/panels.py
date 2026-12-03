@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 
 from kollabor.panels import PanelError
 from kollabor.panels.base import error_result, ok_result
+from kollabor.user_input_source import UserInputSource
 
 from ..server import get_session_registry
 from ..session import EngineSession
@@ -338,6 +339,8 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
     session = _live_session(session_id)
     try:
         payload = await _json_body(request)
+        if name == "connect-join":
+            payload["_kollab_input_source"] = UserInputSource.WEBUI.value
         if name == "connect" and action.startswith(USE_COMPUTER_NETWORK + ":"):
             outcome = await _use_computer_network(
                 session, action[len(USE_COMPUTER_NETWORK) + 1 :]
@@ -397,6 +400,7 @@ async def halt_panel_action(name: str, action: str, request: Request):
     try:
         panel, ctx = _halt_target(name, request)
         payload = await _json_body(request)
+        payload["_kollab_input_source"] = UserInputSource.WEBUI.value
         outcome = await panel.act(ctx, action, payload)
     except Exception as exc:
         return _failure("network", exc)
