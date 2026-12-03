@@ -49,3 +49,14 @@ def test_the_smoke_web_ui_carries_every_field_the_desktop_app_checks(monkeypatch
     assert {key: served.get(key) for key in checked} == {
         key: real[key] for key in checked
     }
+
+
+def test_the_linux_check_looks_for_the_window_title_the_app_sets():
+    source = (REPO / "desktop/src-tauri/src/desktop.rs").read_text()
+    script = (REPO / "scripts/check_desktop_package.py").read_text()
+    pattern = re.search(r'"--name", "([^"]+)"', script).group(1)
+
+    assert '"Kollab {} · {version}"' in source
+    assert '{ "Nightly" } else { "Stable" }' in source
+    assert re.search(pattern, "Kollab Stable · 1.2.3")
+    assert not re.search(pattern, "Kollab")
