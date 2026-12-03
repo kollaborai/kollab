@@ -134,6 +134,10 @@ The authenticated Code routes are an exception for folders on a session's daemon
 PR Chain is provided by an installable plugin. The built-in sidebar, dialog, routes,
 and state reader were removed (#1672); plugin implementation details live with the plugin.
 
+### Web UI on an iPhone
+
+Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status bar. A surface that reaches the top of the screen (the app shell, a left or right sheet, a full-screen dialog or overlay) takes the `safe-top` class from `frontend/src/styles.css`: its background still fills the screen and its content starts below the status bar. A centered dialog is kept clear by the height cap in `components/ui/dialog.tsx`; a dialog that sets its own `max-h-*` gives that cap up. `frontend/tests/phone-safe-area-1893.test.ts` names every surface (#1893).
+
 ### Web UI Learn
 
 The Learn dialog uses one renderer (`frontend/src/components/learn/`) and the typed catalog in `frontend/src/learn/`, under `packages/kollabor-webui/`. Each topic's JSON defines workflows, exact entry points, steps, command examples, expected results, recovery, and product media. Keep topic IDs stable and change the shared renderer for repeated presentation changes. See [Learn maintenance](../../features/learn.md) for the content contract and recording process.
