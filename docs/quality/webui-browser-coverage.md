@@ -116,9 +116,14 @@ that change's checkout on ports of their own: `python -m kollabor_engine serve
 --port <n>` with `KOLLAB_CONFIG_DIR` naming a folder for its token, and the web
 UI with `KOLLAB_ENGINE_URL`, `KOLLAB_WEBUI_PORT` and `KOLLAB_FRONTEND_DIST`
 naming the built bundle. Pass them with `--engine`, `--web` and `--token-file`.
+Give the side stack its own `KOLLAB_PROJECT_ROOT` as well: without it the
+agent's hub socket and presence land in the shared hub folder that live agents
+use. Run the recorder itself with the real `HOME`, since Playwright finds its
+browser there; only the stack runs under a scratch `HOME`.
 
-Each flow sends its own marked messages, so a bubble or reply shown twice is
-counted exactly:
+Each fresh browser context marks the setup guide and what's-new as seen, so a
+first-run dialog cannot cover the sidebar. Each flow sends its own marked
+messages, so a bubble or reply shown twice is counted exactly:
 
 | Flow | What the page does |
 |---|---|
@@ -134,6 +139,9 @@ counted exactly:
 | `three` | Three sends, each after the last settles |
 | `reload` | Reloads in the middle of its own turn |
 | `prompt-other` | Opens a permission prompt in the page, then approves it through a separate engine client |
+| `prompt-stop` | Opens a permission prompt, then the page's own Stop ends the turn; the prompt row must close and the engine must hold no open prompt |
+| `prompt-turn-ended` | Opens a permission prompt, then another client ends the turn; the prompt row must close and the engine must hold no open prompt |
+| `prompt-stale-stop` | Answers a first prompt, opens a second, then sends a Stop carrying the first prompt's owner; the second prompt must stay open |
 | `compact` | Seeds enough short turns, compacts the conversation, then sends again |
 | `goal-reload` | Reloads while a native `/goal` runs. It needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable |
 | `hub-note` | Sends a hub note to the selected agent while the page's turn is running |

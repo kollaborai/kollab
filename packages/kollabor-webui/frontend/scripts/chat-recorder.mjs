@@ -33,10 +33,12 @@
 //   --headed             show the browser
 //
 // Flows: plain, tools, busy, cut, cuterr, cutwatch, other, watch, watchsend,
-// read, three, reload, prompt-other, compact, goal-reload, hub-note. `all`
+// read, three, reload, prompt-other, prompt-stop, prompt-turn-ended,
+// prompt-stale-stop, compact, goal-reload, hub-note. `all`
 // runs each in turn. The agent runs real turns with its model and needs a
-// terminal tool it may run without asking (`sleep`); prompt-other temporarily
-// changes approval mode and restores it. hub-note needs a hub-reachable agent.
+// terminal tool it may run without asking (`sleep`); the prompt flows
+// (prompt-other, prompt-stop, prompt-turn-ended, prompt-stale-stop) temporarily
+// change approval mode and restore it. hub-note needs a hub-reachable agent.
 // Use a throwaway agent in a scratch folder, on a side engine when the change
 // touches the engine. Exits 1 when a flow shows a defect.
 import { createRequire } from "node:module";
@@ -801,7 +803,7 @@ async function record(flow, session, browser, target) {
   let activeRuntime = runtime === "single" ? "unknown" : runtime;
   let failed = await captureRecorderFailure(async () => {
     await page.goto(WEB, { waitUntil: "domcontentloaded" });
-    await page.getByText(new RegExp(agent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).first().click({ timeout: 30000 });
+    await page.getByText(new RegExp(agent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).first().click({ timeout: 120000 });
     await sleep(5000);
     await waitForStreamSnapshot();
     await page.evaluate(() => {
@@ -813,6 +815,49 @@ async function record(flow, session, browser, target) {
     }
     await mark("READY");
   });
+
+  // The turn has ended when the page shows no running turn for three seconds.
+  const waitForTurnEnd = async (timeout = 120000) => {
+    const started = Date.now();
+    let calm = null;
+    while (Date.now() - started < timeout) {
+      await sleep(500);
+      const running = await page.evaluate(() => !!document.querySelector('[aria-label="Stop generating"]'));
+      if (!running) {
+        calm ??= Date.now();
+        if (Date.now() - calm >= 3000) return;
+      } else calm = null;
+    }
+    throw new Error("the turn did not end within two minutes");
+  };
+  const promptKey = (item) =>
+    `${item.tool_id ?? item.details?.tool_id ?? ""}:${item.permission_id ?? item.details?.permission_id ?? ""}`;
+  const openPrompts = async () => (await apiJson(`/sessions/${session}/permissions`)).pending_prompts ?? [];
+  const answerPrompt = (prompt, decision) => postFromClient(`/sessions/${session}/permission`, {
+    tool_id: prompt.tool_id ?? prompt.details?.tool_id,
+    permission_id: prompt.permission_id ?? prompt.details?.permission_id,
+    decision,
+    scope: "once",
+  }, `OTHER CLIENT ${decision === "approve" ? "APPROVES" : "DENIES"} PROMPT`);
+  // Runs one prompt flow in confirm_all, denies any prompt it leaves open, then restores the mode.
+  const withConfirmAll = async (run) => {
+    const initial = await apiJson(`/sessions/${session}/permissions`);
+    if ((initial.pending_prompts ?? []).length) throw new Error("clear existing permission prompts before recording this flow");
+    const originalMode = requireRecorderApprovalMode(initial.approval_mode);
+    if (originalMode !== "confirm_all") {
+      await postFromClient(`/sessions/${session}/permissions/mode`, { mode: "confirm_all" }, "SET APPROVAL MODE confirm_all");
+    }
+    try {
+      await run();
+    } finally {
+      for (const item of await openPrompts().catch(() => [])) {
+        await answerPrompt(item, "deny").catch(() => undefined);
+      }
+      if (originalMode !== "confirm_all") {
+        await postFromClient(`/sessions/${session}/permissions/mode`, { mode: originalMode }, `RESTORE APPROVAL MODE ${originalMode}`);
+      }
+    }
+  };
 
   const flows = {
     // One plain send and reply.
@@ -923,6 +968,67 @@ async function record(flow, session, browser, target) {
           await postFromClient(`/sessions/${session}/permissions/mode`, { mode: originalMode }, `RESTORE APPROVAL MODE ${originalMode}`);
         }
       }
+    },
+    // A permission prompt is open and the page's own Stop ends the turn; the prompt row must close.
+    async "prompt-stop"() {
+      await withConfirmAll(async () => {
+        await send(`${U(1)}: ${tools(1, 20)}. ${say(1)}`, "U1");
+        const prompt = await waitForPermission(new Set());
+        const promptRow = await waitForStreamRowKind("prompt");
+        await mark(`PROMPT OPEN ${promptKey(prompt)}`);
+        await sleep(900);
+        const stopOffset = await page.evaluate(() => window.__rec.net.length - 1);
+        await page.getByLabel("Stop generating").first().click();
+        await mark("PAGE STOP GENERATING WITH PROMPT OPEN");
+        await waitForPromptStatusUpdate(promptRow.row, promptRow.status, stopOffset);
+        await waitForTurnEnd();
+        if ((await openPrompts()).length) throw new Error("the Stop left a permission prompt open in the engine");
+      });
+    },
+    // Another client ends the turn while a permission prompt is open; the prompt row must close with it.
+    async "prompt-turn-ended"() {
+      await withConfirmAll(async () => {
+        await send(`${U(1)}: ${tools(1, 20)}. ${say(1)}`, "U1");
+        const prompt = await waitForPermission(new Set());
+        const promptRow = await waitForStreamRowKind("prompt");
+        await mark(`PROMPT OPEN ${promptKey(prompt)}`);
+        await sleep(900);
+        const endOffset = await page.evaluate(() => window.__rec.net.length - 1);
+        await postFromClient(`/sessions/${session}/cancel`, {}, "OTHER CLIENT ENDS THE TURN");
+        await waitForPromptStatusUpdate(promptRow.row, promptRow.status, endOffset);
+        await waitForTurnEnd();
+        if ((await openPrompts()).length) throw new Error("the turn ended and its permission prompt stayed open in the engine");
+      });
+    },
+    // The first prompt is answered and a second opens; a Stop carrying the first prompt's owner must not close the second.
+    async "prompt-stale-stop"() {
+      await withConfirmAll(async () => {
+        await send(`${U(1)}: ${tools(2, 6)}. ${say(1)}`, "U1");
+        const first = await waitForPermission(new Set());
+        const firstRow = await waitForStreamRowKind("prompt");
+        await mark(`PROMPT OPEN ${promptKey(first)} (first)`);
+        await mark(`PROMPT FIELDS ${Object.keys(first).join(",")}`);
+        await sleep(900);
+        const answerOffset = await page.evaluate(() => window.__rec.net.length - 1);
+        await answerPrompt(first, "approve");
+        await waitForPromptStatusUpdate(firstRow.row, firstRow.status, answerOffset);
+        const second = await waitForPermission(new Set([promptKey(first)]));
+        await mark(`PROMPT OPEN ${promptKey(second)} (second)`);
+        await sleep(900);
+        await postFromClient(`/sessions/${session}/cancel-owned`, {
+          request_id: first.request_id ?? first.details?.request_id,
+        }, "STOP WITH THE FIRST PROMPT OWNER");
+        await sleep(900);
+        if (!(await openPrompts()).some((item) => promptKey(item) === promptKey(second))) {
+          throw new Error("the stale Stop closed the second prompt");
+        }
+        if (!(await page.evaluate(() => !!document.querySelector('[aria-label="Stop generating"]')))) {
+          throw new Error("the page showed the turn ended after the stale Stop");
+        }
+        await mark("SECOND PROMPT STILL OPEN AFTER STALE STOP");
+        await answerPrompt(second, "approve");
+        await settle(R(1));
+      });
     },
     // Seed enough turns for /compact now, then preserve the live thread through compaction.
     async compact() {
