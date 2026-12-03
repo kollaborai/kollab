@@ -71,12 +71,13 @@ def test_hub_stop_timeout_still_terminates_runner_processes(monkeypatch, tmp_pat
         lambda *args: (_ for _ in ()).throw(RuntimeError("capture setup failed")),
     )
 
-    cleanup = RUNNER.terminate_owned
     cleanup_calls = []
 
     def track_cleanup(home, started_processes):
         cleanup_calls.append(list(started_processes))
-        cleanup(home, started_processes)
+        for process in started_processes:
+            if process.poll() is None:
+                process.terminate()
 
     monkeypatch.setattr(RUNNER, "terminate_owned", track_cleanup)
 
