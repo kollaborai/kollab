@@ -182,6 +182,20 @@ def _include_prereleases() -> bool:
         return False
 
 
+def prereleases_enabled_for_current_install(
+    preference: bool,
+    *,
+    is_binary_install: bool | None = None,
+    is_app_install: bool | None = None,
+) -> bool:
+    """Return whether the configured prerelease channel applies to this install."""
+    if is_binary_install is None:
+        is_binary_install = running_binary() is not None
+    if is_app_install is None:
+        is_app_install = app_launcher() is not None
+    return preference is True and is_binary_install and not is_app_install
+
+
 def _release_to_install() -> dict:
     """The release an upgrade installs: the latest stable one, or the newest including nightlies."""
     if not _include_prereleases():
@@ -407,7 +421,9 @@ def _upgrade_binary(binary: Path) -> AutoUpdateResult:
     return AutoUpdateResult(True, f"Kollab upgraded: v{current} -> v{latest} (via binary).", "binary")
 
 
-def run_auto_update(repo_root: Path | None = None) -> AutoUpdateResult:
+def run_auto_update(
+    repo_root: Path | None = None, *, latest_version: str | None = None
+) -> AutoUpdateResult:
     """Update the running Kollab install.
 
     A single-file binary swaps in the latest release's binary. Source checkouts
@@ -463,6 +479,16 @@ def run_auto_update(repo_root: Path | None = None) -> AutoUpdateResult:
 
     after = _installed_version()
     if after == before:
+        if latest_version and is_newer_version(after, latest_version):
+            return AutoUpdateResult(
+                False,
+                (
+                    f"Kollab v{latest_version} is available, but v{after} remains installed. "
+                    f"The newer release could not be installed with Python {platform.python_version()}."
+                ),
+                method,
+                changed=False,
+            )
         return AutoUpdateResult(
             True, f"Kollab is already up to date (v{after}).", method, changed=False
         )
