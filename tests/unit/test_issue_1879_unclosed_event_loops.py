@@ -134,3 +134,13 @@ def test_the_check_tells_a_closed_loop_from_an_unclosed_one():
     assert _unclosed(ast.parse(unnamed)) == [3]
     assert _unclosed(ast.parse(unreachable_close)) == [3]
     assert _unclosed(ast.parse(deferred_close)) == [3]
+
+
+def test_rebinding_a_loop_target_does_not_hide_an_unclosed_loop():
+    rebound = (
+        "import asyncio\ndef run():\n"
+        "    loop = asyncio.new_event_loop()\n"
+        "    loop = asyncio.new_event_loop()\n"
+        "    loop.close()\n"
+    )
+    assert _unclosed(ast.parse(rebound)) == [3]
