@@ -1,6 +1,7 @@
 // Run from packages/kollabor-webui/frontend: node tests/acceptance/composer-touch-slot-1908.browser.mjs <output folder>
 // On a touch screen the composer's buttons are 44 px. They must stay inside the composer row, not overlap,
-// and sit level with one line of text (#1908). Covers a 390 px touch screen and a 1440 px mouse screen,
+// and sit level with one line of text, and an empty composer is one line tall even when its placeholder does
+// not fit beside the agent's gem (#1908). Covers a 390 px touch screen and a 1440 px mouse screen,
 // idle (the whole app, engine mocked) and while a turn runs (the chat-store fixture streams a running turn).
 // Serves the pages with Vite; it starts no Kollab.
 import assert from "node:assert/strict";
@@ -100,7 +101,19 @@ try {
     try {
       await view.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
       await view.page.evaluate(() => document.documentElement.classList.add("dark"));
-      await view.page.getByRole("textbox", { name: "Message input" }).waitFor({ state: "visible" });
+      const input = view.page.getByRole("textbox", { name: "Message input" });
+      await input.waitFor({ state: "visible" });
+      const empty = await input.evaluate((node) => ({
+        placeholder: node.placeholder,
+        height: node.getBoundingClientRect().height,
+        oneLine: Number.parseFloat(getComputedStyle(node).lineHeight)
+          + Number.parseFloat(getComputedStyle(node).paddingTop) + Number.parseFloat(getComputedStyle(node).paddingBottom),
+      }));
+      console.log(`Empty composer ${size.width}px: ${JSON.stringify(empty)}`);
+      assert.ok(
+        empty.height <= empty.oneLine + 1,
+        `${size.width}px: the empty composer is ${empty.height} px tall, more than one line (${empty.oneLine} px)`,
+      );
       await check(view.page, size, "idle");
       assert.deepEqual(view.pageErrors, []);
       assert.deepEqual(view.consoleErrors, []);
