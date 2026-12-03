@@ -32,13 +32,23 @@ def _same_target(left: ast.expr, right: ast.expr) -> bool:
 
 
 def _closes(scope: ast.AST, targets: list[ast.expr]) -> bool:
-    return any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "close"
-        and any(_same_target(node.func.value, target) for target in targets)
-        for node in ast.walk(scope)
-    )
+    def contains_reachable_close(node: ast.AST) -> bool:
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "close"
+            and any(_same_target(node.func.value, target) for target in targets)
+        ):
+            return True
+        if isinstance(node, ast.If):
+            if contains_reachable_close(node.test):
+                return True
+            if isinstance(node.test, ast.Constant):
+                branch = node.body if bool(node.test.value) else node.orelse
+                return any(contains_reachable_close(child) for child in branch)
+        return any(contains_reachable_close(child) for child in ast.iter_child_nodes(node))
+
+    return contains_reachable_close(scope)
 
 
 def _unclosed(tree: ast.Module) -> list[int]:
