@@ -171,7 +171,13 @@ class ShellExecutor:
     per service/component to avoid state conflicts.
     """
 
-    def __init__(self, interactive: bool = False):
+    def __init__(
+        self,
+        interactive: bool = False,
+        *,
+        agent_sandbox: bool = False,
+        network_access: bool = False,
+    ):
         """Initialize shell executor.
 
         Args:
@@ -183,6 +189,19 @@ class ShellExecutor:
         self._cancelled = False
         self._is_windows = platform.system() == "Windows"
         self._interactive = interactive
+        self.agent_sandbox = agent_sandbox
+        self.network_access = network_access
+
+    def _sandbox_argv(
+        self, argv: Sequence[str], cwd: Path, env: Dict[str, str]
+    ) -> tuple[list[str], Dict[str, str]]:
+        if not self.agent_sandbox:
+            return list(argv), env
+        from .os_sandbox import sandbox_argv
+
+        return sandbox_argv(
+            argv, cwd, env, network_access=self.network_access
+        )
 
     async def run(
         self,
@@ -314,12 +333,19 @@ class ShellExecutor:
             stderr_text = self._decode_output(stderr, max_output_bytes)
 
             returncode = self._current_process.returncode
+            sandbox_error = None
+            if self.agent_sandbox and returncode != 0 and (
+                stderr_text.startswith("bwrap:")
+                or "sandbox-exec:" in stderr_text
+            ):
+                sandbox_error = f"OS sandbox could not start: {stderr_text.strip()}"
             return ShellResult(
                 success=(returncode == 0),
                 stdout=stdout_text,
                 stderr=stderr_text,
                 # `returncode or 1` reported every success as exit 1.
                 exit_code=1 if returncode is None else returncode,
+                error=sandbox_error,
                 execution_time=time.time() - start_time,
             )
 
@@ -407,6 +433,8 @@ class ShellExecutor:
             # Non-interactive: faster but no aliases
             shell_args = [user_shell, "-c", command]
 
+        shell_args, env = self._sandbox_argv(shell_args, cwd, env)
+
         return await asyncio.create_subprocess_exec(
             *shell_args,
             stdout=asyncio.subprocess.PIPE,
@@ -427,9 +455,12 @@ class ShellExecutor:
             **env,
             "PATH": ";".join(windows_path_entries(path_value, str(cwd))),
         }
+        shell_args, env = self._sandbox_argv(
+            shell.argv(command, interactive=self._interactive), cwd, env
+        )
         try:
             return await asyncio.create_subprocess_exec(
-                *shell.argv(command, interactive=self._interactive),
+                *shell_args,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
@@ -452,8 +483,9 @@ class ShellExecutor:
         self, argv: Sequence[str], cwd: Path, env: Dict[str, str]
     ) -> asyncio.subprocess.Process:
         """Create a shell-free Unix process from a validated argv sequence."""
+        process_argv, env = self._sandbox_argv(argv, cwd, env)
         return await asyncio.create_subprocess_exec(
-            *argv,
+            *process_argv,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -468,8 +500,10 @@ class ShellExecutor:
         """Create a shell-free Windows process from a validated argv sequence."""
         import subprocess
 
+        process_argv, env = self._sandbox_argv(argv, cwd, env)
+
         return await asyncio.create_subprocess_exec(
-            *argv,
+            *process_argv,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
