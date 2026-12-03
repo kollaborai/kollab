@@ -1,4 +1,5 @@
 import pytest
+
 from scripts.relay.verify_agent_acceptance import verify_manifest
 
 
