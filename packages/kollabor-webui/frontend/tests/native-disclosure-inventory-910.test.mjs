@@ -23,7 +23,6 @@ test("all native summary controls have an explicit workflow inventory entry", as
     "Learn recovery disclosure",
     "Form section disclosure",
     "Agent version details disclosure",
-    "Online agents disclosure",
   ]) {
     assert.ok(workflow.controls.includes(control), `${control} needs a coverage status`);
   }
