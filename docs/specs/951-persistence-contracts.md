@@ -1,7 +1,7 @@
 # Agent State Persistence Contracts
 
-Issue: #951  
-Status: Implemented  
+Issue: #951
+Status: Implemented
 Owner: Kollab maintainers
 
 ## Problem
