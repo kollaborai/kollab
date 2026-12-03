@@ -1,0 +1,80 @@
+"""Unit tests close every event loop they create (#1879).
+
+A selector loop holds its wake-up socket pair in a reference cycle, so an unclosed loop
+is freed by the garbage collector at some later moment, inside whichever test happens to
+be running. If that test turns warnings into errors, it fails for a leak it did not make.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+UNIT = Path(__file__).parent
+
+
+def _creates_loop(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    target = node.func
+    return (target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", "")) == "new_event_loop"
+
+
+def _closes(scope: ast.AST) -> bool:
+    return any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "close"
+        for node in ast.walk(scope)
+    )
+
+
+def _unclosed(tree: ast.Module) -> list[int]:
+    """Line of each loop made where its own function, or that function's class, never calls close()."""
+    lines: list[int] = []
+
+    def visit(scope: ast.AST, owners: list[ast.AST]) -> None:
+        for child in ast.iter_child_nodes(scope):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                visit(child, [*owners, child])
+                continue
+            for node in ast.walk(child):
+                if not _creates_loop(node):
+                    continue
+                held = any(  # the loop got a name, so something can close it
+                    isinstance(parent, ast.Assign | ast.AnnAssign) and parent.value is node
+                    for parent in ast.walk(child)
+                )
+                # a function may leave closing to its class (setUp and tearDown)
+                owner_closes = any(_closes(owner) for owner in owners[-2:]) if owners else _closes(tree)
+                if not held or not owner_closes:
+                    lines.append(node.lineno)
+
+    visit(tree, [])
+    return lines
+
+
+def test_every_event_loop_a_unit_test_creates_is_closed():
+    offenders = []
+    for path in sorted(UNIT.rglob("*.py")):
+        if path == Path(__file__):
+            continue
+        for line in _unclosed(ast.parse(path.read_text(encoding="utf-8"))):
+            offenders.append(f"{path.relative_to(UNIT)}:{line}")
+    assert offenders == [], "event loops created and never closed:\n" + "\n".join(offenders)
+
+
+def test_the_check_tells_a_closed_loop_from_an_unclosed_one():
+    head = "import asyncio\ndef run(c):\n"
+    closed = head + (
+        "    loop = asyncio.new_event_loop()\n    try:\n        return loop.run_until_complete(c)\n"
+        "    finally:\n        loop.close()\n"
+    )
+    left_open = head + "    loop = asyncio.new_event_loop()\n    return loop.run_until_complete(c)\n"
+    unnamed = head + "    return asyncio.new_event_loop().run_until_complete(c)\n"
+    by_class = (
+        "import asyncio\nclass T:\n    def setUp(self):\n        self.loop = asyncio.new_event_loop()\n"
+        "    def tearDown(self):\n        self.loop.close()\n"
+    )
+    assert _unclosed(ast.parse(closed)) == []
+    assert _unclosed(ast.parse(by_class)) == []
+    assert _unclosed(ast.parse(left_open)) == [3]
+    assert _unclosed(ast.parse(unnamed)) == [3]
