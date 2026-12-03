@@ -2,7 +2,7 @@
 title: "Release Process"
 doc_type: release-process
 created: 2026-05-04
-modified: 2026-11-03
+modified: 2026-12-03
 status: active
 ---
 # Release Process
@@ -57,7 +57,8 @@ integration checkout with `origin/main`.
      and include `bundles/data/models.json` in the release commit. The command
      is idempotent and reports "already matches the sources" when the directory
      is current; regeneration belongs to the release PR, never to a workflow
-     that pushes on its own.
+     that pushes on its own. This refresh captures the model directory as a
+     release-preparation snapshot. During review, reviewers do not rerun `--check` against the live catalogs, because source values can change while the PR is under review. Reviewers inspect the committed registry diff and run `python scripts/validate_models.py` against the committed snapshot. This means that subsequent source drift is for the next release.
    - run `python scripts/changelog.py build`, which folds every entry file in
      `changes/` into `[Unreleased]` of both changelogs and deletes the files;
    - move intended entries from `[Unreleased]` into
