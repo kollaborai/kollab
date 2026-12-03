@@ -6,7 +6,6 @@ import argparse
 import getpass
 import json
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -143,44 +142,20 @@ def script_story(port: int, llm_port: int) -> None:
         context = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="dark",
                                       reduced_motion="reduce")
         context.add_init_script(
-            "window.localStorage.setItem('kollab.session-panel', 'closed')"
+            "if (location.origin !== 'null') window.localStorage.setItem("
+            "'kollab.setup-guide.v1', JSON.stringify({step: 'done', dismissed: true}))"
         )
         page = context.new_page()
         page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(2000)
-        dismiss_welcome(page)
+        guide_state = page.evaluate("window.localStorage.getItem('kollab.setup-guide.v1')")
+        print(f"story setup guide state {guide_state}", flush=True)
+        dialogs = page.get_by_role("dialog")
+        if dialogs.count():
+            print(f"story blocking dialog {dialogs.first.inner_text()[:1200]}", flush=True)
         dismiss_notices(page)
-        page.get_by_test_id("new-session-options").click()
-        page.locator("#new-session-gem").click()
-        choices = page.get_by_role("option", name=re.compile(r"^Koordinator(?:\s|$)", re.I))
-        available = next((choices.nth(index) for index in range(choices.count())
-                          if choices.nth(index).is_enabled()), None)
-        if available is None:
-            raise RuntimeError("Koordinator is not available in the New Session picker")
-        available.click()
-        picker_state = page.locator("#new-session-gem").inner_text()
-        print(f"story selected identity {picker_state}", flush=True)
-        if "Koordinator" not in picker_state:
-            raise RuntimeError("New Session picker did not select Koordinator")
-        page.locator("#new-session-agent").click()
-        page.get_by_role("option", name="Koordinator", exact=True).click()
-        bundle_state = page.locator("#new-session-agent").inner_text()
-        print(f"story selected bundle {bundle_state}", flush=True)
-        if bundle_state != "Koordinator":
-            raise RuntimeError("New Session picker did not select the Koordinator bundle")
-        page.get_by_role("button", name="Start Session", exact=True).last.click()
-        composer = page.get_by_role("textbox", name="Message input")
-        try:
-            composer.wait_for(state="visible", timeout=20000)
-        except Exception:
-            print(f"story post-start view {page.locator('body').inner_text()[:3000]}", flush=True)
-            raise
-        placeholder = composer.get_attribute("placeholder") or ""
-        print(f"story composer {placeholder}", flush=True)
-        if not placeholder.startswith("Message Koordinator"):
-            raise RuntimeError("story composer is not scoped to Koordinator")
-        print("agent ready koordinator", flush=True)
-        composer.fill(STORY)
+        page.get_by_role("button", name="Koordinator").first.click(timeout=20000)
+        page.locator("textarea").first.fill(STORY)
         page.keyboard.press("Enter")
         status_url = f"http://127.0.0.1:{llm_port}/status"
         import urllib.request
@@ -243,22 +218,6 @@ def prepare_repo(root: Path, home: Path, pythonpath: str) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents, encoding="utf-8")
     (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
-    roster_path = repo / ".kollab/rosters/gems.json"
-    roster_path.parent.mkdir(parents=True, exist_ok=True)
-    base_roster = json.loads(Path(__file__).resolve().parents[2].joinpath(
-        "bundles/rosters/gems.json").read_text(encoding="utf-8"))
-    lapis = next(persona for persona in base_roster["personas"] if persona["name"] == "lapis")
-    personas = [dict(lapis, display_name="Lapis")]
-    for name, display_name, color in (
-        ("koordinator", "Koordinator", [140, 20, 60]),
-        ("claude", "Claude", [235, 205, 20]),
-        ("codex", "Codex", [220, 45, 45]),
-    ):
-        personas.append({"name": name, "display_name": display_name,
-                         "avatar": {"kind": "gem"}, "color": color,
-                         "agent": "coder", "skills": []})
-    base_roster["personas"] = personas
-    roster_path.write_text(json.dumps(base_roster, indent=2) + "\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Demo Developer"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.email", "demo@example.invalid"], cwd=repo, check=True)
@@ -320,8 +279,18 @@ def main() -> int:
     if args.work:
         work = args.work.expanduser().resolve()
         work.mkdir(parents=True, exist_ok=True)
-        if any(work.iterdir()):
-            raise SystemExit(f"work directory must be empty: {work}")
+        reusable = {"python-deps", "browsers"}
+        generated = {"home", "project", "logs", "checkout", "frontend-dist", "site"}
+        unexpected = [entry.name for entry in work.iterdir()
+                      if entry.name not in reusable | generated]
+        if unexpected:
+            raise SystemExit(f"work directory has unexpected entries: {unexpected}")
+        for name in generated:
+            path = work / name
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
         cleanup_work = False
     else:
         rv = Path.home() / ".rv"
@@ -345,10 +314,11 @@ def main() -> int:
         install_env = environment(home, project, str(repo_root))
         install_env.update({"README_SHOTS_RUNTIME_HOST": runtime_host,
                             "README_SHOTS_RUNTIME_LOGIN": runtime_login})
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-                        "--target", str(python_deps), "-r",
-                        str(repo_root / "scripts/readme_shots/requirements.txt")],
-                       check=True, env=install_env)
+        if not (python_deps / "playwright").is_dir():
+            subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                            "--target", str(python_deps), "-r",
+                            str(repo_root / "scripts/readme_shots/requirements.txt")],
+                           check=True, env=install_env)
         os.environ.clear()
         os.environ.update({"PATH": install_env.get("PATH", ""), "HOME": str(home),
                            "USER": "developer", "LOGNAME": "developer",
@@ -363,8 +333,10 @@ def main() -> int:
 
         browser_env = {**install_env, "PYTHONPATH": str(python_deps),
                        "PLAYWRIGHT_BROWSERS_PATH": str(work / "browsers")}
-        subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
-                       check=True, env=browser_env, stdout=subprocess.DEVNULL)
+        browser_cache = work / "browsers"
+        if not any(browser_cache.glob("chromium-*/")):
+            subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
+                           check=True, env=browser_env, stdout=subprocess.DEVNULL)
         print("stage pinned Playwright and Chromium ready", flush=True)
         source_frontend = repo_root / "packages/kollabor-webui/frontend"
         worktrees = subprocess.check_output(["git", "worktree", "list", "--porcelain"],

@@ -104,7 +104,10 @@ def capture(out: Path, port: int) -> None:
                                           is_mobile=mobile, has_touch=mobile,
                                           reduced_motion="reduce")
             context.add_init_script(
-                "window.localStorage.setItem('kollab.session-panel', 'closed')"
+                "if (location.origin !== 'null') {"
+                "window.localStorage.setItem('kollab.session-panel', 'closed');"
+                "window.localStorage.setItem('kollab.setup-guide.v1', "
+                "JSON.stringify({step: 'done', dismissed: true}));}"
             )
             page = context.new_page()
             page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)
@@ -112,7 +115,6 @@ def capture(out: Path, port: int) -> None:
             return context, page
 
         context, page = open_page()
-        dismiss_welcome(page)
         dismiss_notices(page)
         try:
             page.get_by_role("button", name=re.compile(r"^Koordinator(?:\s|$)", re.I)).first.click(timeout=20000)
@@ -161,7 +163,6 @@ def capture(out: Path, port: int) -> None:
         context.close()
 
         context, mobile = open_page(390, 844, 3, True)
-        dismiss_welcome(mobile)
         dismiss_notices(mobile)
         sidebar_toggle = mobile.get_by_role("button", name=re.compile("sidebar", re.I))
         if sidebar_toggle.count() and sidebar_toggle.first.is_visible():
