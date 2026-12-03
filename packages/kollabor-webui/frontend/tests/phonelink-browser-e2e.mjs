@@ -200,28 +200,18 @@ try {
   assert.ok(initialText.includes("Tool Result"), "historical tool output remains available in the thread");
   assert.ok(!initialText.includes("SYNTHETIC_TOOL_OUTPUT_END"), "full tool output is not loaded eagerly");
 
-  let historyMetrics = await waitForMetrics((metrics) =>
-    metrics.history_starts.some((path) => path.includes("/history?") && !path.includes("before=") && !path.includes("after=")) &&
-    metrics.history_reads.some((read) => read.path.includes("/history?") && !read.path.includes("before=") && !read.path.includes("after=")),
-  );
-  const firstHistoryPath = historyMetrics.history_starts.find(
-    (path) => path.includes("/history?") && !path.includes("before=") && !path.includes("after="),
-  );
-  const firstHistoryRead = historyMetrics.history_reads.filter((read) => read.path === firstHistoryPath);
-  assert.equal(firstHistoryRead.length, 1, "a bounded first page fits in one coalesced PhoneLink read");
-  assert.ok(firstHistoryRead[0].bytes <= 150_000, "first-page JSON stays under the byte cap");
-  assert.equal(firstHistoryRead[0].items, 50);
-  assert.equal(firstHistoryRead[0].end, true);
-
-  assert.equal(historyMetrics.history_output_ref, true, "the tool result has a signed lazy-output reference");
+  let chatMetrics = await waitForMetrics((metrics) => metrics.chat_stream_starts.length > 0);
+  const firstSnapshot = chatMetrics.chat_stream_starts[0];
+  assert.equal(firstSnapshot.rows, 50, "the initial chat snapshot is a bounded newest window");
+  assert.equal(firstSnapshot.older, "170", "the snapshot carries a cursor for older rows");
 
   const cachedHistory = await page.evaluate(async () => {
     const databases = await indexedDB.databases();
-    if (!databases.some((database) => database.name === "kollab-history-pages-v1")) {
+    if (!databases.some((database) => database.name === "kollab-chat-rows-v1")) {
       return { exists: false, sessions: [] };
     }
     const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open("kollab-history-pages-v1");
+      const request = indexedDB.open("kollab-chat-rows-v1");
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -230,27 +220,21 @@ try {
       const request = transaction.objectStore("sessions").getAll();
       request.onsuccess = () => resolve(request.result.map((entry) => ({
         sessionId: entry.sessionId,
-        pages: entry.pages.map((page) => ({
-          start_index: page.start_index,
-          end_index: page.end_index,
-          items: page.history.length,
-          has_newer_cursor: typeof page.newer_cursor === "string",
-        })),
+        rows: entry.rows.length,
+        newestRow: entry.rows.at(-1)?.id,
       })));
       request.onerror = () => reject(request.error);
     });
     database.close();
     return { exists: true, sessions };
   });
-  assert.ok(cachedHistory.exists, "history cache uses persistent IndexedDB, not only memory");
+  assert.ok(cachedHistory.exists, "chat rows use persistent IndexedDB, not only memory");
   assert.ok(cachedHistory.sessions.some((entry) => entry.sessionId === "synthetic-phone-history"));
 
   const cachedSession = cachedHistory.sessions.find((entry) => entry.sessionId === "synthetic-phone-history");
-  assert.ok(cachedSession.pages.some((page) => page.has_newer_cursor), "the latest cached page carries its refresh cursor");
+  assert.equal(cachedSession.rows, 50, "the saved chat stays within its row bound");
+  assert.equal(cachedSession.newestRow, "synthetic-row-219");
 
-  historyMetrics = await waitForMetrics((metrics) =>
-    metrics.history_reads.some((read) => read.path.includes("before=") && read.end),
-  );
   await historyViewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await historyViewport.hover();
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -262,13 +246,19 @@ try {
     timeout: 15000,
   });
 
+  chatMetrics = await waitForMetrics((metrics) =>
+    metrics.row_reads.some((read) => read.before === "170"),
+  );
+  const olderPage = chatMetrics.row_reads.find((read) => read.before === "170");
+  assert.equal(olderPage.items, 50, "scroll-back loads one bounded older page");
+
   const expandToolResult = page.locator('[data-slot="tool-fallback-trigger"]').last();
   await expandToolResult.waitFor({ state: "visible", timeout: 15000 });
   await expandToolResult.scrollIntoViewIfNeeded();
   await expandToolResult.click();
   try {
     await page.waitForFunction(() =>
-      document.querySelector('[data-slot="history-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_START"),
+      document.querySelector('[data-slot="chat-stream-tool-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_START"),
       null,
       { timeout: 15000 },
     );
@@ -280,12 +270,12 @@ try {
   }
   // Expanding the card is the trigger: the full output loads with no second click.
   await page.waitForFunction(() =>
-    document.querySelector('[data-slot="history-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_END"),
+    document.querySelector('[data-slot="chat-stream-tool-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_END"),
     null,
     { timeout: 60000 },
   );
-  historyMetrics = await waitForMetrics((metrics) => metrics.tool_output_reads.length > 0);
-  assert.ok(historyMetrics.tool_output_reads.length > 0, "expanding a tool requests the large output lazily");
+  chatMetrics = await waitForMetrics((metrics) => metrics.tool_output_reads.length > 0);
+  assert.ok(chatMetrics.tool_output_reads.length > 0, "expanding a tool requests the large output lazily");
 
 
   await page.waitForTimeout(1500);
@@ -322,25 +312,18 @@ try {
   if (!seedLink) assert.equal(relaunched.key, paired.key, "the same link");
   assert.deepEqual([relaunched.sign, relaunched.box, relaunched.ids], [false, false, 1], "sealed, non-extractable");
 
+  const streamsBeforeReopen = (await control("GET", "/metrics")).chat_stream_starts.length;
   await page.getByText("synthetic-history-170", { exact: false }).first().waitFor({
     state: "attached",
     timeout: 15000,
   });
 
-  let reopenedMetrics;
-  try {
-    reopenedMetrics = await waitForMetrics((metrics) =>
-      metrics.history_starts.some((request) => request.includes("after=")),
-    );
-  } catch (error) {
-    console.error("REOPEN METRICS:", JSON.stringify(await control("GET", "/metrics")));
-    console.error("REOPEN IDB:", JSON.stringify(await page.evaluate(() => indexedDB.databases())));
-    throw error;
-  }
-  const refreshPath = reopenedMetrics.history_starts.find((request) => request.includes("after="));
-  const refreshRead = reopenedMetrics.history_reads.find((read) => read.path === refreshPath);
-  assert.ok(refreshRead, "reopening checks only history newer than the cached cursor");
-  assert.equal(refreshRead.items, 0, "unchanged history returns no duplicate messages");
+  chatMetrics = await waitForMetrics((metrics) => metrics.chat_stream_starts.length > streamsBeforeReopen);
+  assert.equal(
+    await page.getByText("synthetic-history-170", { exact: false }).count(),
+    1,
+    "reopening replaces the cached window without duplicating rows",
+  );
 
   // A modified copy on the phone. Online, the computer's signed app replaces it.
   const tamper = () =>
@@ -398,18 +381,16 @@ try {
     httpErrors.every((error) => error.url.endsWith("/api/update/check")),
     `unexpected HTTP errors: ${JSON.stringify(httpErrors)}`,
   );
-  const lazyOutputBytes = historyMetrics.tool_output_reads.reduce(
+  const lazyOutputBytes = chatMetrics.tool_output_reads.reduce(
     (total, read) => total + read.bytes,
     0,
   );
-  console.log("HISTORY_E2E", JSON.stringify({
-    firstPageBytes: firstHistoryRead[0].bytes,
-    firstPageItems: firstHistoryRead[0].items,
-    firstPageReadPackets: firstHistoryRead.length,
-    prefetchedOlderPages: historyMetrics.history_starts.filter((path) => path.includes("before=")).length,
+  console.log("CHAT_STREAM_E2E", JSON.stringify({
+    initialRows: firstSnapshot.rows,
+    olderPages: chatMetrics.row_reads.length,
     lazyOutputBytes,
-    reopenedAfterCursor: refreshPath.includes("after="),
-    reopenedNewItems: refreshRead.items,
+    reopenedSnapshots: chatMetrics.chat_stream_starts.length - streamsBeforeReopen,
+    reopenedDuplicates: await page.getByText("synthetic-history-170", { exact: false }).count() - 1,
   }));
   console.log("PASS phonelink browser e2e");
 } catch (error) {
