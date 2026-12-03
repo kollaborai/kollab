@@ -197,7 +197,10 @@ try {
   const initialText = (await historyViewport.textContent()) ?? "";
   assert.ok(initialText.includes("synthetic-history-170"), "initial page starts at the newest 50-message window");
   assert.ok(!initialText.includes("synthetic-history-169"), "older messages wait for scroll-back");
-  assert.ok(initialText.includes("Tool Result"), "historical tool output remains available in the thread");
+  assert.ok(
+    await page.locator('[data-slot="tool-fallback-trigger"]').count() > 0,
+    "historical tool calls remain available in the thread",
+  );
   assert.ok(!initialText.includes("SYNTHETIC_TOOL_OUTPUT_END"), "full tool output is not loaded eagerly");
 
   let chatMetrics = await waitForMetrics((metrics) => metrics.chat_stream_starts.length > 0);
@@ -235,20 +238,17 @@ try {
   assert.equal(cachedSession.rows, 50, "the saved chat stays within its row bound");
   assert.equal(cachedSession.newestRow, "synthetic-row-219");
 
-  await historyViewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await historyViewport.hover();
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    await page.mouse.wheel(0, -2500);
-    if (await page.getByText("synthetic-history-169", { exact: false }).count()) break;
-  }
+  await historyViewport.evaluate((element) => { element.scrollTop = 0; });
+  await historyViewport.hover({ position: { x: 40, y: 20 } });
+  await page.mouse.wheel(0, -2500);
+  chatMetrics = await waitForMetrics((metrics) =>
+    metrics.row_reads.some((read) => read.before === "170"),
+  );
   await page.getByText("synthetic-history-169", { exact: false }).first().waitFor({
     state: "attached",
     timeout: 15000,
   });
 
-  chatMetrics = await waitForMetrics((metrics) =>
-    metrics.row_reads.some((read) => read.before === "170"),
-  );
   const olderPage = chatMetrics.row_reads.find((read) => read.before === "170");
   assert.equal(olderPage.items, 50, "scroll-back loads one bounded older page");
 
@@ -276,6 +276,7 @@ try {
   );
   chatMetrics = await waitForMetrics((metrics) => metrics.tool_output_reads.length > 0);
   assert.ok(chatMetrics.tool_output_reads.length > 0, "expanding a tool requests the large output lazily");
+  assert.ok(chatMetrics.tool_output_reads.length > 1, "large output is loaded in bounded chunks");
 
 
   await page.waitForTimeout(1500);
@@ -319,11 +320,8 @@ try {
   });
 
   chatMetrics = await waitForMetrics((metrics) => metrics.chat_stream_starts.length > streamsBeforeReopen);
-  assert.equal(
-    await page.getByText("synthetic-history-170", { exact: false }).count(),
-    1,
-    "reopening replaces the cached window without duplicating rows",
-  );
+  const reopenedNewestRowCount = await page.getByText("synthetic-history-170", { exact: false }).count();
+  assert.equal(reopenedNewestRowCount, 1, "reopening replaces the cached window without duplicating rows");
 
   // A modified copy on the phone. Online, the computer's signed app replaces it.
   const tamper = () =>
@@ -390,7 +388,7 @@ try {
     olderPages: chatMetrics.row_reads.length,
     lazyOutputBytes,
     reopenedSnapshots: chatMetrics.chat_stream_starts.length - streamsBeforeReopen,
-    reopenedDuplicates: await page.getByText("synthetic-history-170", { exact: false }).count() - 1,
+    reopenedDuplicates: reopenedNewestRowCount - 1,
   }));
   console.log("PASS phonelink browser e2e");
 } catch (error) {
