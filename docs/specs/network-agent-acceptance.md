@@ -36,8 +36,11 @@ endpoints and all named checks. Every evidence row has a unique opaque ID.
 Each `task_reply` check must reach the application boundary and include
 separate `sender_task`, `receiver_tool`, and `sender_result` event records
 sharing one task ID. Each category must carry its role-specific fields.
-Required negative/recovery checks and their expected outcome/boundary are
-listed in `docs/operations/network-agent-acceptance.md`.
+Every negative/recovery check must also carry its scenario-specific event
+category and fields: receiver rejection and reason, replay record, duplicate
+task, correlated cancellation and no-effect events, recovered task and result,
+or rejected and valid TLS binding events for the same peer. Required event
+names and fields are listed in `docs/operations/network-agent-acceptance.md`.
 
 Evidence values should be opaque IDs, event categories, versions, booleans,
 and hashes. Do not include credentials, private task text, workspace paths,
@@ -57,6 +60,8 @@ records.
   recorded as a receiver-authorization result.
 - If cancellation lacks an explicit no-late-tool-effect result, then
   verification fails.
+- If a required check has only an opaque evidence ID without its event category
+  and scenario fields, then verification fails.
 
 ## Failure modes
 
@@ -65,6 +70,8 @@ records.
 - Missing installed-artifact verification/version: reject the manifest.
 - Fewer than two controlled endpoints: reject the manifest.
 - Missing required check or evidence ID: reject the manifest.
+- Missing scenario event, required event field, or event correlation: reject the
+  manifest.
 - Boundary or outcome mismatch: reject the manifest.
 - Duplicate evidence IDs or task correlation mismatch: reject the manifest.
 - A cancellation with a late tool effect: reject the manifest.

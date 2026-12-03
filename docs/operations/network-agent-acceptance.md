@@ -100,7 +100,15 @@ opaque `endpoints`), and `checks`. The source run also has `commit` as a
 `verified: true`. Each run's `checks` contains `task_reply` plus all eight
 check names in the table above. Each check has an `outcome`, exact `boundary`,
 and a non-empty `evidence` array; every evidence object has a unique non-empty
-string `id` across the whole manifest. Within each `task_reply`, the records
+string `id` across the whole manifest. Each non-task check also requires
+scenario-specific `event` records and fields: receiver rejections identify the
+receiver and exact reason (`unauthorized_peer`, `revoked_peer`, or
+`workspace_mismatch`); transport replay identifies the rejected record;
+application duplicate suppression identifies its task; cancellation has
+correlated `cancellation_acknowledged` and `tool_effect_absent` records;
+reconnect records the recovered task and sender result; TLS binding has both
+`changed_binding_rejected` and `valid_binding_verified` records for the same
+peer. Within each `task_reply`, the records
 share a non-empty string `task_id` and include separate `event` categories:
 `sender_task` with a non-empty `sender`, `receiver_tool` with non-empty
 `receiver` and `tool`, and `sender_result` with non-empty `sender` and
@@ -113,7 +121,8 @@ Required fields and checks are also described in
 [`docs/specs/network-agent-acceptance.md`](../specs/network-agent-acceptance.md).
 The verifier must reject a report when task evidence is missing, correlation
 IDs disagree, evidence IDs repeat, task roles collapse into one event category,
-or the positive case reaches only `transport_ping`. It also rejects missing
+a required boundary event or field is absent, or the positive case reaches only
+`transport_ping`. It also rejects missing
 installed-artifact evidence, any missing required check, incorrect boundary
 labels, and cancellation without an explicit `late_tool_effect: false`.
 

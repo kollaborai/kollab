@@ -20,6 +20,39 @@ _REQUIRED_CHECKS = {
     "reconnect_restart": ("recovered", "application"),
     "tls_binding": ("verified", "tls_identity_session"),
 }
+_REQUIRED_EVIDENCE = {
+    "unauthorized_peer": {
+        "receiver_rejection": {"receiver", "reason"},
+    },
+    "revoked_peer": {
+        "receiver_rejection": {"receiver", "reason"},
+    },
+    "wrong_workspace": {
+        "receiver_rejection": {"receiver", "reason"},
+    },
+    "transport_replay": {
+        "transport_replay_rejected": {"record_id"},
+    },
+    "application_duplicate": {
+        "application_duplicate_suppressed": {"task_id"},
+    },
+    "cancellation": {
+        "cancellation_acknowledged": {"task_id"},
+        "tool_effect_absent": {"task_id"},
+    },
+    "reconnect_restart": {
+        "task_recovered": {"task_id", "sender_result"},
+    },
+    "tls_binding": {
+        "changed_binding_rejected": {"peer"},
+        "valid_binding_verified": {"peer"},
+    },
+}
+_EXPECTED_EVIDENCE_VALUES = {
+    "unauthorized_peer": {"receiver_rejection": {"reason": "unauthorized_peer"}},
+    "revoked_peer": {"receiver_rejection": {"reason": "revoked_peer"}},
+    "wrong_workspace": {"receiver_rejection": {"reason": "workspace_mismatch"}},
+}
 
 
 def _is_object(value: Any) -> bool:
@@ -118,6 +151,37 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
             errors.append(f"{check_name}: outcome must be {outcome}")
         if check.get("boundary") != boundary:
             errors.append(f"{check_name}: evidence must reach {boundary}")
+        event_fields = _REQUIRED_EVIDENCE[name]
+        expected_values = _EXPECTED_EVIDENCE_VALUES.get(name, {})
+        event_records: dict[str, dict] = {}
+        for event, fields in event_fields.items():
+            matching = [record for record in records if record.get("event") == event]
+            valid = next(
+                (
+                    record
+                    for record in matching
+                    if all(
+                        isinstance(record.get(field), str) and record[field]
+                        for field in fields
+                    )
+                    and all(
+                        record.get(field) == value
+                        for field, value in expected_values.get(event, {}).items()
+                    )
+                ),
+                None,
+            )
+            if valid is None:
+                errors.append(f"{check_name}: {event} evidence with required fields is required")
+            else:
+                event_records[event] = valid
+        shared_fields = set.intersection(
+            *(set(fields) for fields in event_fields.values())
+        ) if len(event_fields) > 1 else set()
+        for field in shared_fields:
+            values = [record[field] for record in event_records.values()]
+            if len(values) == len(event_fields) and len(set(values)) != 1:
+                errors.append(f"{check_name}: {field} must correlate across evidence events")
         if name == "cancellation" and check.get("late_tool_effect") is not False:
             errors.append(f"{check_name}: late_tool_effect must be false")
     return all_evidence
