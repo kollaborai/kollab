@@ -127,7 +127,7 @@ def validate_openai_config(config: Dict[str, Any]) -> None:
     # Validate max_tokens if present
     if "max_tokens" in config:
         max_tokens = config["max_tokens"]
-        if not isinstance(max_tokens, int):
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
             raise ConfigurationValidationError("max_tokens must be an integer")
         if max_tokens < 1:
             raise ConfigurationValidationError(

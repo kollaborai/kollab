@@ -21,7 +21,7 @@ Profiles define how you connect to LLM providers. Each profile specifies the pro
 | `api_key` | string | API authentication key |
 | `base_url` | string | Custom endpoint URL (for custom providers) |
 | `temperature` | float | Sampling randomness (0.0-2.0, default: 0.7) |
-| `max_tokens` | int | Maximum output tokens to generate (default: 16384; standard Responses providers send this as `max_output_tokens`, while ChatGPT OAuth/Codex uses its backend default) |
+| `max_tokens` | int | Maximum output tokens to generate (default: 16384; must be an integer, not a boolean; standard Responses providers send this as `max_output_tokens`, while ChatGPT OAuth/Codex uses its backend default) |
 | `timeout` | float | Request timeout in seconds (default: 60.0) |
 
 ### Environment Variable Pattern
@@ -241,6 +241,10 @@ Kollab.app installs ignore `include_prereleases` and stay on releases. To
 install one nightly directly, run `KOLLAB_VERSION=<version> bash install.sh`;
 to go back, turn the setting off and run
 `KOLLAB_VERSION=<release> bash install.sh`.
+
+If `/upgrade` has a newer release cached but the package installer leaves the
+older Kollab version in place, it reports the available and installed versions
+and the Python version used for the attempted upgrade.
 
 ## Project Data Directory
 

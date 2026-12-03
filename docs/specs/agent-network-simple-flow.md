@@ -657,7 +657,10 @@ lapis@devbox` (which uses SSH), but through the network. The Mac's network owner
 sealed device channel (`attach_open`), the server checks the permission and
 connects to the agent's own socket, and both sides carry that socket's bytes
 in `attach_data` requests (compressed, about 200 ms batches, paced under the
-relay's per-device frame budget, `seq` so a retried send lands once). The secure
+relay's per-device frame budget, with sequence numbers so completed retries
+are acknowledged once). If cancellation or a drain timeout leaves it uncertain
+whether a socket write completed, the receiver retires that channel instead of
+replaying the frame into the stream. The secure
 transport completes an in-flight data request before serving another request,
 but gives other secure operations priority over queued attach data. Each
 channel's frames remain ordered. The Mac hands the engine a one-shot private
