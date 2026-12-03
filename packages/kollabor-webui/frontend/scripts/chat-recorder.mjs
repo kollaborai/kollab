@@ -533,6 +533,13 @@ async function record(flow, session, browser, target) {
   const U = (n) => `U${n}-${tag}`;
   const R = (n) => `zebra${n}${tag}`;
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, recordVideo: { dir, size: { width: 1280, height: 860 } } });
+  // A fresh profile opens first-run dialogs (the setup guide, what's new) over the sidebar,
+  // and the sidebar click then hits their overlay. Mark both as seen, as the browser
+  // acceptance suites do.
+  await context.addInitScript(() => {
+    localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({ step: "done", dismissed: true }));
+    localStorage.setItem("kollab.whats-new.v1", JSON.stringify({ seenVersion: "999.999.999" }));
+  });
   await context.addInitScript(installRecorder, {
     wall0,
     sessionStreamSuffix: chatRecorderStreamSuffix(session),
