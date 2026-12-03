@@ -12,9 +12,9 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+from kollabor_engine.network_aggregate import _ingest_remote_rows
 from nacl.signing import SigningKey
 
-from kollabor_engine.network_aggregate import _ingest_remote_rows
 from plugins.hub import relay_agent as relay_agent_module
 from plugins.hub.device_record import computer_keys
 
@@ -27,6 +27,7 @@ LAPTOP_KEY = LAPTOP.verify_key.encode().hex()
 def _seed(path, key: SigningKey) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(key.encode().hex() + "\n")
+    path.chmod(0o600)  # key files are private, like the real ones
 
 
 def test_computer_keys_are_every_folder_key_on_this_computer(tmp_path):
@@ -131,7 +132,10 @@ async def test_a_claim_no_member_vouched_for_is_dropped(bridges):  # noqa: F811
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("computer, folder", [("zz", "kollab"), (LAPTOP_KEY, ""), (LAPTOP_KEY, "a" * 64), (LAPTOP_KEY, "x\ny")])
+@pytest.mark.parametrize(
+    "computer, folder",
+    [("zz", "kollab"), (LAPTOP_KEY, ""), (LAPTOP_KEY, "a" * 64), (LAPTOP_KEY, "x\ny")],
+)
 async def test_a_malformed_claim_is_dropped_and_the_agent_kept(bridges, computer, folder):  # noqa: F811
     members, _ = bridges
     (left, _, _, _), (right, _, _, _) = members
