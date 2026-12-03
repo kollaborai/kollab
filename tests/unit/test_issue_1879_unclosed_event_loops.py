@@ -69,6 +69,9 @@ def test_the_check_tells_a_closed_loop_from_an_unclosed_one():
         "    finally:\n        loop.close()\n"
     )
     left_open = head + "    loop = asyncio.new_event_loop()\n    return loop.run_until_complete(c)\n"
+    unrelated_close = head + (
+        "    loop = asyncio.new_event_loop()\n    unrelated_socket.close()\n"
+    )
     unnamed = head + "    return asyncio.new_event_loop().run_until_complete(c)\n"
     by_class = (
         "import asyncio\nclass T:\n    def setUp(self):\n        self.loop = asyncio.new_event_loop()\n"
@@ -77,4 +80,5 @@ def test_the_check_tells_a_closed_loop_from_an_unclosed_one():
     assert _unclosed(ast.parse(closed)) == []
     assert _unclosed(ast.parse(by_class)) == []
     assert _unclosed(ast.parse(left_open)) == [3]
+    assert _unclosed(ast.parse(unrelated_close)) == [3]
     assert _unclosed(ast.parse(unnamed)) == [3]
