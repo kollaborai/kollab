@@ -1,24 +1,27 @@
 name: Auto-merge relay
 
-# pull_request_review runs the PR's OWN copy of a workflow, so this one holds no
-# secrets and no permissions. Its successful completion wakes "Auto-merge"
-# (default-branch copy) through workflow_run. A skipped run is not "success",
-# so non-approval reviews do not wake it.
+# pull_request_review and pull_request run the PR's OWN copy of a workflow, so
+# this one holds no secrets and no permissions. Its successful completion wakes
+# "Auto-merge" (default-branch copy) through workflow_run. A skipped run is not
+# "success", so non-approval reviews do not wake it. Label changes arrive here
+# because GitHub blocks pull_request_target on public repositories (#1905).
 on:
   pull_request_review:
     types: [submitted]
+  pull_request:
+    types: [labeled, unlabeled]
 
 permissions: {}
 
 jobs:
   relay:
-    if: github.event.review.state == 'approved'
+    if: github.event_name == 'pull_request' || github.event.review.state == 'approved'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Relay approval
+      - name: Relay approval or label change
         env:
           PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.review.commit_id }}
+          SHA: ${{ github.event.review.commit_id || github.event.pull_request.head.sha }}
         run: |
-          echo "Approval on PR #$PR at $SHA; Auto-merge will re-evaluate."
+          echo "Approval or label change on PR #$PR at $SHA; Auto-merge will re-evaluate."

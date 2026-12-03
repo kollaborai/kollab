@@ -1090,23 +1090,25 @@ def test_workflow_file_exists_least_privilege() -> None:
 
 def test_workflow_runs_the_base_copy_and_no_pr_code() -> None:
     workflow = yaml.load(WORKFLOW_FILE.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    # Privileged execution uses target/default-branch events, never PR review
-    # events that could load contributor-controlled workflow code.
+    # Privileged execution uses default-branch events, never pull request or
+    # review events that could load contributor-controlled workflow code.
     assert set(workflow["on"]) == {
-        "pull_request_target", "issue_comment", "workflow_dispatch"
+        "workflow_run", "issue_comment", "workflow_dispatch"
     }
+    relay = yaml.load(
+        (WORKFLOW_FILE.parent / "pr-events-relay.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+    )
+    assert workflow["on"]["workflow_run"]["workflows"] == [relay["name"]]
     assert set(workflow["on"]["issue_comment"]["types"]) == {"created", "edited", "deleted"}
     assert workflow["on"]["workflow_dispatch"]["inputs"]["pr"]["required"] == "true"
     assert "github.event.issue.pull_request" in workflow["jobs"]["dod"]["if"]
     # The title and body are graded, so an edit has to grade again.
     assert {"opened", "synchronize", "reopened", "ready_for_review", "edited"} <= set(
-        workflow["on"]["pull_request_target"]["types"]
+        relay["on"]["pull_request"]["types"]
     )
     steps = workflow["jobs"]["dod"]["steps"]
     checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
-    assert checkout["with"]["ref"] == (
-        "${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}"
-    )
+    assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"
     run = steps[-1]
     assert "PR_NUMBER" in run["env"]
     assert "EVENT_HEAD_SHA" in run["env"]

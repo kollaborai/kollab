@@ -131,7 +131,7 @@ def _run_gate(tmp_path, state, env_overrides=None):
 def test_merge_bot_runs_no_pr_code_and_merges_only_when_turned_on():
     workflow = _workflow("auto-merge.yml")
     # Each trigger runs the default-branch copy, so a PR cannot rewrite its own gate.
-    assert set(workflow["on"]) == {"pull_request_target", "workflow_run", "status", "workflow_dispatch"}
+    assert set(workflow["on"]) == {"workflow_run", "status", "workflow_dispatch"}
     assert workflow["permissions"] == {}
     jobs = workflow["jobs"]
     assert set(jobs["evaluate"]["permissions"].values()) == {"read"}
@@ -151,7 +151,7 @@ def test_merge_bot_runs_no_pr_code_and_merges_only_when_turned_on():
     assert "--match-head-commit" in jobs["merge"]["steps"][0]["run"]
 
     relay = _workflow("auto-merge-relay.yml")
-    assert set(relay["on"]) == {"pull_request_review"}
+    assert set(relay["on"]) == {"pull_request_review", "pull_request"}
     assert relay["permissions"] == {}
     assert all("uses" not in step for job in relay["jobs"].values() for step in job["steps"])
 
@@ -160,7 +160,9 @@ def test_merge_bot_looks_again_when_the_dod_check_finishes():
     # Marking a PR ready re-runs the check, so it is still running when the bot's
     # ready_for_review run reads mergeable_state. Nothing else wakes the bot after it.
     dod = _workflow("pr-gates-dod.yml")
-    assert "ready_for_review" in dod["on"]["pull_request_target"]["types"]
+    events = _workflow("pr-events-relay.yml")
+    assert "ready_for_review" in events["on"]["pull_request"]["types"]
+    assert events["name"] in dod["on"]["workflow_run"]["workflows"]
     wakes = _workflow("auto-merge.yml")["on"]["workflow_run"]["workflows"]
     assert dod["name"] in wakes
     # This one wakes on Auto-merge, so waking on it would loop forever.

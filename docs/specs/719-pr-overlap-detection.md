@@ -20,7 +20,7 @@ Both pull requests receive one comment per pair. It lists the shared issue, bran
 
 ## Contract
 
-- `.github/workflows/pr-overlap.yml` runs from the trusted base branch on `opened`, `reopened`, and `synchronize` pull request events.
+- `.github/workflows/pr-overlap.yml` runs from the default branch when `.github/workflows/pr-events-relay.yml` relays a pull request event (`opened`, `synchronize`, `reopened`, `ready_for_review`, `edited`); GitHub blocks `pull_request_target` on public repositories (#1905).
 - `.github/scripts/pr_overlap_detector.py` compares open PRs in the same repository. It recognizes `Fixes #N`, `Closes #N`, `Resolves #N`, and `Refs #N` in titles and bodies; identical head branches; either direction of a stacked head/base branch; at least two shared changed files; or overlapping old-line hunk ranges in one shared file.
 - Pair markers make comments idempotent across retries and either PR event order.
 - The action has read access to repository contents and write access only to PR issue comments. It does not execute PR code.

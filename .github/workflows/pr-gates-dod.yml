@@ -5,14 +5,16 @@ name: PR Gates DoD
 # (pr_gates.dod.check_name, default dod/ready-for-review) whose summary
 # names every failed item. It never posts comments.
 
-# Only target/default-branch events run this privileged workflow. Review events
-# can load PR workflow code and must not be added here.
-# Every event checks out the trusted base, never the PR head or merge ref.
+# Only default-branch events run this privileged workflow. pull_request and
+# review events load PR workflow code and must not be added here; GitHub blocks
+# pull_request_target on public repositories (#1905), so pull request events
+# arrive through the permission-less "PR events relay" and its workflow_run.
+# Every event checks out the default branch, never the PR head or merge ref.
 # The script reads PR facts through the API and never executes PR code.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
-    branches: [main, "release/**", "integration/**"]
+  workflow_run:
+    workflows: ["PR events relay"]
+    types: [completed]
   issue_comment:
     types: [created, edited, deleted]
   workflow_dispatch:
@@ -38,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch }}
 
       - uses: actions/setup-python@v6
         with:
@@ -47,12 +49,19 @@ jobs:
       - name: Run pr-gates definition-of-done check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
-          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number || github.event.issue.number || inputs.pr }}
+          EVENT_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          # A relayed run from a fork lists no pull requests: find the open one for its head commit.
+          if [[ -z "$PR_NUMBER" && "$EVENT_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            PR_NUMBER="$(gh api "repos/$REPO/commits/$EVENT_HEAD_SHA/pulls" \
+              --jq '[.[] | select(.state == "open")][0].number // empty')"
+          fi
+          if [[ -z "$PR_NUMBER" ]]; then echo "No open pull request for this event."; exit 0; fi
           python scripts/pr_gates_dod.py \
             --config .github/pr-gates.toml \
-            --repo "${{ github.repository }}" \
+            --repo "$REPO" \
             --pr "$PR_NUMBER" \
             --head-sha "$EVENT_HEAD_SHA" \
             --post

@@ -13,17 +13,20 @@ still gates merge.
 
 ## What runs where
 
-- CI: `.github/workflows/pr-gates-dod.yml` runs on every PR targeting
-  `main`, `release/**`, or `integration/**`, executes
+- CI: `.github/workflows/pr-gates-dod.yml` runs on every PR, executes
   `scripts/pr_gates_dod.py`, and posts one check run named by
   `pr_gates.dod.check_name` (default `dod/ready-for-review`). The posted
   check carries the verdict; the workflow job itself stays green so the
   outcome is reported in one place only.
-- Trust: target events use the base branch's workflow. Issue-comment and
-  manual-dispatch events load the default-branch workflow. Every event
-  explicitly checks out trusted base code. PR review events are excluded
-  because they can load PR workflow code. PR and linked-issue facts are read
-  only through the API. Script/config changes take effect on the trusted branch.
+- Trust: GitHub blocks `pull_request_target` on public repositories, so pull
+  request events (opened, pushed to, reopened, marked ready, edited) arrive
+  through `.github/workflows/pr-events-relay.yml`, which holds no secrets and
+  no permissions; its completion wakes this workflow through `workflow_run`.
+  Relayed, issue-comment and manual-dispatch events all load the
+  default-branch workflow and check out the default branch. Pull request and
+  review events are never triggers here because they load PR workflow code.
+  PR and linked-issue facts are read only through the API. Script/config
+  changes take effect once they are on the default branch.
 - Freshness: PR lifecycle events and PR issue-comment creation, editing, or
   deletion reevaluate the gate. Comments on ordinary issues are ignored. A grade
   is a snapshot: after an approval, dismissal, inline review edit, or new commit

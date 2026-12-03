@@ -1,0 +1,25 @@
+name: PR events relay
+
+# GitHub blocks pull_request_target on public repositories (#1905). pull_request
+# runs the PR's OWN copy of a workflow, so this one holds no secrets and no
+# permissions. Its completion wakes the default-branch copies of "PR Gates DoD",
+# "PR overlap detector" and "Auto-merge" through workflow_run; those read the
+# pull request through the API and never run its code.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions: {}
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Relay pull request event
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "PR #$PR $ACTION at $SHA; the default-branch gates will re-evaluate."

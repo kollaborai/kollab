@@ -4,16 +4,16 @@ name: Auto-merge
 # "dry-run" (unset = off). Judges the PR's CURRENT head SHA against every gate
 # and, only in "on" mode, merges as the configured identity with
 # --match-head-commit. Never --admin, never a ruleset bypass. Never checks out
-# or runs PR code. Every trigger here (pull_request_target, workflow_run,
-# status, workflow_dispatch) runs the DEFAULT-BRANCH copy of this file, so a PR
-# cannot rewrite the gate it is judged by. Reviews arrive via the secret-less
-# "Auto-merge relay" workflow because pull_request_review runs the PR's copy.
+# or runs PR code. Every trigger here (workflow_run, status, workflow_dispatch)
+# runs the DEFAULT-BRANCH copy of this file, so a PR cannot rewrite the gate it
+# is judged by. Pull request events, reviews and label changes arrive via the
+# secret-less "PR events relay" and "Auto-merge relay" workflows: pull_request
+# and pull_request_review run the PR's copy, and GitHub blocks
+# pull_request_target on public repositories (#1905).
 
 on:
-  pull_request_target:
-    types: [ready_for_review, synchronize, labeled, unlabeled, reopened]
   workflow_run:
-    workflows: ["CI", "Auto-merge relay", "PR Gates DoD"]
+    workflows: ["CI", "Auto-merge relay", "PR events relay", "PR Gates DoD"]
     types: [completed]
   status: {}
   workflow_dispatch:
@@ -29,7 +29,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: pr-gates-auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.event.sha || inputs.pr }}
+  group: pr-gates-auto-merge-${{ github.event.workflow_run.head_sha || github.event.sha || inputs.pr }}
   cancel-in-progress: false
 
 jobs:
@@ -56,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EV_PR: ${{ github.event.pull_request.number || inputs.pr }}
+          EV_PR: ${{ inputs.pr }}
           EV_RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
           EV_SHA: ${{ github.event.workflow_run.head_sha || github.event.sha }}
           REVIEW_CONTEXT: ${{ vars.PR_GATES_REVIEW_CONTEXT || 'review/independent' }}
