@@ -20,9 +20,9 @@ def test_bundled_model_catalog_contains_current_reviewed_values():
             "pricing_cached_in": 0.27,
         },
         "qwen/qwen3.6-35b-a3b": {
-            "pricing_in": 0.107,
-            "pricing_out": 0.804,
-            "pricing_cached_in": 0.096,
+            "pricing_in": 0.116,
+            "pricing_out": 0.867,
+            "pricing_cached_in": 0.104,
         },
         "~deepseek/deepseek-pro-latest": {
             "pricing_in": 0.2741,
