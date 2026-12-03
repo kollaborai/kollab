@@ -115,9 +115,15 @@ def test_the_check_tells_a_closed_loop_from_an_unclosed_one():
         "import asyncio\ndef run():\n    loop = asyncio.new_event_loop()\n"
         "    if False:\n        loop.close()\n"
     )
+    deferred_close = (
+        "import asyncio\ndef run(c):\n    loop = asyncio.new_event_loop()\n"
+        "    def cleanup():\n        loop.close()\n"
+        "    return loop.run_until_complete(c)\n"
+    )
     assert _unclosed(ast.parse(closed)) == []
     assert _unclosed(ast.parse(by_class)) == []
     assert _unclosed(ast.parse(left_open)) == [3]
     assert _unclosed(ast.parse(unrelated_close)) == [3]
     assert _unclosed(ast.parse(unnamed)) == [3]
     assert _unclosed(ast.parse(unreachable_close)) == [3]
+    assert _unclosed(ast.parse(deferred_close)) == [3]
