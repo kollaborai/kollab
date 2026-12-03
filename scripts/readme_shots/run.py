@@ -527,12 +527,14 @@ def main() -> int:
     finally:
         if "processes" in locals():
             # The hub shutdown is scoped to the scratch HOME and project root.
-            stop_env = environment(home, project, pythonpath if "pythonpath" in locals() else str(repo_root))
-            subprocess.run([sys.executable, str(repo_root / "main.py"), "--hub", "stop", "all"],
-                           cwd=repo if "repo" in locals() else repo_root, env=stop_env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
-            terminate_owned(home, processes)
-            print("stage scratch processes stopped", flush=True)
+            try:
+                stop_env = environment(home, project, pythonpath if "pythonpath" in locals() else str(repo_root))
+                subprocess.run([sys.executable, str(repo_root / "main.py"), "--hub", "stop", "all"],
+                               cwd=repo if "repo" in locals() else repo_root, env=stop_env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+            finally:
+                terminate_owned(home, processes)
+                print("stage scratch processes stopped", flush=True)
         if cleanup_work:
             shutil.rmtree(work)
         elif args.keep:
