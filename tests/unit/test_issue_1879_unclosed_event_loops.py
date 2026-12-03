@@ -32,7 +32,9 @@ def _same_target(left: ast.expr, right: ast.expr) -> bool:
 
 
 def _closes(scope: ast.AST, targets: list[ast.expr]) -> bool:
-    def contains_reachable_close(node: ast.AST) -> bool:
+    def contains_reachable_close(node: ast.AST, root: ast.AST) -> bool:
+        if node is not root and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            return False
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
@@ -41,14 +43,19 @@ def _closes(scope: ast.AST, targets: list[ast.expr]) -> bool:
         ):
             return True
         if isinstance(node, ast.If):
-            if contains_reachable_close(node.test):
+            if contains_reachable_close(node.test, root):
                 return True
             if isinstance(node.test, ast.Constant):
                 branch = node.body if bool(node.test.value) else node.orelse
-                return any(contains_reachable_close(child) for child in branch)
-        return any(contains_reachable_close(child) for child in ast.iter_child_nodes(node))
+                return any(contains_reachable_close(child, root) for child in branch)
+        return any(contains_reachable_close(child, root) for child in ast.iter_child_nodes(node))
 
-    return contains_reachable_close(scope)
+    if isinstance(scope, ast.ClassDef):
+        # Fixture setup and teardown are separate methods, so inspect each method body
+        # as an entry point while ignoring callbacks nested inside those methods.
+        roots = [scope, *(child for child in scope.body if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef))]
+        return any(contains_reachable_close(root, root) for root in roots)
+    return contains_reachable_close(scope, scope)
 
 
 def _unclosed(tree: ast.Module) -> list[int]:
