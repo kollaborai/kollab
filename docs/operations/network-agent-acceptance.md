@@ -101,8 +101,10 @@ opaque `endpoints`), and `checks`. The source run also has `commit` as a
 check names in the table above. Each check has an `outcome`, exact `boundary`,
 and a non-empty `evidence` array; every evidence object has a unique non-empty
 string `id` across the whole manifest. Within each `task_reply`, the records
-share a non-empty string `task_id`; include a sender record, a receiver record
-with `tool`, and a sender record with `result`. Cancellation sets
+share a non-empty string `task_id` and include separate `event` categories:
+`sender_task` with a non-empty `sender`, `receiver_tool` with non-empty
+`receiver` and `tool`, and `sender_result` with non-empty `sender` and
+`result`. One event category cannot stand in for another. Cancellation sets
 `late_tool_effect` to the JSON boolean `false` in both runs.
 
 The schema is exercised by
@@ -110,10 +112,10 @@ The schema is exercised by
 Required fields and checks are also described in
 [`docs/specs/network-agent-acceptance.md`](../specs/network-agent-acceptance.md).
 The verifier must reject a report when task evidence is missing, correlation
-IDs disagree, evidence IDs repeat, or the positive case reaches only
-`transport_ping`. It also rejects missing installed-artifact evidence, any
-missing required check, incorrect boundary labels, and cancellation without
-an explicit `late_tool_effect: false`.
+IDs disagree, evidence IDs repeat, task roles collapse into one event category,
+or the positive case reaches only `transport_ping`. It also rejects missing
+installed-artifact evidence, any missing required check, incorrect boundary
+labels, and cancellation without an explicit `late_tool_effect: false`.
 
 ## Limits and capacity
 

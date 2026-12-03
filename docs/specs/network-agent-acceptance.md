@@ -33,8 +33,9 @@ The JSON manifest uses `schema_version: 1`. It records a run ID and exactly two
 run records: one source run with full commit and version, and one installed run
 with verification and version. Each run records at least two controlled
 endpoints and all named checks. Every evidence row has a unique opaque ID.
-Each `task_reply` check must reach the application boundary and include sender
-task, receiver tool, and sender final-result records sharing one task ID.
+Each `task_reply` check must reach the application boundary and include
+separate `sender_task`, `receiver_tool`, and `sender_result` event records
+sharing one task ID. Each category must carry its role-specific fields.
 Required negative/recovery checks and their expected outcome/boundary are
 listed in `docs/operations/network-agent-acceptance.md`.
 
@@ -48,8 +49,8 @@ records.
 
 - If an operator supplies complete, correlated application and boundary
   evidence for both source and installed runs, then verification succeeds.
-- If task evidence is missing, has mismatched task IDs, or repeats an evidence
-  ID, then verification fails.
+- If task evidence is missing, has mismatched task IDs, repeats an evidence ID,
+  or collapses multiple roles into one event category, then verification fails.
 - If the positive case contains only a transport ping or claims a transport
   boundary, then verification fails.
 - If wrong-workspace evidence stops at sender lookup, then it cannot be

@@ -94,12 +94,18 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
             or len(set(task_ids)) != 1
         ):
             errors.append(f"{task_name}: evidence must share one task_id")
-        if not any(record.get("sender") and record.get("task_id") for record in task_evidence):
-            errors.append(f"{task_name}: sender task evidence is required")
-        if not any(record.get("receiver") and record.get("tool") for record in task_evidence):
-            errors.append(f"{task_name}: receiver tool evidence is required")
-        if not any(record.get("sender") and record.get("result") for record in task_evidence):
-            errors.append(f"{task_name}: sender final-result evidence is required")
+        role_fields = {
+            "sender_task": ("sender",),
+            "receiver_tool": ("receiver", "tool"),
+            "sender_result": ("sender", "result"),
+        }
+        for event, fields in role_fields.items():
+            role_records = [record for record in task_evidence if record.get("event") == event]
+            if not role_records or not any(
+                all(isinstance(record.get(field), str) and record[field] for field in fields)
+                for record in role_records
+            ):
+                errors.append(f"{task_name}: {event} evidence with required fields is required")
 
     for name, (outcome, boundary) in _REQUIRED_CHECKS.items():
         check_name = f"{prefix}.{name}"
