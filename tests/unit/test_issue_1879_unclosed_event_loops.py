@@ -101,8 +101,13 @@ def test_the_check_tells_a_closed_loop_from_an_unclosed_one():
         "import asyncio\nclass T:\n    def setUp(self):\n        self.loop = asyncio.new_event_loop()\n"
         "    def tearDown(self):\n        self.loop.close()\n"
     )
+    unreachable_close = (
+        "import asyncio\ndef run():\n    loop = asyncio.new_event_loop()\n"
+        "    if False:\n        loop.close()\n"
+    )
     assert _unclosed(ast.parse(closed)) == []
     assert _unclosed(ast.parse(by_class)) == []
     assert _unclosed(ast.parse(left_open)) == [3]
     assert _unclosed(ast.parse(unrelated_close)) == [3]
     assert _unclosed(ast.parse(unnamed)) == [3]
+    assert _unclosed(ast.parse(unreachable_close)) == [3]
