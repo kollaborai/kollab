@@ -682,6 +682,24 @@ async function record(flow, session, browser, target) {
     }
     throw new Error("the injected hub note did not render");
   };
+  // Debug capture at the moment a prompt update times out: the page, the engine's pending list,
+  // the prompt row's DOM text and every stream entry after the action. It never changes the outcome.
+  const captureStuckPrompt = async (rowId, afterIndex) => {
+    const write = (name, value) => fs.writeFileSync(path.join(dir, name), typeof value === "string" ? value : JSON.stringify(value, null, 2));
+    await page.screenshot({ path: path.join(dir, "failure-page.png") }).catch(() => undefined);
+    const pending = await apiJson(`/sessions/${session}/permissions`).catch((error) => ({ error: String(error) }));
+    write("failure-pending-permissions.json", pending);
+    const rows = await page.evaluate(() => [...document.querySelectorAll("*")]
+      .filter((el) => el.childElementCount === 0 && /Permission required/.test(el.textContent ?? ""))
+      .map((el) => {
+        const box = el.closest("[data-message-id],[data-row-id],[data-role],[data-slot]") ?? el;
+        return { attrs: [...box.attributes].map((a) => `${a.name}=${a.value}`).slice(0, 12), text: box.innerText ?? "" };
+      }));
+    write("failure-prompt-row-dom.json", rows);
+    const net = await page.evaluate(() => window.__rec.net);
+    write("failure-net-after-action.json", net.slice(afterIndex + 1, afterIndex + 401));
+    await mark(`FAILURE CAPTURE ${rowId} pending=${(pending.pending_prompts ?? []).length} domHits=${rows.length}`);
+  };
   const waitForPromptStatusUpdate = async (rowId, initialStatus, afterIndex, timeout = 30000) => {
     const started = Date.now();
     while (Date.now() - started < timeout) {
@@ -690,6 +708,7 @@ async function record(flow, session, browser, target) {
       if (updated) return updated;
       await sleep(250);
     }
+    await captureStuckPrompt(rowId, afterIndex).catch(() => undefined);
     throw new Error(`the prompt row ${rowId} did not receive an updated status after approval`);
   };
   const preserveRecorderState = async (expectedActiveTurn) => page.evaluate((activeTurn) => sessionStorage.setItem(
