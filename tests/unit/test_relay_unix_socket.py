@@ -210,6 +210,7 @@ def test_the_worker_command_serves_on_its_socket_and_removes_it_on_stop(sockdir)
                 except OSError:
                     time.sleep(0.1)
             assert reply is not None and reply.status == 200 and json.loads(reply.read())["origin"] == ORIGIN
+            assert connection.sock is None
             assert mode_of(path) == 0o600
         finally:
             process.send_signal(signal.SIGTERM)

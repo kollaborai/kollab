@@ -671,6 +671,7 @@ def test_the_real_command_listens_on_its_socket_only_and_removes_it_on_stop(tmp_
         assert reply.status == 200 and json.loads(reply.read())["status"] == "ok"
         connection.request("GET", "/.well-known/agent-keys.json")
         assert connection.getresponse().status == 200
+        assert connection.sock is None
     finally:
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=30) == 0

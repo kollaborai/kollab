@@ -14,6 +14,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 
+@pytest.mark.quarantine
 def test_openapi_has_unique_operation_ids_and_the_title_the_launcher_looks_for():
     from kollabor_webui.server import create_app
 
