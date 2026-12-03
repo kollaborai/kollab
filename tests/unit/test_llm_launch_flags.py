@@ -7,7 +7,7 @@ removed outright, not aliased.
 Spec: docs/specs/llm-loadout-live-catalog.md (CLI surface, rules R1-R5).
 """
 
-import pytest
+import asyncio
 import json
 import logging
 import os
@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
 
 from kollabor.cli import parse_arguments
 from kollabor_ai.profile_manager import EFFORT_LEVELS
@@ -192,7 +194,7 @@ class TestAttachFlagPlumbing(unittest.TestCase):
 
 
 def test_cli_loadout_startup_resolves_without_profile_error(
-    tmp_path, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog, request
 ):
     """Exercise real TerminalLLMChat startup, not just source wiring."""
     from kollabor import application as application_module
@@ -252,6 +254,7 @@ def test_cli_loadout_startup_resolves_without_profile_error(
             profile_name="fast-haiku",
             plugin_registry=registry,
         )
+    request.addfinalizer(lambda: asyncio.run(app.cleanup()))
 
     active = app.profile_manager.get_active_profile()
     assert app.profile_manager.active_profile_name == "ghost"
@@ -264,7 +267,7 @@ def test_cli_loadout_startup_resolves_without_profile_error(
 
 
 def _startup_with_default_loadout(
-    tmp_path, monkeypatch, caplog, loadouts, default_loadout
+    tmp_path, monkeypatch, caplog, loadouts, default_loadout, request
 ):
     """Start a real TerminalLLMChat with no --llm and a persisted default loadout."""
     from kollabor import application as application_module
@@ -316,12 +319,13 @@ def _startup_with_default_loadout(
             profile_name=None,
             plugin_registry=registry,
         )
+    request.addfinalizer(lambda: asyncio.run(app.cleanup()))
     return app
 
 
 @pytest.mark.usefixtures("no_unclosed_resources")
 def test_deleted_default_loadout_starts_on_the_active_profile(
-    tmp_path, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog, request
 ):
     """The saved default is an exact name (#964): with 'luna' deleted and only
     'luna-max' saved, the terminal starts on the active profile, not a loadout
@@ -332,6 +336,7 @@ def test_deleted_default_loadout_starts_on_the_active_profile(
         caplog,
         loadouts={"luna-max": {"provider_profile": "ghost", "model": "gpt-6-luna"}},
         default_loadout={"name": "luna", "level": "global"},
+        request=request,
     )
 
     active = app.profile_manager.get_active_profile()
@@ -343,7 +348,7 @@ def test_deleted_default_loadout_starts_on_the_active_profile(
 
 @pytest.mark.usefixtures("no_unclosed_resources")
 def test_default_matching_no_loadout_logs_a_warning_naming_it(
-    tmp_path, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog, request
 ):
     """A saved default that matches no loadout (#964) is logged by name, so the
     silent fall back to the active profile is visible in the log."""
@@ -353,6 +358,7 @@ def test_default_matching_no_loadout_logs_a_warning_naming_it(
         caplog,
         loadouts={"luna-max": {"provider_profile": "ghost", "model": "gpt-6-luna"}},
         default_loadout={"name": "luna", "level": "global"},
+        request=request,
     )
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
@@ -364,7 +370,7 @@ def test_default_matching_no_loadout_logs_a_warning_naming_it(
 
 @pytest.mark.usefixtures("no_unclosed_resources")
 def test_default_with_different_case_does_not_apply_and_is_logged(
-    tmp_path, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog, request
 ):
     """The saved default is compared exactly (#964): 'Luna' does not apply to a
     saved 'luna', and the fall back is logged naming 'Luna'."""
@@ -374,6 +380,7 @@ def test_default_with_different_case_does_not_apply_and_is_logged(
         caplog,
         loadouts={"luna": {"provider_profile": "ghost", "model": "gpt-6-luna"}},
         default_loadout={"name": "Luna", "level": "global"},
+        request=request,
     )
 
     active = app.profile_manager.get_active_profile()
@@ -383,7 +390,9 @@ def test_default_with_different_case_does_not_apply_and_is_logged(
 
 
 @pytest.mark.usefixtures("no_unclosed_resources")
-def test_exact_default_loadout_still_applies_at_startup(tmp_path, monkeypatch, caplog):
+def test_exact_default_loadout_still_applies_at_startup(
+    tmp_path, monkeypatch, caplog, request
+):
     """The guard for the fix above: an exact saved default keeps applying."""
     app = _startup_with_default_loadout(
         tmp_path,
@@ -391,6 +400,7 @@ def test_exact_default_loadout_still_applies_at_startup(tmp_path, monkeypatch, c
         caplog,
         loadouts={"luna-max": {"provider_profile": "ghost", "model": "gpt-6-luna"}},
         default_loadout={"name": "luna-max", "level": "global"},
+        request=request,
     )
 
     active = app.profile_manager.get_active_profile()

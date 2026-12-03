@@ -430,8 +430,9 @@ def test_a_stalled_call_gets_a_second_try_beside_it_and_a_4xx_is_final(monkeypat
         raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
 
     tries.clear()
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(urllib.error.HTTPError) as missing_error:
         asyncio.run(registry._get_cached("/servers/x%2Fy/versions/latest", missing))
+    missing_error.value.close()
     assert len(tries) == 1
 
     def busy(path):
@@ -439,8 +440,9 @@ def test_a_stalled_call_gets_a_second_try_beside_it_and_a_4xx_is_final(monkeypat
         raise urllib.error.HTTPError(path, 503, "Busy", None, None)
 
     tries.clear()
-    with pytest.raises(urllib.error.HTTPError, match="Busy"):
+    with pytest.raises(urllib.error.HTTPError, match="Busy") as busy_error:
         asyncio.run(registry._get_cached("/servers?search=y", busy))
+    busy_error.value.close()
     assert len(tries) == registry.TRIES  # a 5xx is replaced at once, up to TRIES
 
 

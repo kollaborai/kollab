@@ -74,16 +74,33 @@ class Image:
         for writer in self.writers:
             writer.write(_line(event))
 
-    def drop_windows(self):
+    async def drop_windows(self):
         """Close every window's connection; the daemon keeps listening."""
-        for writer in self.writers:
+        writers, self.writers = self.writers, []
+        for writer in writers:
             writer.close()
-        self.writers = []
+        for writer in writers:
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
 
-    def exec_away(self):
+    async def exec_away(self):
         """What a restart in place does to a window: the connection closes and the socket goes away."""
-        self.endpoint.close()
-        self.drop_windows()
+        endpoint, self.endpoint = self.endpoint, None
+        if endpoint is not None:
+            endpoint.close()
+        await self.drop_windows()
+        await _closed(endpoint)
+
+
+async def _closed(endpoint):
+    """Wait for a closed endpoint's listening socket to go; its windows are closed first, so this is short."""
+    if endpoint is not None:
+        try:
+            await asyncio.wait_for(endpoint.server.wait_closed(), 1.0)
+        except Exception:
+            pass
 
 
 def _window(path, alive):
@@ -137,10 +154,16 @@ async def _stop(app, tasks, *images):
     app.running = False
     for task in tasks:
         task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    writer = getattr(app, "_attach_writer", None)
+    if writer is not None:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
     for image in images:
-        if image.endpoint is not None:
-            image.endpoint.close()
-        image.drop_windows()
+        await image.exec_away()
 
 
 @pytest.mark.asyncio
@@ -155,7 +178,7 @@ async def test_window_attaches_again_when_the_daemon_announces_a_restart(sock):
 
         first.send({"type": "daemon_restarting", "identity": "sunstone", "seq": 42})
         await asyncio.sleep(0.2)
-        first.exec_away()
+        await first.exec_away()
         await asyncio.sleep(0.8)  # the gap between the old image and the new one
         await second.start()
         await _until(lambda: "new image line" in _texts(shown))  # seq 1 after seq 42: not fenced out
@@ -205,7 +228,7 @@ async def test_window_attaches_again_while_the_pid_is_alive_and_nobody_announced
         await app._initialize_attach_proxy()
         await _until(lambda: "old line" in _texts(shown))
 
-        daemon.drop_windows()  # the daemon lives and still listens: only the connection went
+        await daemon.drop_windows()  # the daemon lives and still listens: only the connection went
         await _until(lambda: len(daemon.attaches) == 2)
         daemon.send(_message(43, "after"))
         await _until(lambda: "after" in _texts(shown))
@@ -228,7 +251,7 @@ async def test_window_still_says_daemon_exited_once_the_pid_is_gone(sock):
     try:
         await app._initialize_attach_proxy()
         await _until(lambda: "old line" in _texts(shown))
-        daemon.exec_away()
+        await daemon.exec_away()
         await _until(lambda: app.running is False)
         assert "sunstone disconnected — daemon exited" in _texts(shown)
         assert "attach_client_shutdown" in scheduled
@@ -244,7 +267,7 @@ async def test_window_that_cannot_tell_the_pid_keeps_the_old_quick_exit(sock):
     try:
         await app._initialize_attach_proxy()
         await _until(lambda: "old line" in _texts(shown))
-        daemon.exec_away()
+        await daemon.exec_away()
         await _until(lambda: app.running is False, seconds=5.0)  # no 30 s wait for an unknown pid
         assert "sunstone disconnected — daemon exited" in _texts(shown)
     finally:
@@ -264,7 +287,7 @@ async def test_window_gives_up_after_a_bounded_wait_with_one_true_line(sock, mon
         await _until(lambda: "old line" in _texts(shown))
         first.send({"type": "daemon_restarting", "identity": "sunstone", "seq": 42})
         await asyncio.sleep(0.2)
-        first.exec_away()  # nothing ever listens again
+        await first.exec_away()  # nothing ever listens again
         await _until(lambda: app.running is False, seconds=8.0)
 
         texts = _texts(shown)
@@ -284,7 +307,7 @@ async def test_detaching_with_ctrl_z_is_not_mistaken_for_a_restart(sock):
         await app._initialize_attach_proxy()
         await _until(lambda: "old line" in _texts(shown))
         app._attach_detaching = True
-        daemon.drop_windows()
+        await daemon.drop_windows()
         await _until(lambda: all(task.done() for task in tasks), seconds=5.0)
         assert len(daemon.attaches) == 1  # it did not attach again
         assert not [t for t in _texts(shown) if "reconnect" in t or "Restart" in t]

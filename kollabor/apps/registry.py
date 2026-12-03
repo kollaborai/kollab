@@ -152,6 +152,8 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
             for future in done:
                 exc = future.exception()
                 if exc is None:
+                    if isinstance(failure, urllib.error.HTTPError):
+                        failure.close()
                     data = future.result()
                     _cache[path] = (time.monotonic(), data)
                     while len(_cache) > CACHE_ENTRIES:
@@ -160,8 +162,12 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
                 if not isinstance(exc, (OSError, ValueError)) or (
                     isinstance(exc, urllib.error.HTTPError) and exc.code < 500
                 ):
+                    if failure is not exc and isinstance(failure, urllib.error.HTTPError):
+                        failure.close()
                     raise exc
                 logger.debug("MCP Registry call %s: a try failed: %s", path, exc)
+                if failure is not exc and isinstance(failure, urllib.error.HTTPError):
+                    failure.close()
                 failure = exc
     finally:
         for future in running:

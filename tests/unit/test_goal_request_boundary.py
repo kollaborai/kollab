@@ -80,7 +80,7 @@ def boundary(tmp_path):
         command_executor=SlashCommandExecutor(registry),
         display_tap=SimpleNamespace(publish=lambda event: events.append(event)),
     )
-    yield SimpleNamespace(
+    boundary = SimpleNamespace(
         store=store,
         service=service,
         profile=profile,
@@ -92,7 +92,10 @@ def boundary(tmp_path):
         bus=bus,
         identity=identity,
     )
-    store.close()
+    yield boundary
+    boundary.store.close()
+    if boundary.store is not store:
+        store.close()
 
 
 def message(text, raw=b"image-A", kind="image"):
