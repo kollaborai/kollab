@@ -33,7 +33,12 @@ def smoke_info() -> dict:
 def test_the_smoke_web_ui_carries_every_field_the_desktop_app_checks(monkeypatch):
     monkeypatch.delenv("KOLLAB_DESKTOP_CHANNEL", raising=False)
     source = (REPO / "desktop/src-tauri/src/desktop.rs").read_text()
-    checked = set(re.findall(r'v\["info"\]\["([^"]+)"\]', source.split("fn webui_running", 1)[1].split("\n}\n", 1)[0]))
+    checked = set(
+        re.findall(
+            r'v\["info"\]\["([^"]+)"\]',
+            source.split("fn webui_running", 1)[1].split("\n}\n", 1)[0],
+        )
+    )
     real = create_app(
         transport=httpx.MockTransport(lambda _: httpx.Response(200)),
         bind_hosts=["127.0.0.1"],
@@ -41,4 +46,6 @@ def test_the_smoke_web_ui_carries_every_field_the_desktop_app_checks(monkeypatch
     served = smoke_info()
 
     assert {"title", "x-kollab-channel"} <= checked
-    assert {key: served.get(key) for key in checked} == {key: real[key] for key in checked}
+    assert {key: served.get(key) for key in checked} == {
+        key: real[key] for key in checked
+    }

@@ -18,7 +18,8 @@ from pathlib import Path
 class SmokeUI(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/openapi.json"):
-            body, mime = b'{"info":{"title":"Kollab WebUI"}}', "application/json"
+            # The app attaches only to a web UI that names its own release channel (#1448).
+            body, mime = b'{"info":{"title":"Kollab WebUI","x-kollab-channel":"stable"}}', "application/json"
         else:
             body, mime = (
                 b'<!doctype html><title>Kollab package smoke</title><div id="root"><p>Ready</p></div>',
