@@ -45,6 +45,9 @@ class JoinRequestRow:
     device: str
     fingerprint: str
     categories: tuple[str, ...] = ()
+    # The offer the request used (#1844): crosses the local RPC like
+    # ``enrollment_id`` and is never rendered. "" from an older daemon.
+    offer_id: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +99,7 @@ class ConnectSnapshot:
                     "device": row.device,
                     "fingerprint": row.fingerprint,
                     "categories": list(row.categories),
+                    "offer_id": row.offer_id,
                 }
                 for row in self.requests
             ],
@@ -142,12 +146,12 @@ class ConnectSnapshot:
             raise ValueError("invalid connect snapshot")
         rows = []
         for item in requests:
-            if not isinstance(item, dict) or set(item) != {
-                "enrollment_id",
-                "device",
-                "fingerprint",
-                "categories",
-            }:
+            required = {"enrollment_id", "device", "fingerprint", "categories"}
+            # An older daemon sends no offer_id.
+            if not isinstance(item, dict) or not required <= set(item) <= required | {"offer_id"}:
+                raise ValueError("invalid connect snapshot")
+            offer_id = item.get("offer_id", "")
+            if not isinstance(offer_id, str) or (offer_id and not _OFFER_ID_RE.fullmatch(offer_id)):
                 raise ValueError("invalid connect snapshot")
             enrollment_id = item["enrollment_id"]
             if not isinstance(enrollment_id, str) or not _WIRE_ID_RE.fullmatch(
@@ -160,6 +164,7 @@ class ConnectSnapshot:
                     device=_wire_text(item["device"]),
                     fingerprint=_wire_text(item["fingerprint"], 32),
                     categories=_wire_texts(item["categories"]),
+                    offer_id=offer_id,
                 )
             )
         trust = _wire_text(value["trust"], 16)
@@ -193,6 +198,12 @@ _WIRE_DOMAIN_MAX = 253
 _WIRE_CONTACT_ROUTE_MAX = _WIRE_DOMAIN_MAX + len("/c/") + 16
 _WIRE_CONTACT_ROUTE_RE = re.compile(r"(?P<domain>[^\s/?#@]+)/c/[0-9a-f]{16}")
 _WIRE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}")
+_OFFER_ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _offer_id(value: Any) -> str:
+    """A pending row's offer id when it has the offer shape, else ""."""
+    return value if isinstance(value, str) and _OFFER_ID_RE.fullmatch(value) else ""
 
 
 def _wire_text(value: Any, limit: int = _WIRE_TEXT_MAX) -> str:
@@ -475,6 +486,7 @@ class RelayCommands:
                 device=getattr(row, "device_name", "") or "",
                 fingerprint=short_fingerprint(getattr(row, "device_key_fingerprint", "")),
                 categories=tuple(getattr(row, "credential_categories", ()) or ()),
+                offer_id=_offer_id(getattr(row, "offer_id", "")),
             )
             for row in self._pending_rows()
         )
