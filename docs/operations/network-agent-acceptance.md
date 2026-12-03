@@ -69,6 +69,12 @@ cannot be verified, report that installed-package acceptance was not established
 
 ## Reporting the result
 
+For network-agent work covered by this guide, completion requires separate
+current-source and installed-package live runs against the exact current build,
+even when the task did not list the runs as acceptance criteria. If either run
+cannot be performed, report the work as incomplete and identify the missing
+run; do not report live acceptance as complete.
+
 Summarize source-mode and installed-package outcomes separately, naming their
 run IDs and exact source or artifact identities. Link each claim to its saved
 record and hashed evidence. State which checks passed and list every failed,
