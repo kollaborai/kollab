@@ -182,6 +182,20 @@ def _include_prereleases() -> bool:
         return False
 
 
+def prereleases_enabled_for_current_install(
+    preference: bool,
+    *,
+    is_binary_install: bool | None = None,
+    is_app_install: bool | None = None,
+) -> bool:
+    """Return whether the configured prerelease channel applies to this install."""
+    if is_binary_install is None:
+        is_binary_install = running_binary() is not None
+    if is_app_install is None:
+        is_app_install = app_launcher() is not None
+    return preference is True and is_binary_install and not is_app_install
+
+
 def _release_to_install() -> dict:
     """The release an upgrade installs: the latest stable one, or the newest including nightlies."""
     if not _include_prereleases():

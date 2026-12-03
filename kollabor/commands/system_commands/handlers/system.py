@@ -1302,7 +1302,7 @@ Platform: {version_info['platform']}"""
             import os
             import sys
 
-            from ....updates import run_auto_update
+            from ....updates import prereleases_enabled_for_current_install, run_auto_update
 
             # Reuse the release cache that produced the startup update notice.
             # A successful pip command can still leave an older release
@@ -1320,7 +1320,7 @@ Platform: {version_info['platform']}"""
                     )
                     is True
                 )
-                include_prereleases = (
+                include_prereleases = prereleases_enabled_for_current_install(
                     config_service.get("kollabor.updates.include_prereleases", False)
                     is True
                 )
