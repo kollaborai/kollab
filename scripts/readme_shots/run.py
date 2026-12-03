@@ -293,7 +293,7 @@ def terminate_owned(home: Path, processes: list[subprocess.Popen]) -> None:
         for process in psutil.process_iter(["pid", "environ"]):
             try:
                 process_env = process.info.get("environ") or process.environ()
-                if process_env.get("HOME") == str(home):
+                if process.pid != os.getpid() and process_env.get("HOME") == str(home):
                     owned.append(process)
             except (psutil.AccessDenied, psutil.NoSuchProcess):
                 continue
