@@ -6928,16 +6928,20 @@ class HubPlugin(BasePlugin):
                     # discover_agents, etc.) and attempt reconnection.
                     if self._socket_server and self._identity:
                         sock_path = str(self._socket_server.socket_path)
-                        if sock_path and not os.path.exists(sock_path):
+                        if sock_path and not self._socket_server.socket_path_matches_bound_socket():
                             logger.warning(
-                                f"Socket vanished: {sock_path}. "
+                                f"Socket path changed: {sock_path}. "
                                 "Attempting reconnection..."
                             )
                             try:
-                                await self._socket_server.stop()
-                                new_path = await self._socket_server.start()
-                                self._identity.socket_path = new_path
-                                logger.info(f"Socket reconnected: {new_path}")
+                                if await self._socket_server.reconnect_if_socket_path_changed():
+                                    self._identity.socket_path = str(
+                                        self._socket_server.socket_path
+                                    )
+                                    logger.info(
+                                        "Socket reconnected: %s",
+                                        self._identity.socket_path,
+                                    )
                             except Exception as e:
                                 logger.error(f"Socket reconnection failed: {e}")
 
