@@ -143,7 +143,7 @@ messages, so a bubble or reply shown twice is counted exactly:
 | `prompt-turn-ended` | Opens a permission prompt, then another client ends the turn; the engine parks the prompt (it stays open by design) and the prompt row must show that parked update without a remount |
 | `prompt-stale-stop` | Answers a first prompt, opens a second, then sends a Stop carrying the first prompt's owner; the second prompt must stay open |
 | `compact` | Seeds enough short turns, compacts the conversation, then sends again |
-| `goal-reload` | Reloads while a native `/goal` runs. It needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable |
+| `goal-reload` | **NOT RUNNABLE** with the fake model (reported, not run; reason in `NOT_RUNNABLE_FLOWS` in `scripts/chat-recorder.mjs`). It reloads while a native `/goal` runs and needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable. Blocked: the fake model cannot complete a goal, so the goal auto-continues and the cleanup `/goal clear` never runs, and the page gets no initial stream snapshot after reload |
 | `hub-note` | Sends a hub note to the selected agent while the page's turn is running |
 
 Run one flow or `all` against a runtime matrix by naming one sidebar identity
