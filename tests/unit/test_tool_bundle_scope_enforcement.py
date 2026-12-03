@@ -8,14 +8,7 @@ from kollabor_ai.response_parser import ResponseParser
 
 def _run_async(coro):
     """Run a coroutine, handling event loop teardown from other tests."""
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError("loop closed")
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    return loop.run_until_complete(coro)
+    return asyncio.run(coro)  # its own loop, closed when the call returns (#1879)
 
 
 def _make_executor() -> ToolExecutor:

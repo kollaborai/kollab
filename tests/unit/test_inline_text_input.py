@@ -195,10 +195,6 @@ class TestInlineTextInputIntegration(unittest.TestCase):
         if editor.is_confirmed():
             import asyncio
 
-            try:
-                asyncio.get_event_loop()
-            except RuntimeError:
-                asyncio.set_event_loop(asyncio.new_event_loop())
             asyncio.run(save_callback(editor.get_value()))
 
         self.assertEqual(saved_values, ["initialX"])

@@ -179,14 +179,7 @@ class FakeCoordinator:
 
 
 def _run(coro):
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError("loop closed")
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    return loop.run_until_complete(coro)
+    return asyncio.run(coro)  # its own loop, closed when the call returns (#1879)
 
 
 # ============================================================

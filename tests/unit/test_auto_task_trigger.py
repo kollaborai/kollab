@@ -327,7 +327,7 @@ class TestReceiverMint:
             REAL_HANDOFFS["zircon_tool_schema"],
             metadata={"task_assignment": True},  # sender classified it
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         # Untagged -> OPEN, claimable, supervisor-visible.
@@ -348,7 +348,7 @@ class TestReceiverMint:
             "please handle the restart-recovery suite",
             metadata={"task_assignment": True, "task_id": "548b2bd3"},
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         card = plugin._task_ledger.get("548b2bd3")
@@ -381,7 +381,7 @@ class TestReceiverMint:
             "[task reminder] new task: finish the thing",
             from_identity="task-cron",
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         assert plugin._task_ledger.get_open() == []
@@ -396,7 +396,7 @@ class TestReceiverMint:
             REAL_HANDOFFS["lapis_tauri"],
             metadata={"task_assignment": True},
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         fresh = TaskLedger(tasks_dir=str(tmp_path / "tasks"))
