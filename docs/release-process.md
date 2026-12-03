@@ -301,6 +301,10 @@ Homebrew prefix for inspection.
       files, and the installed release binary reports X.Y.Z. The tag resolves to
       the recorded release merge; any later main SHA and source version are reported.
 - [ ] Create follow-up issues for deferred work.
+- [ ] The `README shots` workflow ran after `Publish release` finished. It captures the README
+      screenshots from the released code with scripted agents (`scripts/readme_shots/`) and pushes a
+      `docs/readme-shots-*` branch when an image changed. Look at every image, then open and merge
+      that branch's PR, or delete the branch if the images are not good.
 - [ ] Confirm installation instructions still work from a fresh environment.
 - [ ] Confirm the changelog entry is visible and human-readable.
 - [ ] Confirm support/security links point to public destinations.

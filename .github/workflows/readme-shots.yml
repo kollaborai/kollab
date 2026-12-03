@@ -1,0 +1,189 @@
+name: README shots
+
+# Stage the scripted demo stack, capture the README screenshots, and propose them (#1846).
+#
+# Triggers:
+#   - after "Publish release" finishes successfully: capture from the newest stable release tag.
+#     A plain `release: published` trigger would never fire, because the publishing workflow
+#     creates the GitHub Release with the workflow token and such events start no workflows.
+#   - manual dispatch: capture from any ref.
+#   - pull requests that touch the capture scripts or this file: capture only, as the self-test.
+#
+# The capture needs no login, no API key and no model service: every agent in the story is scripted.
+on:
+  workflow_run:
+    workflows: ["Publish release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag, branch or SHA to capture from (empty: the newest stable release tag)"
+        required: false
+        type: string
+      propose:
+        description: "Push a branch with the changed docs/media files"
+        required: false
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - "scripts/readme_shots/**"
+      - ".github/workflows/readme-shots.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readme-shots-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  capture:
+    name: readme-shots/capture
+    # The agent gems are WebGL. The arm64 macOS runner has a GPU; a Linux runner draws the flat fallback.
+    runs-on: macos-15
+    timeout-minutes: 30
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    outputs:
+      source_ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Pick the source ref
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            ref="$PR_SHA"
+          elif [ -n "${INPUT_REF:-}" ]; then
+            ref="$INPUT_REF"
+          else
+            # Newest release that is neither a draft nor a prerelease (nightlies are prereleases).
+            ref=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+              --limit 1 --json tagName --jq '.[0].tagName')
+          fi
+          [ -n "$ref" ] || { echo "::error::no source ref"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Capturing from \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.ref.outputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install workspace
+        run: uv sync --all-packages --extra dev
+
+      - name: Install frontend dependencies
+        working-directory: packages/kollabor-webui/frontend
+        run: npm ci
+
+      - name: Capture
+        env:
+          KOLLAB_NO_KEYRING: "1"
+        run: |
+          set -euo pipefail
+          # A release tag older than the capture scripts has nothing to run.
+          if [ ! -f scripts/readme_shots/run.py ]; then
+            echo "::error::scripts/readme_shots/run.py is not in this ref"
+            exit 1
+          fi
+          uv run --with pip --with pillow python scripts/readme_shots/run.py --out "$RUNNER_TEMP/readme-shots"
+
+      - name: List the shots
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/readme-shots/manifest.json" ]; then
+            {
+              echo '```json'
+              cat "$RUNNER_TEMP/readme-shots/manifest.json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No manifest: the capture did not finish." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: readme-shots
+          path: ${{ runner.temp }}/readme-shots
+          if-no-files-found: warn
+          retention-days: 30
+
+  propose:
+    name: readme-shots/propose
+    needs: capture
+    # Never on the pull-request self-test; on a manual run only when asked.
+    if: >-
+      github.event_name == 'workflow_run' ||
+      (github.event_name == 'workflow_dispatch' && inputs.propose)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: readme-shots
+          path: ${{ runner.temp }}/readme-shots
+
+      - name: Push a branch with the changed images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ needs.capture.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          shots="$RUNNER_TEMP/readme-shots"
+          for name in hero-dark shot-acp-dark shot-apps-dark shot-mobile-dark shot-roster-dark; do
+            [ -f "$shots/$name.webp" ] || { echo "::error::missing $name.webp"; exit 1; }
+            cp "$shots/$name.webp" "docs/media/$name.webp"
+          done
+          if git diff --quiet -- docs/media; then
+            echo "The captured images match docs/media; nothing to propose." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          safe=$(printf '%s' "$SOURCE_REF" | tr -c 'A-Za-z0-9._-' '-')
+          branch="docs/readme-shots-$safe-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -- docs/media/hero-dark.webp docs/media/shot-acp-dark.webp docs/media/shot-apps-dark.webp \
+            docs/media/shot-mobile-dark.webp docs/media/shot-roster-dark.webp
+          git commit -m "docs(readme): refresh screenshots from $SOURCE_REF (refs #1846)"
+          git push origin "$branch"
+          title="docs(readme): refresh screenshots from $SOURCE_REF"
+          body="README screenshots captured by the README shots workflow from \`$SOURCE_REF\` (run $GITHUB_RUN_ID). Every agent in the story is scripted. Look at each image before merging.
+
+          Refs #1846"
+          # Opening the PR needs the repository setting that lets Actions create pull requests.
+          # Without it the branch is still pushed, and the summary carries the link to open it by hand.
+          if url=$(gh pr create --draft --base main --head "$branch" --title "$title" --body "$body" 2>/dev/null); then
+            echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "Pushed branch \`$branch\`. Actions may not open pull requests in this repository, so open it here:"
+              echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
