@@ -1260,19 +1260,24 @@ export default function App({ contained = false }: { contained?: boolean } = {})
    * koordinator of that network's folder to carry it first (GET /sessions `network`). */
   const selectRemote = async (handle: string): Promise<boolean> => {
     openedRef.current = true;
+    const operation = ++operationRef.current;
     setOpening({ id: handle });
     try {
       if (await prepareRemoteOpen(api, network, handle, selectedProfile || "default") === "open") {
+        if (operation !== operationRef.current) return false;
         return selectSession(handle);
       }
+      if (operation !== operationRef.current) return false;
       const deadline = Date.now() + 45_000;
       let liveSince = 0;
       while (Date.now() < deadline) {
         const result = await api.listSessions();
+        if (operation !== operationRef.current) return false;
         const now = networkOf(result.network ?? { device: "", remote: [] }, handle);
         const remote = now.live ? now.agents : [];
         if (remote.some((agent) => agent.handle === handle && agent.state !== "offline")) {
           await loadSessions();
+          if (operation !== operationRef.current) return false;
           return selectSession(handle);
         }
         // A carrier that just joined answers before its relay directory arrives (read every
@@ -1282,11 +1287,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         if (now.live && !liveSince) liveSince = Date.now();
         if (liveSince && Date.now() - liveSince > 25_000 && remote.some((agent) => agent.handle === handle)) break;
         await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (operation !== operationRef.current) return false;
       }
       await loadSessions();
+      if (operation !== operationRef.current) return false;
       setOpening({ id: handle, error: `${handle} is not on the network right now.` });
     } catch (reason) {
-      setOpening({ id: handle, error: errorText(reason) });
+      if (operation === operationRef.current) {
+        setOpening({ id: handle, error: errorText(reason) });
+      }
     }
     return false;
   };
