@@ -204,6 +204,27 @@
       ]
     },
     {
+      "name": "Terminal over the request transport",
+      "controls": [
+        "Code panel Terminal screen in a proxied web UI",
+        "terminal input"
+      ],
+      "states": [
+        "attached session opens a terminal link",
+        "typed command sent by request",
+        "output rendered from the poll",
+        "no terminal WebSocket"
+      ],
+      "status": "automated",
+      "suites": [
+        "terminal-request-transport"
+      ],
+      "coverage": [
+        "tests/terminal-request-transport-1896-browser-proof.mjs",
+        "tests/terminal-http-socket-1896.test.ts"
+      ]
+    },
+    {
       "name": "Agent sidebar",
       "controls": [
         "agent rows",
