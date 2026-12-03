@@ -112,7 +112,9 @@ peer. Within each `task_reply`, the records
 share a non-empty string `task_id` and include separate `event` categories:
 `sender_task` with a non-empty `sender`, `receiver_tool` with non-empty
 `receiver` and `tool`, and `sender_result` with non-empty `sender` and
-`result`. One event category cannot stand in for another. Cancellation sets
+`result`. The sender value must match between `sender_task` and `sender_result`,
+and the receiver value must match between `sender_task` and `receiver_tool`.
+One event category cannot stand in for another. Cancellation sets
 `late_tool_effect` to the JSON boolean `false` in both runs.
 
 The schema is exercised by

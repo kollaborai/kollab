@@ -128,17 +128,45 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
         ):
             errors.append(f"{task_name}: evidence must share one task_id")
         role_fields = {
-            "sender_task": ("sender",),
+            "sender_task": ("sender", "receiver"),
             "receiver_tool": ("receiver", "tool"),
             "sender_result": ("sender", "result"),
         }
+        role_records: dict[str, list[dict]] = {}
         for event, fields in role_fields.items():
-            role_records = [record for record in task_evidence if record.get("event") == event]
-            if not role_records or not any(
+            event_records = [record for record in task_evidence if record.get("event") == event]
+            role_records[event] = event_records
+            if not event_records or not any(
                 all(isinstance(record.get(field), str) and record[field] for field in fields)
-                for record in role_records
+                for record in event_records
             ):
                 errors.append(f"{task_name}: {event} evidence with required fields is required")
+        sender_task = role_records["sender_task"]
+        receiver_tool = role_records["receiver_tool"]
+        sender_result = role_records["sender_result"]
+        task_senders = {
+            record["sender"] for record in sender_task if isinstance(record.get("sender"), str)
+        }
+        result_senders = {
+            record["sender"] for record in sender_result if isinstance(record.get("sender"), str)
+        }
+        task_receivers = {
+            record["receiver"]
+            for record in sender_task
+            if isinstance(record.get("receiver"), str)
+        }
+        tool_receivers = {
+            record["receiver"]
+            for record in receiver_tool
+            if isinstance(record.get("receiver"), str)
+        }
+        if (
+            len(task_senders) != 1
+            or task_senders != result_senders
+            or len(task_receivers) != 1
+            or task_receivers != tool_receivers
+        ):
+            errors.append(f"{task_name}: sender and receiver identities must correlate")
 
     for name, (outcome, boundary) in _REQUIRED_CHECKS.items():
         check_name = f"{prefix}.{name}"

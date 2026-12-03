@@ -36,6 +36,8 @@ endpoints and all named checks. Every evidence row has a unique opaque ID.
 Each `task_reply` check must reach the application boundary and include
 separate `sender_task`, `receiver_tool`, and `sender_result` event records
 sharing one task ID. Each category must carry its role-specific fields.
+The sender identity must match between `sender_task` and `sender_result`, and
+the receiver identity must match between `sender_task` and `receiver_tool`.
 Every negative/recovery check must also carry its scenario-specific event
 category and fields: receiver rejection and reason, replay record, duplicate
 task, correlated cancellation and no-effect events, recovered task and result,
