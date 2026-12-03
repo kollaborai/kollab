@@ -799,6 +799,11 @@ class QueueProcessor:
         self.dropped_messages = 0
         self.is_processing = False
         self.turn_completed = False
+        # Pipe runs may bound provider requests without changing interactive,
+        # service, or unattended agent turns.
+        self.pipe_turn_limit: int | None = None
+        self.pipe_turn_count = 0
+        self.pipe_turn_limit_reached = False
         # Stop-hook block state (#357): `stop_hook_active` marks a Stop event
         # fired on a continuation the hook itself requested (Claude Code
         # parity, hooks read it on stdin), the counter caps blocks per turn.
@@ -2809,16 +2814,40 @@ class QueueProcessor:
         that exception, so one identical retry is safe. A non-timeout
         failure is re-raised untouched, and so is a second timeout.
         """
+        if self.pipe_turn_limit is not None:
+            self.pipe_turn_count += 1
         try:
-            return await self._goal_scoped_call_llm(**kwargs)
+            response = await self._goal_scoped_call_llm(**kwargs)
         except Exception as exc:
             if not _is_timeout_exception(exc):
+                raise
+            if (
+                self.pipe_turn_limit is not None
+                and self.pipe_turn_count >= self.pipe_turn_limit
+            ):
+                self.pipe_turn_limit_reached = True
                 raise
             logger.warning(
                 "Provider call timed out (%s); retrying the identical request once",
                 type(exc).__name__,
             )
-        return await self._goal_scoped_call_llm(**kwargs)
+            if self.pipe_turn_limit is not None:
+                self.pipe_turn_count += 1
+            try:
+                response = await self._goal_scoped_call_llm(**kwargs)
+            except Exception as retry_exc:
+                if (
+                    _is_timeout_exception(retry_exc)
+                    and self.pipe_turn_limit is not None
+                    and self.pipe_turn_count >= self.pipe_turn_limit
+                ):
+                    self.pipe_turn_limit_reached = True
+                raise
+        if self.pipe_turn_limit is not None:
+            self.pipe_turn_limit_reached = (
+                self.pipe_turn_count >= self.pipe_turn_limit
+            )
+        return response
 
 
     async def _execute_llm_turn(
@@ -3150,13 +3179,13 @@ class QueueProcessor:
                 ),
                 turn_id=root_turn_id,
             )
-
             # Auto-continue if response was truncated (stop_reason=length)
             continuation_msg_count = 0
             while (
                 getattr(self.api_service, "last_stop_reason", "") == "length"
                 and continuation_count < MAX_CONTINUATIONS
                 and not self.cancel_processing
+                and not self.pipe_turn_limit_reached
             ):
                 continuation_count += 1
 
@@ -3245,7 +3274,6 @@ class QueueProcessor:
                     ),
                     parent_turn_id=root_turn_id,
                 )
-
             # If we continued, merge response and clean up history fragments
             if accumulated_response:
                 # Still cut after the retries, or the continue request came
@@ -3441,6 +3469,11 @@ class QueueProcessor:
             if has_native_tools:
                 logger.info("Processing native tool calls from API response")
                 raw_tool_calls = self.api_service.get_last_tool_calls()
+            if self.pipe_turn_limit_reached:
+                # The capped provider reply is the last visible reply. Do not
+                # execute tools whose result would require another model call.
+                has_native_tools = False
+                raw_tool_calls = []
 
             # Step 2: Parse ALL tags from response text (always runs)
             thinking_duration = time.time() - thinking_start
@@ -3463,6 +3496,8 @@ class QueueProcessor:
                 has_native_tools,
                 reserved_tool_ids=reserved_tool_ids,
             )
+            if self.pipe_turn_limit_reached:
+                all_tools = []
             # Echoes left out of the run still leave the shown text clean.
             hid_text_calls = len(all_tools) < len(parsed_tools)
 
@@ -3488,6 +3523,8 @@ class QueueProcessor:
             # returned native tools, the turn is NOT done -- the model
             # still needs to see the tool results.
             self.turn_completed = parsed_response["turn_completed"]
+            if self.pipe_turn_limit_reached:
+                self.turn_completed = True
             if has_native_tools:
                 self.turn_completed = False
             # First-turn stall revival (#453): a zero-tool reply ending
@@ -3526,6 +3563,8 @@ class QueueProcessor:
                     parent_uuid=parent_uuid,
                 )
             )
+            pipe_budget_stop = getattr(self, "_response_pipe_budget_stop", False)
+            self._response_pipe_budget_stop = False
             if turn_complete:
                 self.turn_completed = True
                 logger.debug("Plugin requested turn completion")
@@ -3545,7 +3584,8 @@ class QueueProcessor:
             pipe_mode = getattr(self.renderer, "pipe_mode", False) is True
             tool_execution_pending = bool(has_native_tools) or bool(all_tools)
             intermediate_pipe_response = pipe_mode and (
-                tool_execution_pending or not self.turn_completed
+                (tool_execution_pending and not pipe_budget_stop)
+                or (not self.turn_completed and not pipe_budget_stop)
             )
             if suppress_display:
                 logger.info("Hub consumed response, display suppressed")
@@ -3596,7 +3636,7 @@ class QueueProcessor:
 
             # Step 6: Execute native tools (batch via native_tools_handler)
             native_results = []
-            if has_native_tools:
+            if has_native_tools and not pipe_budget_stop:
                 tool_count = len(raw_tool_calls)
                 tool_desc = (
                     raw_tool_calls[0].name if tool_count == 1 else f"{tool_count} tools"
@@ -3633,7 +3673,7 @@ class QueueProcessor:
 
             # Step 7: Execute XML tools (incremental)
             xml_tool_results = []
-            if all_tools:
+            if all_tools and not pipe_budget_stop:
                 if not suppress_display:
                     # Execute tools one at a time and display each result
                     # incrementally so the user sees progress in real time.
@@ -3992,7 +4032,9 @@ class QueueProcessor:
             # turn completion happens when the model returns no tool calls, or
             # when a tool ended the turn on purpose (hub_msg wait="true"): the
             # results wait in history and the reply starts the next turn.
-            if self.cancel_processing:
+            if pipe_budget_stop:
+                self.turn_completed = True
+            elif self.cancel_processing:
                 # A Stop or Send Now landed while the tools ran: the cut-off
                 # tool still returns a result, but no model call follows it.
                 self.turn_completed = True
@@ -4440,10 +4482,12 @@ class QueueProcessor:
         """
         suppress_display = False
         turn_complete = False
+        pipe_budget_stop = False
         had_hub_tags = "<hub_msg" in (response_text or "")
         log_tag = f"{log_prefix}_" if log_prefix else ""
 
         if not self.event_bus:
+            self._response_pipe_budget_stop = False
             return clean_response, suppress_display, turn_complete
 
         response_context = await self.event_bus.emit_with_hooks(
@@ -4473,6 +4517,8 @@ class QueueProcessor:
                     suppress_display = True
                 if final_data.get("turn_complete"):
                     turn_complete = True
+                if final_data.get("_pipe_budget_stop"):
+                    pipe_budget_stop = True
                 if "clean_response" in final_data:
                     clean_response = final_data["clean_response"]
                     if had_hub_tags:
@@ -4549,4 +4595,5 @@ class QueueProcessor:
                 # the turn at the call site, as before.
                 self.turn_completed = False
 
+        self._response_pipe_budget_stop = pipe_budget_stop
         return clean_response, suppress_display, turn_complete

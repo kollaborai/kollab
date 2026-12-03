@@ -261,7 +261,7 @@ kollab --as codex --llm codex-cli --detached      # Codex joins as "codex"
 kollab --attach claude                            # open a window on it
 ```
 
-Install the harness and its ACP adapter on that computer and sign in there first; `/llm` shows the exact install command. Both have been run through model, tool, permission, cancel, steering and resume checks, and Codex has answered a request across two devices.
+Install the harness and its ACP adapter on that computer and sign in there first; `/llm` shows the exact install command. The pinned Claude Code adapter has passed the model, tool, permission, cancel, steering and resume checks. As of the 2026-10-18 evidence snapshot, the pinned Codex adapter had a focused live multi-tool check, and its full qualification matrix was still open. Codex has answered a request across two devices.
 
 ### Use Kollab from Zed
 

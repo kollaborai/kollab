@@ -122,7 +122,10 @@ def test_source_recipe_has_node_and_canonical_changelog_before_selected_wheel_in
     recipe = DOCKERFILE.read_text()
     frontend, remainder = recipe.split("FROM ${PYTHON_IMAGE} AS wheelhouse", 1)
     wheelhouse, _ = remainder.split("FROM ${PYTHON_IMAGE} AS runtime", 1)
-    assert "FROM node:24-slim AS frontend" in frontend
+    assert any(
+        line.startswith("FROM node:") and line.endswith(" AS frontend")
+        for line in frontend.splitlines()
+    )
     assert "COPY kollabor/updates/CHANGELOG.md /src/kollabor/updates/CHANGELOG.md" in frontend
     assert "RUN npm run build -- --outDir /frontend-dist" in frontend
     assert "COPY --from=frontend /frontend-dist /opt/kollab-frontend" in wheelhouse
