@@ -242,6 +242,10 @@ install one nightly directly, run `KOLLAB_VERSION=<version> bash install.sh`;
 to go back, turn the setting off and run
 `KOLLAB_VERSION=<release> bash install.sh`.
 
+If `/upgrade` has a newer release cached but the package installer leaves the
+older Kollab version in place, it reports the available and installed versions
+and the Python version used for the attempted upgrade.
+
 ## Project Data Directory
 
 Each project has its own data directory:
