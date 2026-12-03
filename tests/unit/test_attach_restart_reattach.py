@@ -15,6 +15,8 @@ import pytest
 from kollabor.application import TerminalLLMChat
 from kollabor_config import local_ipc
 
+pytestmark = pytest.mark.usefixtures("no_unclosed_resources")
+
 
 @pytest.fixture
 def sock(tmp_path, monkeypatch):

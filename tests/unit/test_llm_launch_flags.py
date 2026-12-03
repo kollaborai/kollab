@@ -7,6 +7,7 @@ removed outright, not aliased.
 Spec: docs/specs/llm-loadout-live-catalog.md (CLI surface, rules R1-R5).
 """
 
+import pytest
 import json
 import logging
 import os
@@ -318,6 +319,7 @@ def _startup_with_default_loadout(
     return app
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_deleted_default_loadout_starts_on_the_active_profile(
     tmp_path, monkeypatch, caplog
 ):
@@ -339,6 +341,7 @@ def test_deleted_default_loadout_starts_on_the_active_profile(
     assert "Applied default loadout" not in caplog.text
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_default_matching_no_loadout_logs_a_warning_naming_it(
     tmp_path, monkeypatch, caplog
 ):
@@ -359,6 +362,7 @@ def test_default_matching_no_loadout_logs_a_warning_naming_it(
     ), warnings
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_default_with_different_case_does_not_apply_and_is_logged(
     tmp_path, monkeypatch, caplog
 ):
@@ -378,6 +382,7 @@ def test_default_with_different_case_does_not_apply_and_is_logged(
     assert "Default loadout 'Luna' matches no saved loadout" in caplog.text
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_exact_default_loadout_still_applies_at_startup(tmp_path, monkeypatch, caplog):
     """The guard for the fix above: an exact saved default keeps applying."""
     app = _startup_with_default_loadout(

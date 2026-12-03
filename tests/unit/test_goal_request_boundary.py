@@ -244,6 +244,7 @@ async def test_cancelled_before_dispatch_remains_recoverable(boundary):
     assert boundary.store.pending_attachment_requests("conversation-a")[0]["request_id"] == pending[0]["request_id"]
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 @pytest.mark.asyncio
 async def test_cancelled_after_commit_returns_same_receipt_on_retry(boundary):
     boundary.bus.block_on = EventType.SLASH_COMMAND_COMPLETE
@@ -755,6 +756,7 @@ async def test_pending_submission_replay_after_restart_and_discard(boundary):
     assert not discarded["accepted"] and "discarded" in discarded["reason"]
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 @pytest.mark.asyncio
 async def test_expired_discarded_submission_is_admitted_and_dispatched_again(boundary):
     now = [1_000_000.0]
@@ -1062,6 +1064,7 @@ async def test_private_image_replay_after_daemon_restart_retains_discard_fence(b
     assert not discarded["accepted"] and "discarded" in discarded["reason"]
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 @pytest.mark.asyncio
 async def test_private_goal_result_is_not_written_to_shared_history(boundary):
     boundary.service.stage_attachment_request(

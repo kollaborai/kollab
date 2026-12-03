@@ -142,6 +142,7 @@ async def test_attach_stream_survives_executor_death(socket_dir, monkeypatch):
         await server.stop()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 @pytest.mark.asyncio
 async def test_attach_stream_ends_cleanly_on_client_disconnect(socket_dir):
     """A dead client still terminates the stream (write error path)."""
