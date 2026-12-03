@@ -6,13 +6,21 @@ joins by a code from folder-home and must list folder-proj's agents under
 computer 1, in folder row folder-proj. Run by proof.sh inside its private
 namespace; exits non-zero on any failed step. Join codes are never printed.
 """
-import json, os, pathlib, re, sys, time
+import json
+import os
+import pathlib
+import re
+import sys
+import time
+
 import httpx
 
 H = os.environ["HOME"]
 H2 = os.environ["KOLLAB_LIVE_HOME2"]
 PORT = int(os.environ.get("KOLLAB_LIVE_ENGINE_PORT", "7494"))
-log = lambda *a: print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+def log(*args):
+    print(time.strftime("%H:%M:%S"), *args, flush=True)
 
 
 def token(home):
@@ -28,7 +36,8 @@ def engine(home, port):
     client = httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=180)
     for _ in range(120):
         try:
-            client.get("/health"); break
+            client.get("/health")
+            break
         except Exception:
             time.sleep(0.5)
     client.headers["Authorization"] = "Bearer " + token(home)
@@ -81,7 +90,14 @@ wait_panel(home, lambda p: p.get("toolbar_actions"), "home hub up")
 started = act(home, "new_network")
 p = wait_panel(home, lambda p: summary(p).get("Connection") == "Connected", "home connected")
 log("home summary", summary(p))
-p = wait_panel(proj, lambda p: any(a["id"].startswith("use_computer_network") for a in p.get("toolbar_actions") or []), "use offered")
+p = wait_panel(
+    proj,
+    lambda p: any(
+        a["id"].startswith("use_computer_network")
+        for a in p.get("toolbar_actions") or []
+    ),
+    "use offered",
+)
 log("proj notice:", p.get("notice"))
 log("proj buttons:", [a["label"] for a in p["toolbar_actions"]])
 use = next(a for a in p["toolbar_actions"] if a["id"].startswith("use_computer_network"))
@@ -90,12 +106,29 @@ result = act(proj, use["id"])
 log(f"join took {time.time() - t0:.1f}s")
 p = wait_panel(proj, lambda p: summary(p).get("Connection") == "Connected", "proj connected")
 log("proj summary", summary(p))
-p = wait_panel(home, lambda p: summary(p).get("Agents On Other Devices", "None") != "None", "home sees proj agents", 120)
+p = wait_panel(
+    home,
+    lambda p: summary(p).get("Agents On Other Devices", "None") != "None",
+    "home sees proj agents",
+    120,
+)
 log("home sees", summary(p).get("Agents On Other Devices"), "| config from:", summary(p).get("Config From"))
-p = wait_panel(proj, lambda p: summary(p).get("Agents On Other Devices", "None") != "None", "proj sees home agents", 120)
+p = wait_panel(
+    proj,
+    lambda p: summary(p).get("Agents On Other Devices", "None") != "None",
+    "proj sees home agents",
+    120,
+)
 log("proj sees", summary(p).get("Agents On Other Devices"), "| config from:", summary(p).get("Config From"))
 time.sleep(20)
-log("proj after 20s", {k: v for k, v in summary(panel(proj)).items() if k in ("Connection", "Config From", "Agents On Other Devices")})
+log(
+    "proj after 20s",
+    {
+        k: v
+        for k, v in summary(panel(proj)).items()
+        if k in ("Connection", "Config From", "Agents On Other Devices")
+    },
+)
 joined = result.get("ok") and result.get("message", "").startswith("Joined ")
 log("one-click join", "PASS" if joined else "FAIL")
 
@@ -134,7 +167,13 @@ while time.time() < end and dev is None:
     if dev is None:
         time.sleep(3)
 shape = [
-    (d.get("device"), [(w.get("label"), [a.get("handle") for a in w.get("agents") or []]) for w in d.get("workspaces") or []])
+    (
+        d.get("device"),
+        [
+            (w.get("label"), [a.get("handle") for a in w.get("agents") or []])
+            for w in d.get("workspaces") or []
+        ],
+    )
     for b in net.get("networks") or [] for d in b.get("devices") or []
 ]
 log("desk sees", shape)
