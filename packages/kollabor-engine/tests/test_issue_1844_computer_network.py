@@ -26,11 +26,11 @@ NO_NETWORK = {
 }
 
 
-def _networked(name: str) -> dict:
+def _networked(name: str, domain: str = "kollabor.ai") -> dict:
     return {
         "panel": "connect",
         "kind": "picker",
-        "summary": [{"label": "Network", "value": f"{name}  via kollabor.ai"}],
+        "summary": [{"label": "Network", "value": f"{name}  via {domain}"}],
         "toolbar_actions": [{"id": "halt", "label": "Halt and Resume"}],
     }
 
@@ -162,6 +162,20 @@ class TestOffered:
         uses = [a for a in body["toolbar_actions"] if a["id"].startswith("use_computer_network")]
         assert [a["label"] for a in uses] == ["Use home-net", "Use work-net"]
         assert body["notice"].endswith("This computer is on home-net, work-net.")
+
+    @pytest.mark.asyncio
+    async def test_distinct_networks_with_the_same_name_get_distinct_buttons(self, client, folder):
+        folder("sess_relay_a", "/Users/me/a", _networked("shared", "relay-a.example"))
+        folder("sess_relay_b", "/Users/me/b", _networked("shared", "relay-b.example"))
+        _new(folder)
+
+        body = (await client.get("/sessions/sess_new/panels/connect")).json()
+
+        uses = [a for a in body["toolbar_actions"] if a["id"].startswith("use_computer_network")]
+        assert [a["label"] for a in uses] == [
+            "Use shared (relay-a.example)",
+            "Use shared (relay-b.example)",
+        ]
 
 
 class TestJoin:
