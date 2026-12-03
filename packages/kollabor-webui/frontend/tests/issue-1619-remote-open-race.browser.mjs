@@ -85,7 +85,9 @@ async function main() {
       { timeout });
       releasePoll();
       await releasedPoll;
-      await view.page.waitForTimeout(250);
+      await view.page.evaluate(() => new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }));
       await waitForSessionReady(view.page, {
         sidebarTitleIncludes: "Second Chat",
         sessionHeading: "Local Coder",
