@@ -666,15 +666,24 @@ def test_the_real_command_listens_on_its_socket_only_and_removes_it_on_stop(tmp_
         assert f"listen   {path}" in banner and "this user only can connect" in banner
         assert (path.stat().st_mode & 0o777) == 0o600
         connection = UnixHTTPConnection(str(path))
-        connection.request("GET", "/relay/v1/health")
-        reply = connection.getresponse()
-        assert reply.status == 200 and json.loads(reply.read())["status"] == "ok"
-        connection.request("GET", "/.well-known/agent-keys.json")
-        assert connection.getresponse().status == 200
+        try:
+            connection.request("GET", "/relay/v1/health")
+            reply = connection.getresponse()
+            assert reply.status == 200 and json.loads(reply.read())["status"] == "ok"
+            connection.request("GET", "/.well-known/agent-keys.json")
+            keys = connection.getresponse()
+            assert keys.status == 200
+            keys.read()
+        finally:
+            connection.close()
         assert connection.sock is None
     finally:
-        process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=30) == 0
+        try:
+            process.send_signal(signal.SIGTERM)
+            assert process.wait(timeout=30) == 0
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
     try:
         assert not path.exists()
     finally:
