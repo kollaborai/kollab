@@ -6,6 +6,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -109,7 +110,7 @@ def environment(home: Path, project: Path, pythonpath: str) -> dict[str, str]:
     ) if key in os.environ}
     env.update({"HOME": str(home), "KOLLAB_PROJECT_ROOT": str(project), "KOLLAB_NO_KEYRING": "1",
                 "KOLLAB_PICKER_WARM": "0", "KOLLAB_WEBUI_NO_BROWSER": "1",
-                "USER": "developer", "LOGNAME": "developer",
+                "USER": "Alex", "LOGNAME": "Alex",
                 "PYTHONPATH": pythonpath, "PYTHONDONTWRITEBYTECODE": "1"})
     env.pop("KOLLAB_WEBUI_HOSTS", None)
     env.pop("KOLLAB_CONFIG_DIR", None)
@@ -141,12 +142,45 @@ def script_story(port: int, llm_port: int) -> None:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="dark",
                                       reduced_motion="reduce")
+        context.add_init_script(
+            "window.localStorage.setItem('kollab.session-panel', 'closed')"
+        )
         page = context.new_page()
         page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(2000)
         dismiss_welcome(page)
-        page.get_by_role("button", name="Koordinator").first.click(timeout=20000)
-        page.locator("textarea").first.fill(STORY)
+        dismiss_notices(page)
+        page.get_by_test_id("new-session-options").click()
+        page.locator("#new-session-gem").click()
+        choices = page.get_by_role("option", name=re.compile(r"^Koordinator(?:\s|$)", re.I))
+        available = next((choices.nth(index) for index in range(choices.count())
+                          if choices.nth(index).is_enabled()), None)
+        if available is None:
+            raise RuntimeError("Koordinator is not available in the New Session picker")
+        available.click()
+        picker_state = page.locator("#new-session-gem").inner_text()
+        print(f"story selected identity {picker_state}", flush=True)
+        if "Koordinator" not in picker_state:
+            raise RuntimeError("New Session picker did not select Koordinator")
+        page.locator("#new-session-agent").click()
+        page.get_by_role("option", name="Koordinator", exact=True).click()
+        bundle_state = page.locator("#new-session-agent").inner_text()
+        print(f"story selected bundle {bundle_state}", flush=True)
+        if bundle_state != "Koordinator":
+            raise RuntimeError("New Session picker did not select the Koordinator bundle")
+        page.get_by_role("button", name="Start Session", exact=True).last.click()
+        composer = page.get_by_role("textbox", name="Message input")
+        try:
+            composer.wait_for(state="visible", timeout=20000)
+        except Exception:
+            print(f"story post-start view {page.locator('body').inner_text()[:3000]}", flush=True)
+            raise
+        placeholder = composer.get_attribute("placeholder") or ""
+        print(f"story composer {placeholder}", flush=True)
+        if not placeholder.startswith("Message Koordinator"):
+            raise RuntimeError("story composer is not scoped to Koordinator")
+        print("agent ready koordinator", flush=True)
+        composer.fill(STORY)
         page.keyboard.press("Enter")
         status_url = f"http://127.0.0.1:{llm_port}/status"
         import urllib.request
@@ -172,13 +206,20 @@ def script_story(port: int, llm_port: int) -> None:
     raise TimeoutError("scripted ACP story did not reach its completed stage")
 
 
+def dismiss_notices(page) -> None:
+    dismiss = page.get_by_role("button", name="Dismiss", exact=True)
+    for _ in range(8):
+        visible = [dismiss.nth(index) for index in range(dismiss.count())
+                   if dismiss.nth(index).is_visible()]
+        if not visible:
+            return
+        visible[0].click(timeout=3000)
+
+
 def dismiss_welcome(page) -> None:
     dialog = page.get_by_role("dialog")
     if dialog.count():
         guide = page.get_by_role("dialog")
-        get_started = guide.get_by_role("button", name="Get Started", exact=True)
-        if get_started.count():
-            get_started.click(timeout=10000)
         guide.get_by_role("button", name="Skip setup").click(timeout=10000)
         guide.wait_for(state="hidden", timeout=10000)
     else:
@@ -188,10 +229,7 @@ def dismiss_welcome(page) -> None:
             dialog = page.get_by_role("dialog")
             dialog.wait_for(state="visible")
             dismiss_welcome(page)
-    start = page.get_by_role("button", name="Start Session", exact=True)
-    if start.count() and start.is_enabled():
-        start.click(timeout=10000)
-    page.get_by_role("textbox", name="Message input").wait_for(state="visible", timeout=10000)
+    # The story explicitly creates Koordinator; do not start the guide's next-free gem.
 
 
 def prepare_repo(root: Path, home: Path, pythonpath: str) -> Path:
@@ -205,6 +243,22 @@ def prepare_repo(root: Path, home: Path, pythonpath: str) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents, encoding="utf-8")
     (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    roster_path = repo / ".kollab/rosters/gems.json"
+    roster_path.parent.mkdir(parents=True, exist_ok=True)
+    base_roster = json.loads(Path(__file__).resolve().parents[2].joinpath(
+        "bundles/rosters/gems.json").read_text(encoding="utf-8"))
+    lapis = next(persona for persona in base_roster["personas"] if persona["name"] == "lapis")
+    personas = [dict(lapis, display_name="Lapis")]
+    for name, display_name, color in (
+        ("koordinator", "Koordinator", [140, 20, 60]),
+        ("claude", "Claude", [235, 205, 20]),
+        ("codex", "Codex", [220, 45, 45]),
+    ):
+        personas.append({"name": name, "display_name": display_name,
+                         "avatar": {"kind": "gem"}, "color": color,
+                         "agent": "coder", "skills": []})
+    base_roster["personas"] = personas
+    roster_path.write_text(json.dumps(base_roster, indent=2) + "\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Demo Developer"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.email", "demo@example.invalid"], cwd=repo, check=True)
@@ -342,17 +396,17 @@ def main() -> int:
         site_dir.mkdir()
         (site_dir / "sitecustomize.py").write_text(
             'import getpass, os, platform, socket\nfrom pathlib import Path\n'
-            'getpass.getuser = lambda: "developer"\n'
+            'getpass.getuser = lambda: "Alex"\n'
             'try:\n import pwd\n _getpwuid = pwd.getpwuid\n'
             ' def _sandbox_pwuid(uid):\n  entry = list(_getpwuid(uid))\n'
-            '  entry[0] = "developer"; entry[5] = os.environ["HOME"]\n'
+            '  entry[0] = "Alex"; entry[5] = os.environ["HOME"]\n'
             '  return pwd.struct_passwd(entry)\n pwd.getpwuid = _sandbox_pwuid\n'
             'except (ImportError, AttributeError):\n pass\n'
             'from kollabor_config import hub_paths\n'
             'hub_paths.hub_socket_root = lambda: Path(os.environ["HOME"]) / ".kollab" / "hub-sockets"\n'
-            'socket.gethostname = lambda: "demo-workspace"\n'
-            'socket.getfqdn = lambda name="": "demo-workspace"\n'
-            'platform.node = lambda: "demo-workspace"\n', encoding="utf-8")
+            'socket.gethostname = lambda: "laptop"\n'
+            'socket.getfqdn = lambda name="": "laptop"\n'
+            'platform.node = lambda: "laptop"\n', encoding="utf-8")
         python_dir = f"python{sys.version_info.major}.{sys.version_info.minor}"
         py_roots = [site_dir, repo_root, *sorted((repo_root / "packages").glob("*/src"))]
         dependency_sites = [root / ".venv/lib" / python_dir / "site-packages"
@@ -363,8 +417,9 @@ def main() -> int:
         pythonpath = os.pathsep.join(str(path) for path in py_roots)
         base_env = environment(home, project, pythonpath)
         config = {"application": {"setup_completed": True},
-                  "plugins": {"hub": {"enabled": True, "user_name": "developer"}},
+                  "plugins": {"hub": {"enabled": True, "user_name": "Alex"}},
                   "kollabor": {"permissions": {"approval_mode": "trust_all"},
+                               "updates": {"check_enabled": False},
                                "llm": {"active_profile": "koordinator", "default_profile": "koordinator",
                                        "profiles": {
                                            "koordinator": {"provider": "custom", "model": "demo-model",
@@ -382,6 +437,24 @@ def main() -> int:
         (home / ".kollab/config.json").write_text(
             json.dumps(config).replace("__LLM__", str(llm_port)), encoding="utf-8")
         (home / ".kollab/connect-guide-seen").touch()
+        roster = json.loads((repo_root / "bundles/rosters/gems.json").read_text(encoding="utf-8"))
+        identities = [persona["name"] for persona in roster["personas"]]
+        identities.extend(("koordinator", "lapis", "claude", "codex"))
+        workspace_key = str(project / "acme-shop")
+        appearance = {
+            "season": "none",
+            "born": {key: {"hat": "none"} for name in identities
+                     for key in (name, f"{name}@{workspace_key}")},
+            "gems": {key: {"hat": "none"} for name in identities
+                     for key in (name, f"{name}@{workspace_key}")},
+        }
+        for name, color in (("claude", [235, 205, 20]), ("codex", [220, 45, 45])):
+            look = {"hat": "none", "avatar": {"kind": "gem"}, "color": color}
+            appearance["gems"][name] = look
+            appearance["gems"][f"{name}@{workspace_key}"] = look
+        (home / ".kollab/hub").mkdir(parents=True, exist_ok=True)
+        (home / ".kollab/hub/appearance.json").write_text(
+            json.dumps(appearance, indent=2) + "\n", encoding="utf-8")
         resolved = {}
         for profile, role in (("claude-code", "claude"), ("codex-cli", "codex")):
             cmd = config["kollabor"]["llm"]["profiles"][profile]["command"]
@@ -414,8 +487,8 @@ def main() -> int:
         print("stage model, engine, and UI ready on runtime-selected ports", flush=True)
 
         cli_env = {**base_env, "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{engine_port}"}
-        for identity, profile in (("koordinator", "koordinator"), ("lapis", "lapis"),
-                                  ("claude", "claude-code"), ("codex", "codex-cli")):
+        for identity, profile in (("lapis", "lapis"), ("claude", "claude-code"),
+                                  ("codex", "codex-cli")):
             argv = [sys.executable, str(repo_root / "main.py"), "--as", identity,
                     "--llm", profile, "--detached"]
             run = subprocess.run(argv, cwd=repo, env=cli_env, capture_output=True, text=True, timeout=45)

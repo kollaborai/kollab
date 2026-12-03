@@ -63,9 +63,6 @@ def dismiss_welcome(page: Page) -> None:
     dialog = page.get_by_role("dialog")
     if dialog.count():
         guide = page.get_by_role("dialog")
-        get_started = guide.get_by_role("button", name="Get Started", exact=True)
-        if get_started.count():
-            get_started.click(timeout=10000)
         guide.get_by_role("button", name="Skip setup").click(timeout=10000)
         guide.wait_for(state="hidden", timeout=10000)
     else:
@@ -75,10 +72,17 @@ def dismiss_welcome(page: Page) -> None:
             dialog = page.get_by_role("dialog")
             dialog.wait_for(state="visible")
             dismiss_welcome(page)
-    start = page.get_by_role("button", name="Start Session", exact=True)
-    if start.count() and start.is_enabled():
-        start.click(timeout=10000)
-    page.get_by_role("textbox", name="Message input").wait_for(state="visible", timeout=10000)
+    # Closing the guide must not launch its "next free gem" session.
+
+
+def dismiss_notices(page: Page) -> None:
+    dismiss = page.get_by_role("button", name="Dismiss", exact=True)
+    for _ in range(8):
+        visible = [dismiss.nth(index) for index in range(dismiss.count())
+                   if dismiss.nth(index).is_visible()]
+        if not visible:
+            return
+        visible[0].click(timeout=3000)
 
 
 def capture(out: Path, port: int) -> None:
@@ -99,6 +103,9 @@ def capture(out: Path, port: int) -> None:
                                           device_scale_factor=scale, color_scheme="dark",
                                           is_mobile=mobile, has_touch=mobile,
                                           reduced_motion="reduce")
+            context.add_init_script(
+                "window.localStorage.setItem('kollab.session-panel', 'closed')"
+            )
             page = context.new_page()
             page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(2500)
@@ -106,11 +113,22 @@ def capture(out: Path, port: int) -> None:
 
         context, page = open_page()
         dismiss_welcome(page)
+        dismiss_notices(page)
         try:
-            page.get_by_role("button", name=re.compile("Koordinator", re.I)).first.click(timeout=20000)
+            page.get_by_role("button", name=re.compile(r"^Koordinator(?:\s|$)", re.I)).first.click(timeout=20000)
         except PlaywrightTimeout:
             page.get_by_text("Koordinator", exact=False).first.click(timeout=10000)
-        page.wait_for_timeout(1000)
+        composer = page.get_by_role("textbox", name="Message input")
+        composer.wait_for(state="visible", timeout=20000)
+        if not (composer.get_attribute("placeholder") or "").startswith("Message Koordinator"):
+            raise RuntimeError("hero composer is not scoped to Koordinator")
+        composer.fill(
+            "Nice. Commit it with a clear message,\n\n"
+            "then open a PR against main.\n\n"
+            "Link the issue in the first line."
+        )
+        page.wait_for_timeout(500)
+        dismiss_notices(page)
         save(page, output / "hero-dark.png", deny)
 
         page.keyboard.press("Escape")
@@ -118,6 +136,7 @@ def capture(out: Path, port: int) -> None:
         if apps.count():
             apps.first.click()
             page.wait_for_timeout(900)
+        dismiss_notices(page)
         save(page, output / "shot-apps-dark.png", deny)
 
         page.keyboard.press("Escape")
@@ -131,7 +150,9 @@ def capture(out: Path, port: int) -> None:
         edit = page.get_by_role("button", name="Edit shop/checkout.py", exact=False)
         if edit.count():
             edit.last.click()
+            edit.last.scroll_into_view_if_needed()
             page.wait_for_timeout(500)
+        dismiss_notices(page)
         save(page, output / "shot-acp-dark.png", deny)
 
         page.keyboard.press("Escape")
@@ -141,6 +162,16 @@ def capture(out: Path, port: int) -> None:
 
         context, mobile = open_page(390, 844, 3, True)
         dismiss_welcome(mobile)
+        dismiss_notices(mobile)
+        sidebar_toggle = mobile.get_by_role("button", name=re.compile("sidebar", re.I))
+        if sidebar_toggle.count() and sidebar_toggle.first.is_visible():
+            sidebar_toggle.first.click()
+            mobile.wait_for_timeout(300)
+        koordinator = mobile.get_by_role("button", name=re.compile("Koordinator", re.I))
+        if koordinator.count():
+            koordinator.first.click()
+            mobile.wait_for_timeout(400)
+        dismiss_notices(mobile)
         save(mobile, output / "shot-mobile-dark.png", deny)
         context.close()
         browser.close()

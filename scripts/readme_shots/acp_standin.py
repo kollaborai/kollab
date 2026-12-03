@@ -17,6 +17,7 @@ class StandIn:
         self.session_id = ""
         self.cwd = Path.cwd()
         self.counter = 0
+        self.completed = False
 
     def send(self, value: dict[str, Any]) -> None:
         self.writer.write(json.dumps(value, separators=(",", ":")) + "\n")
@@ -49,40 +50,60 @@ class StandIn:
             self.send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "method not found"}})
         return method != "exit"
 
-    def tool(self, title: str, kind: str, output: str, raw_input: Any = None) -> None:
+    def tool(
+        self,
+        title: str,
+        kind: str,
+        output: Any,
+        raw_input: Any = None,
+        content: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.counter += 1
         call_id = f"demo-{self.role}-{self.counter}"
         payload = {"toolCallId": call_id, "title": title, "kind": kind,
                    "status": "in_progress", "rawInput": raw_input or {}}
         self.update({"sessionUpdate": "tool_call", **payload})
-        self.update({"sessionUpdate": "tool_call_update", "toolCallId": call_id,
-                     "status": "completed", "rawOutput": output})
+        update = {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                  "status": "completed", "rawOutput": output}
+        if content is not None:
+            update["content"] = content
+        self.update(update)
 
     async def prompt(self, params: dict[str, Any]) -> None:
+        prompt = params.get("prompt") or []
+        text = " ".join(
+            str(part.get("text", "")) for part in prompt if isinstance(part, dict)
+        ) if isinstance(prompt, list) else str(prompt)
+        if self.role != "claude" or self.completed or "find and fix the checkout rounding bug" not in text.lower():
+            return
+        self.completed = True
         cwd = self.cwd
-        if self.role == "claude":
-            self.tool("Search checkout tests", "search", "Found the coupon rounding test.", {"query": "coupon"})
-            self.tool("Read shop/checkout.py", "read", "Reviewed discount_for and checkout_total.",
-                      {"path": "shop/checkout.py"})
-            self.tool("Read tests/test_cart.py", "read", "Confirmed the expected fractional discount.",
-                      {"path": "tests/test_cart.py"})
-            target = cwd / "shop" / "checkout.py"
-            source = target.read_text(encoding="utf-8")
-            old = "return subtotal * percent // 100"
-            new = "return round(subtotal * percent / 100, 2)"
-            if old not in source and new not in source:
-                raise RuntimeError("expected checkout implementation was not found")
-            if old in source:
-                target.write_text(source.replace(old, new), encoding="utf-8")
-            self.tool("Edit shop/checkout.py", "edit", "Preserve cents in percentage discounts.",
-                      {"path": "shop/checkout.py", "edit": "discount_for"})
-            self.tool("Run checkout tests", "execute", "All checkout tests pass.", {"command": "python -m unittest"})
-            answer = "Fixed coupon rounding in shop/checkout.py. The checkout suite passes."
-        else:
-            self.tool("Search changed files", "search", "Found the checkout change.", {"query": "git diff"})
-            self.tool("Read the checkout diff", "read", "Verified fractional cents are retained.",
-                      {"path": "shop/checkout.py"})
-            answer = "Reviewed the checkout diff. The rounding change is correct and the scope is one file."
+        self.tool("Read shop/cart.py", "read", "Read the cart subtotal implementation.",
+                  {"path": "shop/cart.py"})
+        self.tool("Read tests/test_cart.py", "read", "Read the checkout expectations and coupon case.",
+                  {"path": "tests/test_cart.py"})
+        self.tool("python -m unittest -v 2>&1 | tail -30", "execute",
+                  "Ran 5 tests.\nFAILED (failures=1)",
+                  {"command": "python -m unittest -v 2>&1 | tail -30"})
+        self.tool("Read shop/checkout.py", "read", "Found discount_for rounding down with integer division.",
+                  {"path": "shop/checkout.py"})
+        target = cwd / "shop" / "checkout.py"
+        source = target.read_text(encoding="utf-8")
+        old = "return subtotal * percent // 100"
+        new = "return subtotal * percent / 100"
+        if old not in source and new not in source:
+            raise RuntimeError("expected checkout implementation was not found")
+        if old in source:
+            target.write_text(source.replace(old, new), encoding="utf-8")
+        diff = [{"type": "diff", "path": "shop/checkout.py", "oldText": old, "newText": new}]
+        self.tool("Edit shop/checkout.py", "edit", "Updated discount_for.",
+                  {"path": "shop/checkout.py", "edit": "discount_for"}, content=diff)
+        self.tool("python -m unittest 2>&1 | tail -4", "execute",
+                  "Ran 5 tests.\nOK", {"command": "python -m unittest 2>&1 | tail -4"})
+        answer = (
+            "Fixed discount_for in shop/checkout.py:9. Changed // to / so the coupon "
+            "keeps fractional dollars. The suite passes: 5 of 5 tests."
+        )
         for offset in range(0, len(answer), 28):
             self.update({"sessionUpdate": "agent_message_chunk", "content": {
                 "type": "text", "text": answer[offset:offset + 28],

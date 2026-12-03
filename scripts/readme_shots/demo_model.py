@@ -37,15 +37,16 @@ def answer(route: str, body: dict) -> str:
                     "then run the tests. Report the result.</hub_msg>")
         if stage == 2 and "[hub:claude->koordinator]" in text:
             STATE["stage"] = 3
-            return "Claude Code CLI finished. I’m checking the changed files.\n<terminal>git diff --stat</terminal>"
+            return ("Claude Code CLI finished. The diff changes `shop/checkout.py:9`, replacing `//` with `/`.\n"
+                    "<terminal>git diff</terminal>")
         if stage == 3 and result:
             STATE["stage"] = 4
-            return ('The checkout file changed. Lapis will review the patch.\n'
+            return ('Git Diff confirms one changed line. Lapis will review the patch.\n'
                     '<hub_msg to="lapis" wait="true">Review the uncommitted checkout diff and report whether '
                     "the rounding fix is correct.</hub_msg>")
         if stage == 4 and "[hub:lapis->koordinator]" in text:
             STATE["stage"] = 5
-            return "Lapis approved the change. I’m running the suite again.\n" + suite
+            return "Review complete. I’m running the suite again.\n" + suite
         if stage == 5 and result:
             STATE["stage"] = 6
             match = re.search(r"Ran (\d+) tests?", text)
@@ -58,8 +59,10 @@ def answer(route: str, body: dict) -> str:
     if "git diff" in text.lower() and not result:
         return "<terminal>git diff</terminal>"
     if result and "diff --git" in text:
-        return "Reviewed the checkout change. The rounding fix is correct and limited to one file."
-    return "I’m checking the checkout behavior."
+        return ("Reviewed the diff: `shop/checkout.py:9` changes "
+                "`return subtotal * percent // 100` to `return subtotal * percent / 100`. "
+                "One line, nothing else touched. Approve.")
+    return "The checkout fix is ready for review."
 
 
 class Handler(BaseHTTPRequestHandler):
