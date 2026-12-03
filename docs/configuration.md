@@ -141,7 +141,10 @@ The base config is divided into sections:
     "interactive_shell": true
   },
   "tools": {
-    "block_kollab_terminal_spawn": false
+    "block_kollab_terminal_spawn": false,
+    "agent_shell_sandbox": {
+      "network": false
+    }
   },
   "input": {
     "ctrl_c_exit": true,
@@ -160,6 +163,11 @@ The base config is divided into sections:
   }
 }
 ```
+
+Agent terminal shells use the OS sandbox on Linux and macOS, with writes
+limited to the run folder and network access off by default. Set
+`tools.agent_shell_sandbox.network` to `true` to allow network access. If the
+OS sandbox is unavailable, agent shell commands fail closed.
 
 ### Accessing Config Values
 

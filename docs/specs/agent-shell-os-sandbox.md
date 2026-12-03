@@ -1,0 +1,90 @@
+# Agent shell OS sandbox
+
+Issue: #1037  
+Status: Implemented  
+Owner: Kollab agent runtime
+
+## Problem
+
+An agent's terminal shell runs with the Kollab process user's filesystem and
+network access. `trust_all` removes the approval prompt, so prompt-injected text
+can use shell commands to read credentials or modify files outside the run's
+folder. File-tool policies do not constrain arbitrary child processes.
+
+## Goal and non-goals
+
+Every agent terminal shell is confined by the operating system to read-only host
+files, with write access limited to its run folder. Credential directories are
+hidden. Network access is disabled by default and can be enabled by the owner.
+Linux uses bubblewrap and macOS uses Seatbelt. If the platform's enforcement
+mechanism is unavailable, the shell fails closed. Other shell entry points such
+as the owner's `!` command are outside this contract.
+
+## What people see
+
+The background terminal session list and `terminal-status` report
+`OS sandbox: active` and whether network access is on or off. A shell that
+cannot start its sandbox reports that the OS sandbox is unavailable and does
+not execute the requested command.
+
+## Contract
+
+- Owner: `packages/kollabor-agent/src/kollabor_agent/shell_executor.py` applies
+  the OS policy to the process before executing shell text or argv.
+- Linux: bubblewrap mounts the host read-only, makes the run folder writable,
+  masks credential stores and optionally unshares the network namespace.
+- macOS: Seatbelt allows reads, restricts writes to the run folder, denies
+  access to credential stores, and optionally denies network operations.
+- `tools.agent_shell_sandbox.network` defaults to `false`.
+- Background terminal session records include the active sandbox and network
+  state so terminal session listings can display the policy.
+
+## Scenarios
+
+- If an agent reads `~/.kollab/engine.token`, then the OS denies the read.
+- If an agent reads `~/.ssh/id_*` or a configured credential store, then the OS
+  denies the read.
+- If an agent writes inside its run folder, then the write succeeds.
+- If an agent writes elsewhere, then the OS denies the write.
+- If network access is disabled, then the shell cannot connect to a network
+  service; when enabled, network access remains available.
+- If bubblewrap or Seatbelt cannot enforce the sandbox, then no shell command is
+  executed and the run status reports the sandbox as unavailable.
+
+## Failure modes
+
+- Missing bubblewrap: refuse launch and explain the required Linux dependency.
+- Bubblewrap cannot create namespaces: refuse launch; never fall back to an
+  unrestricted shell.
+- Missing Seatbelt launcher: refuse launch; never fall back to an unrestricted
+  shell.
+- Unsupported platform: refuse launch because no OS sandbox is implemented.
+- Missing run folder: refuse launch instead of granting a broader writable root.
+- Malformed sandbox configuration: use network disabled and keep confinement.
+- Repeated shell launch: each process receives the same independent policy.
+
+## Decisions
+
+- Use the native OS sandbox boundary rather than shell-text checks because
+  arbitrary programs and nested shells can bypass command parsing.
+- Default network access to off for unattended agent shells; owners can enable
+  it with `tools.agent_shell_sandbox.network`.
+- Use the terminal tool's resolved working directory as the run folder.
+- Keep the owner-interactive `!` command outside this feature's scope.
+
+## Test plan
+
+- Add user-visible ShellExecutor tests that verify secret reads and outside
+  writes fail while run-folder writes work.
+- Verify network denial and the fail-closed error path using the OS launcher.
+- Verify Linux and macOS launch policies, the network setting, and terminal
+  session list state.
+
+## Docs and changelog fragment
+
+- Update `docs/features/tools/built-in-tools.md`.
+- Add `changes/1037.security.md`.
+
+## Open questions
+
+None.
