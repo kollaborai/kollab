@@ -276,13 +276,15 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   let callId: string | null = null;
   let nextN = 0;
   // Sent frames retain window credit through their ordered playback ACK.
-  const mediaWindow = new Map<number, { id: string; n: number; mic: string; epoch: number; retries: number }>();
+  type MediaRequest = { id: string; n: number; mic: string; epoch: number; retries: number; sent: boolean; inFlight: boolean };
+  const mediaWindow = new Map<number, MediaRequest>();
   const readyResponses = new Map<number, Record<string, unknown>>();
   let nextCommitN = 0;
   let committingEpoch: number | null = null;
   let pendingMic: Uint8Array[] = [];
   let stopping = false;
   let muted = false;
+  let muteBarrier: Set<number> | null = null;
   let outResampler = createResampler(OUT_RATE, MIC_RATE);
   let micResampler = createResampler(MIC_RATE, MIC_RATE);
   let assembler = createFrameAssembler();
@@ -363,6 +365,8 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         await onTickResult(response);
         if (commitEpoch !== epoch) return;
         mediaWindow.delete(n); // playback ACK is part of ordered commit credit
+        muteBarrier?.delete(n);
+        if (muteBarrier?.size === 0) muteBarrier = null;
         nextCommitN = n + 1;
         pumpMic();
       }
@@ -385,15 +389,23 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     void commitResponses(request.epoch);
   };
 
-  const sendTick = (request: { id: string; n: number; mic: string; epoch: number; retries: number }): void => {
+  const sendTick = (request: MediaRequest): void => {
     if (request.epoch !== epoch || request.id !== callId) return;
     Promise.resolve().then(() => {
+      if (mediaWindow.get(request.n) !== request) return;
       if (request.epoch !== epoch || request.id !== callId || muted) throw new Error("Voice stopped or muted.");
+      request.sent = true;
+      request.inFlight = true;
       return transport.callTick({ op: "call_tick", id: request.id, n: request.n, mic: request.mic });
     })
-      .then((response) => acceptTickResponse(request, response))
+      .then((response) => {
+        if (!response) return;
+        request.inFlight = false;
+        acceptTickResponse(request, response);
+      })
       .catch((error: unknown) => {
         if (request.epoch !== epoch || request.id !== callId) return;
+        request.inFlight = false;
         if (muted) return;
         if (request.retries === 0 && !(error instanceof CallError)) {
           request.retries = 1;
@@ -406,7 +418,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
 
   /** Fills the bounded sequence window without passing the oldest uncommitted n. */
   function pumpMic(): void {
-    if (stopping || muted || !callId) return;
+    if (stopping || muted || muteBarrier?.size || !callId) return;
     while (pendingMic.length && mediaWindow.size < MAX_MEDIA_IN_FLIGHT) {
       const oldestUncommitted = mediaWindow.size ? Math.min(...mediaWindow.keys()) : nextN;
       if (nextN > oldestUncommitted + MAX_MEDIA_IN_FLIGHT - 1) return;
@@ -415,7 +427,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         return;
       }
       const n = nextN++;
-      const request = { id: callId, n, mic: toBase64(pendingMic.shift()!.slice()), epoch, retries: 0 };
+      const request = { id: callId, n, mic: toBase64(pendingMic.shift()!.slice()), epoch, retries: 0, sent: false, inFlight: false };
       mediaWindow.set(n, request);
       sendTick(request);
     }
@@ -592,7 +604,22 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       if (muted === nextMuted || !callId || !ctx || !node) return;
       const activeEpoch = epoch;
       const revision = ++muteRevision;
-      if (nextMuted) muted = true;
+      if (nextMuted) {
+        muted = true;
+        const unsent = [...mediaWindow.entries()].filter(([, request]) => !request.sent);
+        if (unsent.length) {
+          const firstUnsentN = Math.min(...unsent.map(([n]) => n));
+          for (const [n] of unsent) {
+            mediaWindow.delete(n);
+            readyResponses.delete(n);
+          }
+          nextN = Math.min(nextN, firstUnsentN);
+        }
+        const awaitingResponses = [...mediaWindow.entries()]
+          .filter(([, request]) => request.sent)
+          .map(([n]) => n);
+        muteBarrier = awaitingResponses.length ? new Set(awaitingResponses) : null;
+      }
       pendingMic = [];
       assembler = createFrameAssembler();
       micResampler = createResampler(ctx.sampleRate, MIC_RATE);
@@ -619,6 +646,9 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         stream = nextStream;
         source = nextSource;
         muted = false;
+        for (const request of mediaWindow.values()) {
+          if (!request.inFlight) sendTick(request);
+        }
       } catch (error) {
         for (const track of nextStream.getTracks()) track.stop();
         throw error;
@@ -629,6 +659,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       epoch++;
       muteRevision++;
       muted = false;
+      muteBarrier = null;
       stopping = true;
       pendingMic = [];
       mediaWindow.clear();
