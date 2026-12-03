@@ -119,3 +119,36 @@ async def test_issue_1802_assistant_route_submits_ordered_send_now_batch(monkeyp
     ]
     assert [message["content"] for message in user_messages] == ["B", "C"]
     assert captured["controller"].errors == []
+
+
+@pytest.mark.asyncio
+async def test_issue_1802_rpc_timeout_reports_batch_members_as_uncertain(monkeypatch):
+    session = _FakeSession([])
+
+    async def timeout_batch(items, *, expected_active_request_ids, on_attempt, on_admission):
+        assert expected_active_request_ids == ("active-a",)
+        on_attempt(0)
+        on_attempt(1)
+        raise TimeoutError("daemon admission response timed out")
+
+    session.send_message_batch = AsyncMock(side_effect=timeout_batch)
+    monkeypatch.setattr(messages, "get_session_registry", lambda: _FakeRegistry(session))
+    captured, _, _ = _install_fake_assistant_stream(monkeypatch)
+    body = messages.AssistantRequest(
+        commands=[
+            {"type": "add-message", "message": {"id": "queued-b", "parts": [{"type": "text", "text": "B"}]}},
+            {"type": "add-message", "message": {"id": "queued-c", "parts": [{"type": "text", "text": "C"}]}},
+        ],
+        state={"messages": []},
+        force_next_turn=True,
+        force_after_request_ids=["active-a"],
+    )
+
+    response = await messages.assistant_transport(session.session_id, body)
+    async for _chunk in response.stream:
+        pass
+
+    assert "Possibly accepted despite the admission error: queued-b." in captured[
+        "controller"
+    ].errors[0]
+    assert "Not submitted: queued-c." in captured["controller"].errors[0]
