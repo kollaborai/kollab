@@ -11,16 +11,29 @@ def test_bundled_model_catalog_contains_current_reviewed_values():
     models = json.loads(REGISTRY.read_text(encoding="utf-8"))["models"]
     expected = {
         "deepseek/deepseek-v4-flash-0731": {
-            "pricing_in": 0.0456,
-            "pricing_out": 0.27,
-            "pricing_cached_in": 0.035,
+            "pricing_in": 0.13,
+            "pricing_out": 0.23,
+            "pricing_cached_in": 0.125,
+        },
+        "deepseek/deepseek-v4-pro-0813": {
+            "pricing_in": 0.2741,
+            "pricing_cached_in": 0.27,
+        },
+        "qwen/qwen3.6-35b-a3b": {
+            "pricing_in": 0.107,
+            "pricing_out": 0.804,
+            "pricing_cached_in": 0.096,
+        },
+        "~deepseek/deepseek-pro-latest": {
+            "pricing_in": 0.2741,
+            "pricing_cached_in": 0.27,
         },
         "reflection/beam-1.0-501b-a23b": {
             "max_output": 943718,
             "pricing_in": 0.3,
             "pricing_cached_in": 0.04,
         },
-        "~deepseek/deepseek-v4-flash-latest": {"max_output": 943718},
+        "~deepseek/deepseek-v4-flash-latest": {"max_output": 384000},
     }
 
     actual = {
