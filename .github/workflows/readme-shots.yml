@@ -3,11 +3,17 @@ name: README shots
 # Stage the scripted demo stack, capture the README screenshots, and propose them (#1846).
 #
 # Triggers:
-#   - after "Publish release" finishes successfully: capture from the newest stable release tag.
-#     A plain `release: published` trigger would never fire, because the publishing workflow
-#     creates the GitHub Release with the workflow token and such events start no workflows.
-#   - manual dispatch: capture from any ref.
+#   - after "Publish release" finishes successfully: the `dispatch` job starts this workflow again
+#     on the newest stable release tag. A plain `release: published` trigger would never fire,
+#     because the publishing workflow creates the GitHub Release with the workflow token and such
+#     events start no workflows.
+#   - manual dispatch: capture from the branch or tag the run is started on
+#     (`gh workflow run readme-shots.yml --ref v1.2.3`).
 #   - pull requests that touch the capture scripts or this file: capture only, as the self-test.
+#
+# The capture job only ever checks out the ref it was started on. It never checks out a ref named
+# by an input or computed at run time, so a run in the default branch's context cannot be made to
+# execute code from somewhere else.
 #
 # The capture needs no login, no API key and no model service: every agent in the story is scripted.
 on:
@@ -16,10 +22,6 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Tag, branch or SHA to capture from (empty: the newest stable release tag)"
-        required: false
-        type: string
       propose:
         description: "Push a branch with the changed docs/media files"
         required: false
@@ -38,40 +40,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  dispatch:
+    name: readme-shots/dispatch
+    # After a successful publish, start this workflow on the release tag itself.
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the capture on the newest stable release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Newest release that is neither a draft nor a prerelease (nightlies are prereleases).
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+            --limit 1 --json tagName --jq '.[0].tagName')
+          [ -n "$tag" ] || { echo "::error::no stable release found"; exit 1; }
+          gh workflow run readme-shots.yml --repo "$GITHUB_REPOSITORY" --ref "$tag" -f propose=true
+          echo "Started the capture on \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+
   capture:
     name: readme-shots/capture
     # The agent gems are WebGL. The arm64 macOS runner has a GPU; a Linux runner draws the flat fallback.
+    if: github.event_name != 'workflow_run'
     runs-on: macos-15
     timeout-minutes: 30
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    outputs:
-      source_ref: ${{ steps.ref.outputs.ref }}
     steps:
-      - name: Pick the source ref
-        id: ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          INPUT_REF: ${{ inputs.ref }}
-          PR_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = "pull_request" ]; then
-            ref="$PR_SHA"
-          elif [ -n "${INPUT_REF:-}" ]; then
-            ref="$INPUT_REF"
-          else
-            # Newest release that is neither a draft nor a prerelease (nightlies are prereleases).
-            ref=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
-              --limit 1 --json tagName --jq '.[0].tagName')
-          fi
-          [ -n "$ref" ] || { echo "::error::no source ref"; exit 1; }
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "Capturing from \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.ref.outputs.ref }}
           persist-credentials: false
 
       - uses: actions/setup-python@v6
@@ -81,7 +80,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
         with:
-          # This job can run code from a ref picked at dispatch time, so it must not write a
+          # This job runs code from whichever ref it is started on, so it must not write a
           # cache that workflows on the default branch would later restore.
           enable-cache: false
 
@@ -132,10 +131,8 @@ jobs:
   propose:
     name: readme-shots/propose
     needs: capture
-    # Never on the pull-request self-test; on a manual run only when asked.
-    if: >-
-      github.event_name == 'workflow_run' ||
-      (github.event_name == 'workflow_dispatch' && inputs.propose)
+    # Never on the pull-request self-test; on a dispatched run only when asked.
+    if: github.event_name == 'workflow_dispatch' && inputs.propose
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -154,7 +151,7 @@ jobs:
       - name: Push a branch with the changed images
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_REF: ${{ needs.capture.outputs.source_ref }}
+          SOURCE_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           shots="$RUNNER_TEMP/readme-shots"
