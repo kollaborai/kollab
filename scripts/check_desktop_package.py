@@ -76,7 +76,7 @@ def main() -> None:
                     # session also interrupts AppImage's extraction wrapper,
                     # whose -SIGINT status says nothing about the app's exit.
                     windows = subprocess.check_output(
-                        ["xdotool", "search", "--onlyvisible", "--name", "^Kollab$"], text=True, timeout=5
+                        ["xdotool", "search", "--onlyvisible", "--name", "^Kollab Stable "], text=True, timeout=5
                     ).split()
                     if len(windows) != 1:
                         raise RuntimeError(f"expected one visible Kollab window, found {windows}")
