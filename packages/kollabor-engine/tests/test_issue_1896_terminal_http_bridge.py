@@ -165,10 +165,11 @@ def test_delete_detaches_the_link(client, daemon):
 
 def test_an_idle_poll_ends_quietly_at_its_deadline(client, daemon, monkeypatch):
     """A long poll that sees no output answers with no messages: silence is not a lost daemon."""
-    link = open_link(client)
     now = [1000.0]
+    # The clock is swapped before the link opens: a link stamped by the real clock looks idle (or not) by the machine's uptime.
     monkeypatch.setattr(code, "_terminal_clock", lambda: now[0], raising=False)
     monkeypatch.setattr(code, "TERMINAL_HTTP_POLL_SECONDS", 1.0, raising=False)
+    link = open_link(client)
     answer = daemon.code_call
 
     async def waiting_daemon(op: str, params: dict) -> dict:
