@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-02
+
+### Added
+- Allow `.github/pr-gates.toml` to exempt configured dependency-update bots and non-fork `merge-flow/` batch PRs from the `linked_issue` DoD gate (#1815).
+- A browser acceptance suite covers plugin message tags across streamed completion and responsive chat widths (#1468).
+- Nightly desktop apps install side by side with stable apps, show their channel and version, and use an isolated runtime and ports (#1448).
+- Pipe runs can stop at per-run token or known-cost limits with a distinct budget result (#990).
+
+### Changed
+- Desktop release packaging leaves its temporary staging directory to the hosted runner's lifecycle (#1759).
+- Image input now tries unlisted models by default, honors explicit catalog denials, and preserves rejected attachments as private session artifacts with actionable guidance (#1169).
+
+### Fixed
+- PhoneLink keeps the load error and its Try Again button on screen when the connection reports a new state after the failure. (#1798)
+- Phone app downloads stay within the relay backplane message limit: engine chunks are 32 KiB, down from 160 KiB (#1798).
+- `/upgrade` reports when a newer release stays unavailable after a package install attempt, including the Python version (#1795).
+- The PR hygiene gate requires linked issue references to point to a separate issue (#1790).
+- OpenAI configuration rejects boolean `max_tokens` values (#1780).
+- Desktop app updates show their stage through restart and offer recovery after failure (#1764).
+- Stable release desktop packaging uses the normalized release version when checking and naming app bundles (#1745).
+- Remote attach closes the channel and reports uncertain input delivery when a write is cancelled or times out (#1664).
+- Remote agent sessions show Code Editor, Git, and Terminal as soon as the remote workspace is known, with an explanation while it is unavailable. (#1660)
+- Test Connection now checks ACP profiles through an isolated adapter session and prompt (#1657).
+- Large workspaces retain the expandable Code file tree and load folder contents on demand (#1517).
+- Relay clients can use a supplied DNS resolver for controlled connection environments (#1513).
+- The Web UI history error banner's Retry action is at least 44px high on touch screens (#1325).
+- Keep the Web UI welcome guide dismissed when recovering an unknown saved step (#1317).
+- Make Hub relay-order queue assertions wait for delivery, avoiding timing-related CI failures (#1228).
+- Oversized daemon conversation RPC replies are paged below the frame limit, and dropped replies log their method and request ID (#1161).
+
 ## [0.24.0] - 2026-12-01
 
 ### Added
