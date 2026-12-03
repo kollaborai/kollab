@@ -51,6 +51,7 @@ import {
   classifyChatRuntime,
   chatRecorderStreamSuffix,
   captureRecorderFailure,
+  findPromptParkedUpdate,
   findPromptStatusUpdate,
   hasRunningTurnWithInputs,
   hasMatchingGoalTurn,
@@ -324,6 +325,8 @@ function installRecorder(cfg) {
       const entry = { id, kind, t: now(), ev: type, seq: event.seq };
       if (data.id) entry.row = data.id;
       if (data.kind) entry.rowKind = data.kind;
+      if (data.kind === "prompt" && Array.isArray(data.parts) &&
+          data.parts.some((part) => part.type === "prompt" && part.data?.parked === true)) entry.parked = true;
       if (data.kind === "note" && Array.isArray(data.parts)) entry.parts = data.parts.filter((part) => part.type === "hub-note");
       if (data.state) entry.state = data.state;
       if (type === "turn.state") {
@@ -711,6 +714,18 @@ async function record(flow, session, browser, target) {
     await captureStuckPrompt(rowId, afterIndex).catch(() => undefined);
     throw new Error(`the prompt row ${rowId} did not receive an updated status after approval`);
   };
+  // A Stop or a turn end parks the prompt: the row stays open with parked set, and the engine keeps the prompt pending.
+  const waitForPromptParked = async (rowId, afterIndex, cause, timeout = 30000) => {
+    const started = Date.now();
+    while (Date.now() - started < timeout) {
+      const entries = await page.evaluate(() => window.__rec.net);
+      const parked = findPromptParkedUpdate(entries, rowId, afterIndex);
+      if (parked) return parked;
+      await sleep(250);
+    }
+    await captureStuckPrompt(rowId, afterIndex).catch(() => undefined);
+    throw new Error(`the prompt row ${rowId} was not marked parked ${cause}`);
+  };
   const preserveRecorderState = async (expectedActiveTurn) => page.evaluate((activeTurn) => sessionStorage.setItem(
     "__kollabChatRecorderRestore",
     JSON.stringify({
@@ -988,7 +1003,7 @@ async function record(flow, session, browser, target) {
         }
       }
     },
-    // A permission prompt is open and the page's own Stop ends the turn; the prompt row must close.
+    // A permission prompt is open and the page's own Stop ends the turn; the prompt is parked, not closed.
     async "prompt-stop"() {
       await withConfirmAll(async () => {
         await send(`${U(1)}: ${tools(1, 20)}. ${say(1)}`, "U1");
@@ -999,12 +1014,14 @@ async function record(flow, session, browser, target) {
         const stopOffset = await page.evaluate(() => window.__rec.net.length - 1);
         await page.getByLabel("Stop generating").first().click();
         await mark("PAGE STOP GENERATING WITH PROMPT OPEN");
-        await waitForPromptStatusUpdate(promptRow.row, promptRow.status, stopOffset);
+        await waitForPromptParked(promptRow.row, stopOffset, "after the page's Stop");
         await waitForTurnEnd();
-        if ((await openPrompts()).length) throw new Error("the Stop left a permission prompt open in the engine");
+        if (!(await openPrompts()).some((item) => promptKey(item) === promptKey(prompt) && item.details?.parked === true)) {
+          throw new Error("the Stop did not leave its permission prompt parked in the engine");
+        }
       });
     },
-    // Another client ends the turn while a permission prompt is open; the prompt row must close with it.
+    // Another client ends the turn while a permission prompt is open; the prompt is parked, not closed.
     async "prompt-turn-ended"() {
       await withConfirmAll(async () => {
         await send(`${U(1)}: ${tools(1, 20)}. ${say(1)}`, "U1");
@@ -1014,9 +1031,11 @@ async function record(flow, session, browser, target) {
         await sleep(900);
         const endOffset = await page.evaluate(() => window.__rec.net.length - 1);
         await postFromClient(`/sessions/${session}/cancel`, {}, "OTHER CLIENT ENDS THE TURN");
-        await waitForPromptStatusUpdate(promptRow.row, promptRow.status, endOffset);
+        await waitForPromptParked(promptRow.row, endOffset, "after another client ended the turn");
         await waitForTurnEnd();
-        if ((await openPrompts()).length) throw new Error("the turn ended and its permission prompt stayed open in the engine");
+        if (!(await openPrompts()).some((item) => promptKey(item) === promptKey(prompt) && item.details?.parked === true)) {
+          throw new Error("the turn ended without leaving its permission prompt parked in the engine");
+        }
       });
     },
     // The first prompt is answered and a second opens; a Stop carrying the first prompt's owner must not close the second.

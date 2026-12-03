@@ -141,6 +141,13 @@ export function findPromptStatusUpdate(entries, promptId, initialStatus, afterIn
     typeof entry.status === "string" && entry.status !== initialStatus) ?? null;
 }
 
+/** Find a post-action upsert that marks the same prompt row parked: its turn ended and left the prompt open. */
+export function findPromptParkedUpdate(entries, promptId, afterIndex = 0) {
+  if (!Array.isArray(entries) || !promptId || !Number.isInteger(afterIndex) || afterIndex < -1) return null;
+  return entries.find((entry, index) => index > afterIndex &&
+    entry.kind === "stream" && entry.ev === "row.upsert" && entry.row === promptId && entry.parked === true) ?? null;
+}
+
 /** Count the recorder's frame-level defects without accessing a browser. */
 export function analyzeChatFrames(frames, marks) {
   const at = (name) => marks.find((mark) => mark.name === name)?.t;
