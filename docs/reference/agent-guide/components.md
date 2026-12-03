@@ -136,7 +136,7 @@ and state reader were removed (#1672); plugin implementation details live with t
 
 ### Web UI on an iPhone
 
-Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status bar. A surface that reaches the top of the screen (the app shell, a left or right sheet, a full-screen dialog or overlay) takes the `safe-top` class from `frontend/src/styles.css`: its background still fills the screen and its content starts below the status bar. A centered dialog is kept clear by the height cap in `components/ui/dialog.tsx`; a dialog that sets its own `max-h-*` gives that cap up. `frontend/tests/phone-safe-area-1893.test.ts` names every surface (#1893).
+Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status bar. A surface that reaches the top of the screen (the app shell, a left or right sheet, a full-screen dialog or overlay) takes the `safe-top` class from `frontend/src/styles.css`: its background still fills the screen and its content starts below the status bar. Centered dialogs use the height cap in `components/ui/dialog.tsx`; dialogs with their own `max-h-*` combine their preferred height with that cap. The full-screen product preview opts out because it uses `safe-top` directly. The phone safe-area tests cover these surfaces (#1893).
 
 ### Web UI Learn
 
