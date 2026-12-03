@@ -10,7 +10,7 @@
 #
 #   KOLLAB_PYTHON            interpreter with kollab's dependencies (default python3)
 #   KOLLAB_LIVE_DIR          where run folders go (default ~/.cache/kollab-live)
-#   KOLLAB_LIVE_ENGINE_PORT  engine port on loopback (default 7494)
+#   KOLLAB_LIVE_ENGINE_PORT  first engine's port on loopback; the second takes the next (default 7494)
 #
 # Exit 0 only if B joined, each folder sees the other's agent, the second
 # computer groups B under A's computer with no key in its tree, and no log holds
@@ -21,6 +21,12 @@ W=$(cd "$HERE/../../.." && pwd)
 PY=${KOLLAB_PYTHON:-python3}
 RUN=${KOLLAB_LIVE_DIR:-$HOME/.cache/kollab-live}/computer-network-$(date -u +%Y%m%dT%H%M%SZ)
 export KOLLAB_LIVE_ENGINE_PORT=${KOLLAB_LIVE_ENGINE_PORT:-7494}
+for port in "$KOLLAB_LIVE_ENGINE_PORT" $((KOLLAB_LIVE_ENGINE_PORT + 1)); do
+  # Loopback is shared with the host: a port in use would answer for our engine.
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    echo "port $port is in use; set KOLLAB_LIVE_ENGINE_PORT to a free pair"; exit 2
+  fi
+done
 umask 077
 mkdir -p "$RUN"/{home/.kollab,home/folder-home,home/folder-proj,tmp,home2/.kollab,home2/folder-desk,tmp2}
 for h in home home2; do
