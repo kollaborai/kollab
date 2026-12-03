@@ -2304,6 +2304,8 @@
       "src/components/shell/WorkspacePicker.tsx:185:19:ChevronRight",
       "src/components/shell/WorkspacePicker.tsx:195:11:HoverHelp",
       "src/components/shell/WorkspacePicker.tsx:200:13:Button",
+      "src/components/shell/issue_1680_remove_who_is_online.test.tsx:18:5:TooltipProvider",
+      "src/components/shell/issue_1680_remove_who_is_online.test.tsx:19:7:SessionPanel",
       "src/components/terminal/TerminalView.tsx:88:7:TerminalViewer",
       "src/components/terminal/TerminalView.tsx:93:15:Loader2",
       "src/components/terminal/TerminalView.tsx:102:15:DaemonNotice",
