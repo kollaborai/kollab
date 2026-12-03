@@ -51,6 +51,7 @@ TERMINAL_HTTP_POLL_SECONDS = 10.0
 TERMINAL_LINK_NOT_FOUND = "That terminal link is not available."
 _terminal_clock = time.monotonic
 _terminal_links: dict[str, tuple[str, float]] = {}
+_terminal_link_expiry_tasks: dict[str, asyncio.Task[None]] = {}
 # What GET /git answers: read-only, no body.
 GET_GIT_ACTIONS = ("status", "current_branch", "list_branches")
 
@@ -391,6 +392,7 @@ def _terminal_closed(session_id: str, link: str, lost: _DaemonLost, messages: li
     text = lost.message or (OUTDATED_MESSAGE if lost.outdated else "The session's daemon stopped answering.")
     error = {"type": "error", "message": text, **({"code": "daemon_outdated"} if lost.outdated else {})}
     _terminal_links.pop(link, None)
+    _cancel_terminal_link_expiry(link)
     return JSONResponse({"messages": [*messages, error], "closed": True}, headers=_NO_STORE)
 
 
@@ -399,6 +401,45 @@ async def _detach_terminal_link(link: str, session_id: str) -> None:
     if session is not None and session.alive:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(_ask(session, "terminal.detach", {"link": link}), timeout=5.0)
+
+
+def _cancel_terminal_link_expiry(link: str) -> None:
+    task = _terminal_link_expiry_tasks.pop(link, None)
+    if task is not None and task is not asyncio.current_task():
+        task.cancel()
+
+
+async def _expire_terminal_link(link: str, touched: float) -> None:
+    task = asyncio.current_task()
+    try:
+        while True:
+            record = _terminal_links.get(link)
+            if record is None or record[1] != touched:
+                return
+            remaining = touched + TERMINAL_LINK_IDLE_SECONDS - _terminal_clock()
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+                continue
+            record = _terminal_links.pop(link, None)
+            if record is not None and record[1] == touched:
+                _cancel_terminal_link_expiry(link)
+                await _detach_terminal_link(link, record[0])
+            return
+    finally:
+        if _terminal_link_expiry_tasks.get(link) is task:
+            _terminal_link_expiry_tasks.pop(link, None)
+
+
+def _schedule_terminal_link_expiry(link: str, touched: float) -> None:
+    _cancel_terminal_link_expiry(link)
+    task = asyncio.create_task(_expire_terminal_link(link, touched))
+    _terminal_link_expiry_tasks[link] = task
+
+    def discard(completed: asyncio.Task[None]) -> None:
+        if _terminal_link_expiry_tasks.get(link) is completed:
+            _terminal_link_expiry_tasks.pop(link, None)
+
+    task.add_done_callback(discard)
 
 
 async def _reap_terminal_links(now: float | None = None) -> None:
@@ -411,6 +452,7 @@ async def _reap_terminal_links(now: float | None = None) -> None:
     for link in expired:
         record = _terminal_links.pop(link, None)
         if record is not None:
+            _cancel_terminal_link_expiry(link)
             await _detach_terminal_link(link, record[0])
 
 
@@ -418,7 +460,9 @@ def _link_session(link: str, session_id: str) -> bool:
     record = _terminal_links.get(link)
     if record is None or record[0] != session_id:
         return False
-    _terminal_links[link] = (session_id, _terminal_clock())
+    touched = _terminal_clock()
+    _terminal_links[link] = (session_id, touched)
+    _schedule_terminal_link_expiry(link, touched)
     return True
 
 
@@ -432,7 +476,9 @@ async def terminal_link_open(session_id: str) -> JSONResponse:
     if count >= TERMINAL_LINKS_PER_SESSION:
         return _fail(409, "terminal_link_limit", "This session already has 8 terminal links open.")
     link = secrets.token_urlsafe(16)
-    _terminal_links[link] = (session_id, _terminal_clock())
+    touched = _terminal_clock()
+    _terminal_links[link] = (session_id, touched)
+    _schedule_terminal_link_expiry(link, touched)
     return JSONResponse({"ok": True, "data": {"link": link}}, headers=_NO_STORE)
 
 
@@ -512,6 +558,7 @@ async def terminal_link_close(session_id: str, link: str) -> JSONResponse:
     if not _link_session(link, session_id):
         return _fail(404, "terminal_link_not_found", TERMINAL_LINK_NOT_FOUND)
     _terminal_links.pop(link, None)
+    _cancel_terminal_link_expiry(link)
     try:
         await _ask(session, "terminal.detach", {"link": link})
     except _DaemonLost as lost:
