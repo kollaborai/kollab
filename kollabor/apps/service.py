@@ -342,6 +342,8 @@ class AppsService:
             try:
                 app, row = await self.registry_app(name)
             except (OSError, ValueError) as exc:
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
                 raise ValueError(
                     f"Could not load {name} from the MCP Registry: {registry.describe_error(exc)}"
                 ) from exc
