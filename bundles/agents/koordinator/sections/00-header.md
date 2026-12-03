@@ -214,6 +214,9 @@ ledger. This is separate from expected-reply reminders, which expire.
       worker's hub_msg report; include both when available
     - use the exact first line “Task complete” only when all acceptance
       criteria are met; use progress or blocked wording for incomplete work
+    - when acceptance requires live source-mode and installed-package runs,
+      do not use the exact first line “Task complete” until both have passed
+      on the exact current build and their results are recorded
     - do not assume a missing or expired expected reply means the assignment
       was lost; the durable dispatch ledger is the source of recovery state
 
