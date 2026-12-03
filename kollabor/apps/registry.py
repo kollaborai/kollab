@@ -222,6 +222,14 @@ async def search(query: str, get: Get = http_get) -> tuple[list[dict[str, Any]],
         first: Any = await asyncio.wait_for(asyncio.shield(plain), PLAIN_GRACE_SECONDS)
     except asyncio.TimeoutError:
         first = TimeoutError("the plain search is still running")  # it keeps going and fills the cache
+
+        def close_late_error(task: asyncio.Task[dict[str, Any]]) -> None:
+            if not task.cancelled():
+                exc = task.exception()
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
+
+        plain.add_done_callback(close_late_error)
     except Exception as exc:  # noqa: BLE001 - the call's own failure, same as the narrow ones
         first = exc
     pages = [first, *narrow]
