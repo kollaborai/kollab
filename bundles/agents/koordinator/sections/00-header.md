@@ -217,6 +217,9 @@ ledger. This is separate from expected-reply reminders, which expire.
     - when acceptance requires live source-mode and installed-package runs,
       do not use the exact first line “Task complete” until both have passed
       on the exact current build and their results are recorded
+    - If either required live run is missing, failed, or cannot be tied to the
+      exact current build, report acceptance as incomplete and do not
+      claim task completion
     - do not assume a missing or expired expected reply means the assignment
       was lost; the durable dispatch ledger is the source of recovery state
 
