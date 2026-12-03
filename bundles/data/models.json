@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Frontier model registry for kollab",
-    "updated": "2026-12-02",
+    "updated": "2026-12-03",
     "notes": "User overrides: ~/.kollab/models.json (merged on top). Lookup is longest-prefix match on the model string, so keep an explicit entry for every point release whose window differs from its family (e.g. grok-4.5 vs grok-4). supports_sampling=false means the model rejects temperature/top_p/top_k with a 400 -- providers omit them; absent means allowed. supports_vision=true/false declares whether the model accepts image input; unknown models are treated as unsupported."
   },
   "models": {
@@ -5096,9 +5096,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.12,
-      "pricing_out": 0.9,
-      "pricing_cached_in": 0.108,
+      "pricing_in": 0.107,
+      "pricing_out": 0.804,
+      "pricing_cached_in": 0.096,
       "released": "2026-04-27",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
