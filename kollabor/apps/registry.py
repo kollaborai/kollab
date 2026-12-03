@@ -138,12 +138,16 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
     loop = asyncio.get_running_loop()
     deadline = loop.time() + CALL_SECONDS
     running: set[asyncio.Future[dict[str, Any]]] = set()
+    started_futures: set[asyncio.Future[dict[str, Any]]] = set()
+    handled_futures: set[asyncio.Future[dict[str, Any]]] = set()
     started = 0
     failure: Exception = TimeoutError(f"no answer in {CALL_SECONDS} s")
     try:
         while (left := deadline - loop.time()) > 0:
             if started < tries:
-                running.add(loop.run_in_executor(_executor, get, path))
+                future = loop.run_in_executor(_executor, get, path)
+                running.add(future)
+                started_futures.add(future)
                 started += 1
             elif not running:
                 break
@@ -151,6 +155,7 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
             done, running = await asyncio.wait(running, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
             for future in done:
                 exc = future.exception()
+                handled_futures.add(future)
                 if exc is None:
                     if isinstance(failure, urllib.error.HTTPError):
                         failure.close()
@@ -170,8 +175,15 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
                     failure.close()
                 failure = exc
     finally:
-        for future in running:
-            future.cancel()  # one already running finishes in its thread; its answer is dropped
+        # A winner can leave hedged executor calls in flight; close their errors when they finish.
+        def close_losing_error(future: asyncio.Future[dict[str, Any]]) -> None:
+            if not future.cancelled():
+                exc = future.exception()
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
+
+        for future in started_futures - handled_futures:
+            future.add_done_callback(close_losing_error)
     raise failure
 
 
