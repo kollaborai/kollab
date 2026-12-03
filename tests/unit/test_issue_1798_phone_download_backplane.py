@@ -13,14 +13,18 @@ import secrets
 
 import pytest
 from kollabor_engine import phone_link
-from plugins.hub.relay_backend import MAX_BACKPLANE_MESSAGE_BYTES, RelayBackendError, _bounded_json
 
+from plugins.hub.relay_backend import (
+    MAX_BACKPLANE_MESSAGE_BYTES,
+    RelayBackendError,
+    _bounded_json,
+)
 from tests.unit.test_phone_link import secure_phone
 from tests.unit.test_phone_link import setup_link as setup_link
 
 APP_FILE = "phone-app.js.gz"
 APP_BYTES = 2_409_186  # the phone app bundle that never arrived on a fresh phone
-PHONE_REQUESTED_CHUNK = 160 * 1024  # what the shipped phone app asks for in its handshake
+PHONE_REQUESTED_CHUNK = 160 * 1024  # the chunk the shipped phone app asks for
 
 
 def _relayed_route(ciphertext: str) -> dict[str, str]:
@@ -51,7 +55,9 @@ def app_bundle(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_download_replies_fit_the_relay_backplane_bound(setup_link, app_bundle, monkeypatch):
+async def test_download_replies_fit_the_relay_backplane_bound(
+    setup_link, app_bundle, monkeypatch
+):
     phone = setup_link[3]
     packet = await secure_phone(setup_link, max_chunk=PHONE_REQUESTED_CHUNK)
     replies = []
@@ -64,7 +70,14 @@ async def test_download_replies_fit_the_relay_backplane_bound(setup_link, app_bu
 
     monkeypatch.setattr(phone, "request", record)
     identifier = secrets.token_hex(16)
-    await packet(op="start", id=identifier, method="GET", path=f"/phone-app/{APP_FILE}", headers=[], size=0)
+    await packet(
+        op="start",
+        id=identifier,
+        method="GET",
+        path=f"/phone-app/{APP_FILE}",
+        headers=[],
+        size=0,
+    )
     await packet(op="run", id=identifier)
     downloaded = bytearray()
     while (event := await packet(op="read", id=identifier))["type"] != "end":
