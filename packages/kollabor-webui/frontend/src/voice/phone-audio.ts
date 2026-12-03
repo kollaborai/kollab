@@ -235,6 +235,7 @@ export interface PhoneAudioDeps {
 export interface PhoneAudio {
   prepare(): void;
   start(voiceSessionId: string, generation: number): Promise<void>;
+  setMuted(muted: boolean): Promise<void>;
   stop(): Promise<void>;
   onError(cb: (error: Error) => void): void;
   /** Cumulative response-audio bytes the bounded play queue dropped. */
@@ -269,6 +270,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   let stream: MediaStream | null = null;
   let micPromise: Promise<MediaStream> | null = null;
   let epoch = 0;
+  let muteRevision = 0;
   let source: MediaStreamAudioSourceNode | null = null;
   let node: AudioWorkletNode | null = null;
   let callId: string | null = null;
@@ -280,6 +282,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   let committingEpoch: number | null = null;
   let pendingMic: Uint8Array[] = [];
   let stopping = false;
+  let muted = false;
   let outResampler = createResampler(OUT_RATE, MIC_RATE);
   let micResampler = createResampler(MIC_RATE, MIC_RATE);
   let assembler = createFrameAssembler();
@@ -385,12 +388,13 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   const sendTick = (request: { id: string; n: number; mic: string; epoch: number; retries: number }): void => {
     if (request.epoch !== epoch || request.id !== callId) return;
     Promise.resolve().then(() => {
-      if (request.epoch !== epoch || request.id !== callId) throw new Error("Voice stopped.");
+      if (request.epoch !== epoch || request.id !== callId || muted) throw new Error("Voice stopped or muted.");
       return transport.callTick({ op: "call_tick", id: request.id, n: request.n, mic: request.mic });
     })
       .then((response) => acceptTickResponse(request, response))
       .catch((error: unknown) => {
         if (request.epoch !== epoch || request.id !== callId) return;
+        if (muted) return;
         if (request.retries === 0 && !(error instanceof CallError)) {
           request.retries = 1;
           sendTick(request); // exact same n and mic bytes
@@ -402,7 +406,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
 
   /** Fills the bounded sequence window without passing the oldest uncommitted n. */
   function pumpMic(): void {
-    if (stopping || !callId) return;
+    if (stopping || muted || !callId) return;
     while (pendingMic.length && mediaWindow.size < MAX_MEDIA_IN_FLIGHT) {
       const oldestUncommitted = mediaWindow.size ? Math.min(...mediaWindow.keys()) : nextN;
       if (nextN > oldestUncommitted + MAX_MEDIA_IN_FLIGHT - 1) return;
@@ -439,6 +443,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       pending.resolve();
     }
     if (msg.type !== "mic" || !msg.pcm) return;
+    if (muted) return;
     const chunk = new Float32Array(msg.pcm);
     const resampled =
       ctx.sampleRate === MIC_RATE ? chunk : micResampler.push(chunk);
@@ -512,6 +517,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       dropped = remoteDropped = queuedSamples = deviceDrops = 0;
       micFramesDropped = 0;
       const startingEpoch = epoch;
+      muted = false;
       const id = crypto.randomUUID().replaceAll("-", "");
       let opened = false;
       try {
@@ -582,8 +588,47 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       }
     },
 
+    async setMuted(nextMuted) {
+      if (muted === nextMuted || !callId || !ctx || !node) return;
+      const activeEpoch = epoch;
+      const revision = ++muteRevision;
+      if (nextMuted) muted = true;
+      pendingMic = [];
+      assembler = createFrameAssembler();
+      micResampler = createResampler(ctx.sampleRate, MIC_RATE);
+      const activeSource = source;
+      source = null;
+      activeSource?.disconnect();
+      const activeStream = stream;
+      stream = null;
+      if (nextMuted) {
+        for (const track of activeStream?.getTracks() ?? []) track.stop();
+        return;
+      }
+
+      const nextStream = await (deps.getUserMedia ?? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices))({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      if (activeEpoch !== epoch || revision !== muteRevision || !callId || !ctx || !node) {
+        for (const track of nextStream.getTracks()) track.stop();
+        return;
+      }
+      try {
+        const nextSource = ctx.createMediaStreamSource(nextStream);
+        nextSource.connect(node);
+        stream = nextStream;
+        source = nextSource;
+        muted = false;
+      } catch (error) {
+        for (const track of nextStream.getTracks()) track.stop();
+        throw error;
+      }
+    },
+
     async stop() {
       epoch++;
+      muteRevision++;
+      muted = false;
       stopping = true;
       pendingMic = [];
       mediaWindow.clear();
