@@ -1,39 +1,119 @@
-"""Issue #1802: the assistant route ignores the retired force_next_turn fields.
+"""Issue #1802: daemon-backed assistant Send Now batches are admitted."""
 
-No client sends those fields any more, so the route must not treat them as
-Send Now. The request model drops unknown body fields: a body that still
-carries them is admitted like any other add-message, with no batch RPC.
-"""
-
-from unittest.mock import ANY, AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from kollabor_engine.routes import messages
+from kollabor_engine.session import EngineSession
 from test_assistant_route import _FakeRegistry, _FakeSession, _install_fake_assistant_stream
+
+from kollabor.state.handlers import register_state_handlers
+from kollabor.state.remote import RemoteStateService
 
 
 @pytest.mark.asyncio
-async def test_issue_1802_retired_force_fields_are_ignored(monkeypatch):
-    body = messages.AssistantRequest.model_validate(
-        {
-            "commands": [
-                {"type": "add-message", "message": {"parts": [{"type": "text", "text": "hello"}]}}
-            ],
-            "state": {"client": "test"},
-            "force_next_turn": True,
-            "force_after_request_ids": ["active-a"],
-        }
+async def test_issue_1802_remote_session_forwards_batch_to_daemon_handler():
+    result = {
+        "accepted": True,
+        "complete": True,
+        "accepted_count": 2,
+        "reason": None,
+        "results": [
+            {"accepted": True, "request_id": "queued-b"},
+            {"accepted": True, "request_id": "queued-c"},
+        ],
+    }
+    local_state = SimpleNamespace(send_message_batch=AsyncMock(return_value=result))
+
+    class Server:
+        def __init__(self):
+            self.handlers = {}
+
+        def register(self, name, handler):
+            self.handlers[name] = handler
+
+    server = Server()
+    register_state_handlers(server, local_state)
+
+    class Rpc:
+        async def call(self, name, params, *, timeout):
+            assert timeout == RemoteStateService.DEFAULT_TIMEOUT
+            return await server.handlers[name](params)
+
+    remote = RemoteStateService(Rpc())
+    session = SimpleNamespace(alive=True, state=remote)
+    batch = [
+        {"content": "B", "request_id": "queued-b"},
+        {"content": "C", "request_id": "queued-c"},
+    ]
+
+    accepted = await EngineSession.send_message_batch(
+        session, batch, expected_active_request_ids=("active-a",)
     )
-    session = _FakeSession([{"type": "turn_complete", "input_tokens": 2}])
-    session.send_message_batch = AsyncMock(name="send_message_batch")
+
+    assert accepted == result
+    local_state.send_message_batch.assert_awaited_once_with(
+        batch,
+        expected_active_request_ids=("active-a",),
+        on_attempt=None,
+        on_admission=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_issue_1802_assistant_route_submits_ordered_send_now_batch(monkeypatch):
+    session = _FakeSession(
+        [
+            {"type": "token", "text": "B", "request_id": "queued-b"},
+            {"type": "token", "text": "C", "request_id": "queued-c"},
+            {"type": "turn_complete", "request_ids": ["queued-b", "queued-c"]},
+        ]
+    )
+    results = [
+        {"accepted": True, "request_id": "queued-b"},
+        {"accepted": True, "request_id": "queued-c"},
+    ]
+
+    async def admit_batch(items, *, expected_active_request_ids, on_attempt, on_admission):
+        assert expected_active_request_ids == ("active-a",)
+        assert [item["content"] for item in items] == ["B", "C"]
+        for index, result in enumerate(results):
+            on_attempt(index)
+            on_admission(index, result)
+        return {
+            "accepted": True,
+            "complete": True,
+            "accepted_count": 2,
+            "reason": None,
+            "results": results,
+        }
+
+    session.send_message_batch = AsyncMock(side_effect=admit_batch)
     monkeypatch.setattr(messages, "get_session_registry", lambda: _FakeRegistry(session))
     captured, _, _ = _install_fake_assistant_stream(monkeypatch)
 
-    response = await messages.assistant_transport(session.session_id, body)
+    response = await messages.assistant_transport(
+        session.session_id,
+        messages.AssistantRequest(
+            commands=[
+                {"type": "add-message", "message": {"id": "queued-b", "parts": [{"type": "text", "text": "B"}]}},
+                {"type": "add-message", "message": {"id": "queued-c", "parts": [{"type": "text", "text": "C"}]}},
+            ],
+            state={"messages": []},
+            force_next_turn=True,
+            force_after_request_ids=["active-a"],
+        ),
+    )
     async for _chunk in response.stream:
         pass
 
-    session.send_message_batch.assert_not_awaited()
-    session.send_message.assert_awaited_once_with("hello", request_id=ANY)
+    session.send_message_batch.assert_awaited_once()
+    assert not session.send_message.await_count
+    user_messages = [
+        message
+        for message in captured["controller"].state["messages"]
+        if message.get("role") == "user"
+    ]
+    assert [message["content"] for message in user_messages] == ["B", "C"]
     assert captured["controller"].errors == []
-    assert "force_next_turn" not in body.model_dump()
