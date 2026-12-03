@@ -168,6 +168,21 @@ def test_acceptance_manifest_requires_correlated_task_tool_and_final_result():
     assert verify_manifest(valid_manifest()) == []
 
 
+@pytest.mark.parametrize(
+    ("event", "field", "value"),
+    [
+        ("receiver_tool", "receiver", "other-receiver"),
+        ("sender_result", "sender", "other-sender"),
+    ],
+)
+def test_acceptance_manifest_requires_correlated_task_participants(event, field, value):
+    manifest = valid_manifest()
+    records = manifest["runs"][0]["checks"]["task_reply"]["evidence"]
+    next(record for record in records if record["event"] == event)[field] = value
+
+    assert verify_manifest(manifest)
+
+
 def test_acceptance_manifest_requires_source_and_installed_runs():
     manifest = valid_manifest()
     manifest["runs"].pop()
