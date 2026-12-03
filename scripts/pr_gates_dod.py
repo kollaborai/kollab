@@ -151,6 +151,26 @@ class DodConfig:
     base_max_age_hours: float = 48
     regression: RegressionProfile = field(default_factory=RegressionProfile)
     spec_or_fix_brief_mode: str = "block"
+    linked_issue_exempt_authors: tuple[str, ...] = ()
+    linked_issue_exempt_batch_authors: tuple[str, ...] = ()
+
+
+def _normalize_author_login(login: str) -> str:
+    """Normalize GitHub GraphQL (`app/dependabot`) and REST (`dependabot[bot]`) bot logins."""
+    raw = (login or "").strip().casefold()
+    if raw.startswith("app/"):
+        return f"{raw[4:]}[bot]"
+    return raw
+
+
+def _as_unique_logins(value: Any, what: str) -> tuple[str, ...]:
+    items = _as_str_tuple(value, what)
+    normalized = [_normalize_author_login(login) for login in items]
+    if any(not login for login in normalized):
+        raise ConfigError(f"{what} cannot contain empty logins")
+    if len(set(normalized)) != len(normalized):
+        raise ConfigError(f"{what} cannot contain duplicate logins")
+    return items
 
 
 def _as_str_tuple(value: Any, what: str) -> tuple[str, ...]:
@@ -249,6 +269,15 @@ def load_config(path: str | os.PathLike[str]) -> DodConfig:
         trusted_reviewers=trusted_reviewers,
     )
 
+    linked_issue_exempt_authors = _as_unique_logins(
+        section.get("linked_issue_exempt_authors", []),
+        "pr_gates.dod.linked_issue_exempt_authors",
+    )
+    linked_issue_exempt_batch_authors = _as_unique_logins(
+        section.get("linked_issue_exempt_batch_authors", []),
+        "pr_gates.dod.linked_issue_exempt_batch_authors",
+    )
+
     return DodConfig(
         enabled=enabled,
         checks=list(checks),
@@ -257,6 +286,8 @@ def load_config(path: str | os.PathLike[str]) -> DodConfig:
         base_max_age_hours=float(base_max_age_hours),
         regression=regression,
         spec_or_fix_brief_mode=spec_or_fix_brief_mode,
+        linked_issue_exempt_authors=linked_issue_exempt_authors,
+        linked_issue_exempt_batch_authors=linked_issue_exempt_batch_authors,
     )
 
 
@@ -293,6 +324,8 @@ class PRData:
     head_sha: str = ""
     linked_issue_bodies: dict[int, str] = field(default_factory=dict)
     pull_number: int = 0
+    head_ref: str = ""
+    is_cross_repository: bool = False
 
 
 @dataclass(frozen=True)
@@ -425,7 +458,43 @@ def _check_conventional_title(data: PRData) -> str:
     return ""
 
 
-def _check_linked_issue(data: PRData) -> str:
+def _is_exempt_merge_flow_batch(cfg: DodConfig, data: PRData) -> bool:
+    """Allow trusted non-fork merge-flow batch PRs that carry a valid merge-flow payload."""
+    if not cfg.linked_issue_exempt_batch_authors or data.is_cross_repository:
+        return False
+    if not data.head_ref.startswith("merge-flow/"):
+        return False
+    allowed = {_normalize_author_login(a) for a in cfg.linked_issue_exempt_batch_authors}
+    if _normalize_author_login(data.pull_author_login) not in allowed:
+        return False
+    body = data.body or ""
+    marker = "<!-- merge-flow "
+    start = body.find(marker)
+    if start < 0:
+        return False
+    end = body.find("-->", start + len(marker))
+    if end < 0:
+        return False
+    try:
+        payload = json.loads(body[start + len(marker) : end].strip())
+    except ValueError:
+        return False
+    return (
+        isinstance(payload, dict)
+        and isinstance(payload.get("base"), str)
+        and bool(payload["base"])
+        and isinstance(payload.get("heads"), dict)
+        and bool(payload["heads"])
+    )
+
+
+def _check_linked_issue(cfg: DodConfig, data: PRData) -> str:
+    if data.pull_author_login:
+        exempt = {_normalize_author_login(a) for a in cfg.linked_issue_exempt_authors}
+        if _normalize_author_login(data.pull_author_login) in exempt:
+            return ""
+        if _is_exempt_merge_flow_batch(cfg, data):
+            return ""
     issue_numbers = {
         int(match.group("number"))
         for match in LINKED_ISSUE_RE.finditer(data.body or "")
@@ -783,7 +852,7 @@ def evaluate(cfg: DodConfig, data: PRData) -> DoDReport:
         elif name == "conventional_title":
             detail = _check_conventional_title(data)
         elif name == "linked_issue":
-            detail = _check_linked_issue(data)
+            detail = _check_linked_issue(cfg, data)
         elif name == "regression_test":
             detail, suppression_notes, manual_warning = _check_regression_test(cfg, data)
             audit_notes.extend(suppression_notes)
@@ -1197,6 +1266,9 @@ def collect_pr_data(
     if current_pull.get("head", {}).get("sha") != head_sha:
         raise RuntimeError("PR head changed while collecting facts; failing closed")
 
+    head_repo = ((pull.get("head") or {}).get("repo") or {}).get("full_name")
+    base_repo = ((pull.get("base") or {}).get("repo") or {}).get("full_name")
+
     return PRData(
         title=title,
         body=body,
@@ -1217,6 +1289,8 @@ def collect_pr_data(
         head_sha=head_sha,
         linked_issue_bodies=linked_issue_bodies,
         pull_number=pr,
+        head_ref=str((pull.get("head") or {}).get("ref") or ""),
+        is_cross_repository=not head_repo or not base_repo or head_repo != base_repo,
     )
 
 
