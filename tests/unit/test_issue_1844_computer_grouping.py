@@ -20,7 +20,7 @@ from plugins.hub.device_record import computer_keys
 
 from .test_relay_agent_bridge import _directory_reply, address, bridges  # noqa: F401
 
-LAPTOP = SigningKey.generate()
+LAPTOP = SigningKey(bytes(range(32)))  # fixed: test ids must match across xdist workers
 LAPTOP_KEY = LAPTOP.verify_key.encode().hex()
 
 
@@ -135,6 +135,7 @@ async def test_a_claim_no_member_vouched_for_is_dropped(bridges):  # noqa: F811
 @pytest.mark.parametrize(
     "computer, folder",
     [("zz", "kollab"), (LAPTOP_KEY, ""), (LAPTOP_KEY, "a" * 64), (LAPTOP_KEY, "x\ny")],
+    ids=["short-key", "empty-folder", "long-folder", "control-char-folder"],
 )
 async def test_a_malformed_claim_is_dropped_and_the_agent_kept(bridges, computer, folder):  # noqa: F811
     members, _ = bridges
