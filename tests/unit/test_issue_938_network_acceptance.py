@@ -4,6 +4,7 @@ from scripts.relay.verify_agent_acceptance import verify_manifest
 
 def valid_manifest():
     evidence = {
+        "schema_version": 1,
         "run_id": "run-1",
         "source": {"commit": "a" * 40, "version": "0.24.0"},
         "installed": {"verified": True, "version": "0.24.0"},
