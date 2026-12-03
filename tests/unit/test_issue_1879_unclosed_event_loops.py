@@ -20,9 +20,23 @@ def _creates_loop(node: ast.AST) -> bool:
     return (target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", "")) == "new_event_loop"
 
 
-def _closes(scope: ast.AST) -> bool:
+def _same_target(left: ast.expr, right: ast.expr) -> bool:
+    if isinstance(left, ast.Name) and isinstance(right, ast.Name):
+        return left.id == right.id
+    return (
+        isinstance(left, ast.Attribute)
+        and isinstance(right, ast.Attribute)
+        and left.attr == right.attr
+        and _same_target(left.value, right.value)
+    )
+
+
+def _closes(scope: ast.AST, targets: list[ast.expr]) -> bool:
     return any(
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "close"
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "close"
+        and any(_same_target(node.func.value, target) for target in targets)
         for node in ast.walk(scope)
     )
 
@@ -39,12 +53,22 @@ def _unclosed(tree: ast.Module) -> list[int]:
             for node in ast.walk(child):
                 if not _creates_loop(node):
                     continue
-                held = any(  # the loop got a name, so something can close it
-                    isinstance(parent, ast.Assign | ast.AnnAssign) and parent.value is node
+                # Match the close receiver to the value that holds this loop.
+                targets = [
+                    target
                     for parent in ast.walk(child)
-                )
+                    if isinstance(parent, ast.Assign | ast.AnnAssign) and parent.value is node
+                    for target in (parent.targets if isinstance(parent, ast.Assign) else [parent.target])
+                    if isinstance(target, ast.Name | ast.Attribute)
+                ]
+                held = bool(targets)
                 # a function may leave closing to its class (setUp and tearDown)
-                owner_closes = any(_closes(owner) for owner in owners[-2:]) if owners else _closes(tree)
+                if owners:
+                    owner_closes = any(
+                        _closes(owner, targets) for owner in owners[-2:]
+                    )
+                else:
+                    owner_closes = _closes(tree, targets)
                 if not held or not owner_closes:
                     lines.append(node.lineno)
 
