@@ -144,6 +144,7 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
             ):
                 errors.append(f"{task_name}: {event} evidence with required fields is required")
         sender_task = role_records["sender_task"]
+        authorization_grant = role_records["authorization_grant"]
         receiver_tool = role_records["receiver_tool"]
         sender_result = role_records["sender_result"]
         task_senders = {
@@ -151,6 +152,11 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
         }
         result_senders = {
             record["sender"] for record in sender_result if isinstance(record.get("sender"), str)
+        }
+        grant_senders = {
+            record["sender"]
+            for record in authorization_grant
+            if isinstance(record.get("sender"), str)
         }
         task_receivers = {
             record["receiver"]
@@ -165,10 +171,11 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
         if (
             len(task_senders) != 1
             or task_senders != result_senders
+            or task_senders != grant_senders
             or len(task_receivers) != 1
             or task_receivers != tool_receivers
         ):
-            errors.append(f"{task_name}: sender and receiver identities must correlate")
+            errors.append(f"{task_name}: sender, grant, and receiver identities must correlate")
 
     for name, (outcome, boundary) in _REQUIRED_CHECKS.items():
         check_name = f"{prefix}.{name}"
