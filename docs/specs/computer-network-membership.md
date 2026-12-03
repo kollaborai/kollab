@@ -1,7 +1,7 @@
 # Computer and folder network membership
 
 Issue: #1844 (design source: #158 sections 4a and 6; related: #1663)  
-Status: Approved  
+Status: Approved. One-click join and wording implemented; grouping under the computer not built yet  
 Owner: Hub networking
 
 ## Problem
@@ -124,6 +124,10 @@ Owner: `plugins/hub/enrollment_client.py`, `plugins/hub/relay_commands.py`.
 
 ### Grouping under the computer (hub and engine)
 
+Not built yet: a second PR for #1844. Until it lands, a joined folder shows on
+other computers as its own device, named for its computer and folder (for
+example `laptop-kollab`).
+
 Owners: `plugins/hub/relay_agent.py` (directory reply and `network_status`),
 `packages/kollabor-engine/src/kollabor_engine/network_aggregate.py`.
 
@@ -150,6 +154,9 @@ Owners: `plugins/hub/relay_agent.py` (directory reply and `network_status`),
   click makes B a member of laptop-net, approved by A.
 - If B joins, then A's next member list names B, so every member that approved
   A approves B (existing vouch rule). Trust is the network's, unchanged.
+- If B joins through A, then B takes its settings from A like any joined
+  device (Config From names A). Both read the same config file, so nothing
+  in it changes (seen live: no write after the join).
 - If B joined through A and computer R approved A, then R's sidebar shows B's
   agents under A's computer row, in folder row `B`.
 - If B joined by a code made on another computer, then B sends no `computer`
@@ -213,9 +220,12 @@ Red-first, new files named for the issue:
   claim and drops a forged one.
 - `tests/tmux/specs/network-guided-setup-*.json` keep passing with the new
   wording.
-- Live: two folders on one Mac in Kollab.app, one on a network; click Use This
-  Computer's Network; a second computer's sidebar shows the folder under the
-  first computer.
+- Live: `tests/live/computer-network/proof.sh` (Linux namespace, real
+  kollabor.ai relay): folder A starts a network, folder B clicks Use This
+  Computer's Network, gets `Joined <network>.` in about 12 s, each folder sees
+  the other's agent, and no log holds a code. Grouping's live check (a second
+  computer's sidebar shows the folder under the first computer) comes with its
+  PR.
 
 Sweep: the terminal guided setup and Connect screen wording, the web UI
 Network panel overview, `docs/specs/agent-network-simple-flow.md`,
@@ -230,5 +240,4 @@ Network panel overview, `docs/specs/agent-network-simple-flow.md`,
 ## Open questions
 
 - Terminal one-click join: needs the terminal to reach another folder's daemon
-  without the engine. Tracked in a follow-up issue; until then the terminal
-  keeps Join With a Code.
+  without the engine (#1848). Until then the terminal keeps Join With a Code.
