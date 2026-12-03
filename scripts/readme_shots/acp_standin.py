@@ -67,7 +67,7 @@ class StandIn:
             payload["locations"] = locations
         self.update({"sessionUpdate": "tool_call", **payload})
         update = {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
-                  "status": "completed", "rawOutput": output}
+                  "title": title, "status": "completed", "rawOutput": output}
         if content is not None:
             update["content"] = content
         self.update(update)
@@ -99,7 +99,7 @@ class StandIn:
         if old in source:
             target.write_text(source.replace(old, new), encoding="utf-8")
         diff = [{"type": "diff", "path": "shop/checkout.py", "oldText": old, "newText": new}]
-        self.tool("Edit shop/checkout.py", "edit", "Updated discount_for.",
+        self.tool("Edit shop/checkout.py", "edit", {"message": "Updated discount_for."},
                   {"path": "shop/checkout.py", "edit": "discount_for"}, content=diff,
                   locations=[{"path": "shop/checkout.py"}])
         self.tool("python -m unittest 2>&1 | tail -4", "execute",

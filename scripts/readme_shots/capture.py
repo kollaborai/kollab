@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Locator, Page, sync_playwright
 
 
 def deny_pattern() -> re.Pattern[str]:
@@ -57,6 +57,28 @@ def scroll_bottom(page: Page) -> None:
     if button.count() and button.first.is_visible():
         button.first.click()
         page.wait_for_timeout(300)
+
+
+def align_thread_card(card: Locator) -> None:
+    position = card.evaluate(
+        '''card => {
+          const viewport = card.closest('[data-slot="aui_thread-viewport"]');
+          if (!viewport) throw new Error("ACP card is outside the thread viewport");
+          const offset = card.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+          viewport.scrollTo({top: viewport.scrollTop + offset, behavior: "instant"});
+          return {
+            offset: card.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+            scrollTop: viewport.scrollTop,
+            maxScroll: viewport.scrollHeight - viewport.clientHeight,
+          };
+        }'''
+    )
+    print(
+        "ACP viewport alignment "
+        f"offset={position['offset']:.1f}px scrollTop={position['scrollTop']:.1f}px "
+        f"maxScroll={position['maxScroll']:.1f}px",
+        flush=True,
+    )
 
 
 def dismiss_welcome(page: Page) -> None:
@@ -154,16 +176,14 @@ def capture(out: Path, port: int) -> None:
         first_tool = page.get_by_role("button", name=re.compile(r"cart\.py", re.I))
         if not first_tool.count():
             raise RuntimeError("Claude chat has no first ACP file card")
-        scroll_bottom(page)
-        first_tool.first.focus()
-        page.keyboard.press("PageDown")
+        align_thread_card(first_tool.first)
         page.wait_for_timeout(400)
-        first_tool.first.scroll_into_view_if_needed()
         checkout_tools = page.get_by_role("button", name=re.compile(r"checkout\.py", re.I))
         if checkout_tools.count() < 2:
             raise RuntimeError("Claude chat has no read and edit cards for checkout.py")
         checkout_tools.last.click()
         checkout_tools.last.scroll_into_view_if_needed()
+        align_thread_card(first_tool.first)
         page.wait_for_timeout(500)
         diff_visible = page.get_by_text("Before", exact=True).count() and page.get_by_text(
             "After", exact=True

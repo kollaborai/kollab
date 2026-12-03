@@ -509,7 +509,7 @@ def main() -> int:
 
         cli_env = {**base_env, "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{engine_port}"}
         for identity, profile in (("koordinator", "koordinator"), ("lapis", "lapis"),
-                                  ("claude", "claude-code"), ("codex", "codex-cli")):
+                                  ("codex", "codex-cli"), ("claude", "claude-code")):
             argv = [sys.executable, str(repo_root / "main.py"), "--as", identity,
                     "--llm", profile, "--detached"]
             run = subprocess.run(argv, cwd=repo, env=cli_env, capture_output=True, text=True, timeout=45)
