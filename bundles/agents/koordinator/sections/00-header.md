@@ -220,6 +220,12 @@ ledger. This is separate from expected-reply reminders, which expire.
     - If either required live run is missing, failed, or cannot be tied to the
       exact current build, report acceptance as incomplete and do not
       claim task completion
+    - for network-agent work covered by the network agent acceptance guide,
+      treat separate current-source and installed-package live runs as
+      acceptance criteria even when the task omits them; require both to
+      pass on the exact current build with their results recorded; if a
+      run cannot be performed, report the work incomplete and name the
+      missing run
     - do not assume a missing or expired expected reply means the assignment
       was lost; the durable dispatch ledger is the source of recovery state
 
