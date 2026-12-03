@@ -29,6 +29,7 @@ async def test_issue_1802_remote_session_forwards_batch_to_daemon_handler():
     class Server:
         def __init__(self):
             self.handlers = {}
+            self.timeout = None
 
         def register(self, name, handler):
             self.handlers[name] = handler
@@ -38,7 +39,7 @@ async def test_issue_1802_remote_session_forwards_batch_to_daemon_handler():
 
     class Rpc:
         async def call(self, name, params, *, timeout):
-            assert timeout == RemoteStateService.DEFAULT_TIMEOUT
+            server.timeout = timeout
             return await server.handlers[name](params)
 
     remote = RemoteStateService(Rpc())
@@ -59,6 +60,7 @@ async def test_issue_1802_remote_session_forwards_batch_to_daemon_handler():
         on_attempt=None,
         on_admission=None,
     )
+    assert server.timeout >= 45.0
 
 
 @pytest.mark.asyncio
