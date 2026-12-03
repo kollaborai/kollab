@@ -1,0 +1,177 @@
+"""Validate a redacted manifest of agent-network acceptance evidence."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+_COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_REQUIRED_CHECKS = {
+    "unauthorized_peer": ("rejected", "receiver_authorization"),
+    "revoked_peer": ("rejected", "receiver_authorization"),
+    "wrong_workspace": ("rejected", "receiver_authorization"),
+    "transport_replay": ("rejected", "transport_replay"),
+    "application_duplicate": ("suppressed", "application_deduplication"),
+    "cancellation": ("cancelled", "application"),
+    "reconnect_restart": ("recovered", "application"),
+    "tls_binding": ("verified", "tls_identity_session"),
+}
+
+
+def _is_object(value: Any) -> bool:
+    return isinstance(value, dict)
+
+
+def _check_evidence(check: Any, name: str, errors: list[str]) -> list[dict]:
+    if not _is_object(check):
+        errors.append(f"{name}: check must be an object")
+        return []
+    evidence = check.get("evidence")
+    if not isinstance(evidence, list) or not evidence:
+        errors.append(f"{name}: evidence is missing")
+        return []
+    if any(
+        not _is_object(record)
+        or not isinstance(record.get("id"), str)
+        or not record["id"]
+        for record in evidence
+    ):
+        errors.append(f"{name}: every evidence record needs an id")
+        return []
+    return evidence
+
+
+def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
+    prefix = f"{mode}"
+    if not _is_object(run):
+        errors.append(f"{prefix}: run must be an object")
+        return []
+    if run.get("mode") != mode:
+        errors.append(f"{prefix}: run mode does not match its slot")
+    if not isinstance(run.get("version"), str) or not run["version"].strip():
+        errors.append(f"{prefix}: artifact version is required")
+    if mode == "source" and not _COMMIT.fullmatch(str(run.get("commit", ""))):
+        errors.append("source: a full lowercase commit SHA is required")
+    if mode == "installed" and run.get("verified") is not True:
+        errors.append("installed: installed artifact verification is required")
+
+    topology = run.get("topology")
+    if (
+        not _is_object(topology)
+        or topology.get("kind") not in {"controlled-hosts", "isolated-devices"}
+        or not isinstance(topology.get("endpoints"), list)
+        or len(topology["endpoints"]) < 2
+        or not all(isinstance(item, str) and item for item in topology["endpoints"])
+        or len(set(topology["endpoints"])) != len(topology["endpoints"])
+    ):
+        errors.append(f"{prefix}: at least two named controlled endpoints are required")
+
+    checks = run.get("checks")
+    if not _is_object(checks):
+        errors.append(f"{prefix}: checks must be an object")
+        return []
+    all_evidence: list[dict] = []
+    task_check = checks.get("task_reply")
+    task_name = f"{prefix}.task_reply"
+    task_evidence = _check_evidence(task_check, task_name, errors)
+    if not _is_object(task_check) or task_check.get("outcome") != "passed":
+        errors.append(f"{task_name}: outcome must be passed")
+    if not _is_object(task_check) or task_check.get("boundary") != "application":
+        errors.append(f"{task_name}: proof must reach the application boundary")
+    all_evidence.extend(task_evidence)
+    if len(task_evidence) < 3:
+        errors.append(
+            f"{task_name}: sender, receiver-tool, and sender-result evidence are required"
+        )
+    else:
+        task_ids = [record.get("task_id") for record in task_evidence]
+        if (
+            not all(isinstance(task_id, str) and task_id for task_id in task_ids)
+            or len(set(task_ids)) != 1
+        ):
+            errors.append(f"{task_name}: evidence must share one task_id")
+        if not any(record.get("sender") and record.get("task_id") for record in task_evidence):
+            errors.append(f"{task_name}: sender task evidence is required")
+        if not any(record.get("receiver") and record.get("tool") for record in task_evidence):
+            errors.append(f"{task_name}: receiver tool evidence is required")
+        if not any(record.get("sender") and record.get("result") for record in task_evidence):
+            errors.append(f"{task_name}: sender final-result evidence is required")
+
+    for name, (outcome, boundary) in _REQUIRED_CHECKS.items():
+        check_name = f"{prefix}.{name}"
+        check = checks.get(name)
+        records = _check_evidence(check, check_name, errors)
+        all_evidence.extend(records)
+        if not _is_object(check):
+            continue
+        if check.get("outcome") != outcome:
+            errors.append(f"{check_name}: outcome must be {outcome}")
+        if check.get("boundary") != boundary:
+            errors.append(f"{check_name}: evidence must reach {boundary}")
+        if name == "cancellation" and check.get("late_tool_effect") is not False:
+            errors.append(f"{check_name}: late_tool_effect must be false")
+    return all_evidence
+
+
+def verify_manifest(manifest: Any) -> list[str]:
+    """Return safe, field-oriented validation errors; an empty list means valid."""
+    errors: list[str] = []
+    if not _is_object(manifest):
+        return ["manifest: expected an object"]
+    if manifest.get("schema_version") != 1:
+        errors.append("manifest: schema_version must be 1")
+    if not isinstance(manifest.get("run_id"), str) or not manifest["run_id"].strip():
+        errors.append("manifest: run_id is required")
+
+    runs = manifest.get("runs")
+    if (
+        not isinstance(runs, list)
+        or len(runs) != 2
+        or any(not _is_object(run) for run in runs)
+    ):
+        return errors + ["manifest: exactly one source and one installed run are required"]
+    modes = [run.get("mode") for run in runs]
+    if not all(isinstance(mode, str) for mode in modes) or set(modes) != {
+        "source",
+        "installed",
+    }:
+        return errors + ["manifest: exactly one source and one installed run are required"]
+
+    all_evidence: list[dict] = []
+    for mode in ("source", "installed"):
+        run = next(item for item in runs if item.get("mode") == mode)
+        all_evidence.extend(_verify_run(run, mode, errors))
+
+    seen: set[str] = set()
+    for record in all_evidence:
+        evidence_id = record.get("id")
+        if evidence_id in seen:
+            errors.append("manifest: evidence ids must be unique across runs")
+        seen.add(evidence_id)
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path, help="redacted acceptance manifest JSON")
+    args = parser.parse_args(argv)
+    try:
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        print("manifest: could not read valid JSON", file=sys.stderr)
+        return 2
+    errors = verify_manifest(manifest)
+    if errors:
+        for error in errors:
+            print(f"FAIL {error}")
+        return 1
+    print("PASS agent-network acceptance evidence is complete")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
