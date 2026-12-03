@@ -14,6 +14,9 @@ fs.mkdirSync(outputDir, { recursive: true });
 const harness = await openChatStoreHarness("chat-send-retry", { search: "prior-thread-mount" });
 const { page } = harness;
 try {
+  await page.waitForFunction(() => window.chatHarness.threadMounts === 2);
+  assert.equal(await page.evaluate(() => window.chatHarness.threadMounts), 2,
+    "the simulated prior mount and current thread mount are both counted before sending");
   const composer = page.getByRole("textbox", { name: "Message input" });
   const sendButton = page.getByRole("button", { name: "Send message" });
   const stored = () => page.evaluate((key) => localStorage.getItem(key), DRAFT);
@@ -31,6 +34,10 @@ try {
 
   await send("slow success");
   await boxHolds("");
+  await page.screenshot({
+    path: path.join(outputDir, "composer-clear-while-send-in-flight.png"),
+    animations: "disabled",
+  });
   assert.equal(await stored(), "slow success", "the saved draft is kept until the send is confirmed");
   await release(true);
   await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
@@ -128,7 +135,7 @@ try {
   const images = (await harnessRequests(page)).filter((request) => request.body?.text === typed);
   assert.equal(images.length, 2, "the restored image draft sends again");
   assert.equal(images[0].body.id, images[1].body.id, "an image retry keeps the input id");
-  console.log("PASS: the message box clears while a send is in flight and gets the text back if it fails; composer proof captured.");
+  console.log("PASS: prior-mount readiness and composer clear/restore; captured in-flight clear and failed-send restore states.");
 } finally {
   await harness.close();
 }
