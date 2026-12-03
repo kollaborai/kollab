@@ -139,8 +139,8 @@ messages, so a bubble or reply shown twice is counted exactly:
 | `three` | Three sends, each after the last settles |
 | `reload` | Reloads in the middle of its own turn |
 | `prompt-other` | Opens a permission prompt in the page, then approves it through a separate engine client |
-| `prompt-stop` | Opens a permission prompt, then the page's own Stop ends the turn; the prompt row must close and the engine must hold no open prompt |
-| `prompt-turn-ended` | Opens a permission prompt, then another client ends the turn; the prompt row must close and the engine must hold no open prompt |
+| `prompt-stop` | Opens a permission prompt, then the page's own Stop ends the turn; the engine parks the prompt (it stays open by design) and the prompt row must show that parked update without a remount |
+| `prompt-turn-ended` | Opens a permission prompt, then another client ends the turn; the engine parks the prompt (it stays open by design) and the prompt row must show that parked update without a remount |
 | `prompt-stale-stop` | Answers a first prompt, opens a second, then sends a Stop carrying the first prompt's owner; the second prompt must stay open |
 | `compact` | Seeds enough short turns, compacts the conversation, then sends again |
 | `goal-reload` | Reloads while a native `/goal` runs. It needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable |
