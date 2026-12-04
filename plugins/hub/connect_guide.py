@@ -33,7 +33,7 @@ NOTICE_LINES = (
     "New: connect your agents across computers.",
     "Enter sets it up now; Esc for later (/connect any time).",
 )
-NO_NETWORK_LINE = "This computer is not on a network yet."
+NO_NETWORK_LINE = "This folder is not on a network yet."
 CHOICE_NEW_NETWORK = "Start a new network on kollabor.ai"
 CHOICE_JOIN = "Join with a code"
 CHOICES = (CHOICE_NEW_NETWORK, CHOICE_JOIN)

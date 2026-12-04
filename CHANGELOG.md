@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-03
+
+### Added
+- A workflow stages a scripted demo after each published release and captures the five README screenshots with no login (#1846).
+- Voice mode can mute and resume its microphone without ending the session (#1412).
+
+### Fixed
+- On touch screens the composer's voice, send and stop buttons stay inside the input box and one line of text
+  sits level with them. An empty composer stays one line tall: a placeholder that does not fit is cut at the
+  edge (with an ellipsis in Safari) instead of wrapping (#1908).
+- The coordinator reports exact-build live acceptance as incomplete when a required source-mode or installed-package run is missing, failed, or unverifiable (#1884).
+- Release reviews validate the model directory snapshot prepared with the release instead of checking against changing live catalogs (#1861).
+- Network-agent work cannot be reported complete without exact-build source and installed-package acceptance runs (#1843).
+- Send Now batches now forward through the engine to daemon-backed agents (#1802).
+- The composer-clear browser acceptance harness now accepts repeated thread mounts (#1732).
+- Define safe failure and concurrency contracts for user and agent state, and serialize concurrent scratchpad updates across instances (#951).
+
+## [0.25.1] - 2026-12-03
+
+### Added
+- A folder on a computer that is already on a network joins it in one click: Settings > Network offers
+  Use This Computer's Network, with no join code to make or type. The screen now says "This folder is not on a
+  network yet" where it used to say "This computer" (#1844).
+- Other computers show a folder that joined through its computer under that computer, in a row named for the
+  folder, instead of as a device of its own (#1844).
+
+### Changed
+- Documented source and installed-package network acceptance records tied to exact source and artifact identities (#1811).
+
+### Fixed
+- The Linux and Windows desktop app builds pass their start-up check again: the check now serves a web UI the app recognizes as its own release channel (#1867).
+- CI jobs now stop after bounded timeouts so hung steps cannot hold required checks indefinitely (#1821).
+- The PhoneLink browser proof now follows the chat stream for recent and older messages and lazy tool output (#1820).
+- Coordinator completion reports require both live source-mode and installed-package acceptance runs when specified (#1814).
+
+### Security
+- Agent terminal shells run in an OS sandbox with writes limited to the run folder, credential stores hidden, network off by default, and sandbox state shown in session lists (#1037).
+
+## [0.25.0] - 2026-12-02
+
+### Added
+- Allow `.github/pr-gates.toml` to exempt configured dependency-update bots and non-fork `merge-flow/` batch PRs from the `linked_issue` DoD gate (#1815).
+- A browser acceptance suite covers plugin message tags across streamed completion and responsive chat widths (#1468).
+- Nightly desktop apps install side by side with stable apps, show their channel and version, and use an isolated runtime and ports (#1448).
+- Pipe runs can stop at per-run token or known-cost limits with a distinct budget result (#990).
+
+### Changed
+- Desktop release packaging leaves its temporary staging directory to the hosted runner's lifecycle (#1759).
+- Image input now tries unlisted models by default, honors explicit catalog denials, and preserves rejected attachments as private session artifacts with actionable guidance (#1169).
+
+### Fixed
+- PhoneLink keeps the load error and its Try Again button on screen when the connection reports a new state after the failure. (#1798)
+- Phone app downloads stay within the relay backplane message limit: engine chunks are 32 KiB, down from 160 KiB (#1798).
+- `/upgrade` reports when a newer release stays unavailable after a package install attempt, including the Python version (#1795).
+- The PR hygiene gate requires linked issue references to point to a separate issue (#1790).
+- OpenAI configuration rejects boolean `max_tokens` values (#1780).
+- Desktop app updates show their stage through restart and offer recovery after failure (#1764).
+- Stable release desktop packaging uses the normalized release version when checking and naming app bundles (#1745).
+- Remote attach closes the channel and reports uncertain input delivery when a write is cancelled or times out (#1664).
+- Remote agent sessions show Code Editor, Git, and Terminal as soon as the remote workspace is known, with an explanation while it is unavailable. (#1660)
+- Test Connection now checks ACP profiles through an isolated adapter session and prompt (#1657).
+- Large workspaces retain the expandable Code file tree and load folder contents on demand (#1517).
+- Relay clients can use a supplied DNS resolver for controlled connection environments (#1513).
+- The Web UI history error banner's Retry action is at least 44px high on touch screens (#1325).
+- Keep the Web UI welcome guide dismissed when recovering an unknown saved step (#1317).
+- Make Hub relay-order queue assertions wait for delivery, avoiding timing-related CI failures (#1228).
+- Oversized daemon conversation RPC replies are paged below the frame limit, and dropped replies log their method and request ID (#1161).
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

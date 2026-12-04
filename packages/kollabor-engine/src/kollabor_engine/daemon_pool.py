@@ -468,7 +468,13 @@ class DaemonHandle:
                         self._fan_out({"type": "turn_complete", "stop_reason": "error", **named})
                     continue
                 logger.warning(
-                    "dropped an oversized rpc reply (%d bytes) from daemon %s", size, self.identity,
+                    "dropped an oversized rpc reply (%d bytes) from daemon %s "
+                    "for method %s request_id=%s",
+                    size,
+                    self.identity,
+                    self.rpc.method_for_request(reply.group(1).decode(errors="replace"))
+                    or "unknown",
+                    reply.group(1).decode(errors="replace"),
                 )
                 self.rpc.on_reply({
                     "action": "rpc_reply",

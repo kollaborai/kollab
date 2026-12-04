@@ -63,13 +63,14 @@ without safe directory descriptor traversal refuse the search.
 
 Ask the user before searching another folder and switch workspaces only after
 they grant that folder. Do not start exploratory terminal searches at home,
-`/Users`, `/`, or a parent directory. Only `file-find` enforces the workspace
-boundary for filename discovery. General `terminal` commands, including direct
-`find`, shell sequences, wrappers and scripts, and `terminal-send` input run
-with the user's filesystem access. They do not enforce a workspace sandbox.
-Tool permission approval authorizes execution; it does not confine filesystem
-access. Confining arbitrary shell programs requires isolation at the execution
-boundary, rather than checking command text.
+`/Users`, `/`, or a parent directory. Agent terminal commands run inside an OS
+sandbox on Linux (bubblewrap) and macOS (Seatbelt): the run folder is writable,
+host files are read-only, credential stores are hidden, and network access is
+off by default. Set `tools.agent_shell_sandbox.network` to `true` to allow
+network access. If the platform sandbox cannot start, the command is refused
+rather than run without confinement. This applies to foreground commands,
+background sessions, and session input. The owner's interactive `!` shell is
+not an agent shell and remains outside this sandbox.
 
 With working directory:
 ```
@@ -104,9 +105,12 @@ examples are treated as literal text; shell-executed substitutions remain
 checked for blocked launches. This guard is a shell-text heuristic, not an OS
 sandbox.
 
+The terminal session list and `terminal-status` report whether each background
+agent session has the OS sandbox active and whether network access is on.
+
 Execution methods:
-- tmux sessions (preferred, supports background jobs)
-- direct subprocess (fallback)
+- OS-sandboxed subprocesses for agent foreground and background commands
+- direct subprocess fallback when the terminal session plugin is unavailable
 
 The `timeout` attribute sets a foreground command's maximum runtime. It can
 shorten but cannot exceed the configured terminal timeout; excessive and invalid

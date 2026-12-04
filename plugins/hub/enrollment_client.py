@@ -2021,6 +2021,9 @@ class EnrollmentApprovalRequest:
     decision_available: bool
     profile_summary: str | None = None
     device_name: str = ""
+    # The offer this request used, so a caller that made the offer accepts only
+    # its own request (#1844). "" when no live request matches.
+    offer_id: str = field(default="", repr=False)
 
 
 @dataclass(slots=True)
@@ -2821,6 +2824,7 @@ class EnrollmentIssuer:
                         else None
                     ),
                     device_name=live.device_name if live is not None else "",
+                    offer_id=live.offer.offer_id if live is not None else "",
                 )
             )
         return tuple(pending)

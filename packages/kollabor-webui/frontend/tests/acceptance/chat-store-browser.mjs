@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
@@ -9,15 +11,28 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 export async function openChatStoreHarness(fixture, options = {}) {
-  const vite = await createServer({
-    root: frontendRoot,
-    configFile: path.join(frontendRoot, "vite.config.ts"),
-    clearScreen: false,
-    logLevel: "error",
-    server: { host: "127.0.0.1", port: 0, strictPort: false },
-  });
+  const cacheDir = mkdtempSync(path.join(os.tmpdir(), "kollab-chat-store-vite-"));
+  let vite;
   let browser;
+  const closeVite = async () => {
+    try {
+      await vite?.close();
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  };
   try {
+    vite = await createServer({
+      root: frontendRoot,
+      configFile: path.join(frontendRoot, "vite.config.ts"),
+      // Avoid writing Vite's bundled config beside the linked node_modules.
+      configLoader: "runner",
+      // Keep dependency optimizer writes outside the linked node_modules too.
+      cacheDir,
+      clearScreen: false,
+      logLevel: "error",
+      server: { host: "127.0.0.1", port: 0, strictPort: false },
+    });
     await vite.listen();
     const address = vite.httpServer?.address();
     assert.ok(address && typeof address !== "string", "Vite did not bind a local port");
@@ -37,19 +52,25 @@ export async function openChatStoreHarness(fixture, options = {}) {
       options.expectedConnection ?? "live",
     );
     await page.getByRole("textbox", { name: "Message input" }).waitFor();
-    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) === 1);
+    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1);
     return {
       page,
       pageErrors,
       async close() {
-        await page.close();
-        await browser?.close();
-        await vite.close();
+        try {
+          await page.close();
+          await browser?.close();
+        } finally {
+          await closeVite();
+        }
       },
     };
   } catch (error) {
-    await browser?.close();
-    await vite.close();
+    try {
+      await browser?.close();
+    } finally {
+      await closeVite();
+    }
     throw error;
   }
 }

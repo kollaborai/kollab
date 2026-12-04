@@ -29,6 +29,7 @@ jobs:
   tests:
     name: ci/tests (${{ matrix.shard.gem }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -163,6 +164,7 @@ jobs:
   heavy_tests:
     name: ci/tests (heavy ${{ matrix.lane }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -227,6 +229,7 @@ jobs:
   supporting_tests:
     name: ci/tests (support, python)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       webui: ${{ steps.pick.outputs.webui }}
       voice: ${{ steps.pick.outputs.voice }}
@@ -305,6 +308,7 @@ jobs:
     needs: [supporting_tests]
     if: needs.supporting_tests.outputs.voice == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -333,6 +337,7 @@ jobs:
     needs: [supporting_tests]
     if: needs.supporting_tests.outputs.webui == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -348,7 +353,7 @@ jobs:
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
-            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot
           - lane: notices
             suites: learn-notices,learn-retries
 
@@ -420,6 +425,7 @@ jobs:
     name: ci/tests (repeat changed tests)
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -469,6 +475,7 @@ jobs:
     name: ci/quarantine
     continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -525,6 +532,7 @@ jobs:
     needs: [tests, heavy_tests, supporting_tests, support_voice_tests, support_webui_tests, repeat_changed_tests]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail unless every required test job passed
         env:
@@ -562,6 +570,7 @@ jobs:
   standards-check:
     name: ci/standards-check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -617,6 +626,7 @@ jobs:
   security-scan:
     name: ci/security-scan
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -645,6 +655,7 @@ jobs:
   binary-smoke:
     name: ci/binary-smoke
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
