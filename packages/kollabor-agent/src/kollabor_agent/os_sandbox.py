@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import platform
+import shlex
 import shutil
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -103,16 +104,25 @@ def _linux_sandbox_argv(
     )
 
     for path in _credential_paths(home):
-        if not path.exists():
+        if not path.exists() and not path.is_symlink():
+            if not path.is_relative_to(cwd):
+                continue
+            resolved = path.resolve()
+            if not resolved.is_relative_to(cwd):
+                raise AgentShellSandboxError(
+                    "OS sandbox cannot mask a credential path outside the run folder"
+                )
+            target = Path("/dev/shm") / resolved.relative_to(cwd)
+            args.extend(("--tmpfs", str(target)))
             continue
         resolved = path.resolve()
         if cwd == resolved or cwd.is_relative_to(resolved):
             raise AgentShellSandboxError(
                 "OS sandbox cannot use a credential store as the run folder"
             )
-        if path.is_relative_to(cwd) and path.is_symlink() and not resolved.is_relative_to(cwd):
+        if path.is_relative_to(cwd) and not resolved.is_relative_to(cwd):
             raise AgentShellSandboxError(
-                "OS sandbox cannot mask a credential symlink outside the run folder"
+                "OS sandbox cannot mask a credential path outside the run folder"
             )
         if resolved.is_relative_to(cwd):
             # Inside the run folder (a home run folder): it is part of the writable
@@ -122,7 +132,7 @@ def _linux_sandbox_argv(
             continue  # hidden with the run folder's siblings
         else:
             target = path
-        if path.is_dir():
+        if path.is_dir() or not resolved.exists():
             args.extend(("--tmpfs", str(target)))
         else:
             args.extend(("--ro-bind", "/dev/null", str(target)))
@@ -162,7 +172,36 @@ def sandbox_argv(
     """Wrap argv in the platform sandbox, or fail closed if it is unavailable."""
     system = platform.system()
     if system == "Linux":
-        return _linux_sandbox_argv(argv, cwd, env, network_access)
+        sandbox_argv, sandbox_env = _linux_sandbox_argv(argv, cwd, env, network_access)
+        run_folder = cwd.expanduser().resolve(strict=True)
+        home = Path(env.get("HOME") or Path.home()).expanduser().resolve()
+        cleanup_paths: set[Path] = set()
+        for path in _credential_paths(home):
+            resolved = path.resolve()
+            if resolved.is_relative_to(run_folder) and not resolved.exists():
+                candidate = resolved
+                while candidate != run_folder and not candidate.exists():
+                    cleanup_paths.add(candidate)
+                    candidate = candidate.parent
+        if cleanup_paths:
+            cleanup_commands = "\n".join(
+                f"    rmdir -- {shlex.quote(str(path))} 2>/dev/null || :"
+                for path in sorted(cleanup_paths, key=lambda item: len(item.parts), reverse=True)
+            )
+            cleanup_script = (
+                "cleanup() {\n"
+                f"{cleanup_commands}\n"
+                "}\n"
+                "trap cleanup EXIT\n"
+                "trap 'exit 129' HUP\n"
+                "trap 'exit 130' INT\n"
+                "trap 'exit 143' TERM\n"
+                "\"$@\"\n"
+                "status=$?\n"
+                "exit \"$status\""
+            )
+            sandbox_argv = ["/bin/sh", "-c", cleanup_script, "kollab-sandbox-cleanup", *sandbox_argv]
+        return sandbox_argv, sandbox_env
     if system == "Darwin":
         launcher = shutil.which("sandbox-exec")
         if not launcher:
