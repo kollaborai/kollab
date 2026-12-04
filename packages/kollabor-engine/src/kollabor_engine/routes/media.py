@@ -61,15 +61,49 @@ def _media_dirs() -> list[Path]:
 
 
 @router.get("/{ref}")
-async def get_media(ref: str) -> Response:
-    for directory in _media_dirs():
+async def get_media(ref: str, session_id: str | None = None) -> Response:
+    if session_id is not None:
         try:
-            payload, mime = media_store.open_media(directory, ref)
-            break
-        except FileNotFoundError:
-            continue
+            media_store._safe_component(session_id)
+        except media_store.MediaError:
+            raise HTTPException(status_code=400, detail="Bad session id") from None
+        from ..server import get_session_registry
+
+        matches = []
+        for directory, key in session_scopes(
+            session_id, get_session_registry().get(session_id)
+        ):
+            try:
+                payload, mime = media_store.open_media(
+                    directory, ref, session_id=key
+                )
+                matches.append((payload, mime))
+            except FileNotFoundError:
+                continue
+        if not matches:
+            raise HTTPException(status_code=404, detail="Unknown media ref")
+        payload, mime = matches[0]
     else:
-        raise HTTPException(status_code=404, detail="Unknown media ref")
+        if not media_store.REF_RE.fullmatch(ref or ""):
+            raise HTTPException(status_code=404, detail="Unknown media ref")
+        matches = []
+        for directory in _media_dirs():
+            for path in (directory / "media").glob(f"*/{ref}.*"):
+                try:
+                    payload, mime = media_store.open_media(
+                        directory, ref, session_id=path.parent.name
+                    )
+                except FileNotFoundError:
+                    continue
+                matches.append((payload, mime))
+        if not matches:
+            raise HTTPException(status_code=404, detail="Unknown media ref")
+        if len(set(matches)) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Ambiguous media ref; provide a session id",
+            )
+        payload, mime = matches[0]
     return Response(
         content=payload,
         media_type=mime,

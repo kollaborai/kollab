@@ -39,7 +39,7 @@ MIME_BY_EXT = {
 DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$", re.DOTALL)
 MAX_DECODED_BYTES = 10 * 1024 * 1024
 
-REF_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$")
+REF_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-(?:[0-9a-f]{4}|[0-9a-f]{16}-[0-9a-f]{4})$")
 MANAGED_UPLOAD_ID_RE = re.compile(r"^img_[0-9a-f]{32}$")
 INDEX_NAME = "index.json"
 _IndexResult = TypeVar("_IndexResult")
@@ -47,6 +47,19 @@ _IndexResult = TypeVar("_IndexResult")
 
 class MediaError(ValueError):
     """The image cannot be stored as asked (bad data URL, too large)."""
+
+
+def _new_ref(conversations_dir: Path, timestamp: str | None = None) -> str:
+    """Create a ref that stays distinct when live sessions use different workspace folders."""
+    media_root = Path(conversations_dir) / "media"
+    timestamp = timestamp or time.strftime("%Y%m%d-%H%M%S")
+    folder_id = hashlib.sha256(
+        str(Path(conversations_dir).resolve()).encode("utf-8")
+    ).hexdigest()[:16]
+    while True:
+        ref = f"{timestamp}-{folder_id}-{secrets.token_hex(2)}"
+        if not any(media_root.glob(f"*/{ref}.*")):
+            return ref
 
 
 @dataclass(frozen=True)
@@ -138,14 +151,7 @@ def save(
     that points at nothing.
     """
     ext, decoded = decode_data_url(data_url)
-    media_root = Path(conversations_dir) / "media"
-    timestamp = time.strftime("%Y%m%d-%H%M%S")
-    while True:
-        ref = timestamp + "-" + secrets.token_hex(2)
-        # Refs are looked up without a session id, so they must be unique
-        # across sessions and extensions as well as within one directory.
-        if not any(media_root.glob(f"*/{ref}.*")):
-            break
+    ref = _new_ref(conversations_dir)
     target = session_media_dir(conversations_dir, session_id) / f"{ref}.{ext}"
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(".tmp")
@@ -223,12 +229,7 @@ def save_managed_upload_media(
                 digest,
             )
 
-        media_root = Path(conversations_dir) / "media"
-        timestamp = time.strftime("%Y%m%d-%H%M%S")
-        while True:
-            ref = timestamp + "-" + secrets.token_hex(2)
-            if not any(media_root.glob(f"*/{ref}.*")):
-                break
+        ref = _new_ref(conversations_dir)
         target = session_media_dir(conversations_dir, session_id) / f"{ref}.{ext}"
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = target.with_suffix(".tmp")
@@ -345,17 +346,13 @@ def save_queue_handoff_media(
                 raise MediaError("queue handoff attachment set conflicts") from None
 
         timestamp = time.strftime("%Y%m%d-%H%M%S")
-        media_root = Path(conversations_dir) / "media"
         result = []
         new_entries = []
         for index, (source_ref, mime, payload) in enumerate(checked):
             ext = next(ext for ext, candidate in MIME_BY_EXT.items() if candidate == mime)
-            while True:
-                ref = timestamp + "-" + secrets.token_hex(2)
-                if not any(media_root.glob(f"*/{ref}.*")) and not any(
-                    ref == entry.get("ref") for entry in entries + new_entries
-                ):
-                    break
+            ref = _new_ref(conversations_dir, timestamp)
+            while any(ref == entry.get("ref") for entry in entries + new_entries):
+                ref = _new_ref(conversations_dir, timestamp)
             target = session_media_dir(conversations_dir, session_id) / f"{ref}.{ext}"
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_suffix(".tmp")

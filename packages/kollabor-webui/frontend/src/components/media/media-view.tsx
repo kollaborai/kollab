@@ -18,7 +18,8 @@ type LoadImage = (path: string) => Promise<string | null>;
 
 const MediaImageContext = createContext<LoadImage | null>(null);
 
-const SessionMediaContext = createContext<MediaEntry[] | null>(null);
+type SessionMedia = { sessionId: string; media: MediaEntry[] | null };
+const SessionMediaContext = createContext<SessionMedia | null>(null);
 type SessionMediaSnapshot = { api: EngineApi; sessionId: string; media: MediaEntry[] | null };
 
 /** Loads the active session's complete image list so chat thumbnails share the Gallery viewer order. */
@@ -47,12 +48,16 @@ export function MediaSessionProvider({
     };
   }, [api, sessionId]);
   const media = snapshot?.api === api && snapshot.sessionId === sessionId ? snapshot.media : null;
-  return <SessionMediaContext.Provider value={media}>{children}</SessionMediaContext.Provider>;
+  return (
+    <SessionMediaContext.Provider value={{ sessionId, media }}>
+      {children}
+    </SessionMediaContext.Provider>
+  );
 }
 
 /** All images sent in the active chat, oldest first, once the list is loaded. */
 export function useSessionMedia(): MediaEntry[] | null {
-  return useContext(SessionMediaContext);
+  return useContext(SessionMediaContext)?.media ?? null;
 }
 
 /**
@@ -109,8 +114,14 @@ export function useAuthenticatedImage(path: string | null | undefined): string |
 
 /** The blob URL for a stored media ref, loaded with the active session token. */
 export function useMediaImage(ref: string | null | undefined): string | null | undefined {
+  const session = useContext(SessionMediaContext);
+  const path = ref
+    ? `/media/${encodeURIComponent(ref)}${
+        session ? `?session_id=${encodeURIComponent(session.sessionId)}` : ""
+      }`
+    : null;
   return useAuthenticatedImage(
-    ref ? `/media/${encodeURIComponent(ref)}` : null,
+    path,
   );
 }
 
