@@ -107,11 +107,9 @@ def test_a_home_run_folder_masks_a_symlinked_credential_directory(tmp_path) -> N
     home = _home(tmp_path)
     shutil.rmtree(home / ".ssh")
     (home / ".ssh").symlink_to("/etc", target_is_directory=True)
-    hostname = Path("/etc/hostname").read_text(encoding="utf-8")
 
-    result = _run(home, home, "cat .ssh/hostname")
-
-    assert hostname not in result.stdout
+    with pytest.raises(os_sandbox.AgentShellSandboxError):
+        os_sandbox.sandbox_argv(["/bin/sh", "-c", "cat .ssh/hostname"], home, {"HOME": str(home)})
 
 
 @on_linux
@@ -119,8 +117,6 @@ def test_a_home_run_folder_masks_a_symlinked_credential_file(tmp_path) -> None:
     home = _home(tmp_path)
     (home / ".netrc").unlink()
     (home / ".netrc").symlink_to("/etc/hostname")
-    hostname = Path("/etc/hostname").read_text(encoding="utf-8")
 
-    result = _run(home, home, "cat .netrc")
-
-    assert hostname not in result.stdout
+    with pytest.raises(os_sandbox.AgentShellSandboxError):
+        os_sandbox.sandbox_argv(["/bin/sh", "-c", "cat .netrc"], home, {"HOME": str(home)})
