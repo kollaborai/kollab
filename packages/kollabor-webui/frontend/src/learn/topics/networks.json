@@ -52,7 +52,7 @@
         "poster": "/learn/networks/overview.webp",
         "captions": "/learn/networks/captions.vtt",
         "alt": "Kollab Network Access with New Join Code",
-        "caption": "Settings is the sliders button at the bottom of the sidebar."
+        "caption": "Settings is the gear button at the bottom of the sidebar."
       },
       "success": "The second computer and its available agents appear in your network.",
       "recovery": [
