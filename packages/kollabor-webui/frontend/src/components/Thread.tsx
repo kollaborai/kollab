@@ -22,7 +22,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import type { AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
-import { Avatar } from "@/components/agents/Avatar";
+import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { Activity } from "@/components/gems/gem-face";
 import { resolveAgentSender, type HubNote } from "@/hub-notes";
 import { useChatStore } from "@/chat-store";
@@ -53,7 +53,8 @@ const Welcome: FC = () => {
     <div className="mb-6 flex flex-col items-center gap-3 px-4 text-center">
       {gem ? (
         <span className="contents" onDoubleClick={gem.onOpen}>
-          <Avatar
+          <MascotAvatar
+            spot="greeting"
             gem={gem.name}
             avatar={gem.pool?.avatar}
             displayName={gem.pool?.display_name}
@@ -95,7 +96,8 @@ const ComposerGem: FC = () => {
       onClick={gem.onOpen}
       disabled={!gem.onOpen}
     >
-      <Avatar
+      <MascotAvatar
+        spot="composer"
         gem={gem.name}
         avatar={gem.pool?.avatar}
         displayName={gem.pool?.display_name}
