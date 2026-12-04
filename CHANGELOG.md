@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The chat recorder (`npm run record:chat`) opens each flow on a fresh browser profile and adds three permission-prompt flows: `prompt-stop`, `prompt-turn-ended` and `prompt-stale-stop` (#1451).
 
 ### Fixed
+- Explicit shell cancellation remains safe when run cleanup races a detached child (#1906).
 - The Gallery lists each sent image once; it showed the queue copy and the model-upload copy of every picture (#1924).
 - Chat images and the Gallery now show the images and tool outputs of an agent opened in a different folder than the one the app engine started from; they were blank or broken before (#1919).
 - PhoneLink settings opened from another device say that phones are managed on the computer running Kollab,
