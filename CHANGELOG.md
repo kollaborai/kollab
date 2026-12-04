@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-04
+
+### Changed
+- Agent terminal commands run without the OS sandbox by default again, so GitHub (`gh`), network access,
+  `git commit` and package installs work as they did before 0.25. Turn the sandbox on with
+  `tools.agent_shell_sandbox.enabled`; Trust All always runs without it (#1947).
+
+### Fixed
+- A fresh install or release binary no longer picks up `opentelemetry-api` 1.46.0, which made the engine
+  answer every request with an error so the web UI and desktop app never loaded (#1954).
+- The weekly first-push CI pass rate now counts required checks only and excludes incomplete or superseded cancelled runs (#1794).
+
+### Security
+- On Linux the agent shell sandbox hides credential stores that lie inside the run folder: with the home folder as
+  run folder, a shell command could read and write `~/.ssh`, `~/.kollab` and the other hidden stores (#1918).
+
+## [0.26.1] - 2026-12-04
+
+### Fixed
+- A schedule saved for an agent in a second workspace on the same computer now fires: that workspace wakes its schedule timer after the save instead of sleeping until it restarts (#1923).
+- On macOS with zsh as the login shell, agent terminal commands run again: since 0.25.0 every command ended
+  with exit code 1 and no output. Redirects to `/dev/null`, here-documents, `mktemp` and `git` work in the agent shell (#1915).
+- **The Terminal screen now works in the phone app and in a web UI served on a private address**: both reach the engine through the web UI, which carries plain requests only, so the terminal now runs over requests there (a WebSocket is still used on the computer itself). The fix arrives with the computer's Kollab update; the phone app needs no reinstall (#1896).
+
+### Security
+- The macOS agent shell sandbox no longer lets a command read the arguments of other processes, refuses a run
+  folder that is the disk root or contains the home folder, protects credential stores under a home folder with
+  non-ASCII characters in its name, denies writing to credential stores, and hides `~/.config/git` (#1915).
+
+## [0.26.0] - 2026-12-03
+
+### Added
+- A workflow stages a scripted demo after each published release and captures the five README screenshots with no login (#1846).
+- Voice mode can mute and resume its microphone without ending the session (#1412).
+
+### Fixed
+- On touch screens the composer's voice, send and stop buttons stay inside the input box and one line of text
+  sits level with them. An empty composer stays one line tall: a placeholder that does not fit is cut at the
+  edge (with an ellipsis in Safari) instead of wrapping (#1908).
+- The coordinator reports exact-build live acceptance as incomplete when a required source-mode or installed-package run is missing, failed, or unverifiable (#1884).
+- Release reviews validate the model directory snapshot prepared with the release instead of checking against changing live catalogs (#1861).
+- Network-agent work cannot be reported complete without exact-build source and installed-package acceptance runs (#1843).
+- Send Now batches now forward through the engine to daemon-backed agents (#1802).
+- The composer-clear browser acceptance harness now accepts repeated thread mounts (#1732).
+- Define safe failure and concurrency contracts for user and agent state, and serialize concurrent scratchpad updates across instances (#951).
+
 ## [0.25.1] - 2026-12-03
 
 ### Added

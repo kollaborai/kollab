@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,8 +65,13 @@ def run_test_file(
     *,
     runner: Runner | None = None,
     python: str | None = None,
+    quiet: bool = False,
 ) -> int:
-    """Run one test file repeatedly and stop at its first failing run."""
+    """Run one test file repeatedly and stop at its first failing run.
+
+    A quiet run holds pytest's output back and prints it whole only when the run fails, so files
+    repeated side by side do not interleave their lines.
+    """
     execute = runner or subprocess.run
     interpreter = python or sys.executable
     host_scans = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -85,7 +91,7 @@ def run_test_file(
         path,
     ]
     for attempt in range(1, runs + 1):
-        result = execute(command, cwd=str(ROOT), check=False)
+        result = execute(command, cwd=str(ROOT), check=False, capture_output=quiet, text=True)
         if result.returncode == 5:
             print(
                 f"No non-quarantined tests collected from {path}; skipping repeats.",
@@ -93,6 +99,8 @@ def run_test_file(
             )
             return 0
         if result.returncode:
+            if quiet:
+                print(f"{result.stdout or ''}{result.stderr or ''}", end="", flush=True)
             print(
                 f"FAILED: {path} run {attempt}/{runs} (pytest exit {result.returncode})",
                 file=sys.stderr,
@@ -100,6 +108,37 @@ def run_test_file(
             )
             return result.returncode
     return 0
+
+
+def repeat_files(
+    paths: Sequence[str],
+    runs: int,
+    *,
+    jobs: int = 1,
+    run: Callable[..., int] = run_test_file,
+) -> int:
+    """Repeat every file and return the first failing file's exit code, or 0.
+
+    One job runs the files in order and stops at the first failing file. More jobs run that many
+    files at the same time; every file finishes, and each still runs its repeats in order.
+    """
+    if jobs == 1:
+        for path in paths:
+            print(f"Repeating {path} ({runs} runs)", flush=True)
+            result = run(path, runs)
+            if result:
+                return result
+        return 0
+
+    def one(path: str) -> int:
+        print(f"Repeating {path} ({runs} runs)", flush=True)
+        result = run(path, runs, quiet=True)
+        print(f"{'FAILED' if result else 'Passed'}: {path}", flush=True)
+        return result
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(one, paths))
+    return next((result for result in results if result), 0)
 
 
 def positive_int(value: str) -> int:
@@ -113,6 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True, help="base ref for the PR diff")
     parser.add_argument("--runs", type=positive_int, default=20)
+    parser.add_argument("--jobs", type=positive_int, default=1, help="test files to repeat at the same time")
     parser.add_argument(
         "--suites",
         type=lambda value: tuple(filter(None, value.split(","))),
@@ -128,12 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not paths:
         print("No changed test files; nothing to repeat.")
         return 0
-    for path in paths:
-        print(f"Repeating {path} ({args.runs} runs)", flush=True)
-        result = run_test_file(path, args.runs)
-        if result:
-            return result
-    return 0
+    return repeat_files(paths, args.runs, jobs=args.jobs)
 
 
 if __name__ == "__main__":

@@ -69,7 +69,7 @@ describe("guided setup dialog close controls", () => {
   it("sizes the panel to its content and caps it to the viewport", () => {
     const markup = guideMarkup(true);
 
-    expect(markup).toContain("max-h-[80dvh]");
+    expect(markup).toContain("max-h-[min(80dvh,calc(100dvh-2*var(--safe-top)))]");
     expect(markup).not.toContain("h-[min(30rem,80dvh)]");
   });
 });
