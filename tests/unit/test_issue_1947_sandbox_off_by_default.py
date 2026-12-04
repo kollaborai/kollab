@@ -122,3 +122,31 @@ async def test_default_terminal_command_really_runs_unsandboxed(tmp_path):
 
     assert result.success, result.error
     assert outside.read_text().strip() == "hi"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "values, session_state, allowed",
+    [
+        ({}, "inactive", True),
+        (ON, "inactive", False),
+        (ON, "active", True),
+    ],
+)
+async def test_session_input_needs_a_sandboxed_session_only_when_the_sandbox_is_on(
+    tmp_path, values, session_state, allowed
+):
+    executor = _executor(tmp_path, values, tmux=True)
+    executor.tmux_plugin.get_session_status = AsyncMock(
+        return_value={"success": True, "sandbox_state": session_state}
+    )
+    executor.tmux_plugin.send_to_session = MagicMock(
+        return_value={"success": True, "message": "sent"}
+    )
+
+    result = await executor.execute_tool(
+        {"type": "terminal_send", "id": "s1", "session_name": "build", "text": "y\n"}
+    )
+
+    assert result.success is allowed, result.error
+    assert executor.tmux_plugin.send_to_session.called is allowed
