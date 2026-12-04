@@ -233,6 +233,13 @@ def sandbox_argv(
             # not open. The Linux sandbox shows git an empty file there; this does the same.
             "GIT_CONFIG_GLOBAL": "/dev/null",
         }
+        # git also looks for ignore and attributes files in the hidden ~/.config/git and warns on
+        # every command when it may not. Added after any settings the caller already passed.
+        count = int(env.get("GIT_CONFIG_COUNT") or 0) if str(env.get("GIT_CONFIG_COUNT") or "0").isdigit() else 0
+        for offset, key in enumerate(("core.excludesFile", "core.attributesFile")):
+            sandbox_env[f"GIT_CONFIG_KEY_{count + offset}"] = key
+            sandbox_env[f"GIT_CONFIG_VALUE_{count + offset}"] = "/dev/null"
+        sandbox_env["GIT_CONFIG_COUNT"] = str(count + 2)
         return args, sandbox_env
     raise AgentShellSandboxError(
         f"OS sandbox is unavailable on {system or 'this platform'}"
