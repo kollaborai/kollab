@@ -128,7 +128,7 @@ def _closes(
             if isinstance(node.test, ast.Constant):
                 branch = node.body if bool(node.test.value) else node.orelse
                 return contains_reachable_sequence(branch, root)
-            return contains_reachable_sequence(node.body, root) or contains_reachable_sequence(
+            return contains_reachable_sequence(node.body, root) and contains_reachable_sequence(
                 node.orelse, root
             )
         for _, value in ast.iter_fields(node):
