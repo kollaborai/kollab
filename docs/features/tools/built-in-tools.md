@@ -67,7 +67,7 @@ they grant that folder. Do not start exploratory terminal searches at home,
 default, with the owner's files, logins and network. The owner can turn on an OS
 sandbox with `tools.agent_shell_sandbox.enabled` (off by default); Trust All
 always runs without it. With the sandbox on, commands run inside bubblewrap
-(Linux) or Seatbelt (macOS): the run folder and a private
+(Linux) or Seatbelt (macOS): the run folder and, on macOS, a private
 temp folder are writable, host files are read-only, credential stores are hidden
 (tools such as `gh` cannot sign in from an agent shell, and git runs without
 the global `~/.gitconfig`), and network access is
