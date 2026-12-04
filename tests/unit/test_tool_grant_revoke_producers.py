@@ -17,6 +17,8 @@ import pytest
 
 from kollabor_ai.notifications import SYMBOLS, EnvKind, EnvQueue
 
+pytestmark = pytest.mark.usefixtures("no_unclosed_resources")
+
 
 class _FakeBus:
     """Minimal event bus: just enough for push_env to find the queue."""

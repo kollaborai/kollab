@@ -318,6 +318,7 @@ def _msg(to, content, from_identity="koordinator", metadata=None):
 class TestReceiverMint:
     """The inbound mint block: tagged -> active card, untagged -> OPEN."""
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_real_untagged_handoff_mints_open_card(self, tmp_path):
         """The incident's core failure, end to end: koordinator's real
         'New task' handoff must now produce a durable ledger card."""
@@ -341,6 +342,7 @@ class TestReceiverMint:
         # in the shared pool.
         assert card.directive.startswith("zircon:")
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_tagged_handoff_mints_active_card_with_task_id(self, tmp_path):
         plugin = _make_receiver(tmp_path, identity="zircon")
         message = _msg(
@@ -374,6 +376,7 @@ class TestReceiverMint:
         open_cards = plugin._task_ledger.get_open()
         assert open_cards == []  # no duplicate pool entry
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_cron_echo_never_mints(self, tmp_path):
         plugin = _make_receiver(tmp_path, identity="zircon")
         message = _msg(
@@ -386,6 +389,7 @@ class TestReceiverMint:
         )
         assert plugin._task_ledger.get_open() == []
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_untagged_handoff_survives_receiver_restart(self, tmp_path):
         """Durability: the minted OPEN card is plain JSON on disk, so a
         hub restart (fresh TaskLedger over the same dir) keeps it — the

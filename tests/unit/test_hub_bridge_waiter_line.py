@@ -65,6 +65,7 @@ def halt_reply_server(sock_path):
         loop.close()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_waiter_line_returns_the_halted_line(sock_path, halt_reply_server):
     assert waiter_line(sock_path) == "Network halted by test."
 

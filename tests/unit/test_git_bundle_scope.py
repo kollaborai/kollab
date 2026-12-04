@@ -4,6 +4,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from kollabor_agent.tool_executor import ToolExecutor
 
 
@@ -37,6 +39,7 @@ def _make_git_scoped_executor(workspace):
     return executor
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_xml_terminal_git_status_uses_git_only_scope_through_read_only_argv(
     tmp_path,
 ):
@@ -57,6 +60,7 @@ def test_xml_terminal_git_status_uses_git_only_scope_through_read_only_argv(
     executor.shell_executor.run_argv.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_git_command_string_is_not_structured_action(tmp_path):
     executor = _make_git_scoped_executor(tmp_path)
     result = _run(executor.execute_tool({"id": "git-status", "type": "git", "command": "git status --short"}))
@@ -64,6 +68,7 @@ def test_git_command_string_is_not_structured_action(tmp_path):
     executor.shell_executor.run_argv.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_git_only_scope_rejects_shellouts_helpers_and_non_read_commands(tmp_path):
     executor = _make_git_scoped_executor(tmp_path)
     git_config = tmp_path / ".git" / "config"

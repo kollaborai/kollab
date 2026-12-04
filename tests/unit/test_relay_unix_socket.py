@@ -192,6 +192,7 @@ class UnixHTTPConnection(http.client.HTTPConnection):
         self.sock.connect(self._path)
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_the_worker_command_serves_on_its_socket_and_removes_it_on_stop(sockdir):
     path = sockdir / "relay.sock"
     env = {**os.environ, "HOME": str(sockdir), "KOLLAB_NO_KEYRING": "1"}

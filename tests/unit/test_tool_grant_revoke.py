@@ -9,8 +9,12 @@ import asyncio
 from dataclasses import dataclass
 from typing import List
 
+import pytest
+
 from kollabor_agent.tool_executor import ToolExecutor
 from kollabor_agent.tool_registry import ToolRegistry
+
+pytestmark = pytest.mark.usefixtures("no_unclosed_resources")
 
 
 @dataclass

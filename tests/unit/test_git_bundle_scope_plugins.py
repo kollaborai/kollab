@@ -4,6 +4,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from kollabor_agent.tool_executor import ToolExecutor
 
 
@@ -11,6 +13,7 @@ def _run(coro):
     return asyncio.run(coro)  # its own loop, closed when the call returns (#1879)
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_plugin_cannot_replace_git_only_read_only_dispatch(tmp_path):
     executor = ToolExecutor(
         mcp_integration=None,

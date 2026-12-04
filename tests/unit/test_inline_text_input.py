@@ -12,6 +12,8 @@ This test verifies the Phase 3 inline text input functionality:
 import sys
 import unittest
 
+import pytest
+
 # Add parent directory to path
 sys.path.insert(0, ".")
 
@@ -170,6 +172,7 @@ class TestInlineTextInput(unittest.TestCase):
 class TestInlineTextInputIntegration(unittest.TestCase):
     """Integration tests for inline text input with save callback."""
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_save_callback(self):
         """Test 11: Save callback is called on confirm."""
         saved_values = []

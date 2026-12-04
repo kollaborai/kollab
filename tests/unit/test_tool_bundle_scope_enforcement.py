@@ -2,6 +2,8 @@
 
 import asyncio
 
+import pytest
+
 from kollabor_agent.tool_executor import ToolExecutionResult, ToolExecutor
 from kollabor_ai.response_parser import ResponseParser
 
@@ -122,6 +124,7 @@ class TestBundleScopeEnforcement:
         assert executor._tool_type_to_registry_name("terminal") == "terminal"
         assert executor._tool_type_to_registry_name("scratchpad") == "scratchpad"
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_execute_tool_rejects_out_of_scope(self):
         """execute_tool returns error for out-of-scope tools."""
         executor = _make_executor()
@@ -134,6 +137,7 @@ class TestBundleScopeEnforcement:
         assert "terminal" in result.error
         assert result.metadata.get("scope_denied") is True
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_execute_tool_allows_in_scope(self):
         """execute_tool passes through for in-scope tools.
 
@@ -150,6 +154,7 @@ class TestBundleScopeEnforcement:
         # (no shell executor configured) but the scope check passed
         assert result.metadata.get("scope_denied") is None
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_git_native_tool_is_allowed_without_granting_terminal(self, tmp_path):
         """A git grant permits native Git inspection without terminal access."""
         import subprocess
@@ -176,6 +181,7 @@ class TestBundleScopeEnforcement:
         assert result.metadata.get("scope_denied") is None
         assert result.tool_type == "git"
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_git_exe_terminal_requires_terminal_grant(self, tmp_path):
         """A Git executable spelling does not grant terminal access."""
         import subprocess
@@ -203,6 +209,7 @@ class TestBundleScopeEnforcement:
         assert result.metadata.get("scope_denied") is True
         assert result.tool_type == "terminal"
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_documented_xml_git_call_is_granted_under_git_only_bundle(self, tmp_path):
         """The documented structured XML form works with a Git-only grant."""
         import subprocess
@@ -230,6 +237,7 @@ class TestBundleScopeEnforcement:
         assert result.metadata.get("scope_denied") is None
         assert result.tool_type == "git"
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_git_scope_rejects_terminal_and_shell_composed_commands(self, tmp_path):
         """A git grant does not admit ordinary or shell-composed commands."""
         executor = _make_executor()
@@ -256,6 +264,7 @@ class TestBundleScopeEnforcement:
         assert compound.metadata.get("scope_denied") is True
         assert not marker.exists()
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_git_scope_cannot_run_repository_hooks(self, tmp_path):
         """A Git-only grant cannot turn a Git commit hook into shell access."""
         import subprocess
@@ -307,6 +316,7 @@ class TestBundleScopeEnforcement:
         assert "action" in result.error.lower()
         assert not marker.exists()
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_git_scope_bypasses_colliding_terminal_read_plugin_handler(self, tmp_path):
         """Structured Git bypasses a colliding terminal-read plugin handler."""
         import subprocess
@@ -344,6 +354,7 @@ class TestBundleScopeEnforcement:
         assert result.tool_type == "git"
         assert plugin_calls == []
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_execute_tool_allows_all_when_no_scope(self):
         """execute_tool allows all tools when no scope is set."""
         executor = _make_executor()
@@ -459,6 +470,7 @@ class TestInternalTypeBypass:
         assert error is not None
         assert "terminal" in error
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_scoped_agent_cannot_access_operator_started_session(self):
         async def run_attempt(tool_type):
             executor = self._make_scoped_executor()
@@ -528,6 +540,7 @@ class TestInternalTypeBypass:
             executor._check_bundle_scope("mcp_tool", tool_name="allowed_tool") is None
         )
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_execute_tool_uses_concrete_mcp_scope(self):
         executor = ToolExecutor(
             mcp_integration=_FakeMCPIntegration(),
@@ -552,6 +565,7 @@ class TestInternalTypeBypass:
         assert result.output == "called allowed_tool"
         assert result.metadata.get("scope_denied") is None
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_execute_tool_uses_server_qualified_mcp_scope(self):
         executor = ToolExecutor(
             mcp_integration=_FakeMCPIntegration(),

@@ -6,6 +6,8 @@ import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from kollabor_agent.tool_executor import ToolExecutor
 
 
@@ -13,6 +15,7 @@ def _run(coro):
     return asyncio.run(coro)  # its own loop, closed when the call returns (#1879)
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_git_only_xml_terminal_runs_status_in_temporary_repository(tmp_path):
     git_env = {
         key: value
