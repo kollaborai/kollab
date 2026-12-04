@@ -4,7 +4,15 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* An iPhone draws the page under its status bar (viewport-fit=cover, #1893). A surface that reaches
+   the top of the screen takes `safe-top`: its background still fills the screen, and its content
+   and absolutely placed children start below the status bar. Both are 0 on a computer. */
+.safe-top {
+  border-top: var(--safe-top) solid transparent;
+}
+
 :root {
+  --safe-top: env(safe-area-inset-top, 0px);
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
