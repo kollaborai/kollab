@@ -32,6 +32,8 @@ def test_hub_stop_timeout_still_terminates_runner_processes(monkeypatch, tmp_pat
     work = tmp_path / "work"
     (work / "python-deps" / "playwright").mkdir(parents=True)
     (work / "browsers" / "chromium-123").mkdir(parents=True)
+    dependency_worktree = tmp_path / "dependency-worktree"
+    (dependency_worktree / "packages/kollabor-webui/frontend/node_modules").mkdir(parents=True)
     processes = []
 
     class FakeProcess:
@@ -61,7 +63,7 @@ def test_hub_stop_timeout_still_terminates_runner_processes(monkeypatch, tmp_pat
     monkeypatch.setattr(
         RUNNER.subprocess,
         "check_output",
-        lambda *args, **kwargs: "" if "worktree" in args[0] else "sha",
+        lambda *args, **kwargs: f"worktree {dependency_worktree}" if "worktree" in args[0] else "sha",
     )
     monkeypatch.setattr(RUNNER, "prepare_repo", lambda root, home, path: root / "acme-shop")
     monkeypatch.setattr(RUNNER, "wait_http", lambda *args, **kwargs: None)
