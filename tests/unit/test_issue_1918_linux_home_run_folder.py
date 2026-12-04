@@ -100,3 +100,27 @@ def test_a_home_run_folder_still_reads_and_writes_ordinary_files(tmp_path) -> No
 
     assert result.stdout == "plain"
     assert (home / "new.txt").read_text(encoding="utf-8") == "written"
+
+
+@on_linux
+def test_a_home_run_folder_masks_a_symlinked_credential_directory(tmp_path) -> None:
+    home = _home(tmp_path)
+    shutil.rmtree(home / ".ssh")
+    (home / ".ssh").symlink_to("/etc", target_is_directory=True)
+    hostname = Path("/etc/hostname").read_text(encoding="utf-8")
+
+    result = _run(home, home, "cat .ssh/hostname")
+
+    assert hostname not in result.stdout
+
+
+@on_linux
+def test_a_home_run_folder_masks_a_symlinked_credential_file(tmp_path) -> None:
+    home = _home(tmp_path)
+    (home / ".netrc").unlink()
+    (home / ".netrc").symlink_to("/etc/hostname")
+    hostname = Path("/etc/hostname").read_text(encoding="utf-8")
+
+    result = _run(home, home, "cat .netrc")
+
+    assert hostname not in result.stdout
