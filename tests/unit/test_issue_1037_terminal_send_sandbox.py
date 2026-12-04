@@ -1,4 +1,4 @@
-"""Terminal input cannot cross into an unsandboxed process (#1037)."""
+"""With the sandbox on, terminal input cannot cross into an unsandboxed process (#1037)."""
 
 from unittest.mock import AsyncMock, MagicMock
 
@@ -9,7 +9,11 @@ from kollabor_agent.tool_executor import ToolExecutor
 
 @pytest.mark.asyncio
 async def test_agent_terminal_send_refuses_an_unsandboxed_session():
-    executor = ToolExecutor(MagicMock(), MagicMock())
+    config = MagicMock()
+    config.get = lambda key, default=None: (
+        True if key == "tools.agent_shell_sandbox.enabled" else default
+    )
+    executor = ToolExecutor(MagicMock(), MagicMock(), config=config)
     plugin = MagicMock()
     plugin.get_session_status = AsyncMock(
         return_value={

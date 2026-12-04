@@ -549,13 +549,14 @@ class ShellExecutor:
 
     async def _kill_unix_process_group(self) -> None:
         """Kill Unix process group using POSIX signals."""
-        if self._current_process is None:
+        process = self._current_process
+        if process is None:
             return
 
         try:
             # The process starts a new session, so its PID is its process-group
             # ID even after the shell exits and cannot be queried with getpgid.
-            pgid = self._current_process.pid
+            pgid = process.pid
             os.killpg(pgid, signal.SIGTERM)
 
             # The shell can exit before its children. Wait for the whole group,
@@ -576,7 +577,7 @@ class ShellExecutor:
 
             # Reap the session leader when it has not already exited.
             try:
-                await self._current_process.wait()
+                await process.wait()
             except ProcessLookupError:
                 pass
         except (ProcessLookupError, PermissionError) as exc:
@@ -586,16 +587,17 @@ class ShellExecutor:
 
     async def _kill_windows_process_tree(self) -> None:
         """Kill Windows process tree using taskkill."""
-        if self._current_process is None:
+        process = self._current_process
+        if process is None:
             return
 
         try:
             # Try gentle termination first
-            self._current_process.terminate()
+            process.terminate()
 
             # Wait briefly
             try:
-                await asyncio.wait_for(self._current_process.wait(), timeout=2.0)
+                await asyncio.wait_for(process.wait(), timeout=2.0)
             except asyncio.TimeoutError:
                 # Force kill with taskkill /F /T
                 import subprocess
@@ -607,15 +609,15 @@ class ShellExecutor:
                             "/F",
                             "/T",
                             "/PID",
-                            str(self._current_process.pid),
+                            str(process.pid),
                         ],
                         capture_output=True,
                         timeout=5,
                     )
                 except Exception:
                     # Last resort: kill()
-                    self._current_process.kill()
-                    await self._current_process.wait()
+                    process.kill()
+                    await process.wait()
         except (ProcessLookupError, PermissionError) as exc:
             # Process already dead or inaccessible; debug keeps kill-path
             # noise down while the failure stays traceable.
