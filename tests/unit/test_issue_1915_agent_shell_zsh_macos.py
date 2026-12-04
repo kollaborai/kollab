@@ -244,3 +244,29 @@ def test_credentials_stay_hidden_under_a_home_folder_with_an_accented_name(tmp_p
     assert "canary-secret" not in result.stdout
     assert (run_folder / "inside-write").read_text(encoding="utf-8") == "writable"
     assert result.stdout.endswith("done\n")
+
+
+@on_a_mac
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_git_is_quiet_when_its_config_folder_is_hidden(tmp_path) -> None:
+    """git looks for ignore and attributes files in ~/.config/git; hidden, each command printed a warning."""
+    run_folder, home = _folders(tmp_path)
+    (home / ".config" / "git").mkdir(parents=True)
+    (home / ".config" / "git" / "config").write_text("[http]\n\textraheader = canary-secret\n", encoding="utf-8")
+    result = _run(run_folder, home, "git init -q . && git status --short && git config --list; echo done")
+    assert result.stderr == ""
+    assert "canary-secret" not in result.stdout
+    assert result.stdout.endswith("done\n")
+
+
+def test_the_mac_shell_keeps_git_settings_the_caller_passed(tmp_path, monkeypatch) -> None:
+    run_folder, home = _folders(tmp_path)
+    monkeypatch.setattr(os_sandbox.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(os_sandbox.shutil, "which", lambda name: LAUNCHER)
+    passed = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "Robot"}
+    caller = {"HOME": str(home), **passed}
+    env = os_sandbox.sandbox_argv([ZSH, "-c", "true"], run_folder, caller)[1]
+    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == ("user.name", "Robot")
+    assert env["GIT_CONFIG_COUNT"] == "3"
+    assert {env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_KEY_2"]} == {"core.excludesFile", "core.attributesFile"}
+    assert env["GIT_CONFIG_VALUE_1"] == env["GIT_CONFIG_VALUE_2"] == "/dev/null"
