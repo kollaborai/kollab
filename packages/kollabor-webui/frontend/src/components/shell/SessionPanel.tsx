@@ -7,28 +7,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import {
-  CircleAlert,
-  Code,
-  GitBranch,
-  Eraser,
-  MessageSquare,
-  PanelRightClose,
-  PanelRightOpen,
-  Pencil,
-  Plug,
-  Plus,
-  RefreshCw,
-  Settings2,
-  ShieldCheck,
-  ShieldOff,
-  Images,
-  SquareTerminal,
-  Terminal,
-  Trash2,
-  Users,
-  Waypoints,
-} from "lucide-react";
+import { InfoCircleFilled, CodeFilled, Hierarchy2Filled, EraserFilled, MessageTextFilled, SidebarRightFilled, Edit2Filled, RoutingFilled, AddFilled, RefreshFilled, Setting2Filled, ShieldTickFilled, ShieldSlashFilled, GalleryFilled, Code1Filled, TrashFilled, PeopleFilled, Routing2Filled } from "@aliimam/icons";
 import type {
   AgentPoolEntry,
   EngineApi,
@@ -99,12 +78,12 @@ export type SessionView =
   | PluginViewKey;
 
 const VIEWS = [
-  ["chat", "Chat", MessageSquare],
-  ["trajectory", "Trajectory", Waypoints],
-  ["code", "Code Editor", Code],
-  ["git", "Git", GitBranch],
-  ["terminal", "Terminal", SquareTerminal],
-  ["gallery", "Gallery", Images],
+  ["chat", "Chat", MessageTextFilled],
+  ["trajectory", "Trajectory", Routing2Filled],
+  ["code", "Code Editor", CodeFilled],
+  ["git", "Git", Hierarchy2Filled],
+  ["terminal", "Terminal", Code1Filled],
+  ["gallery", "Gallery", GalleryFilled],
 ] as const;
 
 // Code Editor, Git and Terminal work in the chat's folder, so a chat with no folder has none of them.
@@ -463,9 +442,9 @@ export function SessionPanel({
           >
             {/* Trust All skips every approval prompt: an open shield says so. */}
             {mode === "trust_all" ? (
-              <ShieldOff className="size-3.5 text-amber-500" />
+              <ShieldSlashFilled className="size-3.5 text-amber-500" />
             ) : (
-              <ShieldCheck className="size-3.5" />
+              <ShieldTickFilled className="size-3.5" />
             )}
             <SelectValue>{formatApprovalMode(mode)}</SelectValue>
           </SelectTrigger>
@@ -500,19 +479,19 @@ export function SessionPanel({
       <Separator />
       <div className="flex flex-col gap-0.5">
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); void loadMcp(); })}>
-          <Plug className="size-3.5" /><span>MCP Servers</span>
+          <RoutingFilled className="size-3.5" /><span>MCP Servers</span>
           <span className="text-muted-foreground ml-auto tabular-nums">{connectedCount}/{allServerNames.length}</span>
         </Button>
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setHubOpen(true); void loadAgents(); })}>
-          <Users className="size-3.5" /><span>Who Is Online</span>
+          <PeopleFilled className="size-3.5" /><span>Who Is Online</span>
           <span className="text-muted-foreground ml-auto tabular-nums">{agents === null ? "…" : agents.length}</span>
         </Button>
         <PluginMenuRows rowClassName={ROW} onOpen={openDialog} />
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(onOpenSettings)}>
-          <Settings2 className="size-3.5" /><span>Settings</span>
+          <Setting2Filled className="size-3.5" /><span>Settings</span>
         </Button>
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => setClearOpen(true))}>
-          <Eraser className="size-3.5" /><span>Clear History</span>
+          <EraserFilled className="size-3.5" /><span>Clear History</span>
         </Button>
       </div>
     </div>
@@ -540,7 +519,7 @@ export function SessionPanel({
           <aside aria-label="Session Controls" className="bg-sidebar text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg">
             {body(
               <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
-                <PanelRightClose className="size-4" />
+                <SidebarRightFilled className="size-4" />
               </TooltipIconButton>,
             )}
           </aside>
@@ -549,7 +528,7 @@ export function SessionPanel({
       ) : (
         <aside aria-label="Session Controls" className="bg-sidebar text-sidebar-foreground m-2 ml-0 flex max-h-[calc(100%-1rem)] w-10 shrink-0 flex-col items-center gap-1 self-start overflow-y-auto rounded-xl py-2 shadow-lg">
           <TooltipIconButton tooltip="Show Session Panel" side="left" className="size-7 p-1.5" onClick={() => toggle(true)}>
-            {statusError ? <CircleAlert className="text-destructive size-4" /> : <PanelRightOpen className="size-4" />}
+            {statusError ? <InfoCircleFilled className="text-destructive size-4" /> : <SidebarRightFilled className="size-4" />}
           </TooltipIconButton>
           {views.map(([id, label, Icon]) => (
             <TooltipIconButton
@@ -614,7 +593,7 @@ export function SessionPanel({
                           {/* A long command path must wrap anywhere, or its
                               width pushes the dialog past a phone screen. */}
                           <span className="text-muted-foreground flex items-start gap-1 text-[0.6875rem] break-all">
-                            <Terminal className="mt-0.5 size-3 shrink-0" />
+                            <Code1Filled className="mt-0.5 size-3 shrink-0" />
                             {definition.command || "configured by agent"}
                           </span>
                         </div>
@@ -640,7 +619,7 @@ export function SessionPanel({
                                 aria-label={`Edit ${name}`}
                                 onClick={() => startEditServer(name, definition)}
                               >
-                                <Pencil className="size-4" />
+                                <Edit2Filled className="size-4" />
                               </Button>
                               <Button
                                 type="button"
@@ -650,7 +629,7 @@ export function SessionPanel({
                                 disabled={mcpBusy === name}
                                 onClick={() => setPendingMcpDelete(name)}
                               >
-                                <Trash2 className="size-4" />
+                                <TrashFilled className="size-4" />
                               </Button>
                             </>
                           ) : null}
@@ -772,7 +751,7 @@ export function SessionPanel({
               size="sm"
               onClick={() => void loadMcp()}
             >
-              <RefreshCw className="size-4" />
+              <RefreshFilled className="size-4" />
               Refresh
             </Button>
             <Button
@@ -790,7 +769,7 @@ export function SessionPanel({
                 })
               }
             >
-              <Plus className="size-4" />
+              <AddFilled className="size-4" />
               Add Server
             </Button>
           </DialogFooter>
@@ -909,7 +888,7 @@ export function SessionPanel({
               onClick={() => void loadAgents()}
               disabled={agentsLoading}
             >
-              <RefreshCw className="size-4" />
+              <RefreshFilled className="size-4" />
               Refresh Agents
             </Button>
           </DialogFooter>

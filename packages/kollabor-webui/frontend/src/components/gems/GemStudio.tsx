@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type ReactNode } from "react";
-import { Dices, Loader2, RotateCcw } from "lucide-react";
+import { ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor, Session } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
@@ -334,7 +334,7 @@ function StudioBody({
                   onClick={() => set({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() })}
                   disabled={!current}
                 >
-                  <Dices className="size-4" />
+                  <ShuffleFilled className="size-4" />
                   Random Look
                 </Button>
               </>
@@ -627,7 +627,7 @@ function StudioBody({
               title={`Reset ${name}`}
               className="h-auto min-h-8 max-w-full whitespace-normal text-left"
             >
-              <RotateCcw className="size-4" />
+              <RotateLeftFilled className="size-4" />
               <span className="line-clamp-2 min-w-0 break-words">Reset {name}</span>
             </Button>
           ) : null}
@@ -641,7 +641,7 @@ function StudioBody({
           disabled={saving || !studio}
           className="bg-highlight text-highlight-foreground hover:bg-highlight/90"
         >
-          {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+          {saving ? <RefreshFilled className="size-4 animate-spin" /> : null}
           Save
         </Button>
       </DialogFooter>
@@ -857,7 +857,7 @@ function CoatPicker({
             <p className="text-muted-foreground text-[0.6875rem] font-medium">{title} Details</p>
             {knobs ? (
               <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[0.6875rem]" onClick={() => onKnobs(undefined)}>
-                <RotateCcw className="size-3" />
+                <RotateLeftFilled className="size-3" />
                 Reset
               </Button>
             ) : null}

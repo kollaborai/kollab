@@ -1,6 +1,6 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
-import { PanelLeftIcon } from "lucide-react"
+import { SidebarLeftFilled } from "@aliimam/icons";
 import { Slot } from "radix-ui"
 
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile"
@@ -337,7 +337,7 @@ function SidebarTrigger({
       }}
       {...props}
     >
-      <PanelLeftIcon />
+      <SidebarLeftFilled />
       <span className="sr-only">Toggle Sidebar</span>
     </Button>
   )

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, Rocket } from "lucide-react";
+import { ArrowDownFilled, FlashFilled } from "@aliimam/icons";
 import {
   errorText,
   type EngineApi,
@@ -97,7 +97,7 @@ function PersonaRow({
           <span className="text-muted-foreground truncate text-xs">{role || persona.personality || titleCase(persona.caste)}</span>
         </span>
         <span className="text-muted-foreground hidden shrink-0 text-xs sm:inline">{bundle}</span>
-        <ChevronDown className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-180")} />
+        <ArrowDownFilled className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-180")} />
       </button>
       {open ? (
         <dl className="bg-muted/40 mx-2 mt-1 mb-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg p-3 text-xs">
@@ -168,7 +168,7 @@ function TeamSection({ team, folder, onConfigure }: { team: Team; folder: string
           {team.description ? <p className="text-muted-foreground mt-0.5 text-xs">{team.description}</p> : null}
         </div>
         <Button type="button" size="sm" variant="outline" onClick={onConfigure} className="shrink-0 self-start">
-          <Rocket className="size-4" />
+          <FlashFilled className="size-4" />
           Configure &amp; Launch
         </Button>
       </div>

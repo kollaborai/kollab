@@ -1,5 +1,5 @@
 import { createContext, useContext, type FC, type ReactNode } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { ArrowDownFilled } from "@aliimam/icons";
 import {
   makeAssistantToolUI,
   MessagePrimitive,
@@ -218,7 +218,7 @@ const PresenceChip: FC<{ note: HubNote }> = ({ note }) => {
         className="shrink-0"
       />
       <span className="min-w-0 truncate text-start">{agentName(name, sender?.display_name)} {note.presence === "offline" ? "went offline" : "came online"}</span>
-      {details ? <ChevronDownIcon className="size-3 shrink-0 transition-transform group-data-[state=open]/chip:rotate-180" /> : null}
+      {details ? <ArrowDownFilled className="size-3 shrink-0 transition-transform group-data-[state=open]/chip:rotate-180" /> : null}
     </>
   );
 
