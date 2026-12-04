@@ -379,6 +379,14 @@ class ShellExecutor:
                                 type(transport).__name__,
                                 exc,
                             )
+                # stdout and stderr are StreamReader objects; their pipe
+                # transports belong to the subprocess transport itself.
+                process_transport = getattr(self._current_process, "_transport", None)
+                if process_transport is not None:
+                    try:
+                        process_transport.close()
+                    except Exception as exc:
+                        logger.debug("Could not close subprocess transport: %s", exc)
                 self._current_process = None
             sandbox_env, self._sandbox_env = getattr(self, "_sandbox_env", None), None
             if sandbox_env is not None:
