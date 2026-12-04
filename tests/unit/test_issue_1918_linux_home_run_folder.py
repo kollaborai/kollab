@@ -97,7 +97,7 @@ def test_a_home_run_folder_hides_its_credential_stores(tmp_path) -> None:
 def test_a_home_run_folder_keeps_a_missing_credential_directory_isolated(tmp_path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    result = _run(home, home, "mkdir .ssh && printf planted > .ssh/id && cat .ssh/id")
+    result = _run(home, home, "mkdir -p .ssh && printf planted > .ssh/id && cat .ssh/id")
 
     assert result.returncode == 0, result.stderr
     assert result.stdout == "planted"
