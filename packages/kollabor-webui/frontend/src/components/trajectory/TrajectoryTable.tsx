@@ -108,6 +108,11 @@ export function TrajectoryTable({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      if (selectedId) {
+        event.currentTarget
+          .querySelector<HTMLButtonElement>(`[data-record-id="${CSS.escape(selectedId)}"]`)
+          ?.focus();
+      }
       onSelect(null);
       return;
     }

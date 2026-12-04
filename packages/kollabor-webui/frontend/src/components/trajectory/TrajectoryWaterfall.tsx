@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useMemo,
+  useRef,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -36,12 +37,14 @@ function SpanRow() {
   const selectable = trace.recordIds.has(id);
   const open = selectedId === id;
   const record = open ? records.get(id) : undefined;
+  const rowRef = useRef<HTMLDivElement>(null);
   const select = () => {
     if (selectable) onSelect(open ? null : id);
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      rowRef.current?.focus();
       onSelect(null);
       return;
     }
@@ -62,14 +65,14 @@ function SpanRow() {
   };
 
   return (
-    <>
+    <div onKeyDown={handleKeyDown}>
     <SpanPrimitive.Root
+      ref={rowRef}
       role="row"
       tabIndex={selectable ? 0 : -1}
       aria-selected={open}
       aria-expanded={selectable ? open : undefined}
       onClick={select}
-      onKeyDown={handleKeyDown}
       className={`${GRID} group min-h-9 cursor-pointer pr-3 text-sm transition-colors outline-none hover:bg-accent/45 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-selected:bg-primary/[0.1] data-[span-type=turn]:bg-muted/[0.16] data-[span-type=turn]:font-medium`}
     >
       <SpanPrimitive.Indent
@@ -103,7 +106,7 @@ function SpanRow() {
       </div>
     </SpanPrimitive.Root>
     {record ? <TrajectoryRecordDetail record={record} className="pl-[2.5rem]" /> : null}
-    </>
+    </div>
   );
 }
 
