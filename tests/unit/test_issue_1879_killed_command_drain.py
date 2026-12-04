@@ -20,7 +20,7 @@ from kollabor_agent.shell_executor import ShellExecutor
 @pytest.mark.usefixtures("no_unclosed_resources")
 def test_timeout_returns_while_a_process_in_another_session_holds_the_pipes(tmp_path: Path):
     pidfile = tmp_path / "stray.pid"
-    stray = "import os, time; os.setsid(); time.sleep(1.2)"
+    stray = "import os, time; os.setsid(); time.sleep(30)"
     started = time.monotonic()
     result = asyncio.run(
         ShellExecutor().run(f'"{sys.executable}" -c "{stray}" & echo $! > {pidfile}; sleep 30', timeout=1)
