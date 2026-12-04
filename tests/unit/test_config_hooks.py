@@ -637,10 +637,10 @@ class TestHookProcessReaping:
         command = f"{sys.executable} -c {shlex.quote(self.CHILD_SCRIPT)} {shlex.quote(str(pid_path))}"
         task = asyncio.create_task(loader._run_command(command, "{}", timeout=30))
         for _ in range(100):
-            if pid_path.exists():
+            if pid_path.exists() and pid_path.read_text().strip():
                 break
             await asyncio.sleep(0.05)
-        assert pid_path.exists(), "child never wrote its pid"
+        assert pid_path.exists() and pid_path.read_text().strip(), "child never wrote its pid"
         return task, int(pid_path.read_text())
 
     @staticmethod
