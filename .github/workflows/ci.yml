@@ -349,7 +349,7 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,setup-guide,slash-command-catalog,whats-new
+            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
