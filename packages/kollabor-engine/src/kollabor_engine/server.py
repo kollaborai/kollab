@@ -71,7 +71,17 @@ async def _open_remote(handle: str) -> Optional[EngineSession]:
     """An agent@device on another computer of this folder's network (remote_attach)."""
     from .remote_attach import open_remote_agent
 
-    found = await open_remote_agent(handle, _sessions)
+    started = time.perf_counter()
+    try:
+        found = await open_remote_agent(handle, _sessions)
+    finally:
+        duration = time.perf_counter() - started
+        logger.info(
+            "Remote agent open for %s completed in %.3f seconds",
+            handle,
+            duration,
+            extra={"duration_seconds": duration},
+        )
     return await _adopt(found) if found else None
 
 

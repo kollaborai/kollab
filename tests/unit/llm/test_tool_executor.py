@@ -760,7 +760,7 @@ class TestToolExecutor(unittest.IsolatedAsyncioTestCase):
             command="sleep 60",
             timeout=30,
             cwd=None,
-            agent_sandbox=True,
+            agent_sandbox=False,
             network_access=False,
         )
 

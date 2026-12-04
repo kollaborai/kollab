@@ -143,6 +143,7 @@ The base config is divided into sections:
   "tools": {
     "block_kollab_terminal_spawn": false,
     "agent_shell_sandbox": {
+      "enabled": false,
       "network": false
     }
   },
@@ -164,10 +165,13 @@ The base config is divided into sections:
 }
 ```
 
-Agent terminal shells use the OS sandbox on Linux and macOS, with writes
-limited to the run folder and a private temp folder, and network access off by default. Set
-`tools.agent_shell_sandbox.network` to `true` to allow network access. If the
-OS sandbox is unavailable, agent shell commands fail closed.
+Agent terminal shells run without the OS sandbox by default. Set
+`tools.agent_shell_sandbox.enabled` to `true` to confine them on Linux and
+macOS: writes are limited to the run folder (on macOS also one private temp
+folder per command), credential stores are hidden and network access is off. Set
+`tools.agent_shell_sandbox.network` to `true` to allow network access inside
+the sandbox. Trust All always runs without the sandbox. If the sandbox is on
+and unavailable, agent shell commands fail closed.
 
 ### Accessing Config Values
 
