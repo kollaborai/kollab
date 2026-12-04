@@ -61,9 +61,13 @@ PHONE_PROTOCOL = "kollab-phonelink/1"
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
-# A relayed reply carries its chunk about 1.78 times over (base64, seal, base64 again). The relay
-# backplane refuses any message over 64 KiB, so 32 KiB keeps every download reply near 59 KB.
-CHUNK = 32 * 1024
+# A relayed reply is sealed twice (phone session, then device) and base64-encoded three times
+# in all; frame compression takes one base64 layer back. A relay passes a message between
+# its workers only when the sealed text is at most 48 KiB and drops a longer one without a
+# word (#1977), so each chunk size keeps data that does not compress under that: about
+# 44 KB sealed with frame compression, about 39 KB without.
+CHUNK = 24 * 1024
+UNCOMPRESSED_CHUNK = 16 * 1024
 APP_CHUNK = CHUNK
 PHONE_FRAME_MAX_BYTES = 256 * 1024
 _PHONE_FRAME_MAGIC = b"KLPZ1"
@@ -1053,7 +1057,7 @@ class PhoneLink:
             zero_body_autorun = payload.get("zero_body_autorun") is True
             requested_chunk = payload.get("max_chunk")
             if type(requested_chunk) is int and requested_chunk >= LEGACY_CHUNK:
-                chunk_size = min(requested_chunk, CHUNK)
+                chunk_size = min(requested_chunk, CHUNK if frame_compression else UNCOMPRESSED_CHUNK)
             else:
                 chunk_size = LEGACY_CHUNK
             self.sessions[identifier] = PhoneSession(
