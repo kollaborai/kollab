@@ -165,7 +165,7 @@ The base config is divided into sections:
 ```
 
 Agent terminal shells use the OS sandbox on Linux and macOS, with writes
-limited to the run folder and network access off by default. Set
+limited to the run folder and a private temp folder, and network access off by default. Set
 `tools.agent_shell_sandbox.network` to `true` to allow network access. If the
 OS sandbox is unavailable, agent shell commands fail closed.
 

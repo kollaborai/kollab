@@ -33,8 +33,12 @@ not execute the requested command.
   the OS policy to the process before executing shell text or argv.
 - Linux: bubblewrap mounts the host read-only, makes the run folder writable,
   masks credential stores and optionally unshares the network namespace.
-- macOS: Seatbelt allows reads, restricts writes to the run folder, denies
-  access to credential stores, and optionally denies network operations.
+- macOS: Seatbelt allows reads, restricts writes to the run folder and one
+  private temp folder per Kollab process (the shell's `TMPDIR`, and zsh's
+  `TMPPREFIX`), denies reading and writing credential stores even when the run
+  folder contains them, and optionally denies network operations. It allows
+  what a shell needs to run at all: reading kernel information (`sysctl-read`)
+  and writing to `/dev/null` (#1915).
 - `tools.agent_shell_sandbox.network` defaults to `false`.
 - Background terminal session records include the active sandbox and network
   state so terminal session listings can display the policy.

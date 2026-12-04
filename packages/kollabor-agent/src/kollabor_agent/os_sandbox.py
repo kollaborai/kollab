@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import platform
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -124,7 +126,19 @@ def _linux_sandbox_argv(
     return args, sandbox_env
 
 
-def _seatbelt_profile(cwd: Path, home: Path, network_access: bool) -> str:
+_scratch: Path | None = None
+
+
+def _scratch_dir() -> Path:
+    """One private temp folder per Kollab process: agent shells get it as TMPDIR (here-documents, mktemp)."""
+    global _scratch
+    if _scratch is None or not _scratch.is_dir():
+        _scratch = Path(tempfile.mkdtemp(prefix="kollab-agent-shell-")).resolve()
+        atexit.register(shutil.rmtree, _scratch, ignore_errors=True)
+    return _scratch
+
+
+def _seatbelt_profile(cwd: Path, home: Path, scratch: Path, network_access: bool) -> str:
     def sb_path(path: Path) -> str:
         return json.dumps(str(path))
 
@@ -133,10 +147,16 @@ def _seatbelt_profile(cwd: Path, home: Path, network_access: bool) -> str:
         "(deny default)",
         "(allow process*)",
         "(allow file-read*)",
+        # A shell reads kernel information when it starts: without this zsh exits 1 and prints nothing (#1915).
+        "(allow sysctl-read)",
+        '(allow file-write-data (literal "/dev/null"))',
         f"(allow file-write* (subpath {sb_path(cwd)}))",
+        f"(allow file-write* (subpath {sb_path(scratch)}))",
     ]
+    # Seatbelt applies the last matching rule, so these come after every allow: a run folder that
+    # holds a credential store (the home folder) does not make that store readable or writable.
     for path in _credential_paths(home):
-        rules.append(f"(deny file-read* (subpath {sb_path(path.resolve())}))")
+        rules.append(f"(deny file-read* file-write* (subpath {sb_path(path.resolve())}))")
     if network_access:
         rules.append("(allow network*)")
     return "\n".join(rules)
@@ -163,8 +183,10 @@ def sandbox_argv(
         home = Path(env.get("HOME") or Path.home()).expanduser().resolve()
         if not cwd.is_dir():
             raise AgentShellSandboxError("OS sandbox requires an existing run folder")
-        args = [launcher, "-p", _seatbelt_profile(cwd, home, network_access), *argv]
-        return args, dict(env)
+        scratch = _scratch_dir()
+        args = [launcher, "-p", _seatbelt_profile(cwd, home, scratch, network_access), *argv]
+        # zsh writes here-documents under TMPPREFIX (default /tmp/zsh), not TMPDIR.
+        return args, {**env, "TMPDIR": str(scratch), "TMPPREFIX": str(scratch / "zsh")}
     raise AgentShellSandboxError(
         f"OS sandbox is unavailable on {system or 'this platform'}"
     )
