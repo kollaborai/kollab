@@ -108,6 +108,24 @@ def test_ios_icon_is_the_kollab_mark(name: str, size: int) -> None:
     assert not has_hue(channels, pixels), "the Kollab mark is white on near-black"
 
 
+# Where the mark is white and where it is not, as fractions of the icon's width: the long
+# arm, the detached corner and the lower arm; then the notch at the center, the channel
+# between corner and arm, and the background.
+MARK_WHITE = ((0.586, 0.410), (0.322, 0.391), (0.439, 0.635))
+MARK_DARK = ((0.5, 0.5), (0.391, 0.401), (0.098, 0.098))
+
+
+@pytest.mark.parametrize(("name", "size"), [icon for icon in ios_icons() if icon[1] >= 120])
+def test_ios_icon_has_the_shape_of_the_mark(name: str, size: int) -> None:
+    width, _, channels, pixels = read_png(IOS / name)
+
+    def red(point: tuple[float, float]) -> int:
+        return pixels[(int(point[1] * width) * width + int(point[0] * width)) * channels]
+
+    assert all(red(point) > 200 for point in MARK_WHITE), "the arms and the corner are white"
+    assert all(red(point) < 60 for point in MARK_DARK), "the notch, the channel and the background are dark"
+
+
 @pytest.mark.parametrize(("name", "size"), android_icons())
 def test_android_icon_is_the_kollab_mark(name: str, size: int) -> None:
     width, height, channels, pixels = read_png(ANDROID / name)
