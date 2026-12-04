@@ -14,7 +14,8 @@ folder. File-tool policies do not constrain arbitrary child processes.
 ## Goal and non-goals
 
 Every agent terminal shell is confined by the operating system to read-only host
-files, with write access limited to its run folder. Credential directories are
+files, with write access limited to its run folder and, on macOS, its own
+private temp folder. Credential directories are
 hidden. Network access is disabled by default and can be enabled by the owner.
 Linux uses bubblewrap and macOS uses Seatbelt. If the platform's enforcement
 mechanism is unavailable, the shell fails closed. Other shell entry points such
@@ -35,8 +36,24 @@ not execute the requested command.
   hides the run folder's sibling folders, masks credential stores (also the
   ones inside the run folder, such as under a home run folder, #1918) and
   optionally unshares the network namespace.
-- macOS: Seatbelt allows reads, restricts writes to the run folder, denies
-  access to credential stores, and optionally denies network operations.
+- macOS: Seatbelt allows reads, restricts writes to the run folder and one
+  private temp folder per command (the shell's `TMPDIR`, and zsh's
+  `TMPPREFIX`; no other sandbox can read or write it, and it is removed when
+  the command ends), denies reading and writing credential stores even when the run
+  folder contains them, and optionally denies network operations. It allows
+  what a shell needs to run at all: a named list of hardware and OS values
+  (`sysctl-read`, never the whole tree), writing to `/dev/null`, and starting,
+  inspecting and signalling processes inside the same sandbox only. Processes
+  outside the sandbox cannot be inspected or signalled (#1915).
+- macOS refuses a run folder that is the disk root, a top-level folder, a
+  folder that contains the home folder, or a credential store.
+- macOS limits, by design of path rules: a hard link that already exists inside
+  the run folder and points at a credential file is not protected. A background
+  session's temp folder lives until Kollab exits; after a crash the next Kollab
+  process removes it. `GIT_CONFIG_GLOBAL` points at `/dev/null`
+  so git runs without opening the hidden `~/.gitconfig`; as on Linux, git then
+  has no global identity, so a commit needs the repository's own `user.name`
+  and `user.email`.
 - `tools.agent_shell_sandbox.network` defaults to `false`.
 - Background terminal session records include the active sandbox and network
   state so terminal session listings can display the policy.
