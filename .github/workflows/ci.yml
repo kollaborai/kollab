@@ -349,7 +349,7 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,setup-guide,slash-command-catalog,whats-new
+            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
@@ -452,7 +452,7 @@ jobs:
       - name: Repeat changed Python test files
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20
+        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)"
 
       # The voice suite needs its own pinned environment (as in support_voice_tests);
       # it is installed only when a voice test changed.
@@ -466,7 +466,7 @@ jobs:
               --with livekit==1.1.20 --with livekit-agents==1.8.8 \
               --with livekit-plugins-silero==1.8.8 --with onnxruntime==1.30.0 \
               --with livekit-local-inference==0.2.7 \
-              python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --suites packages/kollabor-voice/tests
+              python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)" --suites packages/kollabor-voice/tests
           else
             echo "No changed voice test files; nothing to repeat."
           fi
