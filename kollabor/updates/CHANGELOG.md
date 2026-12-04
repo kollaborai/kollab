@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools.agent_shell_sandbox.enabled`; Trust All always runs without it (#1947).
 
 ### Fixed
+- A fresh install or release binary no longer picks up `opentelemetry-api` 1.46.0, which made the engine
+  answer every request with an error so the web UI and desktop app never loaded (#1954).
 - The weekly first-push CI pass rate now counts required checks only and excludes incomplete or superseded cancelled runs (#1794).
 
 ### Security

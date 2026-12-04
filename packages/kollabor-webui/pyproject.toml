@@ -12,6 +12,9 @@ license = "Apache-2.0"
 dependencies = [
     "kollabor-engine>=0.26.2",
     "fastapi>=0.115.0",
+    # opentelemetry-api 1.46.0 changed _logs.get_logger; FastAPI 0.165.1 then
+    # raises a TypeError on every request (#1954). Lift when FastAPI supports it.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.32.0",
     "psutil>=5.9.0",
 ]
