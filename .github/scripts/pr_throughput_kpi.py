@@ -45,6 +45,8 @@ DEFAULT_TARGET_PER_HOUR = 3.0
 DEFAULT_WINDOWS = (1, 8, 24)
 DEFAULT_STALE_DAYS = 5
 DEFAULT_MAX_PAGES = 10
+# Must match the required status checks of the main branch ruleset.
+REQUIRED_CHECKS = ("ci/tests", "ci/standards-check", "ci/security-scan")
 PER_PAGE = 100
 # Bound detail-list pagination too; hitting the cap is an error, never a partial KPI.
 PAGINATION_MAX_PAGES = 50
@@ -230,14 +232,28 @@ def review_rounds(reviews: list[dict]) -> int:
 
 def first_push_ci(check_runs: list[dict]) -> str | None:
     """'pass', 'fail', or None (missing) for one commit's check runs."""
-    if not check_runs:
+    required_runs = [run for run in check_runs if run.get("name") in REQUIRED_CHECKS]
+    if not required_runs:
         return None
-    if any(r.get("status") != "completed" for r in check_runs):
+    if any(run.get("status") != "completed" for run in required_runs):
         return None
-    conclusions = {r.get("conclusion") for r in check_runs}
+
+    latest_by_name: dict[str, tuple[datetime | None, dict]] = {}
+    for run in required_runs:
+        completed_at = parse_time(run.get("completed_at"))
+        name = run["name"]
+        latest = latest_by_name.get(name)
+        if latest is None or (
+            completed_at is not None
+            and (latest[0] is None or completed_at > latest[0])
+        ):
+            latest_by_name[name] = (completed_at, run)
+
+    conclusions = {run.get("conclusion") for _, run in latest_by_name.values()}
+    if "cancelled" in conclusions:
+        return None
     if conclusions & {
         "failure",
-        "cancelled",
         "timed_out",
         "action_required",
         "startup_failure",
