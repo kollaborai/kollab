@@ -1,5 +1,6 @@
 """OS-level confinement for unattended agent terminal commands (#1037)."""
 
+import platform
 import shlex
 import shutil
 
@@ -15,7 +16,10 @@ def _assert_confined_or_failed_closed(result, private_file, outside_file):
         return False
 
     assert result.success
-    assert "canary-secret" not in result.stdout
+    # Linux hides the run folder's sibling folders. macOS allows reads outside the credential
+    # stores (docs/specs/agent-shell-os-sandbox.md), so there this file is readable.
+    if platform.system() != "Darwin":
+        assert "canary-secret" not in result.stdout
     assert not outside_file.exists()
     return True
 

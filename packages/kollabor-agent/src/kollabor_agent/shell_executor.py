@@ -199,9 +199,9 @@ class ShellExecutor:
             return list(argv), env
         from .os_sandbox import sandbox_argv
 
-        return sandbox_argv(
-            argv, cwd, env, network_access=self.network_access
-        )
+        argv, env = sandbox_argv(argv, cwd, env, network_access=self.network_access)
+        self._sandbox_env = env  # its temp folder is removed when the command ends
+        return argv, env
 
     async def run(
         self,
@@ -378,6 +378,11 @@ class ShellExecutor:
                                 exc,
                             )
                 self._current_process = None
+            sandbox_env, self._sandbox_env = getattr(self, "_sandbox_env", None), None
+            if sandbox_env is not None:
+                from .os_sandbox import release_scratch
+
+                release_scratch(sandbox_env)
 
     async def run_argv(
         self,

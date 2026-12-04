@@ -66,9 +66,9 @@ const SentImages: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId 
         return (
           <MediaThumb
             key={entry.ref}
-            ref_={entry.ref}
+            ref_={entry.ref} sessionId={sessionId}
             className="aspect-square size-auto w-full"
-            onOpen={openViewer ? () => openViewer(media, position) : undefined}
+            onOpen={openViewer ? () => openViewer(media, position, sessionId) : undefined}
           />
         );
       })}
