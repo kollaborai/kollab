@@ -1,7 +1,7 @@
 # Resize web UI mascots with the scroll wheel
 
-Issue: #1933  
-Status: Implemented  
+Issue: #1933
+Status: Implemented
 Owner: Web UI
 
 ## Problem
