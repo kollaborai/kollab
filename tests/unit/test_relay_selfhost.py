@@ -585,6 +585,7 @@ def test_the_real_command_serves_and_a_restart_keeps_the_identity(tmp_path):
         finally:
             process.send_signal(signal.SIGTERM)
             assert process.wait(timeout=30) == 0
+            assert process.stdout.closed
     assert keys[0] == keys[1]
     assert (tmp_path / ".kollab" / "relay" / domain.replace(":", "-") / "service.key").exists()
 
