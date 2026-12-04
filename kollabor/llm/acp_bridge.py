@@ -2452,6 +2452,14 @@ class ACPRunner:
                 while group_members_remain and loop.time() < deadline:
                     await asyncio.sleep(min(0.05, max(0, deadline - loop.time())))
                     group_members_remain = self._owned_process_group_exists()
+                if process is not None and connection is None and stderr_task is None:
+                    # Startup can fail before ACP or the stderr task owns the
+                    # pipes. Reap the process output before releasing it; a
+                    # process that still holds a pipe gets one second, not a hang.
+                    try:
+                        await asyncio.wait_for(process.communicate(), timeout=1.0)
+                    except (asyncio.TimeoutError, OSError, ValueError):
+                        pass
                 if tracker is not None:
                     tracker.cancel()
                     await asyncio.gather(tracker, return_exceptions=True)

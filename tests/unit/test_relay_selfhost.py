@@ -562,6 +562,7 @@ def _read_until(process: subprocess.Popen, marker: str, timeout: float = 30) -> 
     return seen.decode(errors="replace")
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_the_real_command_serves_and_a_restart_keeps_the_identity(tmp_path):
     """`python kollabor_cli_main.py relay serve` on a throwaway HOME, a loopback domain and free ports."""
     domain, port = f"localhost:{_free_port()}", _free_port()
@@ -583,12 +584,18 @@ def test_the_real_command_serves_and_a_restart_keeps_the_identity(tmp_path):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/relay/v1/health", timeout=5) as reply:
                 assert json.loads(reply.read())["status"] == "ok"
         finally:
-            process.send_signal(signal.SIGTERM)
-            assert process.wait(timeout=30) == 0
+            try:
+                process.send_signal(signal.SIGTERM)
+                assert process.wait(timeout=30) == 0
+            finally:
+                if process.stdout is not None:
+                    process.stdout.close()
+        assert process.stdout is not None and process.stdout.closed
     assert keys[0] == keys[1]
     assert (tmp_path / ".kollab" / "relay" / domain.replace(":", "-") / "service.key").exists()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_stopping_the_command_takes_the_relay_out_of_the_key_file(tmp_path, monkeypatch):
     domain, port = f"localhost:{_free_port()}", _free_port()
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -600,8 +607,13 @@ def test_stopping_the_command_takes_the_relay_out_of_the_key_file(tmp_path, monk
         _read_until(process, "ready: relay up")
         assert json.loads(key_file.read_text())["discovery"]["roles"] == ["rendezvous", "relay"]
     finally:
-        process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=30) == 0
+        try:
+            process.send_signal(signal.SIGTERM)
+            assert process.wait(timeout=30) == 0
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+    assert process.stdout is not None and process.stdout.closed
     stopped = json.loads(key_file.read_text())
     assert stopped["discovery"]["roles"] == [] and "control" not in stopped["endpoints"]
     verify_manifest(stopped, normalize_target(domain))
@@ -653,6 +665,7 @@ class UnixHTTPConnection(http.client.HTTPConnection):
         self.sock.connect(self._path)
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_the_real_command_listens_on_its_socket_only_and_removes_it_on_stop(tmp_path):
     """Owner-only socket, served over it, no TCP port, and nothing left behind."""
     domain, directory = f"localhost:{_free_port()}", Path(tempfile.mkdtemp(prefix="kr-", dir="/tmp"))
@@ -666,14 +679,24 @@ def test_the_real_command_listens_on_its_socket_only_and_removes_it_on_stop(tmp_
         assert f"listen   {path}" in banner and "this user only can connect" in banner
         assert (path.stat().st_mode & 0o777) == 0o600
         connection = UnixHTTPConnection(str(path))
-        connection.request("GET", "/relay/v1/health")
-        reply = connection.getresponse()
-        assert reply.status == 200 and json.loads(reply.read())["status"] == "ok"
-        connection.request("GET", "/.well-known/agent-keys.json")
-        assert connection.getresponse().status == 200
+        try:
+            connection.request("GET", "/relay/v1/health")
+            reply = connection.getresponse()
+            assert reply.status == 200 and json.loads(reply.read())["status"] == "ok"
+            connection.request("GET", "/.well-known/agent-keys.json")
+            keys = connection.getresponse()
+            assert keys.status == 200
+            keys.read()
+        finally:
+            connection.close()
+        assert connection.sock is None
     finally:
-        process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=30) == 0
+        try:
+            process.send_signal(signal.SIGTERM)
+            assert process.wait(timeout=30) == 0
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
     try:
         assert not path.exists()
     finally:

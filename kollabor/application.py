@@ -2569,6 +2569,7 @@ class TerminalLLMChat:
             else:
                 try:
                     self._attach_writer.close()
+                    await asyncio.wait_for(self._attach_writer.wait_closed(), 1.0)
                 except Exception:
                     pass
                 self._attach_writer = new_writer
@@ -2794,6 +2795,7 @@ class TerminalLLMChat:
 
             try:
                 self._attach_writer.close()
+                await asyncio.wait_for(self._attach_writer.wait_closed(), 1.0)
             except Exception:
                 pass
 
@@ -4344,6 +4346,7 @@ class TerminalLLMChat:
         if hasattr(self, "_attach_writer") and self._attach_writer:
             try:
                 self._attach_writer.close()
+                await asyncio.wait_for(self._attach_writer.wait_closed(), 1.0)
             except Exception:
                 pass
             self._attach_writer = None  # type: ignore[assignment]
@@ -4387,6 +4390,10 @@ class TerminalLLMChat:
         # Call full shutdown to cleanup other resources.
         if not await self.shutdown():
             return False
+
+        goal_service = getattr(self, "_goal_service", None)
+        if goal_service is not None:
+            goal_service.store.close()
 
         logger.info("Application cleanup complete")
         return True
