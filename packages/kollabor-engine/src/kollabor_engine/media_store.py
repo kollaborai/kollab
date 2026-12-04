@@ -17,6 +17,7 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import re
 import secrets
 import time
@@ -71,7 +72,12 @@ class MediaRecord:
 
 
 def session_media_dir(conversations_dir: Path, session_id: str) -> Path:
-    return Path(conversations_dir) / "media" / _safe_component(session_id)
+    # The session folder must stay inside <conversations_dir>/media, whatever the id says.
+    base = os.path.join(os.path.realpath(os.fspath(conversations_dir)), "media", "")
+    candidate = os.path.realpath(os.path.join(base, _safe_component(session_id)))
+    if not candidate.startswith(base):
+        raise MediaError(f"unsafe session id for media storage: {session_id!r}")
+    return Path(candidate)
 
 
 def _safe_component(value: str) -> str:
