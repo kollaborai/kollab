@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowLeft, CheckCircle2, RefreshCw } from "lucide-react";
+import { ArrowCircleLeftFilled, InfoCircleFilled, RefreshFilled, TickCircleFilled } from "@aliimam/icons";
 import type {
+  AgentPoolEntry,
   EngineApi,
   PanelAction,
   PanelActionResult,
@@ -20,7 +21,6 @@ import {
 } from "@/components/ui/dialog";
 import { SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { SESSIONLESS_PANELS } from "@/api";
@@ -40,12 +40,13 @@ import {
 } from "./panel-model";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { CronJobsPanel } from "./CronJobsPanel";
-import { AgentSettings, type AgentSettingsTab } from "@/proto/AgentSettings";
+import { AgentSettings, AGENT_SETTINGS_TABS, type AgentSettingsTab } from "@/proto/AgentSettings";
+import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
+import { ScopeToggle, SettingsShell } from "@/proto/SettingsShell";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
   APP_SETTINGS_TABS,
-  SETTINGS_TABS,
   parseExpiry,
   pickerControlNeedsApply,
   settleControlSubmission,
@@ -53,8 +54,8 @@ import {
   type PanelIntent,
   type PanelTab,
   type SettingsTab,
-  type SettingsScope,
 } from "./panel-model";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 type Message = { ok: boolean; text: string };
 /** One screen on a tab's stack: the panel plus what the user has typed into it. */
@@ -188,6 +189,12 @@ export function PanelHost({
   onChanged,
   onSessionUpdated,
   onManageProfiles,
+  mode = "app",
+  onModeChange,
+  agentTab = "session",
+  onAgentTabChange = () => {},
+  appearance,
+  hub,
 }: {
   api: EngineApi;
   session: Session;
@@ -204,6 +211,14 @@ export function PanelHost({
   onSessionUpdated: (session: Session) => void;
   /** Opens the profile editor, offered on the Loadouts tab. */
   onManageProfiles?: () => void;
+  mode?: "app" | "agent";
+  onModeChange?: (mode: "app" | "agent") => void;
+  agentTab?: AgentSettingsTab;
+  onAgentTabChange?: (tab: AgentSettingsTab) => void;
+  /** Agent Settings > Appearance: the agent pool and which agent to dress. Absent: the session has no agent. */
+  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus };
+  /** Agent Settings > Session's Hub switch. */
+  hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
   const sessionId = session.session_id;
@@ -212,8 +227,6 @@ export function PanelHost({
   // The Prompts tab renders fully client-side against the prompt-section API.
   const promptsApi = useMemo(() => new PromptsApi(api), [api]);
   const [tabs, setTabs] = useState<TabMap>(freshTabs);
-  const [settingsScope, setSettingsScope] = useState<SettingsScope>(() => tab === "session" ? "agent" : "app");
-  const [agentSettingsTab, setAgentSettingsTab] = useState<AgentSettingsTab>("session");
   const [busy, setBusy] = useState(false);
   const [pluginDraftCount, setPluginDraftCount] = useState(0);
   const [reveal, setReveal] = useState<Reveal | null>(null);
@@ -231,10 +244,6 @@ export function PanelHost({
   useEffect(() => {
     onChangedRef.current = onChanged;
   });
-
-  useEffect(() => {
-    if (tab !== "session") setSettingsScope("app");
-  }, [tab]);
 
   const patchTab = useCallback(
     (target: PanelTab, change: (state: TabState) => TabState) =>
@@ -298,6 +307,8 @@ export function PanelHost({
   useEffect(() => {
     if (
       open &&
+      mode === "app" &&
+      tab !== "agent-types" &&
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
@@ -307,7 +318,7 @@ export function PanelHost({
     ) {
       void loadRoot(tab);
     }
-  }, [open, tab, tabs, loadRoot]);
+  }, [open, mode, tab, tabs, loadRoot]);
 
   // Closing drops everything: drafts, join codes, polls, in-flight answers.
   useEffect(() => {
@@ -541,8 +552,11 @@ export function PanelHost({
     onTabChange(next as SettingsTab);
   };
 
+  const panelTab = (tab === "agent-types" ? "configuration" : tab) as PanelTab;
+
   const state =
     tab === "session" ||
+    tab === "agent-types" ||
     tab === "prompts" ||
     tab === "phonelink" ||
     tab === "plugins" ||
@@ -550,8 +564,6 @@ export function PanelHost({
       ? null
       : tabs[tab];
   const top = state?.views[state.views.length - 1];
-  const activeTab =
-    SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
   const message = top?.message ?? null;
 
   const refresh = async () => {
@@ -591,7 +603,7 @@ export function PanelHost({
         await api.panelAction(sessionId, "setup", "oauth_cancel", { flow_id: flowId }).catch(() => {});
       }
     }
-    patchTab(tab, () => IDLE);
+    patchTab(panelTab, () => IDLE);
   };
   const back = () => {
     if (
@@ -602,7 +614,7 @@ export function PanelHost({
       tab === "cron"
     ) return;
     setReveal(null);
-    patchTab(tab, (current) => ({
+    patchTab(panelTab, (current) => ({
       ...current,
       views: current.views.slice(0, -1),
     }));
@@ -647,7 +659,7 @@ export function PanelHost({
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => patchTab(tab, () => IDLE)}
+            onClick={() => patchTab(panelTab, () => IDLE)}
           >
             Try Again
           </Button>
@@ -665,6 +677,8 @@ export function PanelHost({
     }
     const name = top.panel.panel;
     const panel = top.panel;
+    const areaTitle = APP_SETTINGS_TABS.find((item) => item.id === tab)?.label;
+    const duplicateAreaTitle = mode === "app" && state.views.length === 1 && panel.title.trim().toLocaleLowerCase() === areaTitle?.toLocaleLowerCase();
     const root = tab === "network"
       ? state.views.find((view) => view.panel.panel === "connect" && view.panel.kind === "picker")?.panel
       : undefined;
@@ -676,7 +690,7 @@ export function PanelHost({
       confirmedPayload(SESSIONLESS_PANELS.has(name), action.confirm, payload);
     const onRowAction = (action: PanelAction, row: PanelRow) =>
       void runAction(
-        tab,
+        panelTab,
         name,
         action.id,
         sure(action, {
@@ -684,43 +698,47 @@ export function PanelHost({
           ...(action.payload_key ? { [action.payload_key]: row.id } : {}),
         }),
       );
-    const onToolbarAction = (action: PanelAction) => void runAction(tab, name, action.id, sure(action));
+    const onToolbarAction = (action: PanelAction) => void runAction(panelTab, name, action.id, sure(action));
     const onControlChange = (field: PanelField, value: unknown, resetDraft = false) =>
-      void runAction(tab, name, field.action || field.path, { [field.path]: value }, {
+      void runAction(panelTab, name, field.action || field.path, { [field.path]: value }, {
         reset: resetDraft,
         ...(pickerControlNeedsApply(name, field) ? { submitted: { path: field.path, value } } : {}),
       });
     return (
       <>
-        <div className="flex shrink-0 items-center gap-2 px-4 pt-3 sm:px-6">
-          {state.views.length > 1 && !networkKnocksTab ? (
+        {/* Refresh sits in the area header row, left of the dialog's close button, on every area. */}
+        {state.views.length === 1 || networkKnocksTab ? (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={refresh}
+            aria-label="Refresh"
+            title="Refresh"
+            className="text-muted-foreground hover:text-foreground absolute top-2.5 right-12 z-10"
+          >
+            {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled />}
+          </Button>
+        ) : null}
+        {state.views.length > 1 && !networkKnocksTab ? (
+          <div className="flex shrink-0 items-center gap-2 px-4 pt-2 sm:px-6">
             <Button
               type="button"
               size="xs"
               variant="ghost"
               disabled={busy}
               onClick={back}
+              className="-ml-2"
             >
-              <ArrowLeft />
+              <ArrowCircleLeftFilled />
               Back
             </Button>
-          ) : null}
-          <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">
-            {networkPicker && networkRoot ? networkRoot.title : panel.title}
-          </h3>
-          {state.views.length === 1 || networkKnocksTab ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={refresh}
-            >
-              <RefreshCw />
-              Refresh
-            </Button>
-          ) : null}
-        </div>
+            {!duplicateAreaTitle ? <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">
+              {networkPicker && networkRoot ? networkRoot.title : panel.title}
+            </h3> : null}
+          </div>
+        ) : null}
         {message ? (
           <div
             role="status"
@@ -732,9 +750,9 @@ export function PanelHost({
             )}
           >
             {message.ok ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+              <TickCircleFilled className="mt-0.5 size-4 shrink-0" />
             ) : (
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <InfoCircleFilled className="mt-0.5 size-4 shrink-0" />
             )}
             <span className="min-w-0 break-words">{message.text}</span>
           </div>
@@ -748,10 +766,10 @@ export function PanelHost({
             draft={top.draft}
             errors={top.errors}
             busy={busy}
-            onDraftChange={(draft) => patchTop(tab, (view) => ({ ...view, draft }))}
+            onDraftChange={(draft) => patchTop(panelTab, (view) => ({ ...view, draft }))}
             onAction={(action, target) =>
               void runAction(
-                tab,
+                panelTab,
                 name,
                 action.id,
                 sure(action, {
@@ -774,7 +792,7 @@ export function PanelHost({
                 errors={top.errors}
                 busy={busy}
                 onSectionChange={changeNetworkSection}
-                onDraftChange={(draft) => patchTop(tab, (view) => ({ ...view, draft }))}
+                onDraftChange={(draft) => patchTop(panelTab, (view) => ({ ...view, draft }))}
                 onRowAction={onRowAction}
                 onToolbarAction={onToolbarAction}
                 onControlChange={onControlChange}
@@ -783,7 +801,7 @@ export function PanelHost({
               <PickerList
                 panel={panel}
                 draft={top.draft}
-                onDraftChange={(draft) => patchTop(tab, (view) => ({ ...view, draft }))}
+                onDraftChange={(draft) => patchTop(panelTab, (view) => ({ ...view, draft }))}
                 busy={busy}
                 errors={top.errors}
                 onRowAction={onRowAction}
@@ -809,12 +827,12 @@ export function PanelHost({
                 previous.toLowerCase().includes("sign in with chatgpt") &&
                 !next.toLowerCase().includes("sign in with chatgpt")
               ) {
-                void runAction(tab, name, "oauth_cancel", { flow_id: flowId });
+                void runAction(panelTab, name, "oauth_cancel", { flow_id: flowId });
               }
-              patchTop(tab, (view) => ({ ...view, draft }));
+              patchTop(panelTab, (view) => ({ ...view, draft }));
             }}
             onStepChange={(step) => {
-              patchTop(tab, (view) => ({ ...view, step }));
+              patchTop(panelTab, (view) => ({ ...view, step }));
               const providerField = panel.steps.flatMap((item) => item.fields).find((field) => field.path === "provider");
               const provider = String(top.draft.provider ?? providerField?.value ?? "");
               if (
@@ -822,7 +840,7 @@ export function PanelHost({
                 provider.toLowerCase().includes("sign in with chatgpt") &&
                 !panel.context?.oauth_flow_id
               ) {
-                void runAction(tab, name, "oauth_start", {
+                void runAction(panelTab, name, "oauth_start", {
                   values: wizardValues(panel, top.draft),
                   step: "oauth_sign_in",
                 });
@@ -830,7 +848,7 @@ export function PanelHost({
             }}
             onAction={(action, step) => {
               const request = runAction(
-                tab,
+                panelTab,
                 name,
                 action.id,
                 {
@@ -847,7 +865,7 @@ export function PanelHost({
               );
               if (action.id === "oauth_cancel") {
                 void request.then(() =>
-                  patchTop(tab, (view) => ({ ...view, step: 0 })),
+                  patchTop(panelTab, (view) => ({ ...view, step: 0 })),
                 );
               }
             }}
@@ -868,129 +886,59 @@ export function PanelHost({
       displayName={displayName}
       profiles={profiles}
       onSessionUpdated={onSessionUpdated}
+      hub={hub}
     />
   ) : null;
 
-  const body = (
-    <>
-      <div className="shrink-0 px-4 pt-4 pr-12 sm:px-6 sm:pt-5">
-        <DialogTitle className="text-lg leading-none font-semibold">
-          Settings
-        </DialogTitle>
-        <DialogDescription className="mt-1.5 break-words">
-          {settingsScope === "agent"
-            ? agentSettingsTab === "session"
-              ? SETTINGS_TABS.find((item) => item.id === "session")?.scope || "This session only, not saved"
-              : `Settings for ${displayName || session.identity || "This Agent"}. Changes apply to this agent.`
-            : top?.panel.scope_note || activeTab.scope}
-        </DialogDescription>
-        <div className="bg-muted mt-3 flex w-fit max-w-full flex-wrap rounded-xl p-1" role="group" aria-label="Settings scope">
-          {(["agent", "app"] as const).map((scope) => (
-            <Button
-              key={scope}
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-pressed={settingsScope === scope}
-              onClick={() => {
-                if (scope === "agent") {
-                  setSettingsScope("agent");
-                  setAgentSettingsTab("session");
-                } else {
-                  setSettingsScope("app");
-                  if (tab === "session") onTabChange("configuration");
-                }
-              }}
-              className={cn("h-8 px-3 text-xs", settingsScope === scope && "bg-background text-foreground shadow-sm")}
-            >
-              {scope === "agent" ? "This Agent" : "App"}
-            </Button>
-          ))}
+  const agentLabel = displayName || session.identity || "Agent";
+  const shellHead = {
+    title: <DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>,
+    scope: (
+      <ScopeToggle
+        options={[{ id: "app", label: "App Settings" }, { id: "agent", label: "Agent Settings" }] as const}
+        value={mode === "agent" ? "agent" : "app"}
+        onChange={(next) => onModeChange?.(next)}
+      />
+    ),
+    caption: (
+      <DialogDescription className={cn("truncate text-xs", mode !== "agent" && "sr-only")}>
+        {mode === "agent" ? `For ${agentLabel}` : "Settings for this computer and every agent"}
+      </DialogDescription>
+    ),
+  };
+  const agentAreas = appearance ? AGENT_SETTINGS_TABS : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance");
+  const shownAgentTab = agentTab === "appearance" && !appearance ? "session" : agentTab;
+  const content = mode === "agent" ? (
+    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={onAgentTabChange} {...shellHead}>
+      {shownAgentTab === "appearance" && appearance ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} />
         </div>
-      </div>
-      {settingsScope === "agent" ? (
-        <AgentSettings tab={agentSettingsTab} onTabChange={setAgentSettingsTab} agentName={displayName || session.identity || "This Agent"}>
-          {agentSettingsTab === "session" ? sessionSettings : null}
-        </AgentSettings>
       ) : (
-      <Tabs
-        value={tab}
-        onValueChange={changeTab}
-        className="mt-3 min-h-0 flex-1 gap-0"
-      >
-        <TabsList
-          aria-label="Settings sections"
-          className="bg-muted mx-4 h-auto w-auto shrink-0 flex-wrap justify-start gap-1 rounded-xl p-1 [scrollbar-width:none] sm:mx-6 [&::-webkit-scrollbar]:hidden"
-        >
-          {APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id)).map((item) => (
-            <TabsTrigger
-              key={item.id}
-              value={item.id}
-              className="h-8 flex-none rounded-lg border-0 px-2.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm sm:px-3 pointer-coarse:min-h-11"
-            >
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <div className="mt-3 flex min-h-0 flex-1 flex-col">
-          <div
-            role="tabpanel"
-            aria-label="Session"
-            className={cn(
-              "min-h-0 w-full flex-1 flex-col",
-              tab === "session" ? "flex" : "hidden",
-            )}
-          >
-            {sessionSettings}
-          </div>
-          <div
-            role="tabpanel"
-            aria-label="Prompts"
-            className={cn(
-              "min-h-0 flex-1 flex-col",
-              tab === "prompts" ? "flex" : "hidden",
-            )}
-          >
-            {sessionId ? <PromptsPage api={promptsApi} /> : null}
-          </div>
-          <div
-            role="tabpanel"
-            aria-label="Plugins"
-            className={cn(
-              "min-h-0 flex-1 flex-col",
-              tab === "plugins" ? "flex" : "hidden",
-            )}
-          >
-            <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />
-          </div>
-          {tab === "phonelink" && open ? (
-            <div role="tabpanel" aria-label="PhoneLink" className="flex min-h-0 w-full flex-1 flex-col">
-              <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} />
-            </div>
-          ) : null}
-          {tab === "cron" && open ? (
-            <div role="tabpanel" aria-label="Schedules" className="flex min-h-0 w-full flex-1 flex-col">
-              <CronJobsPanel api={api} />
-            </div>
-          ) : null}
-          {tab !== "session" && tab !== "prompts" && tab !== "phonelink" && tab !== "plugins" && tab !== "cron" ? (
-            <div
-              role="tabpanel"
-              aria-label={activeTab.label}
-              className="flex min-h-0 w-full flex-1 flex-col"
-            >
-              {settingsScope === "app" && tab === "loadouts" && onManageProfiles ? (
-                <div className="shrink-0 px-4 pt-2 sm:px-6">
-                  <Button type="button" variant="secondary" size="sm" onClick={onManageProfiles}>Manage Profiles</Button>
-                </div>
-              ) : null}
-              {panelBody()}
-            </div>
-          ) : null}
-        </div>
-      </Tabs>
+        <AgentSettings tab={shownAgentTab} onTabChange={onAgentTabChange} agentName={displayName || session.identity || "Agent"}>
+          {shownAgentTab === "session" ? sessionSettings : null}
+        </AgentSettings>
       )}
-    </>
+    </SettingsShell>
+  ) : (
+    <SettingsShell areas={APP_SETTINGS_TABS} selected={tab === "session" ? "configuration" : tab} onSelect={(next) => changeTab(next as SettingsTab)} {...shellHead}>
+      {tab === "agent-types" ? <AgentSettings tab="agent-type" onTabChange={onAgentTabChange} agentName="All Agents" appMode />
+        : tab === "prompts" ? (sessionId ? <PromptsPage api={promptsApi} /> : (
+            <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
+          ))
+        : tab === "plugins" ? <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />
+        : tab === "phonelink" ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} />
+        : tab === "cron" ? <CronJobsPanel api={api} />
+        : <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {tab === "loadouts" && onManageProfiles ? <div className="shrink-0 px-4 pt-1 sm:px-6"><Button type="button" variant="secondary" size="sm" onClick={onManageProfiles}>Manage Profiles</Button></div> : null}
+            {panelBody()}
+          </div>}
+    </SettingsShell>
+  );
+  const body = (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {content}
+    </div>
   );
 
   return (

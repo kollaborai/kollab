@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Copy } from "lucide-react";
+import { CopyFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { summaryRows, type PanelSummaryRow } from "./panel-model";
@@ -46,7 +46,7 @@ export function PanelSummary({
     (row) => row.label === notice.label && row.value === notice.value,
   ) ? notice : null;
   return (
-    <div className={cn("min-w-0 rounded-lg bg-muted/30 p-3", className)}>
+    <div className={cn("min-w-0 rounded-xl bg-white/[0.035] px-3.5 py-2.5", className)}>
       <dl className="grid grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)] items-start gap-x-3 gap-y-2 text-sm">
         {rows.map((row, index) => (
           <Fragment key={`${row.label}-${index}`}>
@@ -65,7 +65,7 @@ export function PanelSummary({
                   title={`Copy ${row.label}`}
                   onClick={() => void copy(row)}
                 >
-                  <Copy aria-hidden="true" />
+                  <CopyFilled aria-hidden="true" />
                 </Button>
               ) : null}
             </dd>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { File as FileIcon } from "lucide-react";
+import { DocumentFilled } from "@aliimam/icons";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
 import { cn } from "@/lib/utils";
 import { useEditorStore } from "@/components/code/editor-store";
@@ -282,7 +282,7 @@ export function FileTypeIcon({ ext, size = "sm" }: { ext: string; size?: "sm" | 
 
   return (
     <span className={cn("flex shrink-0 items-center justify-center", dim, color)}>
-      <FileIcon className="h-3 w-3" aria-hidden="true" />
+      <DocumentFilled className="h-3 w-3" aria-hidden="true" />
     </span>
   );
 }

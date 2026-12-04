@@ -1,4 +1,4 @@
-import { Download, SquareIcon } from "lucide-react";
+import { ImportFilled, StopCircleFilled } from "@aliimam/icons";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { EngineApi } from "../api";
@@ -98,7 +98,7 @@ function InstallSpeechModelButton({ ctx }: { ctx: Ctx }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Button type="button" size="sm" disabled={busy} title="Parakeet v3" onClick={() => void install()}>
-        <Download aria-hidden="true" />
+        <ImportFilled aria-hidden="true" />
         {busy ? "Installing…" : "Install speech model (2.5 GB, one time)"}
       </Button>
       {failed ? <span className="text-destructive">{failed}</span> : null}
@@ -177,7 +177,7 @@ export function VoiceRoomBar() {
             onClick={() => void ctx.controller.stop()}
             className="flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
           >
-            <SquareIcon className="size-3.5 fill-current" />
+            <StopCircleFilled className="size-3.5 fill-current" />
           </button>
         ) : null}
         {active || (room.error && !setupStep) ? (

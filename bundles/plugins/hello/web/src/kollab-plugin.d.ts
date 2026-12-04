@@ -33,6 +33,8 @@ export type PanelField = {
   is_set?: boolean;
   /** Picker controls only: action to send on change (default: `path`). */
   action?: string | null;
+  /** A named part of a long section; the web UI lists a section's parts as a sub menu under it. */
+  group?: string | null;
 };
 /** Where a menu row, a notice button or `k.navigate` goes. */
 export type OpenTarget = { page: string } | { modal: string } | { view: string } | { url: string };

@@ -6,7 +6,7 @@ const SURFACE =
 
 export function PanelDialogSurface({ children }: { children: ReactNode }) {
   return (
-    <DialogContent className={SURFACE}>
+    <DialogContent className={SURFACE} overlayClassName="bg-black/70 backdrop-blur-[2px]">
       {children}
     </DialogContent>
   );

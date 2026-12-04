@@ -3,13 +3,7 @@
  * local branches in the chat's folder. Ported from mentiko's components/editor/branch-selector.tsx.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import {
-  ChevronDown,
-  Download,
-  GitBranch as GitBranchIcon,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArrowDownFilled, CloseCircleFilled, Hierarchy2Filled, ImportFilled, TrashFilled } from "@aliimam/icons";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
 import { cn } from "@/lib/utils";
 import {
@@ -252,11 +246,11 @@ export function BranchSelector({ sessionId, workspace, onBranchSwitch }: BranchS
             aria-haspopup="menu"
             data-testid="branch-selector-trigger"
           >
-            <GitBranchIcon className="h-3 w-3 shrink-0" />
+            <Hierarchy2Filled className="h-3 w-3 shrink-0" />
             <span className="max-w-[120px] truncate font-mono text-[10px]">
               {currentBranch || "loading…"}
             </span>
-            <ChevronDown
+            <ArrowDownFilled
               className={cn(
                 "h-3 w-3 shrink-0 transition-transform",
                 isOpen && "rotate-180"
@@ -278,7 +272,7 @@ export function BranchSelector({ sessionId, workspace, onBranchSwitch }: BranchS
                 className="shrink-0 rounded-sm p-0.5 text-destructive/70 hover:text-destructive"
                 aria-label="Dismiss error"
               >
-                <X className="h-3 w-3" />
+                <CloseCircleFilled className="size-3.5" />
               </button>
             </div>
           )}
@@ -484,7 +478,7 @@ function BranchItem({
           title={`Checkout ${branch.name} as local branch`}
           aria-label={`Checkout remote branch ${branch.name} as a local branch`}
         >
-          <Download className="h-3 w-3" />
+          <ImportFilled className="h-3 w-3" />
         </button>
       ) : onDelete ? (
         <button
@@ -497,7 +491,7 @@ function BranchItem({
           title={`Delete ${branch.name}`}
           aria-label={`Delete branch ${branch.name}`}
         >
-          <Trash2 className="h-3 w-3" />
+          <TrashFilled className="h-3 w-3" />
         </button>
       ) : null}
     </DropdownMenuItem>

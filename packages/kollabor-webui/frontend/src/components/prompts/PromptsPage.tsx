@@ -1,16 +1,6 @@
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  FileText,
-  ChevronLeft,
-  ChevronRight,
-  Library,
-  Lock,
-  PencilLine,
-  Plus,
-  RotateCcw,
-  Search,
-  X,
-} from "lucide-react";
+import { AddFilled, ArchiveBookFilled, ArrowLeft3Filled, ArrowRight2Filled, CloseCircleFilled, DocumentTextFilled, EditFilled, LockFilled, RotateLeftFilled, SearchNormal1Filled } from "@aliimam/icons";
 import { errorText } from "@/api";
 import {
   AlertDialog,
@@ -25,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bundleName } from "@/components/panels/panel-model";
-import { cn } from "@/lib/utils";
+import { cn, onOffIcon } from "@/lib/utils";
 import { formatTokens } from "@/components/trajectory/trajectory-format";
 import type {
   Composition,
@@ -349,7 +339,7 @@ function InlineCreate({
   if (!open) {
     return (
       <Button type="button" variant="ghost" size="xs" aria-label={label} onClick={() => setOpen(true)} disabled={busy}>
-        <Plus />
+        <AddFilled />
         {withProviders ? "Variant" : null}
       </Button>
     );
@@ -418,10 +408,7 @@ function UnderlineTab({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      className={cn(
-        "h-8 shrink-0 rounded-lg px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-        active ? "bg-background text-highlight shadow-sm" : "text-muted-foreground hover:text-foreground/80",
-      )}
+      className={segmentedItem(active, "shrink-0")}
       {...rest}
     >
       {children}
@@ -490,7 +477,7 @@ export function PromptsView(props: {
     <label className="text-muted-foreground flex flex-col gap-1.5 text-xs font-medium lg:hidden">
       Library or Role
       {targets.length <= 12 ? (
-        <div className="bg-muted flex max-w-full flex-wrap gap-1 rounded-xl p-1" role="group" aria-label="Library or Role">
+        <div className={segmentedTrack} role="group" aria-label="Library or Role">
           {targets.map((item) => <Button key={item.value} type="button" variant="ghost" size="sm" disabled={busy} aria-pressed={targetValue === item.value} onClick={() => openTargetValue(item.value)} className={cn("h-auto min-h-9 whitespace-normal px-3 py-1.5 text-xs", targetValue === item.value && "bg-background shadow-sm")}>{item.label}</Button>)}
         </div>
       ) : (
@@ -538,7 +525,7 @@ export function PromptsView(props: {
       <aside
         aria-label="Libraries and roles"
         data-testid="prompts-sidebar"
-        className="bg-sidebar hidden w-52 shrink-0 overflow-y-auto rounded-lg px-2 py-3 lg:block"
+        className="-ml-2.5 hidden w-52 shrink-0 overflow-y-auto pt-1 pb-3 lg:block"
       >
         {props.loadError ? null : libraries === null ? (
           <p className="text-muted-foreground px-3 py-2 text-xs">Loading…</p>
@@ -559,12 +546,12 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "library", name: l.name })}
                   className={cn(
-                    "hover:bg-accent flex w-full flex-col rounded-lg px-3 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                    current && "bg-highlight/15",
+                    "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    current && "bg-white/[0.1] hover:bg-white/[0.1]",
                   )}
                 >
                   <span className="flex items-center gap-2 text-sm font-medium">
-                    <Library className={cn("size-3.5", current ? "text-highlight" : "text-muted-foreground")} />
+                    <ArchiveBookFilled className={cn("size-3.5", current ? "text-highlight" : "text-muted-foreground")} />
                     {libraryLabel(l.name)}
                   </span>
                   <span className="text-muted-foreground pl-5.5 text-xs">
@@ -585,8 +572,8 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "role", name: r })}
                   className={cn(
-                    "hover:bg-accent flex w-full items-center rounded-lg px-3 py-1.5 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                    current && "bg-highlight/15",
+                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    current && "text-foreground bg-white/[0.1] font-medium hover:bg-white/[0.1]",
                   )}
                 >
                   {bundleName(r)}
@@ -600,7 +587,7 @@ export function PromptsView(props: {
       <div
         aria-label="Prompt sections"
         data-testid="prompts-sections"
-        className="flex min-h-0 w-full flex-1 flex-col lg:w-[22rem] lg:flex-none lg:overflow-hidden lg:rounded-lg lg:bg-card"
+        className="flex min-h-0 w-full flex-1 flex-col lg:w-[22rem] lg:flex-none lg:overflow-hidden"
       >
         <div className="flex flex-col gap-2 px-4 pt-3 pb-2">
           {picker}
@@ -634,7 +621,7 @@ export function PromptsView(props: {
             )}
           </p>
           {isRole && (
-            <div role="tablist" aria-label="Model variant" className="bg-muted flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl p-1">
+            <div role="tablist" aria-label="Model variant" className={segmentedTrack}>
               {variantNames(props.composition).map((name) => (
                 <UnderlineTab key={name} active={props.variant === name} onClick={() => props.onVariant(name)}>
                   {variantLabel(name)}
@@ -646,8 +633,8 @@ export function PromptsView(props: {
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
             <InlineCreate label="New section" placeholder="tool-workflow" busy={busy} onCreate={(key) => props.onAddSection(key)} />
           )}
-          <label className="bg-muted text-muted-foreground flex h-9 items-center gap-2 rounded-lg px-3">
-            <Search className="size-4" />
+          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-white/[0.05] px-2.5">
+            <SearchNormal1Filled className="size-4" />
             <input
               type="search"
               value={filter}
@@ -680,7 +667,7 @@ export function PromptsView(props: {
                   }
                   className="text-muted-foreground hover:text-foreground flex min-h-9 w-full items-center gap-2 px-2 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                 >
-                  <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+                  <ArrowRight2Filled className={cn("size-3.5 transition-transform", open && "rotate-90")} />
                   <span className={cn("flex-1", group.id === "role" && "text-highlight")}>
                     {group.library && group.library !== DEFAULTS_LIBRARY ? `${libraryLabel(group.library)} · ` : ""}
                     {group.name}
@@ -697,7 +684,7 @@ export function PromptsView(props: {
                         data-key={row.key}
                         className={cn(
                           "flex min-h-11 items-center gap-1 rounded-lg pr-1 lg:min-h-9",
-                          current && "bg-highlight/15",
+                          current && "bg-white/[0.1]",
                         )}
                       >
                         {isRole && (
@@ -717,11 +704,11 @@ export function PromptsView(props: {
                               <span
                                 aria-hidden="true"
                                 className={cn(
-                                  "grid size-7 cursor-pointer place-items-center rounded-lg peer-focus-visible:ring-2 peer-focus-visible:ring-ring/60 peer-disabled:cursor-default peer-disabled:opacity-60",
-                                  row.included ? "bg-highlight text-highlight-foreground" : "bg-muted text-muted-foreground",
+                                  "grid size-7 cursor-pointer place-items-center rounded-lg transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/60 peer-disabled:cursor-default peer-disabled:opacity-60",
+                                  onOffIcon(row.included),
                                 )}
                               >
-                                <FileText className="size-4" />
+                                <DocumentTextFilled className="size-7" />
                               </span>
                             ) : null}
                           </label>
@@ -739,13 +726,13 @@ export function PromptsView(props: {
                           <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.title}</span>
                           {row.origin === "per-turn" && (
                             <span className="text-muted-foreground flex items-center gap-1 text-xs font-medium">
-                              <Lock className="size-3" />
+                              <LockFilled className="size-3" />
                               Per-Turn
                             </span>
                           )}
                           {(row.overridden || row.edited) && (
                             <span className="text-highlight flex items-center gap-1 text-xs font-medium" data-testid="section-edited">
-                              <PencilLine className="size-3" />
+                              <EditFilled className="size-3" />
                               {row.overridden ? "Copy" : "Edited"}
                             </span>
                           )}
@@ -813,14 +800,14 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
       aria-label="Section editor"
       data-testid="prompts-editor"
       className={cn(
-        "bg-card flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:rounded-lg lg:px-6",
+        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:rounded-xl lg:bg-white/[0.03] lg:px-5",
         props.editorOpen ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]" : "hidden lg:flex",
       )}
     >
       {props.editorOpen && <div aria-hidden className="fixed inset-0 -z-10 hidden bg-black/50 md:block lg:hidden" />}
       <header className="flex items-start gap-2">
         <Button type="button" variant="ghost" size="icon" aria-label="Back to sections" className="md:hidden" onClick={props.onCloseEditor}>
-          <ChevronLeft />
+          <ArrowLeft3Filled />
         </Button>
         <div className="min-w-0 flex-1">
           <h3 id="prompt-editor-title" data-testid="editor-title" className="truncate text-lg font-semibold">
@@ -835,12 +822,12 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
           )}
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Close editor" className="hidden md:inline-flex lg:hidden" onClick={props.onCloseEditor}>
-          <X />
+          <CloseCircleFilled />
         </Button>
       </header>
 
       {selected && (
-        <div role="tablist" aria-label="Section view" className="bg-muted flex w-fit gap-1 rounded-xl p-1">
+        <div role="tablist" aria-label="Section view" className={segmentedTrack}>
           {tabs.map(([id, label]) => (
             <UnderlineTab key={id} active={tab === id} onClick={() => props.onTab(id)}>
               {label}
@@ -882,12 +869,13 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
           data-testid="section-content"
           value={draft}
           readOnly={!selected || perTurn || !stored || busy}
-          placeholder={selected ? "" : "Pick a section."}
+          placeholder={selected ? "" : "Pick a section to read or edit it."}
           onChange={(event) => props.onDraftChange(event.target.value)}
           spellCheck={false}
           className={cn(
             "bg-background placeholder:text-muted-foreground min-h-0 flex-1 resize-none rounded-lg p-4 font-mono text-base leading-6 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xs md:leading-5",
             perTurn && "text-muted-foreground",
+            !selected && "bg-transparent px-0 font-sans text-sm md:text-sm",
           )}
         />
       )}
@@ -904,7 +892,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
           <div className="flex shrink-0 flex-wrap gap-2">
             {resetLabel && (
               <Button type="button" variant="secondary" size="sm" data-testid="reset-section" disabled={busy} onClick={() => setConfirmReset(true)}>
-                <RotateCcw />
+                <RotateLeftFilled />
                 {resetLabel}
               </Button>
             )}

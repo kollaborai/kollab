@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, X } from "lucide-react";
+import { CloseCircleFilled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -204,7 +204,7 @@ export function SetupGuide({
             aria-label="Skip setup"
             onClick={dismiss}
           >
-            <X />
+            <CloseCircleFilled />
           </Button>
         </div>
         <div className="min-h-0 overflow-y-auto px-6 py-4">
@@ -226,7 +226,7 @@ export function SetupGuide({
                   data-testid={`setup-step-${item.id}`}
                 >
                 {complete ? (
-                  <CheckCircle2 className="size-4 shrink-0 text-highlight" />
+                  <TickCircleFilled className="size-4 shrink-0 text-highlight" />
                 ) : (
                   <span
                     aria-hidden="true"

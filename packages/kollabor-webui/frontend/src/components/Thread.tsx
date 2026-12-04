@@ -1,5 +1,5 @@
 import { createContext, useContext, type FC, type ReactNode } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { ArrowDownFilled } from "@aliimam/icons";
 import {
   makeAssistantToolUI,
   MessagePrimitive,
@@ -22,7 +22,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import type { AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
-import { Avatar } from "@/components/agents/Avatar";
+import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { Activity } from "@/components/gems/gem-face";
 import { resolveAgentSender, type HubNote } from "@/hub-notes";
 import { useChatStore } from "@/chat-store";
@@ -45,7 +45,7 @@ const WhereContext = createContext("");
 // the `components.Welcome` slot; everything else (messages, tool calls,
 // reasoning, composer) renders exactly as the kit ships it. A session with a
 // gem greets as that gem, live and watching the pointer; double-click it for
-// the session's Properties.
+// the agent's Appearance (Agent Settings).
 const Welcome: FC = () => {
   const gem = useContext(WelcomeContext);
   const where = useContext(WhereContext);
@@ -53,7 +53,8 @@ const Welcome: FC = () => {
     <div className="mb-6 flex flex-col items-center gap-3 px-4 text-center">
       {gem ? (
         <span className="contents" onDoubleClick={gem.onOpen}>
-          <Avatar
+          <MascotAvatar
+            spot="greeting"
             gem={gem.name}
             avatar={gem.pool?.avatar}
             displayName={gem.pool?.display_name}
@@ -90,12 +91,13 @@ const ComposerGem: FC = () => {
       data-slot="kollab_composer-gem"
       data-activity={gem.activity ?? undefined}
       className="inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={`Open ${agentName(gem.name, gem.pool?.display_name)} Properties`}
-      title={`${agentName(gem.name, gem.pool?.display_name)} · Properties`}
+      aria-label={`Open ${agentName(gem.name, gem.pool?.display_name)} Appearance`}
+      title={`${agentName(gem.name, gem.pool?.display_name)} · Appearance`}
       onClick={gem.onOpen}
       disabled={!gem.onOpen}
     >
-      <Avatar
+      <MascotAvatar
+        spot="composer"
         gem={gem.name}
         avatar={gem.pool?.avatar}
         displayName={gem.pool?.display_name}
@@ -218,7 +220,7 @@ const PresenceChip: FC<{ note: HubNote }> = ({ note }) => {
         className="shrink-0"
       />
       <span className="min-w-0 truncate text-start">{agentName(name, sender?.display_name)} {note.presence === "offline" ? "went offline" : "came online"}</span>
-      {details ? <ChevronDownIcon className="size-3 shrink-0 transition-transform group-data-[state=open]/chip:rotate-180" /> : null}
+      {details ? <ArrowDownFilled className="size-3 shrink-0 transition-transform group-data-[state=open]/chip:rotate-180" /> : null}
     </>
   );
 

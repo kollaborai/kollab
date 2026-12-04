@@ -381,7 +381,7 @@ export type AgentPoolEntry = {
   color?: number[] | null;
   /** Live hub agent id; empty when nothing runs this identity. */
   agent_id?: string;
-  /** Live but off the hub mesh: peers do not see it (Properties → Chat). */
+  /** Live but off the hub mesh: peers do not see it (Agent Settings → Session → Hub). */
   solo?: boolean;
   /** The folder the live agent runs in, on this computer. */
   project?: string;
@@ -826,6 +826,8 @@ export type PanelField = {
   is_set?: boolean;
   /** Picker controls only: action to send on change (default: `path`). */
   action?: string | null;
+  /** A named part of a long section; the web UI lists a section's parts as a sub menu under it. */
+  group?: string | null;
 };
 
 /** `open`: starts expanded even in a long form. */

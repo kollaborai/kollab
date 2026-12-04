@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Copy, Pencil, Plus, Trash2, Zap } from "lucide-react";
+import { AddFilled, CopyFilled, Edit2Filled, FlashFilled, TrashFilled } from "@aliimam/icons";
 
 import { EFFORT_LEVELS } from "@/api";
 import type { Profile, ProfileUpdate, ProfileWrite } from "@/api";
@@ -334,7 +334,7 @@ export function ProfilesDialog({
                 title="Test Connection"
                 aria-label={`Test ${p.name}`}
               >
-                <Zap className="size-4" />
+                <FlashFilled className="size-4" />
               </Button>
               <Button
                 variant="ghost"
@@ -343,7 +343,7 @@ export function ProfilesDialog({
                 title="Edit"
                 aria-label={`Edit ${p.name}`}
               >
-                <Pencil className="size-4" />
+                <Edit2Filled className="size-4" />
               </Button>
               <Button
                 variant="ghost"
@@ -353,7 +353,7 @@ export function ProfilesDialog({
                 title="Copy profile"
                 aria-label={`Copy ${p.name}`}
               >
-                <Copy className="size-4" />
+                <CopyFilled className="size-4" />
               </Button>
               <Button
                 variant="ghost"
@@ -363,7 +363,7 @@ export function ProfilesDialog({
                 title="Delete"
                 aria-label={`Delete ${p.name}`}
               >
-                <Trash2 className="size-4" />
+                <TrashFilled className="size-4" />
               </Button>
               </div>
             </div>
@@ -571,7 +571,7 @@ export function ProfilesDialog({
           </Button>
           {!editing && !copyingFrom && (
             <Button variant="ghost" onClick={startCreate} disabled={busy}>
-              <Plus className="mr-1 size-4" /> Reset
+              <AddFilled className="mr-1 size-4" /> Reset
             </Button>
           )}
         </DialogFooter>

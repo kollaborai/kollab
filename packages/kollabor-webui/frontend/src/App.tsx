@@ -11,7 +11,7 @@ import { respondToPermission } from "./permission-respond";
 import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
-import { Loader2, Plus, SlidersHorizontal, Waypoints } from "lucide-react";
+import { AddFilled, Routing2Filled, Setting4Filled } from "@aliimam/icons";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
 import { WebQueuePanelMount } from "./components/web-queue/WebQueuePanelMount";
@@ -27,8 +27,8 @@ const TerminalView = lazy(() =>
 
 function ViewLoading() {
   return (
-    <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-xs">
-      <Loader2 className="size-4 animate-spin" />
+    <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-3 text-xs">
+      <MetaballLoader size={56} aria-hidden="true" />
       Loading
     </div>
   );
@@ -38,15 +38,16 @@ import { PrChainDialog } from "@/components/pr-chain/PrChainDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
-import { Avatar, AvatarImageProvider } from "@/components/agents/Avatar";
+import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
 import { MediaImageProvider, MediaSessionProvider, MediaViewerProvider } from "@/components/media/media-view";
 import { AgentLibrary } from "@/components/agents/AgentLibrary";
 import { buildLaunchChoices, keepPick } from "@/components/agents/launch-choices";
 import { GemAppearanceProvider } from "@/components/gems/gem-appearance";
-import { GemStudio, type StudioFocus } from "@/components/gems/GemStudio";
+import { GemStudio } from "@/components/gems/GemStudio";
 import { KollabLogo } from "@/components/icons/kollab-logo";
-import { titleCase } from "@/components/panels/panel-model";
+import { APP_SETTINGS_TABS, titleCase } from "@/components/panels/panel-model";
+import { AGENT_SETTINGS_TABS } from "@/proto/AgentSettings";
 import type { Activity } from "@/components/gems/gem-face";
 
 import {
@@ -133,6 +134,7 @@ import {
   readWhatsNewSeenRaw,
   type DialogRelease,
 } from "@/whats-new/whats-new-model";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 function waitForRetry(signal: AbortSignal, delayMs: number, timerRef: { current: number | null }) {
   return new Promise<void>((resolve) => {
@@ -277,7 +279,7 @@ function RuntimeShell({
   onActivity: (activity: Activity | null) => void;
   /** What a turn this page did not start is doing, from the session's event stream. */
   eventActivity: Activity | null;
-  /** This session's Properties (its gem, double-clicked). */
+  /** This session's Agent Settings at Appearance (its gem, clicked). */
   onOpenProperties: () => void;
   refreshSignal: number;
   supervisorEvents: StreamEvent[];
@@ -419,7 +421,7 @@ function RuntimeShell({
           className="h-8 shrink-0 gap-1.5 px-2"
           onClick={() => setPanelSheetOpen(true)}
         >
-          <SlidersHorizontal className="size-4" />
+          <Setting4Filled className="size-4" />
           Session
         </Button>
       </ShellHeader>
@@ -562,8 +564,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
   const [studioOpen, setStudioOpen] = useState(false);
-  // Null: the whole Gem Studio; a gem: that session's Properties.
-  const [studioFocus, setStudioFocus] = useState<StudioFocus | null>(null);
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
   const [prChainOpen, setPrChainOpen] = useState(false);
@@ -578,9 +578,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setWelcomeGuideNotice(false);
     setSetupGuideOpen(true);
   }, []);
-  // Settings (PanelHost): one open state for the sidebar button, the toolbar
-  // button and the composer's /config-style commands.
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // App settings and this agent's settings have independent dialog state.
+  const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(window.location.search).get("dialog") === "settings");
+  const [agentSettingsOpen, setAgentSettingsOpen] = useState(() => new URLSearchParams(window.location.search).get("dialog") === "agent");
 
   useEffect(() => {
     const syncPageRoute = () => {
@@ -588,12 +588,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setPageRoute(nextRoute);
       if (nextRoute.kind !== "chat") {
         setStudioOpen(false);
-        setStudioFocus(null);
         setProfilesOpen(false);
         setAppsOpen(false);
         setAgentsOpen(false);
         setSetupGuideOpen(false);
         setSettingsOpen(false);
+        setAgentSettingsOpen(false);
       }
     };
     window.addEventListener("popstate", syncPageRoute);
@@ -613,7 +613,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     window.history.pushState(null, "", pagePath("/", window.location.pathname));
     setPageRoute({ kind: "chat" });
   }, []);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("session");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
+    const requested = new URLSearchParams(window.location.search).get("area");
+    const normalized = requested === "schedules" ? "cron" : requested;
+    return normalized && APP_SETTINGS_TABS.some((item) => item.id === normalized)
+      ? normalized as SettingsTab
+      : "agent-types";
+  });
+  const [agentSettingsTab, setAgentSettingsTab] = useState<import("@/proto/AgentSettings").AgentSettingsTab>(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return requested && AGENT_SETTINGS_TABS.some((item) => item.id === requested)
+      ? requested as import("@/proto/AgentSettings").AgentSettingsTab
+      : "session";
+  });
   const [settingsIntent, setSettingsIntent] = useState<{
     action: PanelIntent;
     nonce: number;
@@ -677,7 +689,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     [activeId, sessions],
   );
   // Where the Settings host lives: a live session, the halt waiter, or sessionless setup.
-  const host = panelHostMount(activeSession, settingsOpen, api.haltFolder);
+  const host = panelHostMount(activeSession, settingsOpen || agentSettingsOpen, api.haltFolder);
   const operationRef = useRef(0);
   // True once a chat is open or being opened, by the person or by the restore on load: the
   // restore never switches away from it, even when startup runs again (a saved edit's Fast Refresh).
@@ -1330,7 +1342,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const openSettings = useCallback((request?: PanelOpenRequest) => {
-    setSettingsTab(request?.tab ?? "session");
+    const requestedTab = request?.tab ?? "agent-types";
+    if (requestedTab === "session") {
+      setAgentSettingsFor(null);
+      setSettingsOpen(false);
+      setAgentSettingsTab("session");
+      setAgentSettingsOpen(true);
+      return;
+    }
+    setAgentSettingsOpen(false);
+    setSettingsTab(requestedTab);
     setSettingsIntent(
       request?.intent
         ? { action: request.intent, nonce: ++intentNonceRef.current }
@@ -1338,31 +1359,46 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     );
     setSettingsOpen(true);
   }, []);
+  const switchSettingsMode = useCallback((mode: "app" | "agent") => {
+    if (mode === "agent") {
+      setAgentSettingsFor(null);
+      setSettingsOpen(false);
+      setAgentSettingsOpen(true);
+    } else {
+      setAgentSettingsOpen(false);
+      setSettingsOpen(true);
+    }
+  }, []);
 
+  // A row's Agent Settings (it was Properties): Settings > Agent Settings for that row's agent, which need not be
+  // the open chat. Its gem opens Appearance; its menu (or a right-click) opens Session, where the Hub switch is.
+  const [agentSettingsFor, setAgentSettingsFor] = useState<string | null>(null);
   const openProperties = (sessionId: string, tab?: "chat") => {
     const session = sessions.find((item) => item.session_id === sessionId);
-    const gem = session?.identity;
-    if (!session || !gem) return;
-    // Presence is the truth for the switch: whether the agent is live, and
-    // whether it is on the mesh.
-    const agent = liveAgentOf(session, liveAgents);
-    setStudioFocus({
-      gem,
-      where: session.device || session.workspace,
-      tab,
-      chat: {
-        session,
-        hub: agent ? !agent.solo : null,
-        setHub: async (enabled) => {
-          const result = await api.setSessionHub(sessionId, enabled);
+    if (!session?.identity) return;
+    setAgentSettingsFor(sessionId);
+    setAgentSettingsTab(tab === "chat" ? "session" : "appearance");
+    setSettingsOpen(false);
+    setAgentSettingsOpen(true);
+  };
+  // The agent the Agent Settings are for: the row's, else the open chat's.
+  const settingsSession = (agentSettingsFor && sessions.find((item) => item.session_id === agentSettingsFor)) || activeSession || undefined;
+  const settingsAgent = settingsSession ? liveAgentOf(settingsSession, liveAgents) : undefined;
+  const settingsHub = settingsSession?.identity
+    ? {
+        // Presence is the truth for the switch: whether the agent is live, and whether it is on the mesh.
+        on: settingsAgent ? !settingsAgent.solo : null,
+        set: async (enabled: boolean) => {
+          const result = await api.setSessionHub(settingsSession.session_id, enabled);
           // An engine that predates the switch answers ok and ignores it.
           if (result.hub !== enabled) throw new Error("Restart kollab --web-ui to use this switch.");
           await refreshAgentPool();
         },
-      },
-    });
-    setStudioOpen(true);
-  };
+      }
+    : undefined;
+  const settingsAppearance = settingsSession?.identity
+    ? { agents, focus: { gem: settingsSession.identity, where: settingsSession.device || settingsSession.workspace, folder: settingsSession.device ? undefined : settingsSession.workspace } }
+    : undefined;
 
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
@@ -1477,7 +1513,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onPrChain={() => setPrChainOpen(true)}
           onWhatsNew={navigateToWhatsNew}
           onStudio={() => {
-            setStudioFocus(null);
             setStudioOpen(true);
           }}
           onManageProfiles={() => setProfilesOpen(true)}
@@ -1500,7 +1535,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onDelete={(id) => void deleteSession(id)}
           onProperties={openProperties}
         />
-        <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} focus={studioFocus} />
+        {/* The whole Gem Studio (every gem and the season); one agent's look is in its Agent Settings. */}
+        <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} />
         <AgentLibrary
           api={api}
           open={agentsOpen}
@@ -1548,29 +1584,24 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             await loadSessions();
           }}
         />
-        {host.mount ? (
-          <PanelHost
-            key={host.key}
-            api={api}
-            // A live session, a halt waiter, or sessionless setup (#1114/#1115).
-            session={host.session ?? { session_id: "", workspace: "" }}
-            displayName={agents.find((agent) => agent.name === activeSession?.identity)?.display_name}
-            profiles={profiles}
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-            tab={settingsTab}
-            onTabChange={setSettingsTab}
-            intent={settingsIntent}
-            onChanged={() => void loadSessions()}
-            onSessionUpdated={handleSessionUpdated}
-            onManageProfiles={() => setProfilesOpen(true)}
-          />
-        ) : null}
+        {host.mount ? <>
+          <PanelHost key={`${host.key}-app`} mode="app" onModeChange={switchSettingsMode} api={api} session={host.session ?? { session_id: "", workspace: "" }}
+            displayName={agents.find((agent) => agent.name === activeSession?.identity)?.display_name} profiles={profiles}
+            open={settingsOpen} onOpenChange={setSettingsOpen} tab={settingsTab} onTabChange={setSettingsTab}
+            agentTab={agentSettingsTab} onAgentTabChange={setAgentSettingsTab} intent={settingsIntent}
+            onChanged={() => void loadSessions()} onSessionUpdated={handleSessionUpdated} onManageProfiles={() => setProfilesOpen(true)} />
+          <PanelHost key={`${host.key}-agent-${settingsSession?.session_id ?? ""}`} mode="agent" onModeChange={switchSettingsMode} api={api} session={(agentSettingsFor && settingsSession) || host.session || { session_id: "", workspace: "" }}
+            displayName={agents.find((agent) => agent.name === settingsSession?.identity)?.display_name} profiles={profiles}
+            open={agentSettingsOpen} onOpenChange={(next) => { setAgentSettingsOpen(next); if (!next) setAgentSettingsFor(null); }} tab="session" onTabChange={() => {}}
+            agentTab={agentSettingsTab} onAgentTabChange={setAgentSettingsTab} intent={null}
+            onChanged={() => void loadSessions()} onSessionUpdated={handleSessionUpdated}
+            appearance={settingsAppearance} hub={settingsHub} />
+        </> : null}
         {learnRoute ? <LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /> : null}
         <SidebarInset
           id="app-main-pane"
           tabIndex={-1}
-          className={`${contained ? "h-[calc(100%-1rem)] max-h-[calc(100%-1rem)]" : "h-[calc(100svh-1rem)] max-h-[calc(100svh-1rem)]"} min-h-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
+          className={`${contained ? "h-[calc(100%-1rem)] max-h-[calc(100%-1rem)]" : "h-[calc(100svh-1rem)] max-h-[calc(100svh-1rem)]"} min-h-0 overflow-hidden dark:bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
         >
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
@@ -1710,7 +1741,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {/* The next free gem greets here, as it will once its session starts. */}
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                 {nextGem ? (
-                  <Avatar
+                  <MascotAvatar
+                    spot="greeting"
                     gem={nextGem.name}
                     avatar={nextGem.avatar}
                     displayName={nextGem.display_name}
@@ -1748,7 +1780,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={() => void createSession()}
                     disabled={busy}
                   >
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                    {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <AddFilled className="size-4" />}
                     {busy ? "Starting…" : "Start Session"}
                   </Button>
                   <Button
@@ -1758,7 +1790,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={openWelcomeGuide}
                     disabled={busy}
                   >
-                    <Waypoints className="size-4" />
+                    <Routing2Filled className="size-4" />
                     Guided setup
                   </Button>
                 </div>

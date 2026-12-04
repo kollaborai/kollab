@@ -1,5 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import { CircleAlert, Play, RefreshCw, X } from "lucide-react";
+import { type ElementType, useEffect, useRef, useState } from "react";
+import {
+  CloseCircleFilled,
+  CrownFilled,
+  DevicesFilled,
+  DocumentTextFilled,
+  FolderFilled,
+  GlobalFilled,
+  InfoCircleFilled,
+  LayerFilled,
+  MessagesFilled,
+  Microphone2Filled,
+  MobileFilled,
+  PeopleFilled,
+  PlayFilled,
+  RefreshFilled,
+  SpeedometerFilled,
+} from "@aliimam/icons";
+import { cn, onOffIcon } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
@@ -7,6 +24,26 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { getLearnMediaSource } from "./phone-media-map";
 import { prefersReducedMotion } from "./media";
 import { getLearnTopic, isLearnTopicId, LEARN_TOPICS, type LearnRoute, type LearnTopicId, type LearnWorkflow } from "@/learn/catalog";
+
+/** One filled icon per topic, the same one the matching Settings area or menu row uses where there is one. */
+const TOPIC_ICONS: Record<LearnTopicId, ElementType<{ className?: string }>> = {
+  networks: GlobalFilled,
+  devices: DevicesFilled,
+  workspaces: FolderFilled,
+  agents: PeopleFilled,
+  profiles: LayerFilled,
+  "context-compaction": SpeedometerFilled,
+  koordinator: CrownFilled,
+  "hub-messaging": MessagesFilled,
+  voice: Microphone2Filled,
+  "system-prompts": DocumentTextFilled,
+  "phone-access": MobileFilled,
+};
+
+function TopicIcon({ id, className }: { id: LearnTopicId; className: string }) {
+  const Icon = TOPIC_ICONS[id];
+  return <Icon aria-hidden="true" className={className} />;
+}
 
 type LearnPageProps = {
   route: LearnRoute;
@@ -97,7 +134,7 @@ function WorkflowMedia({ media, success }: { media: LearnWorkflow["media"]; succ
       )}
       {media.caption || (media.kind === "video" && mediaSource) ? <figcaption className="flex items-start justify-between gap-3 text-xs text-muted-foreground">
         <span>{media.caption?.trim() !== success.trim() ? media.caption : ""}</span>
-        {media.kind === "video" && mediaSource ? <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 gap-1.5 px-2 text-xs" onClick={() => setWatching((value) => !value)}>{!watching ? <Play className="size-3" aria-hidden="true" /> : null}{watching ? "Show preview" : "Watch walkthrough"}</Button> : null}
+        {media.kind === "video" && mediaSource ? <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 gap-1.5 px-2 text-xs" onClick={() => setWatching((value) => !value)}>{!watching ? <PlayFilled className="size-3" aria-hidden="true" /> : null}{watching ? "Show preview" : "Watch walkthrough"}</Button> : null}
       </figcaption> : null}
     </figure>
   );
@@ -161,12 +198,13 @@ export function LearnPage({ route, onNavigate, onExit }: LearnPageProps) {
   return (
     <main aria-label="Learn" className="relative flex h-full min-h-0 min-w-0 flex-col bg-background text-sm text-foreground">
       <TooltipIconButton tooltip="Close Learn" className="absolute right-2 top-2 z-10 size-8" onClick={onExit}>
-        <X className="size-4" aria-hidden="true" />
+        <CloseCircleFilled className="size-4" aria-hidden="true" />
       </TooltipIconButton>
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[12rem_minmax(0,1fr)] md:grid-rows-1">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[13.5rem_minmax(0,1fr)] md:grid-rows-1">
         <nav aria-label="Learn topics" className="min-w-0 overflow-hidden bg-muted/20 pt-9 md:overflow-y-auto md:pt-0">
           <div className="flex gap-1 overflow-x-auto p-2 md:flex-col md:gap-1 md:p-3">
-            {LEARN_TOPICS.map((item) => <Button key={item.id} type="button" variant="ghost" size="sm" aria-current={topic?.id === item.id ? "page" : undefined} onClick={() => onNavigate(item.id)} className={`h-auto min-h-9 justify-start px-3 py-2 text-left hover:bg-transparent md:w-full ${topic?.id === item.id ? "font-medium text-foreground underline decoration-highlight decoration-2 underline-offset-8 md:no-underline md:bg-muted/70 md:hover:bg-muted/70" : "font-normal text-muted-foreground hover:text-foreground"}`}>
+            {LEARN_TOPICS.map((item) => <Button key={item.id} type="button" variant="ghost" size="sm" aria-current={topic?.id === item.id ? "page" : undefined} onClick={() => onNavigate(item.id)} className={`h-auto min-h-9 justify-start gap-2.5 px-3 py-2 text-left hover:bg-transparent md:w-full ${topic?.id === item.id ? "font-medium text-foreground underline decoration-highlight decoration-2 underline-offset-8 md:no-underline md:bg-muted/70 md:hover:bg-muted/70" : "font-normal text-muted-foreground hover:text-foreground"}`}>
+              <TopicIcon id={item.id} className={cn("size-4 shrink-0 transition-colors", onOffIcon(topic?.id === item.id))} />
               <span className="min-w-0 whitespace-nowrap md:whitespace-normal">{item.id === "networks" ? "Connect" : item.title}</span>
             </Button>)}
           </div>
@@ -174,17 +212,20 @@ export function LearnPage({ route, onNavigate, onExit }: LearnPageProps) {
         <div ref={topicScrollRef} className="min-h-0 min-w-0 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6 md:px-8">
             {route.kind === "invalid" ? <section className="space-y-3" role="alert">
-              <CircleAlert className="size-5 text-destructive" aria-hidden="true" />
+              <InfoCircleFilled className="size-5 text-destructive" aria-hidden="true" />
               <h1 ref={topicHeadingRef} tabIndex={-1} className="text-lg font-medium outline-none">That topic is not available</h1>
               <p className="text-sm text-muted-foreground">“{route.requestedTopic}” is not a Learn topic. Choose a topic from the menu.</p>
               <Button type="button" variant="outline" onClick={() => onNavigate(LEARN_TOPICS[0].id)}>Browse topics</Button>
             </section> : !topic ? <section role="status" className="space-y-3">
               <h1 ref={topicHeadingRef} tabIndex={-1} className="text-lg font-medium outline-none">Topics are not available in this build</h1>
               <p className="text-sm text-muted-foreground">Refresh the Web UI. If topics are still missing, update the Web UI bundle.</p>
-              <Button type="button" variant="outline" onClick={() => window.location.reload()}><RefreshCw aria-hidden="true" /> Refresh Learn</Button>
+              <Button type="button" variant="outline" onClick={() => window.location.reload()}><RefreshFilled aria-hidden="true" /> Refresh Learn</Button>
             </section> : <>
               <section className="space-y-2 pr-8">
-                <h1 ref={topicHeadingRef} tabIndex={-1} className="text-lg font-medium outline-none">{topic.id === "networks" ? "Connect" : topic.title}</h1>
+                <h1 ref={topicHeadingRef} tabIndex={-1} className="flex items-center gap-2 text-lg font-medium outline-none">
+                  <TopicIcon id={topic.id} className="text-highlight size-[18px] shrink-0" />
+                  {topic.id === "networks" ? "Connect" : topic.title}
+                </h1>
                 <p className="max-w-3xl text-sm text-muted-foreground">{topic.summary}</p>
                 {topic.note ? <p className="max-w-3xl text-xs text-muted-foreground">{topic.note}</p> : null}
                 {topic.related?.some(isLearnTopicId) ? <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" aria-label="Related topics">

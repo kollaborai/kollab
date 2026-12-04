@@ -157,7 +157,28 @@ export default defineConfig(({ mode }) => {
 });
 
 const mainConfig = defineConfig({
-  plugins: [kollabCanonicalChangelogPlugin(), phoneLearnMedia(false), react(), tailwindcss(), pluginRuntimePlugin()],
+  plugins: [
+    kollabCanonicalChangelogPlugin(),
+    phoneLearnMedia(false),
+    react(),
+    tailwindcss(),
+    pluginRuntimePlugin(),
+    {
+      // @aliimam/icons and @aliimam/logos build every icon in one file, each as a forwardRef call plus a
+      // displayName assignment. Neither is marked side-effect free, so the bundle kept every icon (+5 MB).
+      // Drop the displayName lines and mark the calls pure so only imported icons ship.
+      name: "aliimam-icons-treeshake",
+      transform(code, id) {
+        if (!/@aliimam\/(icons|logos)\/dist\/index\.mjs/.test(id)) return null;
+        return {
+          code: code
+            .replace(/^\w+\.displayName = "\w+";$/gm, "")
+            .replace(/= (React\d*\.forwardRef\()/g, "= /* @__PURE__ */ $1"),
+          map: null,
+        };
+      },
+    },
+  ],
   base: "./",
   define: {
     __APP_VERSION__: __APP_VERSION__,
@@ -167,6 +188,10 @@ const mainConfig = defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(frontendDir, "./src"),
+      // @aliimam/icons 1.1.3 and @aliimam/logos 1.0.3 name `main: dist/index.cjs` but never ship that file, so
+      // Node-style resolution (vitest) fails. Point at the ESM build they do ship.
+      "@aliimam/icons": path.resolve(frontendDir, "node_modules/@aliimam/icons/dist/index.mjs"),
+      "@aliimam/logos": path.resolve(frontendDir, "node_modules/@aliimam/logos/dist/index.mjs"),
     },
   },
   build: {

@@ -5,17 +5,19 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { ChevronRight, Clock } from "lucide-react";
+import { ArrowRight2Filled, ClockFilled } from "@aliimam/icons";
 import { AuiProvider, useAui, useAuiState } from "@assistant-ui/react";
 import { SpanPrimitive, SpanResource } from "@assistant-ui/react-o11y";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatDuration, formatKind } from "./trajectory-format";
 import type { TrajectoryRecord } from "./trajectory-records";
 import { traceSpans, type Trace } from "./trajectory-spans";
+import { TrajectoryRecordDetail } from "./TrajectoryRecordDetail";
 import { LoadEarlierBanner } from "./TrajectoryTable";
 
 type RowContextValue = {
   trace: Trace;
+  records: ReadonlyMap<string, TrajectoryRecord>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 };
@@ -26,13 +28,15 @@ const GRID =
   "grid grid-cols-[minmax(0,1fr)_4rem_minmax(4.5rem,28%)] items-center gap-2 sm:gap-3 md:grid-cols-[minmax(0,1fr)_4.5rem_minmax(8rem,36%)]";
 
 function SpanRow() {
-  const { trace, selectedId, onSelect } = useContext(RowContext)!;
+  const { trace, records, selectedId, onSelect } = useContext(RowContext)!;
   const id = useAuiState((s) => s.span.id);
   const type = useAuiState((s) => s.span.type);
   const latencyMs = useAuiState((s) => s.span.latencyMs);
   const selectable = trace.recordIds.has(id);
+  const open = selectedId === id;
+  const record = open ? records.get(id) : undefined;
   const select = () => {
-    if (selectable) onSelect(id);
+    if (selectable) onSelect(open ? null : id);
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -41,10 +45,12 @@ function SpanRow() {
   };
 
   return (
+    <>
     <SpanPrimitive.Root
       role="row"
       tabIndex={selectable ? 0 : -1}
-      aria-selected={selectedId === id}
+      aria-selected={open}
+      aria-expanded={selectable ? open : undefined}
       onClick={select}
       onKeyDown={handleKeyDown}
       className={`${GRID} group min-h-9 cursor-pointer pr-3 text-sm transition-colors outline-none hover:bg-accent/45 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-selected:bg-primary/[0.1] data-[span-type=turn]:bg-muted/[0.16] data-[span-type=turn]:font-medium`}
@@ -59,7 +65,7 @@ function SpanRow() {
             aria-label="Toggle children"
             className="text-muted-foreground hover:text-foreground flex size-4 items-center justify-center rounded-sm [&[data-collapsed=false]>svg]:rotate-90"
           >
-            <ChevronRight className="size-3.5 transition-transform" />
+            <ArrowRight2Filled className="size-3.5 transition-transform" />
           </SpanPrimitive.CollapseToggle>
         </span>
         <SpanPrimitive.StatusIndicator className="size-1.5 shrink-0 rounded-full bg-emerald-500/80 data-[span-status=failed]:bg-destructive data-[span-status=running]:animate-pulse data-[span-status=running]:bg-amber-400" />
@@ -79,6 +85,8 @@ function SpanRow() {
         />
       </div>
     </SpanPrimitive.Root>
+    {record ? <TrajectoryRecordDetail record={record} className="pl-[2.5rem]" /> : null}
+    </>
   );
 }
 
@@ -117,8 +125,8 @@ export function TrajectoryWaterfall({
 }) {
   const trace = useMemo(() => traceSpans(records), [records]);
   const row = useMemo(
-    () => ({ trace, selectedId, onSelect }),
-    [trace, selectedId, onSelect],
+    () => ({ trace, records: new Map(records.map((record) => [record.id, record])), selectedId, onSelect }),
+    [trace, records, selectedId, onSelect],
   );
 
   return (
@@ -160,7 +168,7 @@ export function TrajectoryWaterfall({
         ) : (
           <div className="text-muted-foreground flex min-h-56 flex-col items-center justify-center gap-3 p-6 text-center">
             <div className="text-muted-foreground flex size-10 items-center justify-center">
-              <Clock className="size-5" />
+              <ClockFilled className="size-5" />
             </div>
             <div>
               <p className="text-foreground text-sm font-medium">

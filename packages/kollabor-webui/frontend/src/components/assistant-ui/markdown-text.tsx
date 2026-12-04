@@ -12,10 +12,10 @@ import {
 import remarkGfm from "remark-gfm";
 import { type FC, memo, useState } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CopyFilled, TickCircleFilled } from "@aliimam/icons";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
-import { cn } from "@/lib/utils";
+import { cn, onOffIcon } from "@/lib/utils";
 import { terminalDialectToMarkdown } from "@/utils/terminal-dialect";
 
 export type MarkdownTextProps = Pick<
@@ -58,10 +58,10 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
       </span>
       <TooltipIconButton tooltip="Copy" onClick={onCopy}>
         {!isCopied && (
-          <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
+          <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
         )}
         {isCopied && (
-          <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
+          <TickCircleFilled className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
         )}
       </TooltipIconButton>
     </div>
@@ -192,15 +192,9 @@ export const defaultComponents = memoizeMarkdownComponents({
       <span
         role="img"
         aria-label={checked ? "Done" : "Not done"}
-        className={cn(
-          "aui-md-checkbox me-2 inline-flex size-3.5 translate-y-0.5 items-center justify-center rounded-[4px]",
-          checked
-            ? "bg-primary text-primary-foreground"
-            : "bg-muted-foreground/30",
-          className,
-        )}
+        className={cn("aui-md-checkbox me-2 inline-flex size-3.5 translate-y-0.5", onOffIcon(Boolean(checked)), className)}
       >
-        {checked ? <CheckIcon className="size-2.5" strokeWidth={3} /> : null}
+        <TickCircleFilled className="size-3.5" />
       </span>
     ) : (
       <input className={className} type={type} checked={checked} {...props} />

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, RefreshCw, X } from "lucide-react";
+import { CloseCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, PrChainSnapshot } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,7 @@ import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { describeEvent, inFlight, inOrder, itemDetail, itemUrl, listNote, shortTime, sortItems, statusLabel, statusTone, type StatusTone } from "./prChain";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -109,11 +110,11 @@ export function PrChainDialog({ api, open, onOpenChange }: Props) {
             </DialogDescription>
           </div>
           <Button type="button" size="icon-sm" variant="ghost" aria-label="Refresh" className="shrink-0 max-lg:size-11" disabled={busy} onClick={() => load(true)}>
-            {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled />}
           </Button>
           <DialogClose asChild>
             <Button type="button" size="icon-sm" variant="ghost" aria-label="Close" className="shrink-0 max-lg:size-11">
-              <X />
+              <CloseCircleFilled />
             </Button>
           </DialogClose>
         </header>

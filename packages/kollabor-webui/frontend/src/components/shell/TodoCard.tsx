@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from "react";
-import { Check, ChevronRight } from "lucide-react";
+import { ArrowRight2Filled, TickCircleFilled } from "@aliimam/icons";
 import { cn } from "@/lib/utils";
 import { todoItems } from "@/utils/todo-list";
 
@@ -57,7 +57,7 @@ export function TodoCard({ block, className }: { block: string; className?: stri
         onClick={toggle}
         className="focus-visible:ring-ring/50 -m-1 flex items-center gap-2 rounded-md p-1 text-left outline-none focus-visible:ring-2"
       >
-        <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        <ArrowRight2Filled aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
         <span className="font-medium">Todo</span>
         <span className="text-muted-foreground ml-auto tabular-nums">
           {done} of {items.length}
@@ -76,7 +76,7 @@ export function TodoCard({ block, className }: { block: string; className?: stri
                   item.done ? "bg-primary text-primary-foreground" : "bg-muted-foreground/30",
                 )}
               >
-                {item.done && <Check aria-hidden className="size-2.5" strokeWidth={3} />}
+                {item.done && <TickCircleFilled aria-hidden className="size-2.5" strokeWidth={3} />}
               </span>
               <span
                 data-todo-text

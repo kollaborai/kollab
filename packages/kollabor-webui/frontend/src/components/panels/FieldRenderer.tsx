@@ -1,11 +1,14 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { PanelField } from "@/api";
+import { TickCircleFilled } from "@aliimam/icons";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { ProviderMark } from "@/components/shell/CliBadge";
 import { optionLabel } from "./panel-model";
 
 /** Unsaved edits by field path. `null` on a secret field means "clear it". */
@@ -40,6 +43,12 @@ function SearchableOptions({
       </div>
     </div>
   );
+}
+
+
+/** Choices with a long label (over 22 characters, such as a provider picker) show as rows. */
+function longChoices(field: PanelField, options: string[]): boolean {
+  return options.length > 3 && options.some((option) => (optionLabel(field, option) || "").length > 22);
 }
 
 export function fieldValue(field: PanelField, draft: Draft): unknown {
@@ -217,7 +226,7 @@ export function FieldRenderer({
       <div className="flex min-w-0 flex-col gap-0.5 py-2.5">
         <p className="text-sm font-medium break-words">{field.label}</p>
         {readOnlyText(field) !== "—" ? (
-          <p className="text-muted-foreground font-mono text-xs break-words">
+          <p className={cn("text-muted-foreground text-xs break-words", /^[~/]|^--|\s--|\/[\w.-]+\//.test(readOnlyText(field)) && "font-mono")}>
             {readOnlyText(field)}
           </p>
         ) : null}
@@ -323,10 +332,27 @@ export function FieldRenderer({
     const choose = (option: string) => set(option === EMPTY_OPTION ? "" : option);
     return (
       <FieldShell id={id} field={field} dirty={dirty} error={error}>
-        {options.length <= 12 ? (
-          <div className="bg-muted flex max-w-full flex-wrap gap-1 rounded-xl p-1" role="group" aria-label={field.label}>
+        {options.length <= 12 && longChoices(field, options) ? (
+          // Long labels (a provider picker) read as a short list of rows, not a crowded toggle.
+          <div className="flex max-w-xl flex-col rounded-xl bg-white/[0.035] p-1" role="group" aria-label={field.label}>
             {options.map((option) => (
-              <Button key={option || EMPTY_OPTION} type="button" size="sm" variant="ghost" disabled={disabled} aria-pressed={selected(option)} onClick={() => choose(option)} className={cn("h-auto min-h-8 whitespace-normal px-3 py-1.5 text-xs", selected(option) && "bg-background text-foreground shadow-sm")}>
+              <button key={option || EMPTY_OPTION} type="button" disabled={disabled} aria-pressed={selected(option)} onClick={() => choose(option)}
+                className={cn(
+                  "text-muted-foreground hover:text-foreground flex min-h-8 items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                  selected(option) && "text-foreground bg-white/[0.1] font-medium hover:bg-white/[0.1]",
+                )}>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  {/provider/i.test(`${field.path} ${field.label}`) ? <ProviderMark label={optionLabel(field, option) || option} on={selected(option)} /> : null}
+                  <span className="min-w-0">{optionLabel(field, option) || "(default)"}</span>
+                </span>
+                {selected(option) ? <TickCircleFilled aria-hidden="true" className="text-highlight size-4 shrink-0" /> : null}
+              </button>
+            ))}
+          </div>
+        ) : options.length <= 12 ? (
+          <div className={segmentedTrack} role="group" aria-label={field.label}>
+            {options.map((option) => (
+              <Button key={option || EMPTY_OPTION} type="button" size="sm" variant="ghost" disabled={disabled} aria-pressed={selected(option)} onClick={() => choose(option)} className={segmentedItem(selected(option), "whitespace-normal")}>
                 {optionLabel(field, option) || "(default)"}
               </Button>
             ))}

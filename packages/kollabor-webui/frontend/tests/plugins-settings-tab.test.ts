@@ -30,33 +30,17 @@ function pluginMounts(source: string): Array<{ ancestors: AstNode[] }> {
   return mounts;
 }
 
-function jsxAttribute(element: AstNode, name: string): unknown {
-  const opening = element.openingElement as AstNode;
-  return (opening.attributes as AstNode[]).find((attribute) => {
-    const key = attribute.name as AstNode | undefined;
-    return key?.name === name;
-  })?.value && (((opening.attributes as AstNode[]).find((attribute) => {
-    const key = attribute.name as AstNode | undefined;
-    return key?.name === name;
-  })?.value as AstNode).value);
-}
-
 describe("settings Plugins tab", () => {
   it("adds a Plugins row to the settings model", () => {
     expect(SETTINGS_TABS.find((item) => item.id === "plugins")).toMatchObject({ label: "Plugins" });
   });
 
-  it("renders the plugin page inside the Plugins panel without a session gate", () => {
+  it("renders the plugin page from the Plugins area without a session gate", () => {
     const host = read("PanelHost.tsx");
     const mounts = pluginMounts(host);
     expect(mounts).toHaveLength(1);
-    const panelsWithPlugins = mounts[0].ancestors.filter((ancestor) => {
-      if (ancestor.type !== "JSXElement") return false;
-      return jsxAttribute(ancestor, "aria-label") === "Plugins";
-    });
-    expect(panelsWithPlugins).toHaveLength(1);
-    expect(mounts[0].ancestors.filter((ancestor) => ancestor.type === "ConditionalExpression").some((ancestor) =>
-      JSON.stringify(ancestor.test).includes('"name":"sessionId"'))).toBe(false);
+    expect(host).toMatch(/tab === "plugins" \? <PluginsSettings api=\{api\}/);
+    expect(host).not.toMatch(/sessionId\s*&&[^?]*<PluginsSettings/);
   });
 
   it("keeps the same mobile sheet mounted across Settings sections", () => {

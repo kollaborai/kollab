@@ -4,12 +4,13 @@
  * With no plugin loaded each of them draws nothing, so the app looks exactly as it does without plugins.
  */
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Loader2, Puzzle, X } from "lucide-react";
+import { CloseCircleFilled, ComponentFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
+import { MENU_COLORS, MenuHoverCard } from "@/components/shell/MenuHoverCard";
 import { PanelDialogSurface } from "@/components/panels/PanelDialogSurface";
 import { cn } from "@/lib/utils";
 import { openTarget, retryPlugin } from "./loader";
@@ -26,6 +27,7 @@ import {
   type PluginViewKey,
 } from "./registry";
 import { isOpenTarget, useRemote, type DeclaredRow } from "./sdk";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 /** Kollab knows this plugin is unwell: its code failed to load here, or a part of it failed in kollab. */
 const unwell = (record: PluginRecord) => record.status === "failed" || record.entry.state === "error";
@@ -74,19 +76,22 @@ function PluginMenuRow({
   });
   const { text, hint } = rowCount(record, fetched.data);
   const Icon = pluginIcon(row.icon);
+  // A plugin row's card: its own label and icon, and the plugin it comes from; the count hint rides under it.
+  const card = { title: row.label, description: `Added by the ${record.name} plugin.`, icon: Icon, color: MENU_COLORS.tool };
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className={cn(className, "pointer-coarse:min-h-11")}
-      title={hint || undefined}
-      onClick={onClick}
-    >
-      <Icon className="size-3.5" />
-      <span className="min-w-0 truncate">{row.label}</span>
-      {text ? <span className="text-muted-foreground ml-auto shrink-0 tabular-nums">{text}</span> : null}
-    </Button>
+    <MenuHoverCard card={card} status={hint || undefined}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={cn(className, "pointer-coarse:min-h-11")}
+        onClick={onClick}
+      >
+        <Icon className="size-3.5" />
+        <span className="min-w-0 truncate">{row.label}</span>
+        {text ? <span className="text-muted-foreground ml-auto shrink-0 tabular-nums">{text}</span> : null}
+      </Button>
+    </MenuHoverCard>
   );
 }
 
@@ -168,7 +173,7 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
   else if (!snapshot.listed || record?.status === "loading")
     body = (
       <p role="status" className="text-muted-foreground flex items-center gap-2 px-4 py-6 sm:px-6">
-        <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading…
+        <MetaballLoader size={16} aria-hidden="true" /> Loading…
       </p>
     );
   else if (!record) body = <PageMessage onExit={onExit}>{snapshot.listError ?? `${name} is off`}</PageMessage>;
@@ -185,7 +190,7 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
           {title}
         </h1>
         <TooltipIconButton tooltip={`Close ${title}`} className="size-8 pointer-coarse:size-11" onClick={onExit}>
-          <X className="size-4" aria-hidden="true" />
+          <CloseCircleFilled className="size-4" aria-hidden="true" />
         </TooltipIconButton>
       </header>
       {body}
@@ -290,7 +295,7 @@ function PluginViewIcon({
       renderer={`view-icon:${viewId}`}
       resetKey={icon}
       inline
-      errorFallback={<Puzzle className={className} aria-hidden="true" />}
+      errorFallback={<ComponentFilled className={className} aria-hidden="true" />}
     >
       <Icon className={className} />
     </PluginMount>

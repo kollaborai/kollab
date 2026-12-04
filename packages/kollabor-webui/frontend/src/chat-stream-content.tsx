@@ -17,7 +17,8 @@ import {
   type ChatStreamContentPreviewMarker,
 } from "./chat-stream";
 import { Button } from "@/components/ui/button";
-import { LoaderIcon } from "lucide-react";
+
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 export type { ChatStreamContentPreviewMarker } from "./chat-stream";
 
@@ -322,7 +323,7 @@ export function ChatStreamContentPreview({
       ) : null}
       {loading ? (
         <p role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <LoaderIcon className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading complete content…
         </p>
       ) : null}

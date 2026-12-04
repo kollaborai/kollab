@@ -13,6 +13,7 @@ import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
 import { useGemLook, useLookKey } from "@/components/gems/gem-appearance";
 import { cn } from "@/lib/utils";
 import { imageSource, initialsOf, inkFor, isGemAvatar, tileColor } from "./avatar-model";
+import { useWheelSize } from "./use-wheel-size";
 
 export type AvatarProps = GemAvatarProps & {
   /** What the engine says the agent looks like; absent or a gem draws the 3D gem. */
@@ -87,6 +88,20 @@ function useAvatarPicture(avatar: AvatarSpec | null | undefined, folder: string)
  * color in the same layout box: a picture, an emoji, or initials. An avatar
  * picked in the studio (Properties → Avatar) replaces the roster's.
  */
+/**
+ * A mascot: the big gem on the home screen, the welcome screen and beside the composer, and the sidebar's
+ * agent rows. Hover it and scroll up to grow it (up to `maxScale`, 3x by default), down to shrink it back; each
+ * `spot` keeps one size its gems share. Off the gem, and at either limit, the wheel scrolls as usual.
+ */
+export function MascotAvatar({ spot, maxScale, size = 32, ...props }: AvatarProps & { spot: string; maxScale?: number }) {
+  const [shown, ref] = useWheelSize<HTMLSpanElement>(spot, size, maxScale);
+  return (
+    <span ref={ref} className="contents">
+      <Avatar {...props} size={shown} />
+    </span>
+  );
+}
+
 export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
   const look = useGemLook(useLookKey(gem.gem, gem.where));
   const shown = look.avatar ?? avatar;

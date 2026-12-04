@@ -1,13 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import {
-  AlertCircleIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  LoaderIcon,
-  XCircleIcon,
-} from "lucide-react";
+import { ArrowDownFilled, CloseCircleFilled, InfoCircleFilled, RefreshFilled, TickCircleFilled } from "@aliimam/icons";
 import {
   useScrollLock,
   useToolCallElapsed,
@@ -46,6 +40,7 @@ import {
   type ChatStreamToolOutputChunk,
   type ChatStreamToolOutputType,
 } from "@/api";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 const ANIMATION_DURATION = 200;
 
@@ -275,10 +270,10 @@ function ToolFallbackRoot({
 type ToolStatus = ToolCallMessagePartStatus["type"];
 
 const statusIconMap: Record<ToolStatus, React.ElementType> = {
-  running: LoaderIcon,
-  complete: CheckIcon,
-  incomplete: XCircleIcon,
-  "requires-action": AlertCircleIcon,
+  running: RefreshFilled,
+  complete: TickCircleFilled,
+  incomplete: CloseCircleFilled,
+  "requires-action": InfoCircleFilled,
 };
 
 /** A running call under a second reads "<1s" instead of flickering through ms. */
@@ -376,7 +371,7 @@ function ToolFallbackTrigger({
     status?.type === "incomplete" && status.reason === "cancelled";
   const isFailed = isError === true && statusType === "complete" && !asked;
 
-  const Icon = asked ? AlertCircleIcon : isFailed ? XCircleIcon : statusIconMap[statusType];
+  const Icon = asked ? InfoCircleFilled : isFailed ? CloseCircleFilled : statusIconMap[statusType];
   const label = isCancelled && !displayTitle ? "Cancelled: " : "";
   const summary = displayTitle ?? summarizeToolCall(toolName, argsText);
 
@@ -389,15 +384,18 @@ function ToolFallbackTrigger({
       )}
       {...props}
     >
-      <Icon
-        data-slot="tool-fallback-trigger-icon"
-        className={cn(
-          "aui-tool-fallback-trigger-icon size-4 shrink-0",
-          isCancelled && "text-muted-foreground",
-          isFailed && "text-destructive",
-          isRunning && "animate-spin [animation-duration:0.6s]",
-        )}
-      />
+      {isRunning && Icon === RefreshFilled ? (
+        <MetaballLoader size={16} data-slot="tool-fallback-trigger-icon" className="aui-tool-fallback-trigger-icon" aria-hidden="true" />
+      ) : (
+        <Icon
+          data-slot="tool-fallback-trigger-icon"
+          className={cn(
+            "aui-tool-fallback-trigger-icon size-4 shrink-0",
+            isCancelled && "text-muted-foreground",
+            isFailed && "text-destructive",
+          )}
+        />
+      )}
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
@@ -439,7 +437,7 @@ function ToolFallbackTrigger({
         )}
       </span>
       <ToolFallbackDuration running={isRunning} />
-      <ChevronDownIcon
+      <ArrowDownFilled
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
           "aui-tool-fallback-trigger-chevron size-4 shrink-0",
@@ -582,7 +580,7 @@ function HistoryOutputResult({
       </pre>
       {!loaded && loading ? (
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <LoaderIcon className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading full output…
         </p>
       ) : null}
@@ -678,7 +676,7 @@ function ChatStreamToolOutputResult({
       </pre>
       {!loaded && loading ? (
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <LoaderIcon className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading full output…
         </p>
       ) : null}

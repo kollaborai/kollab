@@ -1,9 +1,9 @@
 import { editorShortcutEnabled } from "@/components/code/editor-shortcuts";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Files, Filter, PanelLeft, Search, Settings } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { DocumentCopyFilled, FilterFilled, SearchNormal1Filled, Setting2Filled, SidebarLeftFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { openWorkspaceFile, readFileContent, rememberFileRead, fileNameOf, extensionOf } from "@/components/code/open-file";
-import { FolderBrowser } from "@/components/code/folder-browser";
+import { WorkspacePicker, type FolderSource } from "@/components/shell/WorkspacePicker";
 import { claimEditorWorkspace, invalidateEditorSession, setEditorOwner, setEditorSession } from "@/components/code/workspace-tabs";
 import { codeFetch, CODE_REQUEST_SUCCEEDED_EVENT, DAEMON_OUTDATED_EVENT, getCodeSessionGeneration, isCurrentCodeSessionGeneration, setCodeRoot, setCodeSession, unwrapCodeData } from "@/lib/code-fetch";
 import { cn } from "@/lib/utils";
@@ -69,7 +69,7 @@ export function CodeEditorView(props: CodeEditorViewProps) {
   const [folders, setFolders] = useState<{ path: string; branch: string }[] | null>(null);
   const [loadedContext, setLoadedContext] = useState("");
   const [selected, setSelected] = useState("");
-  const [browsing, setBrowsing] = useState(false);
+  const [defaultFolder, setDefaultFolder] = useState("");
   const [error, setError] = useState("");
   const [outdated, setOutdated] = useState(false);
   const requestContext = JSON.stringify([props.device ?? "", props.sessionId]);
@@ -109,7 +109,6 @@ export function CodeEditorView(props: CodeEditorViewProps) {
     const requestGeneration = getCodeSessionGeneration(props.sessionId);
     setFolders(null);
     setLoadedContext("");
-    setBrowsing(false);
     setError("");
     setOutdated(false);
     void codeFetch("/code/folders", {}, { sessionId: props.sessionId, root: "" }).then(async (response) => {
@@ -123,19 +122,42 @@ export function CodeEditorView(props: CodeEditorViewProps) {
         throw new Error("Could not load folders from this agent.");
       }
       const data = unwrapCodeData<{ folders: { path: string; branch: string }[]; default: string }>(await response.json());
-      if (!cancelled) { setFolders(data.folders); setSelected(data.default); setLoadedContext(requestContext); }
+      if (!cancelled) { setFolders(data.folders); setSelected(data.default); setDefaultFolder(data.default); setLoadedContext(requestContext); }
     }).catch(() => { if (!cancelled) setError("Could not load folders from this agent. Restart it and try again."); });
     return () => { cancelled = true; };
   }, [props.sessionId, requestContext, props.agentIsCurrent]);
+  // One source per folder list: a new one each render would make the open picker list and browse again.
+  const folderSource = useMemo(() => (folders ? agentFolders(folders, defaultFolder) : null), [folders, defaultFolder]);
   if (loadedContext && loadedContext !== requestContext) return <div className="p-3 text-sm text-muted-foreground">Loading folders…</div>;
   if (outdated) return <DaemonNotice {...props.daemonNotice} />;
   if (error) return <div role="alert" className="p-3 text-sm text-destructive">{error}</div>;
-  if (!folders || !selected) return <div className="p-3 text-sm text-muted-foreground">Loading folders…</div>;
-  const choices = folders.some((folder) => folder.path === selected) ? folders : [...folders, { path: selected, branch: "" }];
-  return <>
-    <CodeEditorFolder key={`${props.sessionId}:${props.device ?? ""}:${selected}`} {...props} workspace={selected} folders={choices} onFolderChange={setSelected} onBrowse={() => setBrowsing(true)} />
-    <FolderBrowser open={browsing} initialPath={selected} onClose={() => setBrowsing(false)} onSelect={(path) => { setSelected(path); setBrowsing(false); }} />
-  </>;
+  if (!folderSource || !selected) return <div className="p-3 text-sm text-muted-foreground">Loading folders…</div>;
+  return <CodeEditorFolder key={`${props.sessionId}:${props.device ?? ""}:${selected}`} {...props} workspace={selected} folderSource={folderSource} onFolderChange={setSelected} />;
+}
+
+const baseName = (path: string) => path.split("/").filter(Boolean).pop() || path;
+
+/**
+ * The agent's own folders for the folder picker, read through the agent (it may run on another computer): its
+ * folder first, then the other folders it works in with their branches, and any folder on its disk to browse to.
+ */
+function agentFolders(folders: { path: string; branch: string }[], home: string): FolderSource {
+  const entry = (folder: { path: string; branch: string }) => ({ path: folder.path, name: baseName(folder.path), live: 0, note: folder.branch || undefined });
+  const own = folders.find((folder) => folder.path === home) ?? { path: home, branch: "" };
+  return {
+    list: async () => ({ home: { ...entry(own), note: own.branch || "Agent Folder" }, recent: folders.filter((folder) => folder.path !== home).map(entry) }),
+    // ponytail: first page of a folder only; a folder past the agent's page size needs the `next` cursor.
+    browse: async (path) => {
+      const response = await codeFetch(`/code/folders/browse?path=${encodeURIComponent(path)}`);
+      const raw: unknown = await response.json().catch(() => null);
+      if (!response.ok) throw new Error("That folder is unavailable or cannot be read.");
+      const data = unwrapCodeData<{ path: string; parent: string; folders: { name: string; path: string }[] }>(raw);
+      return { path: data.path, name: baseName(data.path), parent: data.parent || null, dirs: data.folders.map((folder) => folder.name) };
+    },
+    recentLabel: "Folders",
+    help: "Code Editor and Git open this folder on the agent's computer.",
+    absolute: true,
+  };
 }
 
 function CodeEditorFolder({
@@ -144,13 +166,11 @@ function CodeEditorFolder({
   workspace,
   mode = "code",
   daemonNotice,
-  folders,
+  folderSource,
   onFolderChange,
-  onBrowse,
 }: CodeEditorViewProps & {
-  folders: { path: string; branch: string }[];
+  folderSource: FolderSource;
   onFolderChange: (path: string) => void;
-  onBrowse: () => void;
 }) {
   // Commit the context before passive effects in child views issue requests.
   useLayoutEffect(() => {
@@ -247,16 +267,13 @@ function CodeEditorFolder({
       <div className="flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs font-medium">
         {sidebar.narrow && (
           <SidebarToggle label="Files sidebar" active={sidebar.visible} onClick={sidebar.toggle}>
-            <PanelLeft className="h-4 w-4" />
+            <SidebarLeftFilled className="h-4 w-4" />
           </SidebarToggle>
         )}
         <span>{mode === "git" ? "Git" : "Code"}</span>
-        <select aria-label="Code and Git folder" value={workspace} onChange={(event) => {
-          if (event.target.value === "__browse__") onBrowse(); else onFolderChange(event.target.value);
-        }} className="min-w-0 max-w-full bg-transparent font-mono text-xs text-muted-foreground">
-          {folders.map((folder) => <option key={folder.path} value={folder.path}>{folder.path}{folder.branch ? ` (${folder.branch})` : ""}</option>)}
-          <option value="__browse__">Browse folders…</option>
-        </select>
+        <div className="w-72 min-w-0 max-w-full">
+          <WorkspacePicker id="code-folder" source={folderSource} value={workspace} onChange={onFolderChange} />
+        </div>
       </div>
       <div className="relative flex min-h-0 flex-1 gap-2 overflow-hidden p-2">
         <FloatingFileSidebar visible={sidebar.visible} narrow={sidebar.narrow}>
@@ -272,16 +289,16 @@ function CodeEditorFolder({
             <>
               <div className="flex shrink-0 items-center gap-0.5 px-3 py-1">
                 <SidebarToggle label="Explorer" active={sidebarView === "files"} onClick={() => setSidebarView("files")}>
-                  <Files className="h-4 w-4" />
+                  <DocumentCopyFilled className="h-4 w-4" />
                 </SidebarToggle>
                 <SidebarToggle label="Search" active={sidebarView === "search"} onClick={() => setSidebarView("search")}>
-                  <Search className="h-4 w-4" />
+                  <SearchNormal1Filled className="h-4 w-4" />
                 </SidebarToggle>
                 <SidebarToggle label="Settings" active={sidebarView === "config"} onClick={() => setSidebarView("config")}>
-                  <Settings className="h-4 w-4" />
+                  <Setting2Filled className="h-4 w-4" />
                 </SidebarToggle>
                 <SidebarToggle label="Filter Files" active={fileFilterOpen} onClick={() => setFileFilterOpen((v) => !v)}>
-                  <Filter className="h-4 w-4" />
+                  <FilterFilled className="h-4 w-4" />
                 </SidebarToggle>
               </div>
 

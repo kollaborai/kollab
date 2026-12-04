@@ -9,7 +9,7 @@ import {
   type FC,
   type ReactNode,
 } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, ImageOff, ImageIcon, XIcon } from "lucide-react";
+import { ArrowLeft3Filled, ArrowRight2Filled, CloseCircleFilled, GalleryFilled, GallerySlashFilled } from "@aliimam/icons";
 
 import type { EngineApi, MediaEntry } from "@/api";
 import { cn } from "@/lib/utils";
@@ -134,7 +134,7 @@ export const MediaThumb: FC<{
         aria-label="image unavailable"
       >
         <span className="flex size-full items-center justify-center">
-          <ImageOff className="size-4" />
+          <GallerySlashFilled className="size-4" />
         </span>
       </span>
     );
@@ -144,7 +144,7 @@ export const MediaThumb: FC<{
       <span className="bg-muted/60 animate-pulse block size-full" />
     ) : url === null ? (
       <span className="text-muted-foreground/70 bg-muted/60 flex size-full items-center justify-center">
-        <ImageIcon className="size-4" />
+        <GalleryFilled className="size-4" />
       </span>
     ) : (
       <img src={url} alt="sent image" className="size-full object-cover" draggable={false} />
@@ -283,7 +283,7 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
                   className="text-foreground/90 hover:bg-white/10 disabled:opacity-30 rounded-full p-1"
                   aria-label="Older image"
                 >
-                  <ChevronLeftIcon className="size-6" />
+                  <ArrowLeft3Filled className="size-6" />
                 </button>
               ) : null}
               <span>
@@ -297,7 +297,7 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
                   className="text-foreground/90 hover:bg-white/10 disabled:opacity-30 rounded-full p-1"
                   aria-label="Newer image"
                 >
-                  <ChevronRightIcon className="size-6" />
+                  <ArrowRight2Filled className="size-6" />
                 </button>
               ) : null}
             </div>
@@ -307,7 +307,7 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
               className="text-foreground/90 hover:bg-white/10 absolute -top-2 end-0 translate-y-[-100%] rounded-full p-1"
               aria-label="Close"
             >
-              <XIcon className="size-6" />
+              <CloseCircleFilled className="size-6" />
             </button>
           </div>
         </div>

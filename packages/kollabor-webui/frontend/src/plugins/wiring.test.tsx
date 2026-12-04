@@ -78,7 +78,7 @@ describe("SessionPanel with plugins", () => {
   it("with no plugins it shows only kollab's own views and rows", () => {
     const shown = text(panel());
     expect(shown).toContain("Chat Trajectory Code Editor Git Terminal Gallery");
-    expect(shown).toMatch(/MCP Servers .*Who Is Online .*Settings Clear History/);
+    expect(shown).toMatch(/MCP Servers .*Who Is Online .*Settings New Chat/);
     expect(panel()).not.toContain("data-plugin");
   });
 
