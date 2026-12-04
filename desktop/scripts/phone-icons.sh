@@ -5,9 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-mark='<svg x="X" y="Y" width="W" height="H" viewBox="150 423 1200 654.02" fill="#fff"><path d="M150 903.46 821.26 423H1350L623.56 813.8l263.22 263.22H685.63L384.48 903.46Z"/><path d="m297.89 726.61 359.29-257.16H375.29Z"/></svg>'
-grep -q 'M150 903.46 821.26 423H1350L623.56 813.8l263.22 263.22H685.63L384.48 903.46Z' app-icon.svg ||
-  { echo "app-icon.svg changed: copy its mark into this script" >&2; exit 1; }
+# The mark is read from app-icon.svg, so the icons cannot drift from it.
+box='viewBox="150 423 1200 654.02"'
+grep -q "$box" app-icon.svg || { echo "app-icon.svg: the mark's viewBox changed; update this script" >&2; exit 1; }
+mark="<svg x=\"X\" y=\"Y\" width=\"W\" height=\"H\" $box fill=\"#fff\">$(grep '<path' app-icon.svg)</svg>"
 
 work=$(mktemp -d)
 trap 'find "$work" -delete' EXIT
