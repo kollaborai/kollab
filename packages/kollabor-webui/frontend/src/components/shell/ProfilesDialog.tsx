@@ -286,7 +286,7 @@ export function ProfilesDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Profiles</DialogTitle>
           <DialogDescription>
