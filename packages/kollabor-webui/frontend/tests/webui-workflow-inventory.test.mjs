@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { browserSuites } from "../scripts/browser-acceptance-runner.mjs";
-import { inventoryControls } from "../scripts/inventory-webui-controls.mjs";
+import { extractControlCandidates, inventoryControls } from "../scripts/inventory-webui-controls.mjs";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -48,6 +48,17 @@ test("every static control candidate has an explicit inventory disposition", asy
     ({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`,
   );
   assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition");
+});
+
+test("the issue 1680 regression fixture has explicit inventory dispositions", async () => {
+  const filename = "src/components/shell/issue_1680_remove_who_is_online.test.tsx";
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  const candidates = extractControlCandidates(await readFile(path.join(frontendRoot, filename), "utf8"), filename)
+    .map(({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`);
+  const inventoried = inventory.staticControlCandidates.candidates.filter((candidate) => candidate.startsWith(`${filename}:`));
+
+  assert.ok(candidates.length > 0, "the issue regression fixture must expose static control candidates");
+  assert.deepEqual(inventoried, candidates, "the fixture's static control candidates must have checked dispositions");
 });
 
 test("the responsive Session Controls panel has an inventory entry", async () => {
