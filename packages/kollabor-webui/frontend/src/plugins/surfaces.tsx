@@ -91,7 +91,7 @@ function PluginMenuRow({
 }
 
 /**
- * Every enabled plugin's declared rows, sorted by plugin name, for the right-hand menu (after Who Is Online,
+ * Every enabled plugin's declared rows, sorted by plugin name, for the right-hand menu (after MCP Servers,
  * before Settings; the phone sheet shows the same list). `onOpen` is the menu's own opener, which steps the
  * phone sheet aside first.
  */
