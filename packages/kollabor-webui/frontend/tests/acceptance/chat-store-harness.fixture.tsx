@@ -182,7 +182,7 @@ const permissionResponses: PermissionResponseRecord[] = [];
 window.chatHarness = {
   requests: transport.requests,
   streamConnects: 0,
-  threadMounts: 0,
+  threadMounts: new URLSearchParams(window.location.search).has("prior-thread-mount") ? 1 : 0,
   permissionResponses,
   acceptedInputIds: [],
   publish: (type, data) => transport.publish(type, data),
