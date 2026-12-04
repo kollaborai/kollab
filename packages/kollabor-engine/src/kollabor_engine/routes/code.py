@@ -20,6 +20,7 @@ import contextlib
 import json
 import logging
 import secrets
+import time
 from typing import Any
 
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect  # type: ignore[import-not-found]
@@ -44,6 +45,13 @@ CLOSE_UNAUTHORIZED = 4401
 CLOSE_NO_SESSION = 4404
 CLOSE_DAEMON_LOST = 1011
 OUTDATED_MESSAGE = "This agent runs older code. Restart it to use Code, Git and Terminal."
+TERMINAL_LINK_IDLE_SECONDS = 60.0
+TERMINAL_LINKS_PER_SESSION = 8
+TERMINAL_HTTP_POLL_SECONDS = 10.0
+TERMINAL_LINK_NOT_FOUND = "That terminal link is not available."
+_terminal_clock = time.monotonic
+_terminal_links: dict[str, tuple[str, float]] = {}
+_terminal_link_expiry_tasks: dict[str, asyncio.Task[None]] = {}
 # What GET /git answers: read-only, no body.
 GET_GIT_ACTIONS = ("status", "current_branch", "list_branches")
 
@@ -375,6 +383,187 @@ async def _lost(ws: WebSocket, session_id: str, outdated: bool = False, refusal:
     with contextlib.suppress(WebSocketDisconnect, RuntimeError):
         await ws.send_json({"type": "error", "message": message, **({"code": "daemon_outdated"} if outdated else {})})
         await ws.close(code=CLOSE_DAEMON_LOST)
+
+
+def _terminal_closed(session_id: str, link: str, lost: _DaemonLost, messages: list[dict[str, Any]]) -> JSONResponse:
+    """What the WebSocket does by closing: the daemon is gone or refused, so the link ends and the answer says so."""
+    if lost.message is None:
+        logger.error("Session %s terminal bridge lost its daemon", session_id)
+    text = lost.message or (OUTDATED_MESSAGE if lost.outdated else "The session's daemon stopped answering.")
+    error = {"type": "error", "message": text, **({"code": "daemon_outdated"} if lost.outdated else {})}
+    _terminal_links.pop(link, None)
+    _cancel_terminal_link_expiry(link)
+    return JSONResponse({"messages": [*messages, error], "closed": True}, headers=_NO_STORE)
+
+
+async def _detach_terminal_link(link: str, session_id: str) -> None:
+    session = get_session_registry().get(session_id)
+    if session is not None and session.alive:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(_ask(session, "terminal.detach", {"link": link}), timeout=5.0)
+
+
+def _cancel_terminal_link_expiry(link: str) -> None:
+    task = _terminal_link_expiry_tasks.pop(link, None)
+    if task is not None and task is not asyncio.current_task():
+        task.cancel()
+
+
+async def _expire_terminal_link(link: str, touched: float) -> None:
+    task = asyncio.current_task()
+    try:
+        while True:
+            record = _terminal_links.get(link)
+            if record is None or record[1] != touched:
+                return
+            remaining = touched + TERMINAL_LINK_IDLE_SECONDS - _terminal_clock()
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+                continue
+            record = _terminal_links.pop(link, None)
+            if record is not None and record[1] == touched:
+                _cancel_terminal_link_expiry(link)
+                await _detach_terminal_link(link, record[0])
+            return
+    finally:
+        if _terminal_link_expiry_tasks.get(link) is task:
+            _terminal_link_expiry_tasks.pop(link, None)
+
+
+def _schedule_terminal_link_expiry(link: str, touched: float) -> None:
+    _cancel_terminal_link_expiry(link)
+    task = asyncio.create_task(_expire_terminal_link(link, touched))
+    _terminal_link_expiry_tasks[link] = task
+
+    def discard(completed: asyncio.Task[None]) -> None:
+        if _terminal_link_expiry_tasks.get(link) is completed:
+            _terminal_link_expiry_tasks.pop(link, None)
+
+    task.add_done_callback(discard)
+
+
+async def _reap_terminal_links(now: float | None = None) -> None:
+    current = _terminal_clock() if now is None else now
+    expired = [
+        link
+        for link, (_, touched) in _terminal_links.items()
+        if current - touched >= TERMINAL_LINK_IDLE_SECONDS
+    ]
+    for link in expired:
+        record = _terminal_links.pop(link, None)
+        if record is not None:
+            _cancel_terminal_link_expiry(link)
+            await _detach_terminal_link(link, record[0])
+
+
+def _link_session(link: str, session_id: str) -> bool:
+    record = _terminal_links.get(link)
+    if record is None or record[0] != session_id:
+        return False
+    touched = _terminal_clock()
+    _terminal_links[link] = (session_id, touched)
+    _schedule_terminal_link_expiry(link, touched)
+    return True
+
+
+@router.post("/terminal/links")
+async def terminal_link_open(session_id: str) -> JSONResponse:
+    session = _live_session(session_id)
+    if isinstance(session, JSONResponse):
+        return session
+    await _reap_terminal_links()
+    count = sum(owner == session_id for owner, _ in _terminal_links.values())
+    if count >= TERMINAL_LINKS_PER_SESSION:
+        return _fail(409, "terminal_link_limit", "This session already has 8 terminal links open.")
+    link = secrets.token_urlsafe(16)
+    touched = _terminal_clock()
+    _terminal_links[link] = (session_id, touched)
+    _schedule_terminal_link_expiry(link, touched)
+    return JSONResponse({"ok": True, "data": {"link": link}}, headers=_NO_STORE)
+
+
+@router.post("/terminal/links/{link}/messages")
+async def terminal_link_messages(session_id: str, link: str, request: Request) -> JSONResponse:
+    session = _live_session(session_id)
+    if isinstance(session, JSONResponse):
+        return session
+    await _reap_terminal_links()
+    if not _link_session(link, session_id):
+        return _fail(404, "terminal_link_not_found", TERMINAL_LINK_NOT_FOUND)
+    body = await _body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    messages = body.get("messages")
+    if not isinstance(messages, list) or any(not isinstance(raw, str) for raw in messages):
+        return _fail(400, "invalid_messages", "Messages must be an array of JSON text.")
+    for raw in messages:
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(message, dict) and message.get("type") == "auth":
+            return _fail(400, "invalid_messages", "Terminal authentication uses the engine bearer token.")
+    answers: list[dict[str, Any]] = []
+    try:
+        for raw in _coalesce(messages):
+            data = await _ask(session, "terminal.message", {"link": link, "raw": raw})
+            answers.extend(message for message in data.get("messages", []) if isinstance(message, dict))
+    except _DaemonLost as lost:
+        return _terminal_closed(session_id, link, lost, answers)
+    return JSONResponse({"messages": answers}, headers=_NO_STORE)
+
+
+@router.post("/terminal/links/{link}/poll")
+async def terminal_link_poll(session_id: str, link: str, request: Request) -> JSONResponse:
+    session = _live_session(session_id)
+    if isinstance(session, JSONResponse):
+        return session
+    await _reap_terminal_links()
+    if not _link_session(link, session_id):
+        return _fail(404, "terminal_link_not_found", TERMINAL_LINK_NOT_FOUND)
+    body = await _body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    ack = body.get("ack")
+    if ack is not None and (type(ack) is not int or ack < 0):
+        return _fail(400, "invalid_ack", "The terminal acknowledgement must be an integer or null.")
+    # ponytail: back-to-back short daemon polls (each waits POLL_SECONDS for output) until output or the
+    # deadline; one open phone terminal costs about ten local calls a second. Add the socket pump's idle
+    # back-off plus a wake on input if that ever shows up in a profile.
+    deadline = _terminal_clock() + TERMINAL_HTTP_POLL_SECONDS
+    messages: list[dict[str, Any]] = []
+    next_ack = ack
+    try:
+        while True:
+            params: dict[str, Any] = {"link": link, "wait": POLL_SECONDS}
+            if next_ack is not None:
+                params["ack"] = next_ack
+            data = await _ask(session, "terminal.poll", params)
+            if type(data.get("ack")) is int:
+                next_ack = data["ack"]
+            messages = [message for message in data.get("messages", []) if isinstance(message, dict)]
+            if messages or _terminal_clock() + POLL_SECONDS > deadline:
+                break
+    except _DaemonLost as lost:
+        return _terminal_closed(session_id, link, lost, [])
+    return JSONResponse({"ack": next_ack, "messages": messages}, headers=_NO_STORE)
+
+
+@router.delete("/terminal/links/{link}")
+async def terminal_link_close(session_id: str, link: str) -> JSONResponse:
+    session = _live_session(session_id)
+    if isinstance(session, JSONResponse):
+        return session
+    await _reap_terminal_links()
+    if not _link_session(link, session_id):
+        return _fail(404, "terminal_link_not_found", TERMINAL_LINK_NOT_FOUND)
+    _terminal_links.pop(link, None)
+    _cancel_terminal_link_expiry(link)
+    try:
+        await _ask(session, "terminal.detach", {"link": link})
+    except _DaemonLost as lost:
+        return _terminal_closed(session_id, link, lost, [])
+    return JSONResponse({"ok": True}, headers=_NO_STORE)
 
 
 async def _guarded_pump(
