@@ -3,13 +3,7 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import {
-  AlertCircleIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  LoaderIcon,
-  XCircleIcon,
-} from "lucide-react";
+import { InfoCircleFilled, TickCircleFilled, ArrowDownFilled, RefreshFilled, CloseCircleFilled } from "@aliimam/icons";
 import {
   useScrollLock,
   useToolCallElapsed,
@@ -277,10 +271,10 @@ function ToolFallbackRoot({
 type ToolStatus = ToolCallMessagePartStatus["type"];
 
 const statusIconMap: Record<ToolStatus, React.ElementType> = {
-  running: LoaderIcon,
-  complete: CheckIcon,
-  incomplete: XCircleIcon,
-  "requires-action": AlertCircleIcon,
+  running: RefreshFilled,
+  complete: TickCircleFilled,
+  incomplete: CloseCircleFilled,
+  "requires-action": InfoCircleFilled,
 };
 
 /** A running call under a second reads "<1s" instead of flickering through ms. */
@@ -378,7 +372,7 @@ function ToolFallbackTrigger({
     status?.type === "incomplete" && status.reason === "cancelled";
   const isFailed = isError === true && statusType === "complete" && !asked;
 
-  const Icon = asked ? AlertCircleIcon : isFailed ? XCircleIcon : statusIconMap[statusType];
+  const Icon = asked ? InfoCircleFilled : isFailed ? CloseCircleFilled : statusIconMap[statusType];
   const label = isCancelled && !displayTitle ? "Cancelled: " : "";
   const summary = displayTitle ?? summarizeToolCall(toolName, argsText);
 
@@ -449,7 +443,7 @@ function ToolFallbackTrigger({
         )}
       </span>
       <ToolFallbackDuration running={isRunning} />
-      <ChevronDownIcon
+      <ArrowDownFilled
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
           "aui-tool-fallback-trigger-chevron size-4 shrink-0",

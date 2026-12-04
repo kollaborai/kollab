@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, QrCode, Smartphone } from "lucide-react";
+import { TickCircleFilled, CopyFilled, ScanFilled, MobileFilled } from "@aliimam/icons";
 import type { EngineApi, PhoneLinkOffer, PhoneLinkState } from "@/api";
 import { ApiError, errorText } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -156,7 +156,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                       })
                     }
                   >
-                    <QrCode aria-hidden="true" />
+                    <ScanFilled aria-hidden="true" />
                     {busy ? "Creating Code…" : "Link a Phone"}
                   </Button>
                 </div>
@@ -199,7 +199,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                           className="focus-visible:ring-ring focus-visible:ring-[3px]"
                         >
                           <a href={offer.link} target="_blank" rel="noopener noreferrer">
-                            <Smartphone aria-hidden="true" />
+                            <MobileFilled aria-hidden="true" />
                             Open on This Phone
                           </a>
                         </Button>
@@ -214,9 +214,9 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                           }
                         >
                           {copied === "yes" ? (
-                            <Check aria-hidden="true" />
+                            <TickCircleFilled aria-hidden="true" />
                           ) : (
-                            <Copy aria-hidden="true" />
+                            <CopyFilled aria-hidden="true" />
                           )}
                           {copied === "yes" ? "Copied" : "Copy Link"}
                         </Button>

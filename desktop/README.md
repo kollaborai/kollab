@@ -362,3 +362,4 @@ updated in place: the prompt offers the release page instead.
 | `ui/index.html` | Bundled loading, install and error page |
 | `app-icon.png` | 1024 px icon source (the Kollab mark) |
 | `src-tauri/icons/` | App icons from `cargo tauri icon`, plus `tray.png` (template image) |
+| `scripts/phone-icons.sh` | Writes the phone app's icons (the iOS icon set and the Android launcher images) from `app-icon.svg` |

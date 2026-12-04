@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { BookOpen, ChevronDown, Eye, EyeOff, LayoutGrid, Newspaper, Palette, Plus, Settings2, SlidersHorizontal, Users } from "lucide-react";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, RefreshFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, Setting4Filled, PeopleFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -112,7 +112,7 @@ function FoldGroup({
             <span className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap">{label}</span>
             <span className="ml-auto flex shrink-0 items-center gap-1 pl-2">
               {count === undefined ? null : <span className="tabular-nums">{count}</span>}
-              <ChevronDown className="size-3.5 transition-transform group-data-[state=closed]/fold:-rotate-90" />
+              <ArrowDownFilled className="size-3.5 transition-transform group-data-[state=closed]/fold:-rotate-90" />
             </span>
           </CollapsibleTrigger>
         </SidebarGroupLabel>
@@ -543,7 +543,7 @@ export function AppSidebar({
                 data-testid="new-session-options"
                 className="text-muted-foreground hover:text-foreground size-8 shrink-0"
               >
-                <SlidersHorizontal className="size-4" />
+                <Setting4Filled className="size-4" />
               </Button>
             </PopoverTrigger>
             <PopoverContent
@@ -629,7 +629,7 @@ export function AppSidebar({
                   onLaunchTeam();
                 }}
               >
-                <Users className="size-4" />
+                <PeopleFilled className="size-4" />
                 Launch a Team
               </Button>
               {creationError ? (
@@ -653,7 +653,7 @@ export function AppSidebar({
                   </Button>
                 </HoverHelp>
                 <Button type="button" size="sm" disabled={busy} onClick={create}>
-                  <Plus className="size-4" />
+                  <AddFilled className="size-4" />
                   Start Session
                 </Button>
               </div>
@@ -889,7 +889,7 @@ export function AppSidebar({
           <Popover>
             <PopoverTrigger asChild>
               <TooltipIconButton data-sidebar-hide-target tooltip={hiddenList.length ? `Hidden Agents (${hiddenList.length})` : "Hidden Agents"} side="top" className={`${FOOTER_BUTTON} w-auto gap-1 px-2 md:px-1`}>
-                <EyeOff className="size-4" />
+                <EyeSlashFilled className="size-4" />
                 {hiddenList.length ? <span className="text-xs tabular-nums" aria-hidden>{hiddenList.length}</span> : null}
               </TooltipIconButton>
             </PopoverTrigger>
@@ -904,7 +904,7 @@ export function AppSidebar({
                       <p className="truncate text-sm">{agent.label}</p>
                       <p className="text-muted-foreground truncate text-xs" title={agent.detail}>{agent.detail}</p>
                     </div>
-                    <Button size="sm" variant="ghost" aria-label={`Show ${agent.label}`} onClick={() => show(agent.key)}><Eye className="size-4" />Show</Button>
+                    <Button size="sm" variant="ghost" aria-label={`Show ${agent.label}`} onClick={() => show(agent.key)}><EyeFilled className="size-4" />Show</Button>
                   </li>
                 ))}
               </ul>
@@ -921,7 +921,7 @@ export function AppSidebar({
             }}
             disabled={!activeId}
           >
-            <LayoutGrid className="size-4" />
+            <CategoryFilled className="size-4" />
           </TooltipIconButton>
           <TooltipIconButton
             tooltip="Agents"
@@ -932,7 +932,7 @@ export function AppSidebar({
               onAgents();
             }}
           >
-            <Users className="size-4" />
+            <PeopleFilled className="size-4" />
           </TooltipIconButton>
           <TooltipIconButton
             tooltip="Learn"
@@ -944,7 +944,7 @@ export function AppSidebar({
               onLearn();
             }}
           >
-            <BookOpen className="size-4" />
+            <BookFilled className="size-4" />
           </TooltipIconButton>
           <TooltipIconButton
             tooltip="What’s New"
@@ -956,7 +956,7 @@ export function AppSidebar({
               onWhatsNew();
             }}
           >
-            <Newspaper className="size-4" />
+            <MagicStarFilled className="size-4" />
           </TooltipIconButton>
           <TooltipIconButton
             tooltip="Gem Studio"
@@ -968,7 +968,7 @@ export function AppSidebar({
               onStudio();
             }}
           >
-            <Palette className="size-4" />
+            <BrushFilled className="size-4" />
           </TooltipIconButton>
           <TooltipIconButton
             tooltip="Settings"
@@ -980,7 +980,7 @@ export function AppSidebar({
             }}
             disabled={!activeId}
           >
-            <Settings2 className="size-4" />
+            <Setting2Filled className="size-4" />
           </TooltipIconButton>
         </div>
       </SidebarFooter>

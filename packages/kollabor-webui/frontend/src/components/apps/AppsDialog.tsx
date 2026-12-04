@@ -1,13 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertCircle,
-  ArrowLeft,
-  CheckCircle2,
-  ChevronRight,
-  Search,
-  X,
-} from "lucide-react";
+import { InfoCircleFilled, ArrowCircleLeftFilled, TickCircleFilled, ArrowRight2Filled, RefreshFilled, SearchNormal1Filled, CloseCircleFilled } from "@aliimam/icons";
 import type {
   AppRow,
   AppsPicker,
@@ -338,18 +331,18 @@ export function AppsDialog({
                     ))}
                   </span>
                   <span className="whitespace-nowrap">{added.length} installed</span>
-                  <ChevronRight className="text-muted-foreground size-4 shrink-0" />
+                  <ArrowRight2Filled className="text-muted-foreground size-4 shrink-0" />
                 </button>
               ) : null}
               <DialogClose className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 -mr-1.5 shrink-0 rounded-full p-1.5 outline-none focus-visible:ring-[3px]">
-                <X className="size-4" />
+                <CloseCircleFilled className="size-4" />
                 <span className="sr-only">Close</span>
               </DialogClose>
             </div>
           </div>
           {form ? null : (
             <div className="relative">
-              <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
+              <SearchNormal1Filled className="text-muted-foreground pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
               <Input
                 ref={searchRef}
                 type="search"
@@ -374,9 +367,9 @@ export function AppsDialog({
             )}
           >
             {notice.ok ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+              <TickCircleFilled className="mt-0.5 size-4 shrink-0" />
             ) : (
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <InfoCircleFilled className="mt-0.5 size-4 shrink-0" />
             )}
             <span className="min-w-0 flex-1 break-words">{notice.text}</span>
             <Button
@@ -386,7 +379,7 @@ export function AppsDialog({
               aria-label="Dismiss"
               onClick={() => setNotice(null)}
             >
-              <X />
+              <CloseCircleFilled />
             </Button>
           </div>
         ) : null}
@@ -401,7 +394,7 @@ export function AppsDialog({
                 disabled={formBusy}
                 onClick={leaveForm}
               >
-                <ArrowLeft />
+                <ArrowCircleLeftFilled />
                 Back
               </Button>
               <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">

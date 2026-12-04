@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Rocket, RotateCcw } from "lucide-react";
+import { ArrowCircleLeftFilled, RefreshFilled, FlashFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { EngineApi, Profile, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
@@ -99,7 +99,7 @@ export function TeamLaunchSheet({
     <>
       <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pointer-coarse:pr-12">
         <Button type="button" variant="ghost" size="sm" onClick={onBack}>
-          <ArrowLeft className="size-4" />
+          <ArrowCircleLeftFilled className="size-4" />
           Teams
         </Button>
         <span className="text-muted-foreground ml-auto text-xs">{team.members.length} members</span>
@@ -164,7 +164,7 @@ export function TeamLaunchSheet({
               disabled={launching || teamLookupLoading || Boolean(teamLookupError)}
               onClick={onResetSelection}
             >
-              <RotateCcw className="size-3.5" />
+              <RotateLeftFilled className="size-3.5" />
               Reset
             </Button>
           </div>

@@ -10,7 +10,7 @@ import {
   type FC,
   type PropsWithChildren,
 } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { ArrowDownFilled, RefreshFilled } from "@aliimam/icons";
 import { cva, type VariantProps } from "class-variance-authority";
 import { useAuiState, useScrollLock } from "@assistant-ui/react";
 import {
@@ -162,7 +162,7 @@ function ToolGroupTrigger({
           </span>
         )}
       </span>
-      <ChevronDownIcon
+      <ArrowDownFilled
         data-slot="tool-group-trigger-chevron"
         className={cn(
           "aui-tool-group-trigger-chevron size-3 shrink-0",

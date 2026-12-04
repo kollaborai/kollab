@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { DangerFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, HubCronJob, HubCronJobsView } from "@/api";
 import { errorText } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,7 @@ function ErrorAlerts({ errors }: { errors: [string, string][] }) {
           role="alert"
           className="text-amber-700 dark:text-amber-400 text-sm wrap-anywhere"
         >
-          <AlertTriangle className="mr-1 inline size-4 align-[-3px]" />
+          <DangerFilled className="mr-1 inline size-4 align-[-3px]" />
           {agent}: {msg}
         </p>
       ))}
@@ -244,7 +244,7 @@ export function CronJobsPanel({ api }: { api: EngineApi }) {
           disabled={busy}
           aria-label="Refresh cron jobs"
         >
-          {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshCw className="size-4" aria-hidden="true" />}
+          {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" aria-hidden="true" />}
           Refresh
         </Button>
       </div>

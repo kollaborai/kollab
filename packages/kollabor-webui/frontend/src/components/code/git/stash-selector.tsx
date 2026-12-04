@@ -2,16 +2,7 @@ import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
 
 import { useState, useCallback, useEffect, useRef, type RefObject } from "react";
-import {
-  Archive,
-  ArrowRight,
-  CheckCircle2,
-  CircleAlert,
-  Plus,
-  RefreshCw,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArchiveFilled, ArrowRightFilled, TickCircleFilled, InfoCircleFilled, RefreshFilled, AddFilled, TrashFilled, CloseCircleFilled } from "@aliimam/icons";
 import { cva } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 import type {
@@ -215,7 +206,7 @@ function StashRow({
             FOCUS_RING
           )}
         >
-          <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          <ArrowRightFilled className="h-3 w-3" aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -228,7 +219,7 @@ function StashRow({
             FOCUS_RING
           )}
         >
-          <Trash2 className="h-3 w-3" aria-hidden="true" />
+          <TrashFilled className="h-3 w-3" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -289,7 +280,7 @@ function CreateStashDialog({
             aria-label="Close create stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -410,7 +401,7 @@ function ApplyStashConfirmDialog({
             aria-label="Close apply stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -423,7 +414,7 @@ function ApplyStashConfirmDialog({
             role="note"
             className="flex items-start gap-2 rounded bg-amber-500/15 px-3 py-2 text-[10px] text-amber-600"
           >
-            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <InfoCircleFilled className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Applying a stash can cause merge conflicts if the working tree has diverged.</span>
           </div>
         </div>
@@ -508,7 +499,7 @@ function ApplyStashDialog({
             aria-label="Close apply stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -527,7 +518,7 @@ function ApplyStashDialog({
                   role="alert"
                   className={conflictBadgeVariants({ severity: "conflict" })}
                 >
-                  <CircleAlert className="h-3 w-3" aria-hidden="true" />
+                  <InfoCircleFilled className="h-3 w-3" aria-hidden="true" />
                   {" "}{conflictCount} {conflictCount === 1 ? "file has" : "files have"} merge conflicts
                 </div>
               </div>
@@ -571,7 +562,7 @@ function ApplyStashDialog({
             </div>
           ) : !loading ? (
             <div role="status" className="flex items-center gap-2 rounded bg-highlight/15 px-3 py-2 text-[10px] text-highlight">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <TickCircleFilled className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Stash applied successfully</span>
             </div>
           ) : null}
@@ -642,7 +633,7 @@ function DropStashConfirmDialog({
             aria-label="Close delete stash dialog"
             className={cn("p-1 text-foreground/40 transition-colors hover:text-foreground/70", FOCUS_RING)}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <CloseCircleFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -890,7 +881,7 @@ export function StashSelector({
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between bg-muted/30 px-3 py-2">
         <div className="flex items-center gap-2">
-          <Archive className="h-4 w-4 text-foreground/50" aria-hidden="true" />
+          <ArchiveFilled className="h-4 w-4 text-foreground/50" aria-hidden="true" />
           <span className="text-[11px] font-medium text-foreground/70" aria-live="polite" aria-atomic="true">
             {stashes.length} {stashes.length === 1 ? "stash" : "stashes"}
           </span>
@@ -906,7 +897,7 @@ export function StashSelector({
               FOCUS_RING
             )}
           >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <RefreshFilled className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -921,7 +912,7 @@ export function StashSelector({
               FOCUS_RING
             )}
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <AddFilled className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>

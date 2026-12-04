@@ -5,7 +5,7 @@ import { MetaballLoader } from "@/components/ui/metaball-loader";
  * With no plugin loaded each of them draws nothing, so the app looks exactly as it does without plugins.
  */
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Puzzle, X } from "lucide-react";
+import { RefreshFilled, ComponentFilled, CloseCircleFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -92,7 +92,7 @@ function PluginMenuRow({
 }
 
 /**
- * Every enabled plugin's declared rows, sorted by plugin name, for the right-hand menu (after Who Is Online,
+ * Every enabled plugin's declared rows, sorted by plugin name, for the right-hand menu (after MCP Servers,
  * before Settings; the phone sheet shows the same list). `onOpen` is the menu's own opener, which steps the
  * phone sheet aside first.
  */
@@ -186,7 +186,7 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
           {title}
         </h1>
         <TooltipIconButton tooltip={`Close ${title}`} className="size-8 pointer-coarse:size-11" onClick={onExit}>
-          <X className="size-4" aria-hidden="true" />
+          <CloseCircleFilled className="size-4" aria-hidden="true" />
         </TooltipIconButton>
       </header>
       {body}
@@ -291,7 +291,7 @@ function PluginViewIcon({
       renderer={`view-icon:${viewId}`}
       resetKey={icon}
       inline
-      errorFallback={<Puzzle className={className} aria-hidden="true" />}
+      errorFallback={<ComponentFilled className={className} aria-hidden="true" />}
     >
       <Icon className={className} />
     </PluginMount>

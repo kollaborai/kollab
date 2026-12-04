@@ -2,6 +2,7 @@ import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorShortcutEnabled } from "@/components/code/editor-shortcuts";
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { RefreshFilled } from "@aliimam/icons";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { editor } from "monaco-editor";

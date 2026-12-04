@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, RefreshCw, X } from "lucide-react";
+import { ExportFilled, RefreshFilled, CloseCircleFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
@@ -23,15 +23,15 @@ export function WhatsNewPage({ onExit }: { onExit: () => void }) {
       <header className="flex shrink-0 items-center gap-3 px-4 py-3 sm:px-6">
         <SidebarTrigger className="-ml-1 lg:hidden" />
         <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 text-lg font-semibold outline-none">What’s New</h1>
-        <TooltipIconButton tooltip="Close What’s New" className="size-8" onClick={onExit}><X className="size-4" aria-hidden="true" /></TooltipIconButton>
+        <TooltipIconButton tooltip="Close What’s New" className="size-8" onClick={onExit}><CloseCircleFilled className="size-4" aria-hidden="true" /></TooltipIconButton>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 pb-6 sm:px-6">
-          <a className="inline-flex min-h-8 items-center gap-1 self-start rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" href={CHANGELOG_URL} target="_blank" rel="noreferrer">Full changelog <ExternalLink className="size-3.5" aria-hidden="true" /></a>
+          <a className="inline-flex min-h-8 items-center gap-1 self-start rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" href={CHANGELOG_URL} target="_blank" rel="noreferrer">Full changelog <ExportFilled className="size-3.5" aria-hidden="true" /></a>
           {result.status === "loading" ? (
             <p role="status" className="flex items-center gap-2 py-6 text-muted-foreground"><MetaballLoader size={16} aria-hidden="true" /> Loading release notes…</p>
           ) : result.status === "error" ? (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-card p-4"><p className="min-w-0 flex-1 text-muted-foreground">{result.message}</p><Button variant="outline" size="sm" onClick={retry}><RefreshCw className="size-4" aria-hidden="true" /> Retry</Button></div>
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-card p-4"><p className="min-w-0 flex-1 text-muted-foreground">{result.message}</p><Button variant="outline" size="sm" onClick={retry}><RefreshFilled className="size-4" aria-hidden="true" /> Retry</Button></div>
           ) : result.status === "empty" ? (
             <p role="status" className="py-6 text-muted-foreground">There are no published changelog entries yet.</p>
           ) : result.sections.map((section) => (

@@ -19,6 +19,7 @@ import {
   type ChatStreamContentPreviewMarker,
 } from "./chat-stream";
 import { Button } from "@/components/ui/button";
+import { RefreshFilled } from "@aliimam/icons";
 
 export type { ChatStreamContentPreviewMarker } from "./chat-stream";
 

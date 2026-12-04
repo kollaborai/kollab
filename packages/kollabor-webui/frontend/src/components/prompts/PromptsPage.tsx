@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Library,
-  Lock,
-  PencilLine,
-  Plus,
-  RotateCcw,
-  Search,
-  X,
-} from "lucide-react";
+import { ArrowLeft3Filled, ArrowRight2Filled, ArchiveBookFilled, LockFilled, EditFilled, AddFilled, RotateLeftFilled, SearchNormal1Filled, CloseCircleFilled } from "@aliimam/icons";
 import { errorText } from "@/api";
 import {
   AlertDialog,
@@ -347,7 +337,7 @@ function InlineCreate({
   if (!open) {
     return (
       <Button type="button" variant="ghost" size="xs" aria-label={label} onClick={() => setOpen(true)} disabled={busy}>
-        <Plus />
+        <AddFilled />
         {withProviders ? "Variant" : null}
       </Button>
     );
@@ -566,7 +556,7 @@ export function PromptsView(props: {
                   )}
                 >
                   <span className="flex items-center gap-2 text-sm font-medium">
-                    <Library className={cn("size-3.5", current ? "text-highlight" : "text-muted-foreground")} />
+                    <ArchiveBookFilled className={cn("size-3.5", current ? "text-highlight" : "text-muted-foreground")} />
                     {libraryLabel(l.name)}
                   </span>
                   <span className="text-muted-foreground pl-5.5 text-xs">
@@ -649,7 +639,7 @@ export function PromptsView(props: {
             <InlineCreate label="New section" placeholder="tool-workflow" busy={busy} onCreate={(key) => props.onAddSection(key)} />
           )}
           <label className="bg-muted text-muted-foreground flex h-9 items-center gap-2 rounded-lg px-3">
-            <Search className="size-4" />
+            <SearchNormal1Filled className="size-4" />
             <input
               type="search"
               value={filter}
@@ -682,7 +672,7 @@ export function PromptsView(props: {
                   }
                   className="text-muted-foreground hover:text-foreground flex min-h-9 w-full items-center gap-2 px-2 text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                 >
-                  <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+                  <ArrowRight2Filled className={cn("size-3.5 transition-transform", open && "rotate-90")} />
                   <span className={cn("flex-1", group.id === "role" && "text-highlight")}>
                     {group.library && group.library !== DEFAULTS_LIBRARY ? `${libraryLabel(group.library)} · ` : ""}
                     {group.name}
@@ -731,13 +721,13 @@ export function PromptsView(props: {
                           <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.title}</span>
                           {row.origin === "per-turn" && (
                             <span className="text-muted-foreground flex items-center gap-1 text-xs font-medium">
-                              <Lock className="size-3" />
+                              <LockFilled className="size-3" />
                               Per-Turn
                             </span>
                           )}
                           {(row.overridden || row.edited) && (
                             <span className="text-highlight flex items-center gap-1 text-xs font-medium" data-testid="section-edited">
-                              <PencilLine className="size-3" />
+                              <EditFilled className="size-3" />
                               {row.overridden ? "Copy" : "Edited"}
                             </span>
                           )}
@@ -812,7 +802,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
       {props.editorOpen && <div aria-hidden className="fixed inset-0 -z-10 hidden bg-black/50 md:block lg:hidden" />}
       <header className="flex items-start gap-2">
         <Button type="button" variant="ghost" size="icon" aria-label="Back to sections" className="md:hidden" onClick={props.onCloseEditor}>
-          <ChevronLeft />
+          <ArrowLeft3Filled />
         </Button>
         <div className="min-w-0 flex-1">
           <h3 id="prompt-editor-title" data-testid="editor-title" className="truncate text-lg font-semibold">
@@ -827,7 +817,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
           )}
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Close editor" className="hidden md:inline-flex lg:hidden" onClick={props.onCloseEditor}>
-          <X />
+          <CloseCircleFilled />
         </Button>
       </header>
 
@@ -896,7 +886,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
           <div className="flex shrink-0 flex-wrap gap-2">
             {resetLabel && (
               <Button type="button" variant="secondary" size="sm" data-testid="reset-section" disabled={busy} onClick={() => setConfirmReset(true)}>
-                <RotateCcw />
+                <RotateLeftFilled />
                 {resetLabel}
               </Button>
             )}

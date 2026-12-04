@@ -5,7 +5,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { ChevronRight, Clock } from "lucide-react";
+import { ArrowRight2Filled, ClockFilled } from "@aliimam/icons";
 import { AuiProvider, useAui, useAuiState } from "@assistant-ui/react";
 import { SpanPrimitive, SpanResource } from "@assistant-ui/react-o11y";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -59,7 +59,7 @@ function SpanRow() {
             aria-label="Toggle children"
             className="text-muted-foreground hover:text-foreground flex size-4 items-center justify-center rounded-sm [&[data-collapsed=false]>svg]:rotate-90"
           >
-            <ChevronRight className="size-3.5 transition-transform" />
+            <ArrowRight2Filled className="size-3.5 transition-transform" />
           </SpanPrimitive.CollapseToggle>
         </span>
         <SpanPrimitive.StatusIndicator className="size-1.5 shrink-0 rounded-full bg-emerald-500/80 data-[span-status=failed]:bg-destructive data-[span-status=running]:animate-pulse data-[span-status=running]:bg-amber-400" />
@@ -160,7 +160,7 @@ export function TrajectoryWaterfall({
         ) : (
           <div className="text-muted-foreground flex min-h-56 flex-col items-center justify-center gap-3 p-6 text-center">
             <div className="text-muted-foreground flex size-10 items-center justify-center">
-              <Clock className="size-5" />
+              <ClockFilled className="size-5" />
             </div>
             <div>
               <p className="text-foreground text-sm font-medium">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, Search } from "lucide-react";
+import { ArrowRight2Filled, SearchNormal1Filled } from "@aliimam/icons";
 import type { PanelAction, PanelField, PanelForm, PanelSection } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -107,7 +107,7 @@ export function FormPanel({
   const search = (
     <>
       <div className={flat ? "hidden" : "relative"}>
-        <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+        <SearchNormal1Filled className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
         <Input
           type="search"
           aria-label="Search settings"
@@ -208,7 +208,7 @@ export function FormPanel({
                 className="group rounded-lg bg-muted/30"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium select-none [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+                  <ArrowRight2Filled className="size-4 shrink-0 transition-transform group-open:rotate-90" />
                   <span className="min-w-0 flex-1 break-words">{section.title}</span>
                   {changed ? (
                     <Badge variant="secondary">{changed} changed</Badge>

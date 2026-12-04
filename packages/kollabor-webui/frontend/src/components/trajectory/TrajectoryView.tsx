@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, RefreshCw, Search, Wrench } from "lucide-react";
+import { InfoCircleFilled, RefreshFilled, SearchNormal1Filled, Setting3Filled } from "@aliimam/icons";
 import type { EngineApi, SessionEvent } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -260,7 +260,7 @@ export function TrajectoryView({
               ))}
             </div>
             <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
-              <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+              <SearchNormal1Filled className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -287,14 +287,14 @@ export function TrajectoryView({
               aria-label="Refresh trajectory"
               className="rounded-lg shadow-none"
             >
-              {refreshing ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshCw className="size-4" />}
+              {refreshing ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" />}
               <span className="hidden sm:inline">Refresh</span>
             </Button>
           </div>
         </div>
         {error && (
           <div className="text-destructive flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs">
-            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <InfoCircleFilled className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0 break-words">{error}</span>
           </div>
         )}

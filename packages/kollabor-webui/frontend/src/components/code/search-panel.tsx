@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Search } from "lucide-react";
+import { RefreshFilled, SearchNormal1Filled } from "@aliimam/icons";
 import { useEditorStore } from "@/components/code/editor-store";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
 import { openWorkspaceFile } from "@/components/code/open-file";
@@ -137,7 +137,7 @@ export function SearchPanel({ workspace }: SearchPanelProps) {
     <div className="flex flex-col h-full bg-muted">
       {/* search input */}
       <div className="flex items-center gap-2 px-3 py-2 shrink-0">
-        <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <SearchNormal1Filled className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
           ref={inputRef}
           type="text"

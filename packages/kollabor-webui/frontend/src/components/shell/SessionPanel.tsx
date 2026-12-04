@@ -1,4 +1,3 @@
-import { Avatar } from "@/components/agents/Avatar";
 import {
   useCallback,
   useEffect,
@@ -8,31 +7,27 @@ import {
   type ReactNode,
 } from "react";
 import {
-  CircleAlert,
-  Code,
-  GitBranch,
-  Eraser,
-  MessageSquare,
-  PanelRightClose,
-  PanelRightOpen,
-  Pencil,
-  Plug,
-  Plus,
-  RefreshCw,
-  Settings2,
-  ShieldCheck,
-  ShieldOff,
-  Images,
-  SquareTerminal,
-  Terminal,
-  Trash2,
-  Users,
-  Waypoints,
-} from "lucide-react";
+  InfoCircleFilled,
+  CodeFilled,
+  Hierarchy2Filled,
+  EraserFilled,
+  MessageTextFilled,
+  SidebarRightFilled,
+  Edit2Filled,
+  RoutingFilled,
+  AddFilled,
+  RefreshFilled,
+  Setting2Filled,
+  ShieldTickFilled,
+  ShieldSlashFilled,
+  GalleryFilled,
+  Code1Filled,
+  TrashFilled,
+  Routing2Filled,
+} from "@aliimam/icons";
 import type {
   AgentPoolEntry,
   EngineApi,
-  HubAgent,
   McpServerConfig,
   ModelChoice,
   Profile,
@@ -62,7 +57,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { CliBadge } from "@/components/shell/CliBadge";
@@ -76,8 +70,7 @@ import {
   formatApprovalMode,
   normalizeApprovalMode,
 } from "@/utils/approval-mode";
-import { agentStatus, bundleName } from "@/components/panels/panel-model";
-import { agentName, formatSessionName, sessionHeading } from "@/utils/session-display";
+import { formatSessionName, sessionHeading } from "@/utils/session-display";
 import { usePlugins, type PluginViewKey } from "@/plugins/registry";
 import { PluginMenuRows, pluginViews } from "@/plugins/surfaces";
 import {
@@ -99,12 +92,12 @@ export type SessionView =
   | PluginViewKey;
 
 const VIEWS = [
-  ["chat", "Chat", MessageSquare],
-  ["trajectory", "Trajectory", Waypoints],
-  ["code", "Code Editor", Code],
-  ["git", "Git", GitBranch],
-  ["terminal", "Terminal", SquareTerminal],
-  ["gallery", "Gallery", Images],
+  ["chat", "Chat", MessageTextFilled],
+  ["trajectory", "Trajectory", Routing2Filled],
+  ["code", "Code Editor", CodeFilled],
+  ["git", "Git", Hierarchy2Filled],
+  ["terminal", "Terminal", Code1Filled],
+  ["gallery", "Gallery", GalleryFilled],
 ] as const;
 
 // Code Editor, Git and Terminal work in the chat's folder, so a chat with no folder has none of them.
@@ -205,8 +198,6 @@ export function SessionPanel({
   const latestMcpLoad = useRef(0);
   const activeSessionId = useRef(session.session_id);
   activeSessionId.current = session.session_id;
-  const [agents, setAgents] = useState<HubAgent[] | null>(null);
-  const [agentsLoading, setAgentsLoading] = useState(true);
   const [mcpBusy, setMcpBusy] = useState<string | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [pendingMcpDelete, setPendingMcpDelete] = useState<string | null>(null);
@@ -218,7 +209,6 @@ export function SessionPanel({
     enabled: boolean;
     env: string;
   } | null>(null);
-  const [hubOpen, setHubOpen] = useState(false);
 
   const fail = useCallback(
     (error: unknown) =>
@@ -267,26 +257,11 @@ export function SessionPanel({
     await Promise.all([loadSession, loadDefinitions]);
   }, [api]);
 
-  const loadAgents = useCallback(async () => {
-    setAgentsLoading(true);
-    try {
-      const result = await api.listHubAgents(true);
-      setAgents(result.agents || []);
-    } catch (error) {
-      fail(error);
-    } finally {
-      setAgentsLoading(false);
-    }
-  }, [api, fail]);
-
   useEffect(() => {
     setMode(normalizeApprovalMode(session.approval_mode));
     void loadMcp(session.session_id);
   }, [loadMcp, session.approval_mode, session.session_id]);
 
-  useEffect(() => {
-    void loadAgents();
-  }, [loadAgents]);
 
   const changeMode = async (next: string) => {
     // Optimistic so the Select reflects the click immediately; reconciled with
@@ -515,9 +490,9 @@ export function SessionPanel({
           >
             {/* Trust All skips every approval prompt: an open shield says so. */}
             {mode === "trust_all" ? (
-              <ShieldOff className="size-3.5 text-amber-500" />
+              <ShieldSlashFilled className="size-3.5 text-amber-500" />
             ) : (
-              <ShieldCheck className="size-3.5" />
+              <ShieldTickFilled className="size-3.5" />
             )}
             <SelectValue>{formatApprovalMode(mode)}</SelectValue>
           </SelectTrigger>
@@ -552,21 +527,17 @@ export function SessionPanel({
       <Separator />
       <div className="flex flex-col gap-0.5">
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); void loadMcp(); })}>
-          <Plug className="size-3.5" /><span>MCP Servers</span>
+          <RoutingFilled className="size-3.5" /><span>MCP Servers</span>
           <span className="text-muted-foreground ml-auto tabular-nums" title={mcpSummary}>
             {connectedCount === null ? "?" : connectedCount} connected
           </span>
         </Button>
-        <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setHubOpen(true); void loadAgents(); })}>
-          <Users className="size-3.5" /><span>Who Is Online</span>
-          <span className="text-muted-foreground ml-auto tabular-nums">{agents === null ? "…" : agents.length}</span>
-        </Button>
         <PluginMenuRows rowClassName={ROW} onOpen={openDialog} />
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(onOpenSettings)}>
-          <Settings2 className="size-3.5" /><span>Settings</span>
+          <Setting2Filled className="size-3.5" /><span>Settings</span>
         </Button>
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => setClearOpen(true))}>
-          <Eraser className="size-3.5" /><span>Clear History</span>
+          <EraserFilled className="size-3.5" /><span>Clear History</span>
         </Button>
       </div>
     </div>
@@ -594,7 +565,7 @@ export function SessionPanel({
           <aside aria-label="Session Controls" className="bg-sidebar text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg">
             {body(
               <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
-                <PanelRightClose className="size-4" />
+                <SidebarRightFilled className="size-4" />
               </TooltipIconButton>,
             )}
           </aside>
@@ -603,7 +574,7 @@ export function SessionPanel({
       ) : (
         <aside aria-label="Session Controls" className="bg-sidebar text-sidebar-foreground m-2 ml-0 flex max-h-[calc(100%-1rem)] w-10 shrink-0 flex-col items-center gap-1 self-start overflow-y-auto rounded-xl py-2 shadow-lg">
           <TooltipIconButton tooltip="Show Session Panel" side="left" className="size-7 p-1.5" onClick={() => toggle(true)}>
-            {statusError ? <CircleAlert className="text-destructive size-4" /> : <PanelRightOpen className="size-4" />}
+            {statusError ? <InfoCircleFilled className="text-destructive size-4" /> : <SidebarRightFilled className="size-4" />}
           </TooltipIconButton>
           {views.map(([id, label, Icon]) => (
             <TooltipIconButton
@@ -656,7 +627,7 @@ export function SessionPanel({
                 aria-label="Retry MCP data"
                 onClick={() => void loadMcp()}
               >
-                <RefreshCw className="size-4" />
+                <RefreshFilled className="size-4" />
                 Retry MCP data
               </Button>
             ) : null}
@@ -720,7 +691,7 @@ export function SessionPanel({
                               width pushes the dialog past a phone screen. */}
                           {definition.command ? (
                             <span className="text-muted-foreground flex items-start gap-1 text-[0.6875rem] break-all">
-                              <Terminal className="mt-0.5 size-3 shrink-0" />
+                              <Code1Filled className="mt-0.5 size-3 shrink-0" />
                               {definition.command}
                             </span>
                           ) : null}
@@ -754,7 +725,7 @@ export function SessionPanel({
                               disabled={!canEstablishOwnership || !editable || mcpBusy === name}
                               onClick={() => startEditServer(name, definition)}
                             >
-                              <Pencil className="size-4" />
+                              <Edit2Filled className="size-4" />
                             </Button>
                             <Button
                               type="button"
@@ -764,7 +735,7 @@ export function SessionPanel({
                               disabled={!canEstablishOwnership || !editable || mcpBusy === name}
                               onClick={() => setPendingMcpDelete(name)}
                             >
-                              <Trash2 className="size-4" />
+                              <TrashFilled className="size-4" />
                             </Button>
                           </>
                         ) : null}
@@ -870,7 +841,7 @@ export function SessionPanel({
               size="sm"
               onClick={() => void loadMcp()}
             >
-              <RefreshCw className="size-4" />
+              <RefreshFilled className="size-4" />
               Refresh
             </Button>
             <Button
@@ -889,7 +860,7 @@ export function SessionPanel({
                 })
               }
             >
-              <Plus className="size-4" />
+              <AddFilled className="size-4" />
               Add Server
             </Button>
           </DialogFooter>
@@ -927,94 +898,6 @@ export function SessionPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* Online agents */}
-      <Dialog
-        open={hubOpen}
-        onOpenChange={(open) => {
-          setHubOpen(open);
-          if (open) void loadAgents();
-        }}
-      >
-        <DialogContent className="sm:max-w-md" onCloseAutoFocus={restoreFocus}>
-          <DialogHeader>
-            <DialogTitle>Who Is Online</DialogTitle>
-            <DialogDescription>
-              Type <code className="rounded bg-muted px-1 py-0.5">@identity message</code> to message one agent, or <code className="rounded bg-muted px-1 py-0.5">@broadcast message</code> to reach everyone.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            {agentsLoading ? (
-              <p className="text-muted-foreground text-sm">Looking for online agents…</p>
-            ) : agents === null ? (
-              <p className="text-muted-foreground rounded-md bg-muted/30 p-4 text-sm">
-                Online agent status is unavailable. Refresh to try again.
-              </p>
-            ) : agents.length ? (
-              <details className="group rounded-md bg-muted/30">
-                <summary className="text-muted-foreground flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
-                  <span>Online agents</span><span className="group-open:rotate-180 transition-transform">⌄</span>
-                </summary>
-              <ScrollArea className="max-h-56 p-2">
-                <div className="flex flex-col gap-1">
-                  {agents.map((agent) => {
-                    const identity = String(
-                      agent.identity || agent.id || agent.agent_id || "",
-                    );
-                    const look = pool.find((entry) => entry.name === identity);
-                    return (
-                      <div
-                        key={String(agent.agent_id || agent.id || identity)}
-                        className="flex items-center gap-3 rounded-md px-2 py-2"
-                      >
-                        <Avatar
-                          gem={identity}
-                          avatar={look?.avatar}
-                          displayName={look?.display_name}
-                          folder={String(agent.project || "")}
-                          where={String(agent.project || "") || session.device || session.workspace}
-                          caste={look?.caste}
-                          color={look?.color}
-                          state="idle"
-                          live
-                          season="auto"
-                          size={28}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center justify-between gap-2 text-sm font-medium">
-                            <span className="truncate">{identity ? agentName(identity, look?.display_name) : "Agent"}</span>
-                            <span className="text-muted-foreground text-xs">{agentStatus(agent.state)}</span>
-                          </span>
-                          <span className="text-muted-foreground block truncate text-xs">
-                            {agent.agent_name ? bundleName(agent.agent_name) : agent.profile_name || "agent"}
-                          </span>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </ScrollArea>
-              </details>
-            ) : (
-              <p className="text-muted-foreground rounded-md bg-muted/30 p-4 text-sm">
-                No online agents are advertising a presence right now.
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void loadAgents()}
-              disabled={agentsLoading}
-            >
-              <RefreshCw className="size-4" />
-              Refresh Agents
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Clear history */}
       <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
