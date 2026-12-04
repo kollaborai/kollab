@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-04
+
+### Fixed
+- A schedule saved for an agent in a second workspace on the same computer now fires: that workspace wakes its schedule timer after the save instead of sleeping until it restarts (#1923).
+- On macOS with zsh as the login shell, agent terminal commands run again: since 0.25.0 every command ended
+  with exit code 1 and no output. Redirects to `/dev/null`, here-documents, `mktemp` and `git` work in the agent shell (#1915).
+- **The Terminal screen now works in the phone app and in a web UI served on a private address**: both reach the engine through the web UI, which carries plain requests only, so the terminal now runs over requests there (a WebSocket is still used on the computer itself). The fix arrives with the computer's Kollab update; the phone app needs no reinstall (#1896).
+
+### Security
+- The macOS agent shell sandbox no longer lets a command read the arguments of other processes, refuses a run
+  folder that is the disk root or contains the home folder, protects credential stores under a home folder with
+  non-ASCII characters in its name, denies writing to credential stores, and hides `~/.config/git` (#1915).
+
 ## [0.26.0] - 2026-12-03
 
 ### Added
