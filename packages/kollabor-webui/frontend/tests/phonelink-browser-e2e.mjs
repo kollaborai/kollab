@@ -87,7 +87,7 @@ try {
   });
   // The page keeps its https origin (so the browser sends the right Origin header);
   // its requests and websocket are mapped to the scratch relay on loopback.
-  await page.route(`${origin}/**`, async (route) => {
+  const relayRoute = async (route) => {
     const url = new URL(route.request().url());
     fetched.push(url.pathname);
     const response = await fetch(`http://127.0.0.1:${relayPort}${url.pathname}${url.search}`);
@@ -96,7 +96,8 @@ try {
     if (headers["content-security-policy"])
       headers["content-security-policy"] = headers["content-security-policy"].replace("connect-src 'self'", `connect-src 'self' ws://127.0.0.1:${relayPort}`);
     await route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
-  });
+  };
+  await page.route(`${origin}/**`, relayRoute);
   await context.addInitScript((port) => {
     const Native = window.WebSocket;
     window.WebSocket = class extends Native {
@@ -374,7 +375,43 @@ try {
   assert.equal(await page.locator("#root > *").count(), 0, "tampered copy did not run");
   await shot("phonelink-refused-390");
 
+  // #1967: the link is removed on the computer. Inside the phone app the saved app still
+  // opens, its reconnect bar leads to the link screen, and a new QR code links it again.
+  const launchTimeout = Number(process.env.PHONE_E2E_TIMEOUT_MS ?? 60000);
+  const phone = await context.newPage();
+  await phone.route(`${origin}/**`, relayRoute);
+  await phone.addInitScript(() => {
+    window.__KOLLAB_APP__ = { relink() { window.__e2eRelinked = true; } };
+  });
+  await phone.goto(`${origin}/relay/v1/phone/`);
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
   await control("DELETE", `/phones/${offer.id}`);
+  assert.equal((await control("GET", "/status")).phones.length, 0, "the computer forgot the phone");
+  await phone.goto("about:blank");
+  await phone.goto(`${origin}/relay/v1/phone/`);
+  const scan = phone.locator("#kollab-phone-shell").getByRole("button", { name: "Scan QR Code" });
+  await scan.waitFor({ timeout: launchTimeout });
+  assert.match(
+    await phone.locator('#kollab-phone-shell [role="status"]').innerText(),
+    /^Reconnecting to your computer/,
+    "a removed phone waits on the reconnect bar",
+  );
+  assert.ok(await phone.locator("#root > *").count(), "the saved app opened without the computer");
+  if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-removed-390.png") });
+  await scan.click();
+  assert.equal(await phone.evaluate(() => window.__e2eRelinked), true, "Scan QR Code opens the app's link screen");
+  const again = await control("POST", "/offer");
+  await phone.goto("about:blank");
+  await phone.goto(`${origin}/relay/v1/phone/#${again.fragment}`);
+  await phone.getByText("Your Computer's Fingerprint").waitFor();
+  await control("POST", "/approve");
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
+  await scan.waitFor({ state: "detached", timeout: launchTimeout });
+  const relinked = (await control("GET", "/status")).phones;
+  assert.equal(relinked.length, 1, "the computer has one linked phone again");
+  assert.equal(relinked[0].id, again.id, "the new QR code replaced the removed link");
+  if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-relinked-390.png") });
+  await control("DELETE", `/phones/${again.id}`);
   assert.ok(
     httpErrors.every((error) => error.url.endsWith("/api/update/check")),
     `unexpected HTTP errors: ${JSON.stringify(httpErrors)}`,
