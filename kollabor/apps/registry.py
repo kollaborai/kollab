@@ -217,21 +217,25 @@ async def search(query: str, get: Get = http_get) -> tuple[list[dict[str, Any]],
     _finishing.add(plain)
     plain.add_done_callback(_finishing.discard)
     plain.add_done_callback(lambda task: task.cancelled() or task.exception())  # a late failure is not "unretrieved"
-    narrow = await asyncio.gather(*(_get_cached(path, get) for path in paths[1:]), return_exceptions=True)
+
+    def close_late_error(task: asyncio.Task[dict[str, Any]]) -> None:
+        if not task.cancelled():
+            exc = task.exception()
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+
     try:
-        first: Any = await asyncio.wait_for(asyncio.shield(plain), PLAIN_GRACE_SECONDS)
-    except asyncio.TimeoutError:
-        first = TimeoutError("the plain search is still running")  # it keeps going and fills the cache
-
-        def close_late_error(task: asyncio.Task[dict[str, Any]]) -> None:
-            if not task.cancelled():
-                exc = task.exception()
-                if isinstance(exc, urllib.error.HTTPError):
-                    exc.close()
-
+        narrow = await asyncio.gather(*(_get_cached(path, get) for path in paths[1:]), return_exceptions=True)
+        try:
+            first: Any = await asyncio.wait_for(asyncio.shield(plain), PLAIN_GRACE_SECONDS)
+        except asyncio.TimeoutError:
+            first = TimeoutError("the plain search is still running")  # it keeps going and fills the cache
+            plain.add_done_callback(close_late_error)
+        except Exception as exc:  # noqa: BLE001 - the call's own failure, same as the narrow ones
+            first = exc
+    except asyncio.CancelledError:
         plain.add_done_callback(close_late_error)
-    except Exception as exc:  # noqa: BLE001 - the call's own failure, same as the narrow ones
-        first = exc
+        raise
     pages = [first, *narrow]
     servers: list[dict[str, Any]] = []
     seen: set[str] = set()
