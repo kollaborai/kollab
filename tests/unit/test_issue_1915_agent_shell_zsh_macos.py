@@ -48,17 +48,38 @@ def test_the_mac_profile_allows_what_a_shell_needs_to_start(tmp_path, monkeypatc
     assert '(allow file-write-data (literal "/dev/null"))' in profile
 
 
-def test_the_mac_shell_gets_one_private_temp_folder(tmp_path, monkeypatch) -> None:
+def test_each_mac_shell_gets_its_own_private_temp_folder(tmp_path, monkeypatch) -> None:
+    """Review round 2: one folder shared by every shell let a sandbox read another's temp files."""
     run_folder, home = _folders(tmp_path)
     argv, env = _mac_sandbox(monkeypatch, run_folder, home)
-    _argv, again = _mac_sandbox(monkeypatch, run_folder, home)
+    again_argv, again = _mac_sandbox(monkeypatch, run_folder, home)
 
-    scratch = Path(env["TMPDIR"])
-    assert scratch.is_dir()
-    assert stat.S_IMODE(scratch.stat().st_mode) == 0o700
+    scratch, other = Path(env["TMPDIR"]), Path(again["TMPDIR"])
+    assert scratch != other and scratch.parent == other.parent
+    root = scratch.parent
+    for folder in (scratch, root):
+        assert folder.is_dir() and stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert run_folder.resolve() not in (scratch, *scratch.parents)
-    assert f"(allow file-write* (subpath {json.dumps(str(scratch))}))" in argv[2]
-    assert again["TMPDIR"] == env["TMPDIR"]  # one folder per process, not one per command
+    profile = argv[2]
+    deny_root = f"(deny file-read* file-write* (subpath {json.dumps(str(root))}))"
+    allow_own = f"(allow file-read* file-write* (subpath {json.dumps(str(scratch))}))"
+    assert profile.index("(allow file-read*)") < profile.index(deny_root) < profile.index(allow_own)
+    assert json.dumps(str(other)) not in profile
+
+
+def test_a_finished_command_leaves_no_temp_folder_and_dead_owners_are_cleaned(tmp_path, monkeypatch) -> None:
+    run_folder, home = _folders(tmp_path)
+    env = _mac_sandbox(monkeypatch, run_folder, home)[1]
+    scratch = Path(env["TMPDIR"])
+    os_sandbox.release_scratch(env)
+    assert not scratch.exists()
+    os_sandbox.release_scratch({"TMPDIR": str(run_folder)})  # never removes anything it did not create
+    assert run_folder.is_dir()
+
+    orphan = scratch.parent / "999999-left-by-a-crash"
+    orphan.mkdir()
+    _mac_sandbox(monkeypatch, run_folder, home)
+    assert not orphan.exists()
 
 
 def test_the_mac_profile_stays_closed(tmp_path, monkeypatch) -> None:
@@ -110,12 +131,12 @@ def test_zsh_runs_a_command_in_the_sandbox(tmp_path) -> None:
 @on_a_mac
 def test_dev_null_here_documents_and_mktemp_work_in_the_sandbox(tmp_path) -> None:
     run_folder, home = _folders(tmp_path)
-    result = _run(run_folder, home, "ls no-such-file 2>/dev/null; cat <<EOF\nfrom a here-document\nEOF\nmktemp")
+    command = "ls no-such-file 2>/dev/null; cat <<EOF\nfrom a here-document\nEOF\nmktemp; echo $TMPDIR"
+    result = _run(run_folder, home, command)
     assert result.stderr == ""
     lines = result.stdout.splitlines()
     assert lines[0] == "from a here-document"
-    scratch = Path(os_sandbox.sandbox_argv([ZSH], run_folder, {})[1]["TMPDIR"])
-    assert Path(lines[1]).is_file() and Path(lines[1]).parent == scratch
+    assert Path(lines[1]).is_file() and Path(lines[1]).parent == Path(lines[2])
 
 
 @on_a_mac
@@ -270,3 +291,27 @@ def test_the_mac_shell_keeps_git_settings_the_caller_passed(tmp_path, monkeypatc
     assert env["GIT_CONFIG_COUNT"] == "3"
     assert {env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_KEY_2"]} == {"core.excludesFile", "core.attributesFile"}
     assert env["GIT_CONFIG_VALUE_1"] == env["GIT_CONFIG_VALUE_2"] == "/dev/null"
+
+
+@on_a_mac
+def test_a_shell_cannot_read_another_shells_temp_files(tmp_path) -> None:
+    run_folder, home = _folders(tmp_path)
+    first = _run(run_folder, home, "printf canary-secret > $TMPDIR/note && echo $TMPDIR/note")
+    note = first.stdout.strip()
+    assert Path(note).read_text(encoding="utf-8") == "canary-secret"
+    second = _run(run_folder, home, f"cat {note}; printf tampered > {note}; echo done")
+    assert "canary-secret" not in second.stdout
+    assert Path(note).read_text(encoding="utf-8") == "canary-secret"
+    assert second.stdout.endswith("done\n")
+
+
+@pytest.mark.asyncio
+@on_a_mac
+async def test_the_agent_shell_removes_its_temp_folder_when_the_command_ends(tmp_path) -> None:
+    from kollabor_agent.shell_executor import ShellExecutor
+
+    run_folder, _home = _folders(tmp_path)
+    result = await ShellExecutor(agent_sandbox=True).run("echo $TMPDIR", cwd=run_folder, timeout=20)
+    scratch = Path(result.stdout.strip())
+    assert result.success and scratch.name
+    assert not scratch.exists()
