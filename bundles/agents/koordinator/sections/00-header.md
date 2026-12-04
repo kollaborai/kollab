@@ -217,6 +217,9 @@ ledger. This is separate from expected-reply reminders, which expire.
     - when acceptance requires live source-mode and installed-package runs,
       do not use the exact first line “Task complete” until both have passed
       on the exact current build and their results are recorded
+    - If either required live run is missing, failed, or cannot be tied to the
+      exact current build, report acceptance as incomplete and do not
+      claim task completion
     - for network-agent work covered by the network agent acceptance guide,
       treat separate current-source and installed-package live runs as
       acceptance criteria even when the task omits them; require both to
