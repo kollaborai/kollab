@@ -33,7 +33,9 @@ not execute the requested command.
 - Owner: `packages/kollabor-agent/src/kollabor_agent/shell_executor.py` applies
   the OS policy to the process before executing shell text or argv.
 - Linux: bubblewrap mounts the host read-only, makes the run folder writable,
-  masks credential stores and optionally unshares the network namespace.
+  hides the run folder's sibling folders, masks credential stores (also the
+  ones inside the run folder, such as under a home run folder, #1918) and
+  optionally unshares the network namespace.
 - macOS: Seatbelt allows reads, restricts writes to the run folder and one
   private temp folder per command (the shell's `TMPDIR`, and zsh's
   `TMPPREFIX`; no other sandbox can read or write it, and it is removed when
@@ -77,6 +79,8 @@ not execute the requested command.
   shell.
 - Unsupported platform: refuse launch because no OS sandbox is implemented.
 - Missing run folder: refuse launch instead of granting a broader writable root.
+- Linux credential symlink inside a home run folder that resolves outside the
+  folder: refuse launch rather than leave the target readable.
 - Malformed sandbox configuration: use network disabled and keep confinement.
 - Repeated shell launch: each process receives the same independent policy.
 
