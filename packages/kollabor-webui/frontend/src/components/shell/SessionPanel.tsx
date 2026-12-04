@@ -1,4 +1,3 @@
-import { Avatar } from "@/components/agents/Avatar";
 import {
   useCallback,
   useEffect,
@@ -26,13 +25,11 @@ import {
   SquareTerminal,
   Terminal,
   Trash2,
-  Users,
   Waypoints,
 } from "lucide-react";
 import type {
   AgentPoolEntry,
   EngineApi,
-  HubAgent,
   McpServerConfig,
   ModelChoice,
   Profile,
@@ -62,7 +59,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { CliBadge } from "@/components/shell/CliBadge";
@@ -76,8 +72,7 @@ import {
   formatApprovalMode,
   normalizeApprovalMode,
 } from "@/utils/approval-mode";
-import { agentStatus, bundleName } from "@/components/panels/panel-model";
-import { agentName, formatSessionName, sessionHeading } from "@/utils/session-display";
+import { formatSessionName, sessionHeading } from "@/utils/session-display";
 import { usePlugins, type PluginViewKey } from "@/plugins/registry";
 import { PluginMenuRows, pluginViews } from "@/plugins/surfaces";
 import {
@@ -197,8 +192,6 @@ export function SessionPanel({
   const [mcpDefinitions, setMcpDefinitions] = useState<
     Record<string, McpServerConfig>
   >({});
-  const [agents, setAgents] = useState<HubAgent[] | null>(null);
-  const [agentsLoading, setAgentsLoading] = useState(true);
   const [mcpBusy, setMcpBusy] = useState<string | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [pendingMcpDelete, setPendingMcpDelete] = useState<string | null>(null);
@@ -210,7 +203,6 @@ export function SessionPanel({
     enabled: boolean;
     env: string;
   } | null>(null);
-  const [hubOpen, setHubOpen] = useState(false);
 
   const fail = useCallback(
     (error: unknown) =>
@@ -232,26 +224,11 @@ export function SessionPanel({
     }
   }, [api, fail, session.session_id]);
 
-  const loadAgents = useCallback(async () => {
-    setAgentsLoading(true);
-    try {
-      const result = await api.listHubAgents(true);
-      setAgents(result.agents || []);
-    } catch (error) {
-      fail(error);
-    } finally {
-      setAgentsLoading(false);
-    }
-  }, [api, fail]);
-
   useEffect(() => {
     setMode(normalizeApprovalMode(session.approval_mode));
     void loadMcp();
   }, [loadMcp, session.approval_mode]);
 
-  useEffect(() => {
-    void loadAgents();
-  }, [loadAgents]);
 
   const changeMode = async (next: string) => {
     // Optimistic so the Select reflects the click immediately; reconciled with
@@ -502,10 +479,6 @@ export function SessionPanel({
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); void loadMcp(); })}>
           <Plug className="size-3.5" /><span>MCP Servers</span>
           <span className="text-muted-foreground ml-auto tabular-nums">{connectedCount}/{allServerNames.length}</span>
-        </Button>
-        <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setHubOpen(true); void loadAgents(); })}>
-          <Users className="size-3.5" /><span>Who Is Online</span>
-          <span className="text-muted-foreground ml-auto tabular-nums">{agents === null ? "…" : agents.length}</span>
         </Button>
         <PluginMenuRows rowClassName={ROW} onOpen={openDialog} />
         <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(onOpenSettings)}>
@@ -827,94 +800,6 @@ export function SessionPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* Online agents */}
-      <Dialog
-        open={hubOpen}
-        onOpenChange={(open) => {
-          setHubOpen(open);
-          if (open) void loadAgents();
-        }}
-      >
-        <DialogContent className="sm:max-w-md" onCloseAutoFocus={restoreFocus}>
-          <DialogHeader>
-            <DialogTitle>Who Is Online</DialogTitle>
-            <DialogDescription>
-              Type <code className="rounded bg-muted px-1 py-0.5">@identity message</code> to message one agent, or <code className="rounded bg-muted px-1 py-0.5">@broadcast message</code> to reach everyone.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            {agentsLoading ? (
-              <p className="text-muted-foreground text-sm">Looking for online agents…</p>
-            ) : agents === null ? (
-              <p className="text-muted-foreground rounded-md bg-muted/30 p-4 text-sm">
-                Online agent status is unavailable. Refresh to try again.
-              </p>
-            ) : agents.length ? (
-              <details className="group rounded-md bg-muted/30">
-                <summary className="text-muted-foreground flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
-                  <span>Online agents</span><span className="group-open:rotate-180 transition-transform">⌄</span>
-                </summary>
-              <ScrollArea className="max-h-56 p-2">
-                <div className="flex flex-col gap-1">
-                  {agents.map((agent) => {
-                    const identity = String(
-                      agent.identity || agent.id || agent.agent_id || "",
-                    );
-                    const look = pool.find((entry) => entry.name === identity);
-                    return (
-                      <div
-                        key={String(agent.agent_id || agent.id || identity)}
-                        className="flex items-center gap-3 rounded-md px-2 py-2"
-                      >
-                        <Avatar
-                          gem={identity}
-                          avatar={look?.avatar}
-                          displayName={look?.display_name}
-                          folder={String(agent.project || "")}
-                          where={String(agent.project || "") || session.device || session.workspace}
-                          caste={look?.caste}
-                          color={look?.color}
-                          state="idle"
-                          live
-                          season="auto"
-                          size={28}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center justify-between gap-2 text-sm font-medium">
-                            <span className="truncate">{identity ? agentName(identity, look?.display_name) : "Agent"}</span>
-                            <span className="text-muted-foreground text-xs">{agentStatus(agent.state)}</span>
-                          </span>
-                          <span className="text-muted-foreground block truncate text-xs">
-                            {agent.agent_name ? bundleName(agent.agent_name) : agent.profile_name || "agent"}
-                          </span>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </ScrollArea>
-              </details>
-            ) : (
-              <p className="text-muted-foreground rounded-md bg-muted/30 p-4 text-sm">
-                No online agents are advertising a presence right now.
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void loadAgents()}
-              disabled={agentsLoading}
-            >
-              <RefreshCw className="size-4" />
-              Refresh Agents
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Clear history */}
       <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
