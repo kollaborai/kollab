@@ -73,6 +73,13 @@ def test_the_mac_profile_stays_closed(tmp_path, monkeypatch) -> None:
     assert "(allow network*)" in _mac_sandbox(monkeypatch, run_folder, home, network_access=True)[0][2]
 
 
+def test_git_does_not_open_the_hidden_global_config_on_a_mac(tmp_path, monkeypatch) -> None:
+    """~/.gitconfig is a hidden credential store, and git stops at a config file it may not open."""
+    run_folder, home = _folders(tmp_path)
+    _argv, env = _mac_sandbox(monkeypatch, run_folder, home)
+    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+
+
 def _run(run_folder: Path, home: Path, command: str) -> subprocess.CompletedProcess[str]:
     argv, env = os_sandbox.sandbox_argv([ZSH, "-c", command], run_folder, {"HOME": str(home), "PATH": "/usr/bin:/bin"})
     return subprocess.run(argv, cwd=run_folder, env=env, capture_output=True, text=True, timeout=30, check=False)
@@ -131,3 +138,15 @@ def test_a_home_run_folder_does_not_make_credential_stores_writable(tmp_path) ->
     assert not (home / ".kollab" / "planted").exists()
     assert (home / "notes.txt").read_text(encoding="utf-8") == "fine"
     assert result.stdout.endswith("done\n")
+
+
+@on_a_mac
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_git_runs_in_the_sandbox_when_the_home_has_a_global_config(tmp_path) -> None:
+    run_folder, home = _folders(tmp_path)
+    (home / ".gitconfig").write_text("[user]\n\tname = canary-secret\n", encoding="utf-8")
+    result = _run(run_folder, home, "git init -q . && git status --short && git config --global --list; echo done")
+    assert "unable to access" not in result.stderr
+    assert "canary-secret" not in result.stdout
+    assert result.stdout.endswith("done\n")
+    assert (run_folder / ".git").is_dir()
