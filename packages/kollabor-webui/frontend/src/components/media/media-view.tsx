@@ -112,27 +112,41 @@ export function useAuthenticatedImage(path: string | null | undefined): string |
   return loaded.url;
 }
 
-/** The blob URL for a stored media ref, loaded with the active session token. */
-export function useMediaImage(ref: string | null | undefined): string | null | undefined {
-  const session = useContext(SessionMediaContext);
-  const path = ref
-    ? `/media/${encodeURIComponent(ref)}${
-        session ? `?session_id=${encodeURIComponent(session.sessionId)}` : ""
-      }`
-    : null;
-  return useAuthenticatedImage(
-    path,
-  );
+/** The session whose images the surrounding chat shows; undefined outside the session provider. */
+export function useMediaSessionId(): string | undefined {
+  return useContext(SessionMediaContext)?.sessionId;
+}
+
+/**
+ * The engine path that serves one stored image. A session id scopes the read to that agent's own
+ * workspace, so a legacy ref that two workspaces share cannot return the wrong picture (#1926).
+ */
+export function mediaImagePath(ref: string, sessionId?: string): string {
+  const path = `/media/${encodeURIComponent(ref)}`;
+  return sessionId ? `${path}?session_id=${encodeURIComponent(sessionId)}` : path;
+}
+
+/**
+ * The blob URL for a stored media ref, loaded with the active session token. The viewer mounts above the
+ * session provider, so it passes its session explicitly; both then share one path and one cached blob.
+ */
+export function useMediaImage(
+  ref: string | null | undefined,
+  sessionId?: string,
+): string | null | undefined {
+  const inherited = useMediaSessionId();
+  return useAuthenticatedImage(ref ? mediaImagePath(ref, sessionId ?? inherited) : null);
 }
 
 /** One sent image, small: the thumbnail in a user bubble or a gallery grid. */
 export const MediaThumb: FC<{
   ref_: string;
   className?: string;
+  sessionId?: string;
   onOpen?: () => void;
-}> = ({ ref_, className, onOpen }) => {
+}> = ({ ref_, className, sessionId, onOpen }) => {
   // Hook stays unconditional; useMediaImage itself null-guards empty refs.
-  const url = useMediaImage(ref_);
+  const url = useMediaImage(ref_, sessionId);
   // A slot with no stored ref (failed storage) renders a muted, inert
   // placeholder: no image request, no click, no viewer (#1124 P2a).
   if (!ref_) {
@@ -226,15 +240,21 @@ const InlineMessageImage: FC<{ image: string }> = ({ image }) => {
   );
 };
 
-type MediaViewerState = { items: MediaEntry[]; index: number } | null;
+type MediaViewerState = { items: MediaEntry[]; index: number; sessionId?: string } | null;
 
-type OpenViewer = (items: MediaEntry[], index: number) => void;
+type OpenViewer = (items: MediaEntry[], index: number, sessionId?: string) => void;
 
 const MediaViewerContext = createContext<OpenViewer | null>(null);
 
 /** Opens the full-size viewer; null where no provider is mounted. */
 export function useMediaViewer(): OpenViewer | null {
-  return useContext(MediaViewerContext);
+  const open = useContext(MediaViewerContext);
+  const inherited = useMediaSessionId();
+  // The viewer mounts above the session provider, so each opener hands it the session it sits in.
+  return useMemo<OpenViewer | null>(
+    () => (open ? (items, index, sessionId) => open(items, index, sessionId ?? inherited) : null),
+    [open, inherited],
+  );
 }
 
 /**
@@ -244,8 +264,8 @@ export function useMediaViewer(): OpenViewer | null {
  */
 export function MediaViewerProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<MediaViewerState>(null);
-  const open = useCallback<OpenViewer>((items, index) => {
-    if (items.length) setState({ items, index: Math.min(Math.max(index, 0), items.length - 1) });
+  const open = useCallback<OpenViewer>((items, index, sessionId) => {
+    if (items.length) setState({ items, index: Math.min(Math.max(index, 0), items.length - 1), sessionId });
   }, []);
   const close = useCallback(() => setState(null), []);
   const step = useCallback((delta: number) => {
@@ -284,7 +304,7 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
           onClick={close}
         >
           <div className="relative flex max-h-full max-w-full flex-col items-center gap-3" onClick={(e) => e.stopPropagation()}>
-            <ViewerImage ref_={current.ref} />
+            <ViewerImage ref_={current.ref} sessionId={state?.sessionId} />
             <div className="text-muted-foreground/80 flex items-center gap-4 text-sm">
               {items.length > 1 ? (
                 <button
@@ -327,8 +347,8 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
   );
 }
 
-const ViewerImage: FC<{ ref_: string }> = ({ ref_ }) => {
-  const url = useMediaImage(ref_);
+const ViewerImage: FC<{ ref_: string; sessionId?: string }> = ({ ref_, sessionId }) => {
+  const url = useMediaImage(ref_, sessionId);
   return url ? (
     <img src={url} alt="sent image" className="max-h-[80vh] max-w-full rounded-lg object-contain" draggable={false} />
   ) : (
