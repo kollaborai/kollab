@@ -8,10 +8,12 @@ folder) and stays closed for credential stores, other folders and the network.
 from __future__ import annotations
 
 import json
+import os
 import platform
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -150,3 +152,95 @@ def test_git_runs_in_the_sandbox_when_the_home_has_a_global_config(tmp_path) -> 
     assert "canary-secret" not in result.stdout
     assert result.stdout.endswith("done\n")
     assert (run_folder / ".git").is_dir()
+
+
+# Review round 2 (#1916): what the profile must not open while it lets a shell run.
+
+
+def test_the_mac_profile_names_the_kernel_values_a_shell_may_read(tmp_path, monkeypatch) -> None:
+    run_folder, home = _folders(tmp_path)
+    profile = _mac_sandbox(monkeypatch, run_folder, home)[0][2]
+    assert "(allow sysctl-read)" not in profile  # never the whole tree
+    assert '(sysctl-name "hw.pagesize_compat")' in profile  # the one zsh needs
+    assert "kern.proc" not in profile
+
+
+def test_the_mac_profile_hides_other_processes(tmp_path, monkeypatch) -> None:
+    """A blanket process rule let a command read the arguments of every process of the same user."""
+    run_folder, home = _folders(tmp_path)
+    profile = _mac_sandbox(monkeypatch, run_folder, home)[0][2]
+    assert "(allow process*)" not in profile
+    assert "(allow process-fork)" in profile and "(allow process-exec*)" in profile
+    assert profile.index("(deny process-info*)") < profile.index("(allow process-info* (target same-sandbox))")
+    assert "(allow signal (target same-sandbox))" in profile
+
+
+def test_a_mac_run_folder_cannot_be_the_disk_root_or_hold_the_home_folder(tmp_path, monkeypatch) -> None:
+    """The run folder is the writable root: a folder above the home folder would open everything in it."""
+    _run_folder, home = _folders(tmp_path)
+    for broad in (Path("/"), Path("/usr"), tmp_path):
+        with pytest.raises(os_sandbox.AgentShellSandboxError):
+            _mac_sandbox(monkeypatch, broad, home)
+    with pytest.raises(os_sandbox.AgentShellSandboxError):
+        _mac_sandbox(monkeypatch, home / ".kollab", home)
+    assert _mac_sandbox(monkeypatch, home, home)[0][0] == LAUNCHER  # the home folder itself stays allowed
+
+
+def test_the_mac_profile_writes_paths_as_they_are_on_disk(tmp_path, monkeypatch) -> None:
+    """An escaped letter in the profile matches no real path, so a rule for such a folder did nothing."""
+    home = tmp_path / "José"
+    run_folder = home / "prøjekt"
+    run_folder.mkdir(parents=True)
+    (home / ".kollab").mkdir()
+    profile = _mac_sandbox(monkeypatch, run_folder, home)[0][2]
+    assert "\\u00" not in profile
+    assert f'(subpath "{run_folder.resolve()}")' in profile
+    assert f'(subpath "{(home / ".kollab").resolve()}")' in profile
+
+
+def test_git_config_under_dot_config_is_a_hidden_store(tmp_path, monkeypatch) -> None:
+    run_folder, home = _folders(tmp_path)
+    (home / ".config" / "git").mkdir(parents=True)
+    profile = _mac_sandbox(monkeypatch, run_folder, home)[0][2]
+    assert f"(deny file-read* file-write* (subpath {json.dumps(str((home / '.config' / 'git').resolve()))}))" in profile
+
+
+PROCARGS = (
+    "import ctypes, sys; libc = ctypes.CDLL(None, use_errno=True); "
+    "mib = (ctypes.c_int * 3)(1, 49, int(sys.argv[1])); size = ctypes.c_size_t(0); "
+    "print('args-readable' if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) == 0 else 'args-hidden')"
+)
+
+
+@on_a_mac
+def test_a_sandboxed_command_cannot_read_another_process_arguments(tmp_path) -> None:
+    run_folder, home = _folders(tmp_path)
+    python = shutil.which("python3", path="/usr/bin:/bin") or sys.executable
+    outside = _run(run_folder, home, f"{python} -c {json.dumps(PROCARGS)} {os.getpid()}")
+    own_shell = _run(run_folder, home, f"{python} -c {json.dumps(PROCARGS)} $$")
+    assert outside.stdout.strip() == "args-hidden", outside.stderr
+    assert own_shell.stdout.strip() == "args-readable", own_shell.stderr  # its own shell is in the same sandbox
+
+
+@on_a_mac
+def test_a_shell_can_stop_its_own_children_but_not_other_processes(tmp_path) -> None:
+    run_folder, home = _folders(tmp_path)
+    command = (
+        "sleep 30 & kill $! && wait; echo stopped-child; "
+        f"kill -0 {os.getpid()} 2>/dev/null || echo cannot-signal-outside"
+    )
+    result = _run(run_folder, home, command)
+    assert result.stdout.splitlines() == ["stopped-child", "cannot-signal-outside"]
+
+
+@on_a_mac
+def test_credentials_stay_hidden_under_a_home_folder_with_an_accented_name(tmp_path) -> None:
+    home = tmp_path / "José"
+    run_folder = home / "prøjekt"
+    run_folder.mkdir(parents=True)
+    (home / ".kollab").mkdir()
+    (home / ".kollab" / "engine.token").write_text("canary-secret", encoding="utf-8")
+    result = _run(run_folder, home, f"cat '{home}/.kollab/engine.token'; printf writable > inside-write; echo done")
+    assert "canary-secret" not in result.stdout
+    assert (run_folder / "inside-write").read_text(encoding="utf-8") == "writable"
+    assert result.stdout.endswith("done\n")
