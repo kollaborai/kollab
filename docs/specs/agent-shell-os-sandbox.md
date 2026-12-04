@@ -32,7 +32,9 @@ not execute the requested command.
 - Owner: `packages/kollabor-agent/src/kollabor_agent/shell_executor.py` applies
   the OS policy to the process before executing shell text or argv.
 - Linux: bubblewrap mounts the host read-only, makes the run folder writable,
-  masks credential stores and optionally unshares the network namespace.
+  hides the run folder's sibling folders, masks credential stores (also the
+  ones inside the run folder, such as under a home run folder, #1918) and
+  optionally unshares the network namespace.
 - macOS: Seatbelt allows reads, restricts writes to the run folder, denies
   access to credential stores, and optionally denies network operations.
 - `tools.agent_shell_sandbox.network` defaults to `false`.

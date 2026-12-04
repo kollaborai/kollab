@@ -103,8 +103,6 @@ def _linux_sandbox_argv(
     )
 
     for path in _credential_paths(home):
-        if path.is_relative_to(parent):
-            continue
         if not path.exists():
             continue
         resolved = path.resolve()
@@ -112,10 +110,18 @@ def _linux_sandbox_argv(
             raise AgentShellSandboxError(
                 "OS sandbox cannot use a credential store as the run folder"
             )
-        if path.is_dir():
-            args.extend(("--tmpfs", str(path)))
+        if resolved.is_relative_to(cwd):
+            # Inside the run folder (a home run folder): it is part of the writable
+            # mount, so mask it there. The run folder's own name links to this mount.
+            target = Path("/dev/shm") / resolved.relative_to(cwd)
+        elif path.is_relative_to(parent):
+            continue  # hidden with the run folder's siblings
         else:
-            args.extend(("--ro-bind", "/dev/null", str(path)))
+            target = path
+        if path.is_dir():
+            args.extend(("--tmpfs", str(target)))
+        else:
+            args.extend(("--ro-bind", "/dev/null", str(target)))
     args.extend(("--chdir", str(cwd), "--", *argv))
 
     sandbox_env = dict(env)
