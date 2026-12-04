@@ -56,6 +56,36 @@ def _credential_paths(home: Path) -> list[Path]:
     ]
 
 
+def _with_global_git_identity(env: Mapping[str, str]) -> dict[str, str]:
+    """Pass only global Git author identity into the sandbox when not caller-set."""
+    sandbox_env = dict(env)
+    fields = (
+        ("user.name", ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME")),
+        ("user.email", ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL")),
+    )
+    for config_key, env_names in fields:
+        if all(name in sandbox_env for name in env_names):
+            continue
+        try:
+            result = subprocess.run(
+                ["git", "config", "--global", "--get", config_key],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            continue
+        if result.returncode != 0:
+            continue
+        value = result.stdout.strip()
+        if value:
+            for name in env_names:
+                if name not in sandbox_env:
+                    sandbox_env[name] = value
+    return sandbox_env
+
+
 def _linux_sandbox_argv(
     argv: Sequence[str], cwd: Path, env: Mapping[str, str], network_access: bool
 ) -> tuple[list[str], dict[str, str]]:
@@ -301,6 +331,8 @@ def sandbox_argv(
 ) -> tuple[list[str], dict[str, str]]:
     """Wrap argv in the platform sandbox, or fail closed if it is unavailable."""
     system = platform.system()
+    if system in {"Linux", "Darwin"}:
+        env = _with_global_git_identity(env)
     if system == "Linux":
         sandbox_argv, sandbox_env = _linux_sandbox_argv(argv, cwd, env, network_access)
         run_folder = cwd.expanduser().resolve(strict=True)

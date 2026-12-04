@@ -136,6 +136,11 @@ with a reason. The existing `terminal` tool keeps its normal behavior. See the
 [read-only terminal specification](../../specs/agent-read-only-terminal.md) for
 the full policy.
 
+`github-read` runs an allowlist of GitHub CLI reads, including PRs, issues,
+runs, repositories, releases, search, and GET-only API requests, outside the
+agent shell sandbox. It uses the owner's `gh` login without exposing it to the
+agent shell; if login is missing, run `gh auth login`.
+
 A bundle that needs Git inspection without general terminal access can grant
 `git` instead:
 

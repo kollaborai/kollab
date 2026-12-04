@@ -32,8 +32,9 @@ _ALLOWED_VOICE_TOOL_TYPES = frozenset(
     {"terminal", "hub_status", "hub_capture", "hub_msg"}
 )
 _TRUSTED_TERMINAL_EXECUTABLES = frozenset(
-    {"cat", "git", "grep", "head", "ls", "pwd", "rg", "tail"}
+    {"cat", "gh", "git", "grep", "head", "ls", "pwd", "rg", "tail"}
 )
+_GH_TRUSTED_PATHS = ("/opt/homebrew/bin", "/usr/local/bin")
 _LS_DEREFERENCE_FLAGS = frozenset(
     {"--dereference", "--dereference-command-line", "--follow-symlinks", "--recursive"}
 )
@@ -372,7 +373,11 @@ def _resolve_trusted_executable(executable: str, repository_root: Path) -> Path 
         return None
     # os.defpath is a fixed system search path, not the user/session PATH; it
     # cannot prefer a repository-local or /tmp executable placed earlier in PATH.
-    return _resolve_executable(executable, repository_root, os.defpath)
+    search_path = os.defpath
+    if executable == "gh":
+        # Homebrew's fixed prefixes are not part of os.defpath on macOS.
+        search_path = os.pathsep.join((*search_path.split(os.pathsep), *_GH_TRUSTED_PATHS))
+    return _resolve_executable(executable, repository_root, search_path)
 
 
 # Group-writable is fine for root/wheel and macOS admin: Homebrew's Cellar is.

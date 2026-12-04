@@ -57,6 +57,12 @@ typical workflow:
 
 user can view live: /terminal view dev (interactive with keyboard)
 
+GitHub reads:
+  <github-read>pr list --state open</github-read>
+  use github-read for read-only PR, issue, run, repository, release, search,
+  and GET-only API queries. It runs gh with the owner's login outside the
+  agent shell; use repo="owner/repository" when the project is ambiguous.
+
 BLOCKED commands:
   - kollab, python main.py with --detached or --agent flags
   - any command that spawns a new kollab/agent process

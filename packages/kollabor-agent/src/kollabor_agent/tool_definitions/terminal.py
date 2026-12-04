@@ -136,6 +136,51 @@ terminal_read_tool = ToolDefinition(
     ],
 )
 
+github_read_tool = ToolDefinition(
+    name="github-read",
+    description=(
+        "Run an allowlisted, read-only GitHub CLI command with the owner's gh "
+        "login, outside the agent shell."
+    ),
+    category="terminal",
+    risk_level="low",
+    requires_permission=False,
+    xml_tag="github-read",
+    xml_form="mixed",
+    xml_body_param="command",
+    xml_attributes=["repo"],
+    parameters=[
+        ToolParameter(
+            name="command",
+            type="string",
+            description=(
+                "gh arguments without the leading gh, such as pr list or issue view 42."
+            ),
+            required=True,
+        ),
+        ToolParameter(
+            name="repo",
+            type="string",
+            description="Optional repository selector, such as owner/repository.",
+            required=False,
+        ),
+    ],
+    examples=[
+        "<github-read>pr list --state open</github-read>",
+        '<github-read repo="owner/repository">issue view 42</github-read>',
+        'github-read(command="api repos/owner/repository/issues", repo="owner/repository")',
+    ],
+    result_format=(
+        "On success: GitHub CLI output. On refusal: the reason the command is not allowed."
+    ),
+    error_modes=["GitHub read refused", "GitHub CLI unavailable", "GitHub auth required"],
+    safety_features=[
+        "allows only read-only GitHub commands and GET API requests",
+        "parses argv without a shell and runs gh outside the agent shell",
+        "caps output and command runtime",
+    ],
+)
+
 terminal_status = ToolDefinition(
     name="terminal-status",
     description="List or check status of background terminal sessions.",
@@ -253,6 +298,7 @@ def register_all():
     registry = get_registry()
     registry.register(terminal_tool)
     registry.register(terminal_read_tool)
+    registry.register(github_read_tool)
     registry.register(terminal_status)
     registry.register(terminal_output)
     registry.register(terminal_send)

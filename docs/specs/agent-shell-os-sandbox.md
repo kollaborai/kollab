@@ -50,10 +50,10 @@ not execute the requested command.
 - macOS limits, by design of path rules: a hard link that already exists inside
   the run folder and points at a credential file is not protected. A background
   session's temp folder lives until Kollab exits; after a crash the next Kollab
-  process removes it. `GIT_CONFIG_GLOBAL` points at `/dev/null`
-  so git runs without opening the hidden `~/.gitconfig`; as on Linux, git then
-  has no global identity, so a commit needs the repository's own `user.name`
-  and `user.email`.
+  process removes it. `GIT_CONFIG_GLOBAL` points at `/dev/null` so Git does not
+  open the hidden `~/.gitconfig`. On both platforms, only global `user.name`
+  and `user.email` are read and passed as `GIT_AUTHOR_NAME/EMAIL` and
+  `GIT_COMMITTER_NAME/EMAIL` when the caller has not set those variables.
 - `tools.agent_shell_sandbox.network` defaults to `false`.
 - Background terminal session records include the active sandbox and network
   state so terminal session listings can display the policy.

@@ -48,6 +48,99 @@ from .yes_approval import NEEDS_YES, NOT_IN_HIDDEN_TURN, YesApprovals, call_appr
 
 logger = logging.getLogger(__name__)
 
+_GITHUB_READ_COMMANDS = frozenset(
+    {
+        ("pr", "list"),
+        ("pr", "view"),
+        ("pr", "checks"),
+        ("pr", "diff"),
+        ("pr", "status"),
+        ("issue", "list"),
+        ("issue", "view"),
+        ("issue", "status"),
+        ("run", "list"),
+        ("run", "view"),
+        ("repo", "view"),
+        ("release", "list"),
+        ("release", "view"),
+        ("search", "prs"),
+        ("search", "issues"),
+    }
+)
+_GITHUB_API_FIELD_FLAGS = frozenset(
+    {"-f", "-F", "--field", "--raw-field", "--input"}
+)
+
+
+def _cap_github_output(output: str) -> str:
+    data = output.encode("utf-8")
+    if len(data) <= MAX_VOICE_OUTPUT_BYTES:
+        return output
+    marker = f"\n[output truncated at {MAX_VOICE_OUTPUT_BYTES // 1024}KB]"
+    marker_bytes = marker.encode("utf-8")
+    if data.endswith(marker_bytes):
+        content = data[: MAX_VOICE_OUTPUT_BYTES - len(marker_bytes)]
+        return content.decode("utf-8", errors="ignore") + marker
+    return data[:MAX_VOICE_OUTPUT_BYTES].decode("utf-8", errors="ignore")
+
+
+def _github_read_refusal(argv: tuple[str, ...]) -> str | None:
+    """Return why parsed gh arguments are outside the read-only allowlist."""
+    if any(
+        token in {"-w", "--web", "--browser"}
+        or token.startswith(("--web=", "--browser=", "-w="))
+        for token in argv
+    ):
+        return "browser-opening options are not allowed"
+
+    if argv[0] != "api":
+        if len(argv) >= 2 and tuple(argv[:2]) in _GITHUB_READ_COMMANDS:
+            return None
+        return "only the documented read-only gh commands are allowed"
+
+    index = 1
+    while index < len(argv):
+        token = argv[index]
+        if token in _GITHUB_API_FIELD_FLAGS or token.startswith(
+            ("-f", "-F", "--field=", "--raw-field=", "--input=")
+        ):
+            return "gh api form fields and request bodies are not allowed"
+        if token in {"-X", "--method"}:
+            if index + 1 >= len(argv):
+                return "gh api method is missing its value"
+            method = argv[index + 1]
+            if method.upper() != "GET":
+                return "gh api is limited to GET requests"
+            index += 2
+            continue
+        if token.startswith("--method="):
+            method = token.partition("=")[2]
+            if method.upper() != "GET":
+                return "gh api is limited to GET requests"
+        elif token.startswith("-X") and token != "-X":
+            method = token[2:].removeprefix("=")
+            if method.upper() != "GET":
+                return "gh api is limited to GET requests"
+        index += 1
+    return None
+
+
+def _github_repo_refusal(repo: Any, argv: tuple[str, ...]) -> str | None:
+    if repo is None:
+        return None
+    if not isinstance(repo, str) or not repo.strip():
+        return "repo is empty or malformed"
+    try:
+        if len(repo.encode("utf-8")) > MAX_VOICE_COMMAND_BYTES:
+            return "repo exceeds the read-only policy size limit"
+    except UnicodeEncodeError:
+        return "repo is not valid UTF-8"
+    if repo.startswith("-") or any(char.isspace() for char in repo):
+        return "repo must be a repository selector without whitespace or options"
+    if any(token in {"-R", "--repo"} or token.startswith(("-R", "--repo=")) for token in argv):
+        return "specify repo either in command or in the repo parameter, not both"
+    return None
+
 
 class ToolExecutionResult:
     """Result of tool execution."""
@@ -2198,6 +2291,9 @@ class ToolExecutor:
                         )
                         mark_tool_execution()
                         result = await self._plugin_handlers[_plugin_key](tool_data)
+                    elif tool_type in ("github_read", "github-read"):
+                        mark_tool_execution()
+                        result = await self._execute_github_read_command(tool_data)
                     elif tool_type in (
                         "terminal",
                         "terminal_read",
@@ -2927,6 +3023,147 @@ class ToolExecutor:
                 if result.success
                 else result.error or f"Exit code {result.exit_code}: {result.stderr}"
             ),
+            execution_time=result.execution_time,
+            metadata={"exit_code": result.exit_code},
+        )
+
+    async def _execute_github_read_command(
+        self, tool_data: Dict[str, Any]
+    ) -> ToolExecutionResult:
+        """Run an allowlisted GitHub CLI read outside the agent shell sandbox."""
+        tool_id = tool_data.get("id", "unknown")
+
+        def refuse(reason: str) -> ToolExecutionResult:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="github_read",
+                success=False,
+                error=f"GitHub read refused command: {reason}",
+            )
+
+        command = tool_data.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return refuse("command is empty or malformed")
+        if tool_data.get("background"):
+            return refuse("background sessions are not supported")
+        try:
+            if len(command.encode("utf-8")) > MAX_VOICE_COMMAND_BYTES:
+                return refuse("command exceeds the read-only policy size limit")
+        except UnicodeEncodeError:
+            return refuse("command is not valid UTF-8")
+        if any(char in _SHELL_OPERATOR_CHARS for char in command):
+            return refuse("compound shell syntax is not supported")
+
+        try:
+            argv = tuple(shlex.split(command, posix=True))
+        except ValueError:
+            return refuse("command could not be parsed safely")
+        if not argv or any(not part or "\\" in part for part in argv):
+            return refuse("command contains unsupported escaping")
+        refusal = _github_read_refusal(argv)
+        if refusal:
+            return refuse(refusal)
+
+        repo = tool_data.get("repo")
+        refusal = _github_repo_refusal(repo, argv)
+        if refusal:
+            return refuse(refusal)
+        repo_for_env = repo if repo is not None and argv[0] == "api" else None
+        if repo is not None and repo_for_env is None:
+            argv = (*argv, "--repo", repo)
+
+        root = Path(self.workspace or Path.cwd()).expanduser().resolve()
+        executable = _resolve_trusted_executable("gh", root)
+        if executable is None:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="github_read",
+                success=False,
+                error=(
+                    "GitHub CLI (gh) was not found on the trusted system path. "
+                    "Install gh, then run `gh auth login`."
+                ),
+            )
+
+        shell_executor = ShellExecutor()
+        auth_argv = (str(executable), "auth", "status")
+        command_argv = (str(executable), *argv)
+        auth_timeout = max(1, min(5, self.terminal_timeout))
+        command_timeout = max(
+            1, min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS)
+        )
+
+        async with self._terminal_execution_lock:
+            self._active_shell_executor = shell_executor
+            try:
+                auth = await shell_executor.run_argv(
+                    auth_argv,
+                    timeout=auth_timeout,
+                    cwd=root,
+                    max_output_bytes=1024,
+                )
+                if not auth.success:
+                    if auth.timed_out:
+                        error = (
+                            "GitHub CLI authentication check timed out. Verify network "
+                            "access or run `gh auth login` and try again."
+                        )
+                    else:
+                        error = (
+                            "GitHub CLI is not authenticated or its login expired. "
+                            "Run `gh auth login` and try again."
+                        )
+                    return ToolExecutionResult(
+                        tool_id=tool_id,
+                        tool_type="github_read",
+                        success=False,
+                        error=error,
+                        execution_time=auth.execution_time,
+                        metadata={"exit_code": auth.exit_code},
+                    )
+
+                result = await shell_executor.run_argv(
+                    command_argv,
+                    timeout=command_timeout,
+                    cwd=root,
+                    env=(
+                        {
+                            **shell_executor._filter_env(os.environ.copy()),
+                            "GH_REPO": repo_for_env,
+                        }
+                        if repo_for_env is not None
+                        else None
+                    ),
+                    max_output_bytes=MAX_VOICE_OUTPUT_BYTES,
+                )
+            finally:
+                self._active_shell_executor = None
+
+        stderr = result.stderr
+        auth_failed = not result.success and any(
+            marker in f"{result.stderr}\n{result.error}".lower()
+            for marker in ("not logged in", "bad credentials", "http 401", "status 401")
+        )
+        error = ""
+        if not result.success:
+            if auth_failed:
+                error = (
+                    "GitHub CLI authentication failed. Run `gh auth login` and try again."
+                )
+            else:
+                error = result.error or (
+                    "GitHub read command failed "
+                    f"(exit code {result.exit_code}): {_cap_github_output(stderr)}"
+                )
+
+        return ToolExecutionResult(
+            tool_id=tool_id,
+            tool_type="github_read",
+            success=result.success,
+            output=_cap_github_output(
+                result.stdout if result.success else stderr
+            ),
+            error=error,
             execution_time=result.execution_time,
             metadata={"exit_code": result.exit_code},
         )
