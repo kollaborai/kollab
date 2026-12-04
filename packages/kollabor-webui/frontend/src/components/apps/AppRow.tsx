@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { Check } from "lucide-react";
 import type { AppRow } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +41,7 @@ export function AppRowItem({
     if (pending) {
       return (
         <Button type="button" size="sm" variant="secondary" disabled>
-          <Loader2 className="animate-spin" />
+          <MetaballLoader size={16} aria-hidden="true" />
           {PENDING_LABEL[pending] ?? "Working…"}
         </Button>
       );

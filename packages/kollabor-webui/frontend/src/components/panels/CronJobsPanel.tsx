@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import type { EngineApi, HubCronJob, HubCronJobsView } from "@/api";
@@ -243,10 +244,7 @@ export function CronJobsPanel({ api }: { api: EngineApi }) {
           disabled={busy}
           aria-label="Refresh cron jobs"
         >
-          <RefreshCw
-            className={busy ? "size-4 animate-spin" : "size-4"}
-            aria-hidden="true"
-          />
+          {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshCw className="size-4" aria-hidden="true" />}
           Refresh
         </Button>
       </div>

@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { refreshesSessionData } from "./session-refresh-events";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +12,7 @@ import { respondToPermission } from "./permission-respond";
 import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
-import { Loader2, Plus, SlidersHorizontal, Waypoints } from "lucide-react";
+import { Plus, SlidersHorizontal, Waypoints } from "lucide-react";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
 import { WebQueuePanelMount } from "./components/web-queue/WebQueuePanelMount";
@@ -28,7 +29,7 @@ const TerminalView = lazy(() =>
 function ViewLoading() {
   return (
     <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-xs">
-      <Loader2 className="size-4 animate-spin" />
+      <MetaballLoader size={56} aria-hidden="true" />
       Loading
     </div>
   );
@@ -1819,7 +1820,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={() => void createSession()}
                     disabled={busy}
                   >
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                    {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <Plus className="size-4" />}
                     {busy ? "Starting…" : "Start Session"}
                   </Button>
                   <Button

@@ -1,10 +1,10 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
-  Loader2,
   Search,
   X,
 } from "lucide-react";
@@ -503,10 +503,7 @@ export function AppsDialog({
                         MCP Registry
                       </h3>
                       {registryBusy ? (
-                        <Loader2
-                          className="text-muted-foreground size-4 animate-spin"
-                          aria-hidden="true"
-                        />
+                        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
                       ) : null}
                     </div>
                     {registry?.rows.length ? (

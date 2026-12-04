@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, PanelLeft, Plus, Terminal, X } from "lucide-react";
+import { PanelLeft, Plus, Terminal, X } from "lucide-react";
 
 import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
 import { FloatingFileSidebar, useFileSidebarVisibility } from "@/components/code/floating-sidebar";
@@ -90,7 +91,7 @@ function TerminalTab({
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 px-6 text-center">
           {status === "connecting" && (
             <>
-              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
               <p className="text-xs text-muted-foreground" aria-live="polite">
                 {reconnecting ? "Reconnecting..." : "Connecting..."}
               </p>

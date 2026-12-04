@@ -1,10 +1,11 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 /**
  * The contribution points kollab draws from the plugin registry: right-hand menu rows (SessionPanel), plugin
  * pages (App's main column), notices (above the chat, NoticeBar), plugin modals and the chat's plugin views.
  * With no plugin loaded each of them draws nothing, so the app looks exactly as it does without plugins.
  */
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Loader2, Puzzle, X } from "lucide-react";
+import { Puzzle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -168,7 +169,7 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
   else if (!snapshot.listed || record?.status === "loading")
     body = (
       <p role="status" className="text-muted-foreground flex items-center gap-2 px-4 py-6 sm:px-6">
-        <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading…
+        <MetaballLoader size={16} aria-hidden="true" /> Loading…
       </p>
     );
   else if (!record) body = <PageMessage onExit={onExit}>{snapshot.listError ?? `${name} is off`}</PageMessage>;

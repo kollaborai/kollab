@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 /**
  * gallery-view.tsx - one agent's Gallery (#1088): the images sent to it and
  * the tool outputs its work spilled to disk. Sent images open the shared
@@ -5,7 +6,7 @@
  * with their text and a download.
  */
 import { useCallback, useEffect, useMemo, useState, type FC } from "react";
-import { DownloadIcon, Loader2Icon } from "lucide-react";
+import { DownloadIcon } from "lucide-react";
 
 import type { EngineApi, MediaEntry } from "@/api";
 import { MediaThumb, useMediaViewer } from "@/components/media/media-view";
@@ -52,7 +53,7 @@ const SentImages: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId 
   if (!media) {
     return (
       <p className={EMPTY}>
-        <Loader2Icon className="mx-auto size-4 animate-spin" aria-label="Loading sent images" />
+        <MetaballLoader size={16} className="mx-auto" aria-label="Loading sent images" />
       </p>
     );
   }
@@ -140,7 +141,7 @@ const Artifacts: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId }
   if (!artifacts) {
     return (
       <p className={EMPTY}>
-        <Loader2Icon className="mx-auto size-4 animate-spin" aria-label="Loading artifacts" />
+        <MetaballLoader size={16} className="mx-auto" aria-label="Loading artifacts" />
       </p>
     );
   }

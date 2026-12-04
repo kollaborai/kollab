@@ -1,7 +1,7 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorShortcutEnabled } from "@/components/code/editor-shortcuts";
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { editor } from "monaco-editor";
@@ -35,7 +35,7 @@ const MonacoDiffEditor = lazy(() => loadMonaco().then((mod) => ({ default: mod.D
 function PaneSpinner() {
   return (
     <div className="flex h-full items-center justify-center">
-      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+      <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
     </div>
   );
 }

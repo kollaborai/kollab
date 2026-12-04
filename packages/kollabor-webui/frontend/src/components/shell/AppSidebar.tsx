@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { BookOpen, ChevronDown, Eye, EyeOff, LayoutGrid, Loader2, Newspaper, Palette, Plus, Settings2, SlidersHorizontal, Users } from "lucide-react";
+import { BookOpen, ChevronDown, Eye, EyeOff, LayoutGrid, Newspaper, Palette, Plus, Settings2, SlidersHorizontal, Users } from "lucide-react";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -523,7 +524,7 @@ export function AppSidebar({
                 data-testid="new-session"
                 className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8 pointer-coarse:size-11"
               >
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <Plus className="size-4" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">

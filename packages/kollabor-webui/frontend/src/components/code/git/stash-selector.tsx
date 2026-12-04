@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
 
 import { useState, useCallback, useEffect, useRef, type RefObject } from "react";
@@ -6,7 +7,6 @@ import {
   ArrowRight,
   CheckCircle2,
   CircleAlert,
-  Loader2,
   Plus,
   RefreshCw,
   Trash2,
@@ -516,7 +516,7 @@ function ApplyStashDialog({
         <div className="max-h-96 space-y-4 overflow-y-auto p-4">
           {loading && (
             <div role="status" aria-label={`Applying ${stashLabel}`} className="flex justify-center py-4">
-              <Loader2 className="h-4 w-4 animate-spin text-foreground/50" aria-hidden="true" />
+              <MetaballLoader size={16} className="text-foreground/50" aria-hidden="true" />
             </div>
           )}
 
@@ -934,7 +934,7 @@ export function StashSelector({
             aria-label="Loading stashes"
             className="flex h-32 items-center justify-center"
           >
-            <Loader2 className="h-4 w-4 animate-spin text-foreground/50" aria-hidden="true" />
+            <MetaballLoader size={16} className="text-foreground/50" aria-hidden="true" />
           </div>
         )}
 

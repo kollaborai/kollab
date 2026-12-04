@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
+import { ExternalLink, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
@@ -28,7 +29,7 @@ export function WhatsNewPage({ onExit }: { onExit: () => void }) {
         <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 pb-6 sm:px-6">
           <a className="inline-flex min-h-8 items-center gap-1 self-start rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" href={CHANGELOG_URL} target="_blank" rel="noreferrer">Full changelog <ExternalLink className="size-3.5" aria-hidden="true" /></a>
           {result.status === "loading" ? (
-            <p role="status" className="flex items-center gap-2 py-6 text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading release notes…</p>
+            <p role="status" className="flex items-center gap-2 py-6 text-muted-foreground"><MetaballLoader size={16} aria-hidden="true" /> Loading release notes…</p>
           ) : result.status === "error" ? (
             <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-card p-4"><p className="min-w-0 flex-1 text-muted-foreground">{result.message}</p><Button variant="outline" size="sm" onClick={retry}><RefreshCw className="size-4" aria-hidden="true" /> Retry</Button></div>
           ) : result.status === "empty" ? (

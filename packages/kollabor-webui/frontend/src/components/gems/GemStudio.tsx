@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type ReactNode } from "react";
-import { Dices, Loader2, RotateCcw } from "lucide-react";
+import { Dices, RotateCcw } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor, Session } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
@@ -641,7 +642,7 @@ function StudioBody({
           disabled={saving || !studio}
           className="bg-highlight text-highlight-foreground hover:bg-highlight/90"
         >
-          {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+          {saving ? <MetaballLoader size={16} aria-hidden="true" /> : null}
           Save
         </Button>
       </DialogFooter>

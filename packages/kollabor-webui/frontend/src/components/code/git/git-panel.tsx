@@ -1,6 +1,7 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Archive, Clock, GitBranch, Loader2, Minus, Plus, RefreshCw } from "lucide-react";
+import { Archive, Clock, GitBranch, Minus, Plus, RefreshCw } from "lucide-react";
 import { useEditorStore } from "@/components/code/editor-store";
 import { BranchSelector } from "@/components/code/git/branch-selector";
 import { StashSelector } from "@/components/code/git/stash-selector";
@@ -421,7 +422,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }

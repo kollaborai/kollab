@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Loader2, Rocket, RotateCcw } from "lucide-react";
+import { ArrowLeft, Rocket, RotateCcw } from "lucide-react";
 import type { EngineApi, Profile, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
@@ -320,7 +321,7 @@ export function TeamLaunchSheet({
           disabled={!preview || launching || teamLookupLoading || Boolean(teamLookupError)}
           onClick={() => void launch()}
         >
-          {launching ? <Loader2 className="size-4 animate-spin" /> : <Rocket className="size-4" />}
+          {launching ? <MetaballLoader size={16} aria-hidden="true" /> : <Rocket className="size-4" />}
           Launch Team
         </Button>
       </div>

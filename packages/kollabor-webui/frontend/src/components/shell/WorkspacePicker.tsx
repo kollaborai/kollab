@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useState } from "react";
-import { Check, ChevronRight, CornerLeftUp, Folder, FolderOpen, Loader2 } from "lucide-react";
+import { Check, ChevronRight, CornerLeftUp, Folder, FolderOpen } from "lucide-react";
 import type { EngineApi, WorkspaceEntry } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -155,7 +156,7 @@ export function WorkspacePicker({
           ) : null}
           <p className="text-muted-foreground flex items-center gap-1 px-2 pt-2 pb-0.5 text-[0.6875rem] font-medium">
             Browse
-            {loading ? <Loader2 className="size-3 animate-spin" /> : null}
+            {loading ? <MetaballLoader size={12} aria-hidden="true" /> : null}
           </p>
           {listing ? (
             <>

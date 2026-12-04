@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorShortcutEnabled } from "@/components/code/editor-shortcuts";
 import { mutateFileTree } from "@/components/code/file-mutations";
 import {
@@ -13,7 +14,7 @@ import {
   type ReactElement,
   type SetStateAction,
 } from "react";
-import { ChevronsDownUp, FilePlus, Folder, FolderOpen, FolderPlus, Loader2, LocateFixed } from "lucide-react";
+import { ChevronsDownUp, FilePlus, Folder, FolderOpen, FolderPlus, LocateFixed } from "lucide-react";
 import { useEditorStore } from "@/components/code/editor-store";
 import { codeFetch, getCodeSessionGeneration, OUTDATED_NOTICE, unwrapCodeData } from "@/lib/code-fetch";
 import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
@@ -683,7 +684,7 @@ export function FileTree({
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <Loader2 className="size-4 animate-spin text-muted-foreground" />
+        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }
