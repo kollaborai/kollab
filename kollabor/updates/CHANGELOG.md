@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-04
+
+### Changed
+- Agent terminal commands run without the OS sandbox by default again, so GitHub (`gh`), network access,
+  `git commit` and package installs work as they did before 0.25. Turn the sandbox on with
+  `tools.agent_shell_sandbox.enabled`; Trust All always runs without it (#1947).
+
+### Fixed
+- The weekly first-push CI pass rate now counts required checks only and excludes incomplete or superseded cancelled runs (#1794).
+
+### Security
+- On Linux the agent shell sandbox hides credential stores that lie inside the run folder: with the home folder as
+  run folder, a shell command could read and write `~/.ssh`, `~/.kollab` and the other hidden stores (#1918).
+
 ## [0.26.1] - 2026-12-04
 
 ### Fixed
