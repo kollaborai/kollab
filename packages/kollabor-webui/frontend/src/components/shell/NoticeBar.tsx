@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { CloseCircleFilled } from "@aliimam/icons";
 import type { ComponentProps, ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,7 @@ export function NoticeBar({
       {details}
       {onDismiss ? (
         <Button type="button" variant="ghost" size="icon-xs" aria-label="Dismiss" className="pointer-coarse:size-11" onClick={onDismiss}>
-          <X />
+          <CloseCircleFilled />
         </Button>
       ) : null}
     </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { DangerFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, HubCronJob, HubCronJobsView } from "@/api";
 import { errorText } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -45,7 +45,7 @@ function ErrorAlerts({ errors }: { errors: [string, string][] }) {
           role="alert"
           className="text-amber-700 dark:text-amber-400 text-sm wrap-anywhere"
         >
-          <AlertTriangle className="mr-1 inline size-4 align-[-3px]" />
+          <DangerFilled className="mr-1 inline size-4 align-[-3px]" />
           {agent}: {msg}
         </p>
       ))}
@@ -243,7 +243,7 @@ export function CronJobsPanel({ api }: { api: EngineApi }) {
           disabled={busy}
           aria-label="Refresh cron jobs"
         >
-          <RefreshCw
+          <RefreshFilled
             className={busy ? "size-4 animate-spin" : "size-4"}
             aria-hidden="true"
           />

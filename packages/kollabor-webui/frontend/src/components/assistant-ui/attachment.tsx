@@ -7,13 +7,7 @@ import {
   useState,
   type FC,
 } from "react";
-import {
-  XIcon,
-  PaperclipIcon,
-  FileText,
-  Loader2Icon,
-  AlertCircleIcon,
-} from "lucide-react";
+import { CloseCircleFilled, Paperclip2Filled, DocumentTextFilled, RefreshFilled, InfoCircleFilled } from "@aliimam/icons";
 import {
   AttachmentPrimitive,
   ComposerPrimitive,
@@ -136,7 +130,7 @@ const AttachmentThumb: FC = () => {
         className="aui-attachment-tile-image object-cover"
       />
       <AvatarFallback>
-        <FileText className="aui-attachment-tile-fallback-icon text-muted-foreground/80 size-6 stroke-[1.5]" />
+        <DocumentTextFilled className="aui-attachment-tile-fallback-icon text-muted-foreground/80 size-6 stroke-[1.5]" />
       </AvatarFallback>
     </Avatar>
   );
@@ -222,7 +216,7 @@ const AttachmentUI: FC<{ disabled?: boolean }> = ({ disabled = false }) => {
                   aria-hidden="true"
                   className="aui-attachment-tile-uploading bg-background/60 animate-in fade-in-0 absolute inset-0 flex items-center justify-center backdrop-blur-[2px] motion-reduce:animate-none"
                 >
-                  <Loader2Icon className="text-muted-foreground size-4 animate-spin" />
+                  <RefreshFilled className="text-muted-foreground size-4 animate-spin" />
                 </div>
               )}
               {isError && (
@@ -230,7 +224,7 @@ const AttachmentUI: FC<{ disabled?: boolean }> = ({ disabled = false }) => {
                   aria-hidden="true"
                   className="aui-attachment-tile-error bg-background/70 animate-in fade-in-0 absolute inset-0 flex items-center justify-center backdrop-blur-[2px] motion-reduce:animate-none"
                 >
-                  <AlertCircleIcon className="text-destructive size-4" />
+                  <InfoCircleFilled className="text-destructive size-4" />
                 </div>
               )}
             </div>
@@ -257,7 +251,7 @@ const AttachmentRemove: FC<{ disabled?: boolean }> = ({ disabled = false }) => {
         className="aui-attachment-tile-remove absolute end-1 top-1 size-5 rounded-full bg-black/50! text-white backdrop-blur-sm after:absolute after:-inset-1.5 hover:bg-black/70! hover:text-white! active:scale-[0.96] motion-reduce:transition-none"
         side="top"
       >
-        <XIcon className="aui-attachment-remove-icon size-3 stroke-[2.5]" />
+        <CloseCircleFilled className="aui-attachment-remove-icon size-3 stroke-[2.5]" />
       </TooltipIconButton>
     </AttachmentPrimitive.Remove>
   );
@@ -347,7 +341,7 @@ export const ComposerAddAttachment: FC<{ disabled?: boolean }> = ({ disabled = f
         aria-label="Add Attachment"
         disabled={disabled}
       >
-        <PaperclipIcon className="aui-attachment-add-icon size-5 stroke-[1.5px]" />
+        <Paperclip2Filled className="aui-attachment-add-icon size-5 stroke-[1.5px]" />
       </TooltipIconButton>
     </ComposerPrimitive.AddAttachment>
   );

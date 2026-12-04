@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { TickCircleFilled, ArrowDownFilled } from "@aliimam/icons";
 import type { EngineApi, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -138,7 +138,7 @@ export function ModelPicker({
           className={cn("w-full min-w-0 shrink justify-between font-normal", className)}
         >
           <ChoiceLabel parts={choiceLabel(value, current)} />
-          <ChevronDownIcon className="size-4 shrink-0 opacity-50" />
+          <ArrowDownFilled className="size-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -214,7 +214,7 @@ export function ModelPicker({
                     {sameChoice(choice, value) ? (
                       <>
                         <span className={optionRowCheckClassName}>
-                          <CheckIcon className="size-4" />
+                          <TickCircleFilled className="size-4" />
                         </span>
                         <span className="sr-only">, current</span>
                       </>

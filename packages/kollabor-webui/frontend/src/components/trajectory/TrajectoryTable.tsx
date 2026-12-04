@@ -1,16 +1,6 @@
 import type { KeyboardEvent } from "react";
-import {
-  Bot,
-  CircleAlert,
-  History,
-  Layers3,
-  MessageSquare,
-  SearchX,
-  Settings2,
-  UserRound,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
+import type { ComponentType } from "react";
+import { GhostFilled, InfoCircleFilled, Timer1Filled, LayerFilled, MessageTextFilled, SearchStatusFilled, Setting2Filled, UserFilled, Setting3Filled } from "@aliimam/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import type { TrajectoryRecord } from "./trajectory-records";
@@ -32,20 +22,20 @@ function kindClass(kind: TrajectoryRecord["kind"]): string {
   }
 }
 
-function kindIcon(kind: TrajectoryRecord["kind"]): LucideIcon {
+function kindIcon(kind: TrajectoryRecord["kind"]): ComponentType<{ className?: string }> {
   switch (kind) {
     case "user":
-      return UserRound;
+      return UserFilled;
     case "assistant":
-      return Bot;
+      return GhostFilled;
     case "tool":
-      return Wrench;
+      return Setting3Filled;
     case "tool-batch":
-      return Layers3;
+      return LayerFilled;
     case "system":
-      return Settings2;
+      return Setting2Filled;
     default:
-      return MessageSquare;
+      return MessageTextFilled;
   }
 }
 
@@ -81,7 +71,7 @@ export function LoadEarlierBanner({
   return (
     <div className="bg-primary/[0.06] flex shrink-0 items-center justify-between gap-3 px-3 py-2">
       <span className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">
-        <History className="text-primary size-3.5 shrink-0" />
+        <Timer1Filled className="text-primary size-3.5 shrink-0" />
         <span>Older records are available.</span>
       </span>
       <button
@@ -218,7 +208,7 @@ export function TrajectoryTable({
                     )}
                   >
                     {record.isError && (
-                      <CircleAlert className="text-destructive size-3.5 shrink-0" />
+                      <InfoCircleFilled className="text-destructive size-3.5 shrink-0" />
                     )}
                     <span
                       className={cn(
@@ -245,7 +235,7 @@ export function TrajectoryTable({
           ) : (
             <div className="text-muted-foreground flex min-h-56 flex-col items-center justify-center gap-3 p-6 text-center">
               <div className="text-muted-foreground flex size-10 items-center justify-center">
-                <SearchX className="size-5" />
+                <SearchStatusFilled className="size-5" />
               </div>
               <div>
                 <p className="text-foreground text-sm font-medium">

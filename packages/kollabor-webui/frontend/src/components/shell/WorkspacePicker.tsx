@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, ChevronRight, CornerLeftUp, Folder, FolderOpen, Loader2 } from "lucide-react";
+import { TickCircleFilled, ArrowRight2Filled, ArrowUp3Filled, FolderFilled, FolderOpenFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, WorkspaceEntry } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,7 +84,7 @@ export function WorkspacePicker({
       title={entry.path}
       className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
     >
-      <Folder className="text-muted-foreground size-4 shrink-0" />
+      <FolderFilled className="text-muted-foreground size-4 shrink-0" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-xs font-medium">
           {entry.name}
@@ -95,7 +95,7 @@ export function WorkspacePicker({
       {entry.live ? (
         <span className="text-muted-foreground shrink-0 text-[0.6875rem] tabular-nums">{entry.live} Live</span>
       ) : null}
-      {entry.path === chosen ? <Check className="size-3.5 shrink-0" /> : null}
+      {entry.path === chosen ? <TickCircleFilled className="size-3.5 shrink-0" /> : null}
     </button>
   );
 
@@ -110,7 +110,7 @@ export function WorkspacePicker({
           className="h-8 w-full min-w-0 justify-start gap-2 px-2.5 text-xs font-normal"
           title={value || "This engine's folder"}
         >
-          <FolderOpen className="text-muted-foreground size-3.5 shrink-0" />
+          <FolderOpenFilled className="text-muted-foreground size-3.5 shrink-0" />
           <span className="truncate">{name || "Default Folder"}</span>
           {value ? null : <span className="text-muted-foreground shrink-0">· Default</span>}
         </Button>
@@ -155,7 +155,7 @@ export function WorkspacePicker({
           ) : null}
           <p className="text-muted-foreground flex items-center gap-1 px-2 pt-2 pb-0.5 text-[0.6875rem] font-medium">
             Browse
-            {loading ? <Loader2 className="size-3 animate-spin" /> : null}
+            {loading ? <RefreshFilled className="size-3 animate-spin" /> : null}
           </p>
           {listing ? (
             <>
@@ -169,7 +169,7 @@ export function WorkspacePicker({
                   onClick={() => listing.parent && void browse(listing.parent)}
                   aria-label="Up One Folder"
                 >
-                  <CornerLeftUp className="size-3.5" />
+                  <ArrowUp3Filled className="size-3.5" />
                 </Button>
                 <Tail className="min-w-0 flex-1 text-[0.6875rem]" text={listing.path} />
               </div>
@@ -180,9 +180,9 @@ export function WorkspacePicker({
                   onClick={() => void browse(`${listing.path.replace(/\/$/, "")}/${dir}`)}
                   className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs"
                 >
-                  <Folder className="text-muted-foreground size-3.5 shrink-0" />
+                  <FolderFilled className="text-muted-foreground size-3.5 shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{dir}</span>
-                  <ChevronRight className="text-muted-foreground size-3.5 shrink-0" />
+                  <ArrowRight2Filled className="text-muted-foreground size-3.5 shrink-0" />
                 </button>
               ))}
               {!listing.dirs.length ? (
