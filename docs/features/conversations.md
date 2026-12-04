@@ -68,6 +68,10 @@ In the Web UI, long assistant and user messages are restored in full when the
 chat reloads. Long tool results keep a preview and load the full result when
 expanded.
 
+Opening a remote agent can take time while its network becomes available. If
+you select another chat while it is opening, the newer selection stays active;
+a late remote-open result or error does not replace it.
+
 ## Branching Conversations
 
 Use `/branch <session_id> <message_index>` to start a separate conversation from a saved session. The branch
