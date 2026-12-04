@@ -31,7 +31,8 @@ test("one view selection is shared by both layouts and the side inspector is gon
 
 test("inline detail scrolls into view safely and bounds long text", () => {
   expect(detail).toContain('scrollIntoView({ block: "nearest" })');
-  expect(detail).toContain("max-h-80 overflow-auto");
+  expect(detail).toContain("max-h-80");
+  expect(detail).toContain("overflow-auto");
   expect(detail).toContain('role="region"');
   expect(detail).toContain('role="tablist"');
   expect(detail).toContain('label: "Input"');

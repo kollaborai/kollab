@@ -12,10 +12,13 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatDuration, formatKind } from "./trajectory-format";
 import type { TrajectoryRecord } from "./trajectory-records";
 import { traceSpans, type Trace } from "./trajectory-spans";
+import { TrajectoryRecordDetail } from "./TrajectoryRecordDetail";
 import { LoadEarlierBanner } from "./TrajectoryTable";
 
 type RowContextValue = {
   trace: Trace;
+  records: ReadonlyMap<string, TrajectoryRecord>;
+  recordIds: string[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 };
@@ -26,25 +29,45 @@ const GRID =
   "grid grid-cols-[minmax(0,1fr)_4rem_minmax(4.5rem,28%)] items-center gap-2 sm:gap-3 md:grid-cols-[minmax(0,1fr)_4.5rem_minmax(8rem,36%)]";
 
 function SpanRow() {
-  const { trace, selectedId, onSelect } = useContext(RowContext)!;
+  const { trace, records, recordIds, selectedId, onSelect } = useContext(RowContext)!;
   const id = useAuiState((s) => s.span.id);
   const type = useAuiState((s) => s.span.type);
   const latencyMs = useAuiState((s) => s.span.latencyMs);
   const selectable = trace.recordIds.has(id);
+  const open = selectedId === id;
+  const record = open ? records.get(id) : undefined;
   const select = () => {
-    if (selectable) onSelect(id);
+    if (selectable) onSelect(open ? null : id);
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    select();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onSelect(null);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!recordIds.length) return;
+      const currentIndex = recordIds.indexOf(selectedId ?? "");
+      const nextIndex = event.key === "ArrowDown"
+        ? currentIndex < recordIds.length - 1 ? currentIndex + 1 : 0
+        : currentIndex > 0 ? currentIndex - 1 : recordIds.length - 1;
+      onSelect(recordIds[nextIndex] ?? null);
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      select();
+    }
   };
 
   return (
+    <>
     <SpanPrimitive.Root
       role="row"
       tabIndex={selectable ? 0 : -1}
-      aria-selected={selectedId === id}
+      aria-selected={open}
+      aria-expanded={selectable ? open : undefined}
       onClick={select}
       onKeyDown={handleKeyDown}
       className={`${GRID} group min-h-9 cursor-pointer pr-3 text-sm transition-colors outline-none hover:bg-accent/45 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-selected:bg-primary/[0.1] data-[span-type=turn]:bg-muted/[0.16] data-[span-type=turn]:font-medium`}
@@ -79,6 +102,8 @@ function SpanRow() {
         />
       </div>
     </SpanPrimitive.Root>
+    {record ? <TrajectoryRecordDetail record={record} className="pl-[2.5rem]" /> : null}
+    </>
   );
 }
 
@@ -117,8 +142,14 @@ export function TrajectoryWaterfall({
 }) {
   const trace = useMemo(() => traceSpans(records), [records]);
   const row = useMemo(
-    () => ({ trace, selectedId, onSelect }),
-    [trace, selectedId, onSelect],
+    () => ({
+      trace,
+      records: new Map(records.map((record) => [record.id, record])),
+      recordIds: Array.from(trace.recordIds),
+      selectedId,
+      onSelect,
+    }),
+    [trace, records, selectedId, onSelect],
   );
 
   return (
