@@ -1,6 +1,7 @@
 """Fixtures shared by several tests/unit modules."""
 
 import gc
+import os
 import warnings
 
 import pytest
@@ -68,7 +69,9 @@ def _private_hub_socket_folder(monkeypatch):
     import tempfile
     from pathlib import Path
 
-    folder = tempfile.mkdtemp(dir="/tmp", prefix="kh-")  # short: unix socket limit
+    folder = tempfile.mkdtemp(
+        dir=None if os.name == "nt" else "/tmp", prefix="kh-"
+    )  # short: unix socket limit
     monkeypatch.setattr(presence, "SOCKET_DIR_ROOT", Path(folder))
     yield
     shutil.rmtree(folder, ignore_errors=True)
