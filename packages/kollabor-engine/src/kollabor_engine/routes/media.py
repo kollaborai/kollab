@@ -77,6 +77,25 @@ async def get_media(ref: str) -> Response:
     )
 
 
+def _without_upload_mirrors(entries: list[dict]) -> list[dict]:
+    """Drop the model-upload copy of a picture whose queue hand-off copy is listed (#1924).
+
+    One send stores both copies of the same bytes. The same picture sent twice has two queue
+    copies, so each upload copy cancels one earlier queue copy; an upload copy with none stays.
+    """
+    unmatched: dict[object, int] = {}
+    kept = []
+    for entry in entries:  # oldest first
+        digest = entry.get("sha256")
+        if entry.get("queue_request_id"):
+            unmatched[digest] = unmatched.get(digest, 0) + 1
+        elif entry.get("managed_upload_id") and unmatched.get(digest):
+            unmatched[digest] -= 1
+            continue
+        kept.append(entry)
+    return kept
+
+
 @router.get("")
 async def list_media(session_id: str = Query(...)) -> dict:
     try:
@@ -91,5 +110,7 @@ async def list_media(session_id: str = Query(...)) -> dict:
             media.setdefault(entry["ref"], entry)
     return {
         "session_id": session_id,
-        "media": sorted(media.values(), key=lambda entry: entry.get("ts", 0)),
+        "media": _without_upload_mirrors(
+            sorted(media.values(), key=lambda entry: entry.get("ts", 0))
+        ),
     }
