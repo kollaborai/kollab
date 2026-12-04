@@ -3220,7 +3220,15 @@ class ToolExecutor:
         try:
             safe_name = session_name.strip()
             status = await self.tmux_plugin.get_session_status(safe_name)
-            if not status.get("success") or status.get("sandbox_state") != "active":
+            if not status.get("success"):
+                return ToolExecutionResult(
+                    tool_id=tool_id,
+                    tool_type="terminal_send",
+                    success=False,
+                    error=status.get("message") or "Terminal session not found",
+                )
+            # With the sandbox on, input never reaches a session started outside it.
+            if self._sync_agent_sandbox() and status.get("sandbox_state") != "active":
                 return ToolExecutionResult(
                     tool_id=tool_id,
                     tool_type="terminal_send",
