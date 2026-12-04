@@ -1,6 +1,6 @@
 import { editorShortcutEnabled } from "@/components/code/editor-shortcuts";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Files, Filter, PanelLeft, Search, Settings } from "lucide-react";
+import { DocumentCopyFilled, FilterFilled, SidebarLeftFilled, SearchNormal1Filled, Setting2Filled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { openWorkspaceFile, readFileContent, rememberFileRead, fileNameOf, extensionOf } from "@/components/code/open-file";
 import { FolderBrowser } from "@/components/code/folder-browser";
@@ -247,7 +247,7 @@ function CodeEditorFolder({
       <div className="flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs font-medium">
         {sidebar.narrow && (
           <SidebarToggle label="Files sidebar" active={sidebar.visible} onClick={sidebar.toggle}>
-            <PanelLeft className="h-4 w-4" />
+            <SidebarLeftFilled className="h-4 w-4" />
           </SidebarToggle>
         )}
         <span>{mode === "git" ? "Git" : "Code"}</span>
@@ -272,16 +272,16 @@ function CodeEditorFolder({
             <>
               <div className="flex shrink-0 items-center gap-0.5 px-3 py-1">
                 <SidebarToggle label="Explorer" active={sidebarView === "files"} onClick={() => setSidebarView("files")}>
-                  <Files className="h-4 w-4" />
+                  <DocumentCopyFilled className="h-4 w-4" />
                 </SidebarToggle>
                 <SidebarToggle label="Search" active={sidebarView === "search"} onClick={() => setSidebarView("search")}>
-                  <Search className="h-4 w-4" />
+                  <SearchNormal1Filled className="h-4 w-4" />
                 </SidebarToggle>
                 <SidebarToggle label="Settings" active={sidebarView === "config"} onClick={() => setSidebarView("config")}>
-                  <Settings className="h-4 w-4" />
+                  <Setting2Filled className="h-4 w-4" />
                 </SidebarToggle>
                 <SidebarToggle label="Filter Files" active={fileFilterOpen} onClick={() => setFileFilterOpen((v) => !v)}>
-                  <Filter className="h-4 w-4" />
+                  <FilterFilled className="h-4 w-4" />
                 </SidebarToggle>
               </div>
 

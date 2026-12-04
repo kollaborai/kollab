@@ -5,7 +5,7 @@
  * with their text and a download.
  */
 import { useCallback, useEffect, useMemo, useState, type FC } from "react";
-import { DownloadIcon, Loader2Icon } from "lucide-react";
+import { ImportFilled, RefreshFilled } from "@aliimam/icons";
 
 import type { EngineApi, MediaEntry } from "@/api";
 import { MediaThumb, useMediaViewer } from "@/components/media/media-view";
@@ -52,7 +52,7 @@ const SentImages: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId 
   if (!media) {
     return (
       <p className={EMPTY}>
-        <Loader2Icon className="mx-auto size-4 animate-spin" aria-label="Loading sent images" />
+        <RefreshFilled className="mx-auto size-4 animate-spin" aria-label="Loading sent images" />
       </p>
     );
   }
@@ -140,7 +140,7 @@ const Artifacts: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId }
   if (!artifacts) {
     return (
       <p className={EMPTY}>
-        <Loader2Icon className="mx-auto size-4 animate-spin" aria-label="Loading artifacts" />
+        <RefreshFilled className="mx-auto size-4 animate-spin" aria-label="Loading artifacts" />
       </p>
     );
   }
@@ -180,7 +180,7 @@ const Artifacts: FC<{ api: EngineApi; sessionId: string }> = ({ api, sessionId }
                       className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs transition"
                       data-testid={`artifact-download-${entry.name}`}
                     >
-                      <DownloadIcon className="size-3.5" />
+                      <ImportFilled className="size-3.5" />
                       Download
                     </button>
                   </div>

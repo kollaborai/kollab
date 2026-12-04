@@ -1,4 +1,4 @@
-import { TerminalSquare } from "lucide-react";
+import { Code1Filled } from "@aliimam/icons";
 import codex from "@/components/icons/brands/codex-color.svg";
 import claude from "@/components/icons/brands/claude-color.svg";
 import gemini from "@/components/icons/brands/gemini-color.svg";
@@ -18,7 +18,7 @@ export function CliBadge({ harness, className }: { harness: CliHarness | null; c
       {harness.brand ? (
         <img src={marks[harness.brand]} alt="" className="size-3.5 shrink-0" />
       ) : (
-        <TerminalSquare className="size-3.5 shrink-0" aria-hidden="true" />
+        <Code1Filled className="size-3.5 shrink-0" aria-hidden="true" />
       )}
       <span className="truncate">{harness.label}</span>
     </span>

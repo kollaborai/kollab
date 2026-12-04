@@ -11,7 +11,7 @@ import { respondToPermission } from "./permission-respond";
 import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
-import { Loader2, Plus, SlidersHorizontal, Waypoints } from "lucide-react";
+import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
 import { WebQueuePanelMount } from "./components/web-queue/WebQueuePanelMount";
@@ -28,7 +28,7 @@ const TerminalView = lazy(() =>
 function ViewLoading() {
   return (
     <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-xs">
-      <Loader2 className="size-4 animate-spin" />
+      <RefreshFilled className="size-4 animate-spin" />
       Loading
     </div>
   );
@@ -37,7 +37,7 @@ import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
-import { Avatar, AvatarImageProvider } from "@/components/agents/Avatar";
+import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
 import { MediaImageProvider, MediaSessionProvider, MediaViewerProvider } from "@/components/media/media-view";
 import { AgentLibrary } from "@/components/agents/AgentLibrary";
@@ -418,7 +418,7 @@ function RuntimeShell({
           className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
           onClick={() => setPanelSheetOpen(true)}
         >
-          <SlidersHorizontal className="size-4" />
+          <Setting4Filled className="size-4" />
           Session
         </Button>
       </ShellHeader>
@@ -1781,7 +1781,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {/* The next free gem greets here, as it will once its session starts. */}
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                 {nextGem ? (
-                  <Avatar
+                  <MascotAvatar
+                    spot="greeting"
                     gem={nextGem.name}
                     avatar={nextGem.avatar}
                     displayName={nextGem.display_name}
@@ -1819,7 +1820,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={() => void createSession()}
                     disabled={busy}
                   >
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                    {busy ? <RefreshFilled className="size-4 animate-spin" /> : <AddFilled className="size-4" />}
                     {busy ? "Starting…" : "Start Session"}
                   </Button>
                   <Button
@@ -1829,7 +1830,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={openWelcomeGuide}
                     disabled={busy}
                   >
-                    <Waypoints className="size-4" />
+                    <Routing2Filled className="size-4" />
                     Guided setup
                   </Button>
                 </div>

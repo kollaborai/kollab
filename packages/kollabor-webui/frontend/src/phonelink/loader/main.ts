@@ -50,12 +50,24 @@ function screen(message: string, extra: { code?: string; fingerprint?: string; r
   shell.replaceChildren(box);
 }
 
-function banner(message: string) {
+function banner(message: string, relink: (() => void) | null = null) {
   if (!message) return shell.replaceChildren();
-  const bar = text("div", message, "position:fixed;left:0;right:0;bottom:0;padding:8px 16px;text-align:center;font-size:13px;background:#5a4300;color:#fff;z-index:2147483647");
-  bar.setAttribute("role", "status");
+  const bar = text("div", "", "position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 16px max(8px,env(safe-area-inset-bottom));font-size:13px;background:#5a4300;color:#fff;z-index:2147483647");
+  const status = text("span", message, relink ? "" : "text-align:center");
+  status.setAttribute("role", "status");
+  bar.append(status);
+  if (relink) {
+    const scan = text("button", "Scan QR Code", "flex:none;min-height:44px;padding:8px 16px;border-radius:8px;border:0;background:#fff;color:#101215;font-weight:600;font-size:13px");
+    scan.onclick = relink;
+    bar.append(scan);
+  }
   shell.replaceChildren(bar);
 }
+
+// The computer is not answering. That is also all a phone sees after its link was
+// removed there, so inside the phone app the wait offers the link screen (#1967).
+const reconnecting = () =>
+  banner("Reconnecting to your computer… Keep Kollab running there.", appRelink());
 
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -174,9 +186,8 @@ async function main() {
     let running = false;
     const transport = new PhoneTransport(identity, (state, code) => {
       if (failed) return;
-      if (running) return banner(
-        state === "offline" || state === "connecting" ? "Reconnecting to your computer… Keep Kollab running there."
-          : state === "temporary" ? "Connected for this window. Browser storage is unavailable, so this link cannot be remembered." : "");
+      if (running) return state === "offline" || state === "connecting" ? reconnecting() : banner(
+        state === "temporary" ? "Connected for this window. Browser storage is unavailable, so this link cannot be remembered." : "");
       screen(
         state === "approval" ? "Approve this phone in PhoneLink on your computer. Check that the codes match." : "Connecting to your Kollab computer…",
         { code, fingerprint },
@@ -214,7 +225,8 @@ async function main() {
     (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
       transport.callPacket.bind(transport);
     running = true;
-    banner(offline ? "Reconnecting to your computer… Keep Kollab running there." : "");
+    if (offline) reconnecting();
+    else banner("");
     failureEvent = "render_failure";
     await run(app);
   } catch (error) {
