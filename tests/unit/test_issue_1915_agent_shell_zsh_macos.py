@@ -44,7 +44,7 @@ def test_the_mac_profile_allows_what_a_shell_needs_to_start(tmp_path, monkeypatc
 
     assert argv[:2] == [LAUNCHER, "-p"]
     profile = argv[2]
-    assert "(allow sysctl-read)" in profile  # zsh exits 1 without it
+    assert '(sysctl-name "hw.pagesize_compat")' in profile  # zsh exits 1 without it
     assert '(allow file-write-data (literal "/dev/null"))' in profile
 
 

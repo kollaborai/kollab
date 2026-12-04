@@ -21,6 +21,7 @@ _CREDENTIAL_PATHS = (
     ".aws",
     ".azure",
     ".config/gh",
+    ".config/git",
     ".config/gcloud",
     ".config/op",
     ".docker",
@@ -138,17 +139,44 @@ def _scratch_dir() -> Path:
     return _scratch
 
 
+# Kernel values a shell and ordinary tools read at startup: hardware and OS facts. zsh exits 1 and
+# prints nothing without hw.pagesize_compat (#1915). Nothing here describes another process.
+_SYSCTL_NAMES = (
+    "hw.activecpu", "hw.busfrequency_compat", "hw.byteorder", "hw.cacheconfig", "hw.cachelinesize_compat",
+    "hw.cpufamily", "hw.cpufrequency_compat", "hw.cpusubtype", "hw.cputype", "hw.l1dcachesize_compat",
+    "hw.l1icachesize_compat", "hw.l2cachesize_compat", "hw.l3cachesize_compat", "hw.logicalcpu",
+    "hw.logicalcpu_max", "hw.machine", "hw.memsize", "hw.model", "hw.ncpu", "hw.nperflevels", "hw.packages",
+    "hw.pagesize", "hw.pagesize_compat", "hw.physicalcpu", "hw.physicalcpu_max", "hw.tbfrequency_compat",
+    "hw.vectorunit", "kern.argmax", "kern.boottime", "kern.clockrate", "kern.hostname",
+    "kern.iossupportversion", "kern.maxfilesperproc", "kern.maxproc", "kern.ngroups", "kern.osproductversion",
+    "kern.osrelease", "kern.ostype", "kern.osvariant_status", "kern.osversion", "kern.secure_kernel",
+    "kern.usrstack64", "kern.version", "machdep.cpu.brand_string", "security.mac.lockdown_mode_state",
+    "sysctl.proc_cputype", "vm.loadavg",
+)  # fmt: skip
+_SYSCTL_PREFIXES = ("hw.optional.", "hw.perflevel")
+
+
 def _seatbelt_profile(cwd: Path, home: Path, scratch: Path, network_access: bool) -> str:
     def sb_path(path: Path) -> str:
-        return json.dumps(str(path))
+        # Seatbelt does not read \u escapes: an accented folder name must stay as it is on disk.
+        return json.dumps(str(path), ensure_ascii=False)
 
+    sysctl = " ".join(
+        [*(f'(sysctl-name "{name}")' for name in _SYSCTL_NAMES)]
+        + [f'(sysctl-name-prefix "{prefix}")' for prefix in _SYSCTL_PREFIXES]
+    )
     rules = [
         "(version 1)",
         "(deny default)",
-        "(allow process*)",
+        # Start and stop its own processes, nothing more: a blanket process rule lets a command read
+        # the arguments of every other process of the same user.
+        "(allow process-fork)",
+        "(allow process-exec*)",
+        "(deny process-info*)",
+        "(allow process-info* (target same-sandbox))",
+        "(allow signal (target same-sandbox))",
         "(allow file-read*)",
-        # A shell reads kernel information when it starts: without this zsh exits 1 and prints nothing (#1915).
-        "(allow sysctl-read)",
+        f"(allow sysctl-read {sysctl})",
         '(allow file-write-data (literal "/dev/null"))',
         f"(allow file-write* (subpath {sb_path(cwd)}))",
         f"(allow file-write* (subpath {sb_path(scratch)}))",
@@ -183,6 +211,17 @@ def sandbox_argv(
         home = Path(env.get("HOME") or Path.home()).expanduser().resolve()
         if not cwd.is_dir():
             raise AgentShellSandboxError("OS sandbox requires an existing run folder")
+        # The run folder is the writable root. Refuse the disk root, a top-level folder and any
+        # folder that holds the home folder; the Linux sandbox refuses the first two as well.
+        root = Path(cwd.anchor)
+        if cwd == root or cwd.parent == root or (home != cwd and home.is_relative_to(cwd)):
+            raise AgentShellSandboxError("OS sandbox cannot isolate this run folder")
+        for store in _credential_paths(home):
+            resolved = store.resolve()
+            if cwd == resolved or cwd.is_relative_to(resolved):
+                raise AgentShellSandboxError(
+                    "OS sandbox cannot use a credential store as the run folder"
+                )
         scratch = _scratch_dir()
         args = [launcher, "-p", _seatbelt_profile(cwd, home, scratch, network_access), *argv]
         sandbox_env = {
