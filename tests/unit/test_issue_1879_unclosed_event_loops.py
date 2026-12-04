@@ -238,3 +238,14 @@ def test_rebinding_a_loop_target_does_not_hide_an_unclosed_loop():
         "    loop.close()\n"
     )
     assert _unclosed(ast.parse(rebound)) == [3]
+
+
+def test_conditional_close_does_not_hide_a_leaked_loop():
+    conditional_close = (
+        "import asyncio\ndef run(should_close):\n"
+        "    loop = asyncio.new_event_loop()\n"
+        "    if should_close:\n"
+        "        loop.close()\n"
+        "    return loop\n"
+    )
+    assert _unclosed(ast.parse(conditional_close)) == [3]
