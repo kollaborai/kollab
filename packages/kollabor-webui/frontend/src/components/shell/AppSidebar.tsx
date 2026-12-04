@@ -524,7 +524,7 @@ export function AppSidebar({
                 data-testid="new-session"
                 className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8 pointer-coarse:size-11"
               >
-                {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <Plus className="size-4" />}
+                {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <AddFilled className="size-4" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">

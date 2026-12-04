@@ -321,7 +321,7 @@ export function TeamLaunchSheet({
           disabled={!preview || launching || teamLookupLoading || Boolean(teamLookupError)}
           onClick={() => void launch()}
         >
-          {launching ? <MetaballLoader size={16} aria-hidden="true" /> : <Rocket className="size-4" />}
+          {launching ? <MetaballLoader size={16} aria-hidden="true" /> : <FlashFilled className="size-4" />}
           Launch Team
         </Button>
       </div>
