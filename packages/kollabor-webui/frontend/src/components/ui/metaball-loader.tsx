@@ -346,7 +346,8 @@ export function MetaballLoader({
     const uNeck = gl.getUniformLocation(prog, "uNeck")
     const uColor = gl.getUniformLocation(prog, "uColor")
 
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
+    const motionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)")
+    let reduce = motionQuery?.matches ?? false
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     const px = Math.round(size * dpr)
     canvas.width = px
@@ -381,6 +382,16 @@ export function MetaballLoader({
       gl!.drawArrays(gl!.TRIANGLES, 0, 3)
       if (visible && !reduce && speed > 0) raf = requestAnimationFrame(frame)
     }
+
+    const handleMotionChange = (event: MediaQueryListEvent) => {
+      reduce = event.matches
+      cancelAnimationFrame(raf)
+      raf = 0
+      if (reduce) frame(performance.now())
+      else if (visible && speed > 0) raf = requestAnimationFrame(frame)
+    }
+    motionQuery?.addEventListener("change", handleMotionChange)
+
     if (reduce || speed <= 0) frame(start)
     else raf = requestAnimationFrame(frame)
 
@@ -388,6 +399,7 @@ export function MetaballLoader({
       cancelAnimationFrame(raf)
       io?.disconnect()
       canvas.removeEventListener("webglcontextlost", handleContextLost)
+      motionQuery?.removeEventListener("change", handleMotionChange)
       gl.deleteProgram(prog)
       gl.deleteShader(vs)
       gl.deleteShader(fs)
