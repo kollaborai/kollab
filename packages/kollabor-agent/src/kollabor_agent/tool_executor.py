@@ -101,6 +101,22 @@ def _github_read_refusal(argv: tuple[str, ...]) -> str | None:
     index = 1
     while index < len(argv):
         token = argv[index]
+        if "://" in token or token.startswith("//"):
+            return "gh api only reads GitHub API paths, not other addresses"
+        if token == "--hostname" or token.startswith("--hostname="):
+            return "gh api cannot change the GitHub host"
+        if token in {"-H", "--header"} or token.startswith(("-H", "--header=")):
+            if token in {"-H", "--header"}:
+                if index + 1 >= len(argv):
+                    return "gh api header is missing its value"
+                header = argv[index + 1]
+                index += 1
+            else:
+                header = token.partition("=")[2] if token.startswith("--header=") else token[2:]
+            if header.split(":", 1)[0].strip().lower() != "accept":
+                return "gh api only allows Accept headers"
+            index += 1
+            continue
         if token in _GITHUB_API_FIELD_FLAGS or token.startswith(
             ("-f", "-F", "--field=", "--raw-field=", "--input=")
         ):
@@ -3086,9 +3102,7 @@ class ToolExecutor:
             )
 
         shell_executor = ShellExecutor()
-        auth_argv = (str(executable), "auth", "status")
         command_argv = (str(executable), *argv)
-        auth_timeout = max(1, min(5, self.terminal_timeout))
         command_timeout = max(
             1, min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS)
         )
@@ -3096,32 +3110,6 @@ class ToolExecutor:
         async with self._terminal_execution_lock:
             self._active_shell_executor = shell_executor
             try:
-                auth = await shell_executor.run_argv(
-                    auth_argv,
-                    timeout=auth_timeout,
-                    cwd=root,
-                    max_output_bytes=1024,
-                )
-                if not auth.success:
-                    if auth.timed_out:
-                        error = (
-                            "GitHub CLI authentication check timed out. Verify network "
-                            "access or run `gh auth login` and try again."
-                        )
-                    else:
-                        error = (
-                            "GitHub CLI is not authenticated or its login expired. "
-                            "Run `gh auth login` and try again."
-                        )
-                    return ToolExecutionResult(
-                        tool_id=tool_id,
-                        tool_type="github_read",
-                        success=False,
-                        error=error,
-                        execution_time=auth.execution_time,
-                        metadata={"exit_code": auth.exit_code},
-                    )
-
                 result = await shell_executor.run_argv(
                     command_argv,
                     timeout=command_timeout,
@@ -3142,7 +3130,9 @@ class ToolExecutor:
         stderr = result.stderr
         auth_failed = not result.success and any(
             marker in f"{result.stderr}\n{result.error}".lower()
-            for marker in ("not logged in", "bad credentials", "http 401", "status 401")
+            for marker in (
+                "not logged in", "gh auth login", "bad credentials", "http 401", "status 401"
+            )
         )
         error = ""
         if not result.success:
