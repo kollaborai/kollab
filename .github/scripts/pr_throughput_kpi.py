@@ -233,7 +233,7 @@ def review_rounds(reviews: list[dict]) -> int:
 def first_push_ci(check_runs: list[dict]) -> str | None:
     """'pass', 'fail', or None (missing) for one commit's check runs."""
     required_runs = [run for run in check_runs if run.get("name") in REQUIRED_CHECKS]
-    if not required_runs:
+    if {run["name"] for run in required_runs} != set(REQUIRED_CHECKS):
         return None
     if any(run.get("status") != "completed" for run in required_runs):
         return None
