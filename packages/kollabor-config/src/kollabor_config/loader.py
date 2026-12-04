@@ -613,11 +613,12 @@ class ConfigLoader:
                 "validation_timeout_seconds": 600,
                 "audit_log": "",
             },
-            # Agent terminal policies: network is denied inside the OS
-            # sandbox by default, and Kollab-command blocking is opt-in.
+            # Agent terminal policies: the OS sandbox is opt-in (#1947); when it
+            # is on, network is denied inside it by default. Kollab-command
+            # blocking is opt-in.
             "tools": {
                 "block_kollab_terminal_spawn": False,
-                "agent_shell_sandbox": {"network": False},
+                "agent_shell_sandbox": {"enabled": False, "network": False},
             },
             "terminal": {
                 "render_fps": 20,

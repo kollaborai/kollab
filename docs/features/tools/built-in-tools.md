@@ -63,13 +63,16 @@ without safe directory descriptor traversal refuse the search.
 
 Ask the user before searching another folder and switch workspaces only after
 they grant that folder. Do not start exploratory terminal searches at home,
-`/Users`, `/`, or a parent directory. Agent terminal commands run inside an OS
-sandbox on Linux (bubblewrap) and macOS (Seatbelt): the run folder and a private
+`/Users`, `/`, or a parent directory. Agent terminal commands run as the owner by
+default, with the owner's files, logins and network. The owner can turn on an OS
+sandbox with `tools.agent_shell_sandbox.enabled` (off by default); Trust All
+always runs without it. With the sandbox on, commands run inside bubblewrap
+(Linux) or Seatbelt (macOS): the run folder and a private
 temp folder are writable, host files are read-only, credential stores are hidden
 (tools such as `gh` cannot sign in from an agent shell, and git runs without
 the global `~/.gitconfig`), and network access is
 off by default. Set `tools.agent_shell_sandbox.network` to `true` to allow
-network access. If the platform sandbox cannot start, the command is refused
+network access. If the sandbox is on and cannot start, the command is refused
 rather than run without confinement. This applies to foreground commands,
 background sessions, and session input. The owner's interactive `!` shell is
 not an agent shell and remains outside this sandbox.

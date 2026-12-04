@@ -13,7 +13,10 @@ folder. File-tool policies do not constrain arbitrary child processes.
 
 ## Goal and non-goals
 
-Every agent terminal shell is confined by the operating system to read-only host
+The sandbox is opt-in: `tools.agent_shell_sandbox.enabled` defaults to `false`,
+and a session in Trust All always runs without it (#1947). With defaults an
+agent shell runs as the owner, as it did before 0.25. When the owner turns the
+sandbox on, every agent terminal shell is confined by the operating system to read-only host
 files, with write access limited to its run folder and, on macOS, its own
 private temp folder. Credential directories are
 hidden. Network access is disabled by default and can be enabled by the owner.
@@ -54,6 +57,9 @@ not execute the requested command.
   so git runs without opening the hidden `~/.gitconfig`; as on Linux, git then
   has no global identity, so a commit needs the repository's own `user.name`
   and `user.email`.
+- `tools.agent_shell_sandbox.enabled` defaults to `false`. The sandbox applies
+  only when it is `true` and the session is not in Trust All; both are read for
+  each command (#1947).
 - `tools.agent_shell_sandbox.network` defaults to `false`.
 - Background terminal session records include the active sandbox and network
   state so terminal session listings can display the policy.
@@ -88,8 +94,12 @@ not execute the requested command.
 
 - Use the native OS sandbox boundary rather than shell-text checks because
   arbitrary programs and nested shells can bypass command parsing.
-- Default network access to off for unattended agent shells; owners can enable
+- Default network access to off inside the sandbox; owners can enable
   it with `tools.agent_shell_sandbox.network`.
+- Ship the sandbox off by default (#1947): with it on, everyday agent work
+  (GitHub, network, `git commit`, package installs) fails and nothing lets the
+  owner allow one command. It returns as a default once owners have a way to
+  set up permissions.
 - Use the terminal tool's resolved working directory as the run folder.
 - Keep the owner-interactive `!` command outside this feature's scope.
 

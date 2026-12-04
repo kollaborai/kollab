@@ -1471,7 +1471,7 @@ class ToolExecutor:
         )
         self.shell_executor = ShellExecutor(
             interactive=interactive_shell,
-            agent_sandbox=True,
+            agent_sandbox=False,
             network_access=network_access,
         )
         self.agent_shell_executor = self.shell_executor
@@ -2435,6 +2435,22 @@ class ToolExecutor:
 
         return results
 
+    def _sync_agent_sandbox(self) -> bool:
+        """Say whether agent shells use the OS sandbox now, and set the shell to match.
+
+        The sandbox is opt-in (``tools.agent_shell_sandbox.enabled``) and Trust All
+        always runs without it (#1947). Read per command so a config or approval-mode
+        change applies to the next command.
+        """
+        enabled = (
+            self._config.get("tools.agent_shell_sandbox.enabled", False) is True
+            if self._config
+            else False
+        )
+        active = enabled and not self.trust_all
+        self.agent_shell_executor.agent_sandbox = active
+        return active
+
     async def _execute_voice_terminal_plan(
         self,
         tool_data: Dict[str, Any],
@@ -2443,6 +2459,7 @@ class ToolExecutor:
     ) -> ToolExecutionResult:
         """Run a canonical voice plan with argv, never through a command shell."""
         async with self._terminal_execution_lock:
+            self._sync_agent_sandbox()
             self._active_shell_executor = self.agent_shell_executor
             try:
                 result = await self.agent_shell_executor.run_argv(
@@ -2603,7 +2620,7 @@ class ToolExecutor:
                         name=tool_data.get("name"),
                         timeout=background_timeout,
                         cwd=str(cwd) if cwd else None,
-                        agent_sandbox=True,
+                        agent_sandbox=self._sync_agent_sandbox(),
                         network_access=self.agent_shell_executor.network_access,
                     )
                     return ToolExecutionResult(
@@ -2625,7 +2642,7 @@ class ToolExecutor:
                             command=command,
                             timeout=timeout_seconds,
                             cwd=str(cwd) if cwd else None,
-                            agent_sandbox=True,
+                            agent_sandbox=self._sync_agent_sandbox(),
                             network_access=self.agent_shell_executor.network_access,
                         )
                     return ToolExecutionResult(
@@ -2643,6 +2660,7 @@ class ToolExecutor:
 
         # Fallback: Use ShellExecutor (no terminal plugin available or it failed)
         async with self._terminal_execution_lock:
+            self._sync_agent_sandbox()
             self._active_shell_executor = self.agent_shell_executor
             try:
                 result = await self.agent_shell_executor.run(
@@ -2905,6 +2923,7 @@ class ToolExecutor:
             }
 
         async with self._terminal_execution_lock:
+            self._sync_agent_sandbox()
             self._active_shell_executor = self.agent_shell_executor
             try:
                 result = await self.agent_shell_executor.run_argv(
