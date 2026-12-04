@@ -1461,13 +1461,17 @@ class PhoneLink:
 
         async def send(message):
             if message["type"] == "http.response.start":
+                # A header rides in the same reply as the first body bytes, which is sized by
+                # its body alone: a very long one is left out so the reply still fits (#1977).
                 allowed = {b"content-type", b"content-disposition"}
                 await exchange.events.put(
                     {
                         "type": "headers",
                         "status": message["status"],
                         "headers": [
-                            [k.decode(), v.decode()] for k, v in message.get("headers", []) if k.lower() in allowed
+                            [k.decode(), v.decode()]
+                            for k, v in message.get("headers", [])
+                            if k.lower() in allowed and len(v) <= 1024
                         ],
                     }
                 )
