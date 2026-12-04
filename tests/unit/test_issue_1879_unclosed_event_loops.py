@@ -75,6 +75,26 @@ def _closes(
 
         return contains_reassignment(root)
 
+    def always_exits(statement: ast.stmt) -> bool:
+        if isinstance(statement, ast.Return | ast.Raise | ast.Break | ast.Continue):
+            return True
+        if not isinstance(statement, ast.If):
+            return False
+        if isinstance(statement.test, ast.Constant):
+            branch = statement.body if bool(statement.test.value) else statement.orelse
+            return any(always_exits(child) for child in branch)
+        return bool(statement.orelse) and any(
+            always_exits(child) for child in statement.body
+        ) and any(always_exits(child) for child in statement.orelse)
+
+    def contains_reachable_sequence(statements: list[ast.stmt], root: ast.AST) -> bool:
+        for statement in statements:
+            if contains_reachable_close(statement, root):
+                return True
+            if always_exits(statement):
+                break
+        return False
+
     def contains_reachable_close(node: ast.AST, root: ast.AST) -> bool:
         if node is not root and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
             return False
@@ -107,8 +127,22 @@ def _closes(
                 return True
             if isinstance(node.test, ast.Constant):
                 branch = node.body if bool(node.test.value) else node.orelse
-                return any(contains_reachable_close(child, root) for child in branch)
-        return any(contains_reachable_close(child, root) for child in ast.iter_child_nodes(node))
+                return contains_reachable_sequence(branch, root)
+            return contains_reachable_sequence(node.body, root) or contains_reachable_sequence(
+                node.orelse, root
+            )
+        for _, value in ast.iter_fields(node):
+            if isinstance(value, list):
+                if value and all(isinstance(child, ast.stmt) for child in value):
+                    if contains_reachable_sequence(value, root):
+                        return True
+                else:
+                    for child in value:
+                        if isinstance(child, ast.AST) and contains_reachable_close(child, root):
+                            return True
+            elif isinstance(value, ast.AST) and contains_reachable_close(value, root):
+                return True
+        return False
 
     if isinstance(scope, ast.ClassDef):
         # Fixture setup and teardown are separate methods, so inspect each method body
