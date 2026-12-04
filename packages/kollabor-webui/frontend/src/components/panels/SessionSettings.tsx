@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, RefreshCw } from "lucide-react";
+import { TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, Profile, Session, SessionState } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -204,7 +204,7 @@ export function SessionSettings({
           ) : settings ? (
             <div className="grid gap-1.5">
               <div className="flex items-center gap-2 font-medium">
-                <CheckCircle2 className="size-3.5 text-emerald-500" />
+                <TickCircleFilled className="size-3.5 text-emerald-500" />
                 Connected
               </div>
               <span className="text-muted-foreground break-words">
@@ -263,7 +263,7 @@ export function SessionSettings({
             variant="outline"
             onClick={() => void loadSettings()}
           >
-            <RefreshCw className="size-4" />
+            <RefreshFilled className="size-4" />
             Refresh
           </Button>
           <Button

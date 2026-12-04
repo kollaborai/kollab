@@ -114,16 +114,7 @@ import {
   useAuiState,
   TextMessagePartProvider,
 } from "@assistant-ui/react";
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CheckIcon,
-  CopyIcon,
-  DownloadIcon,
-  MicIcon,
-  MoreHorizontalIcon,
-  SquareIcon,
-} from "lucide-react";
+import { ArrowCircleDownFilled, ArrowUpFilled, TickCircleFilled, CopyFilled, ImportFilled, Microphone2Filled, MoreFilled, StopCircleFilled } from "@aliimam/icons";
 import {
   createContext,
   useContext,
@@ -544,7 +535,7 @@ const ThreadScrollToBottom: FC = () => {
         variant="outline"
         className="aui-thread-scroll-to-bottom z-10 self-center rounded-md p-4 disabled:invisible"
       >
-        <ArrowDownIcon />
+        <ArrowCircleDownFilled />
       </TooltipIconButton>
     </ThreadPrimitive.ScrollToBottom>
   );
@@ -1650,7 +1641,7 @@ const ComposerSlot: FC<{
             className={cn(SLOT_BUTTON, SLOT_SHOWS_MIC)}
             aria-label="Start voice mode"
           >
-            <MicIcon className="size-5" />
+            <Microphone2Filled className="size-5" />
           </TooltipIconButton>
           <TooltipIconButton
             tooltip="Stop Listening"
@@ -1662,7 +1653,7 @@ const ComposerSlot: FC<{
             className={cn(SLOT_BUTTON, SLOT_SHOWS_LISTENING)}
             aria-label="Stop listening"
           >
-            <MicIcon className="size-5 animate-pulse" />
+            <Microphone2Filled className="size-5 animate-pulse" />
           </TooltipIconButton>
         </>
       )}
@@ -1676,7 +1667,7 @@ const ComposerSlot: FC<{
           aria-label="Send message while generating"
           onClick={onSteer}
         >
-          <ArrowUpIcon className="size-5" />
+          <ArrowUpFilled className="size-5" />
         </TooltipIconButton>
       ) : (
         <ComposerPrimitive.Send asChild onClick={onBeforeSend}>
@@ -1688,7 +1679,7 @@ const ComposerSlot: FC<{
             className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND)}
             aria-label="Send message"
           >
-            <ArrowUpIcon className="size-5" />
+            <ArrowUpFilled className="size-5" />
           </TooltipIconButton>
         </ComposerPrimitive.Send>
       )}
@@ -1707,7 +1698,7 @@ const ComposerSlot: FC<{
             onStop();
           }}
         >
-          <SquareIcon className="size-3.5 fill-current" />
+          <StopCircleFilled className="size-3.5 fill-current" />
         </TooltipIconButton>
       ) : permissionStop ? (
         <TooltipIconButton
@@ -1723,7 +1714,7 @@ const ComposerSlot: FC<{
           )}
           aria-label="Stop generating"
         >
-          <SquareIcon className="size-3.5 fill-current" />
+          <StopCircleFilled className="size-3.5 fill-current" />
         </TooltipIconButton>
       ) : null}
       {permissionStop?.error ? (
@@ -1941,10 +1932,10 @@ const AssistantActionBar: FC = () => {
         <ActionBarPrimitive.Copy asChild>
           <TooltipIconButton tooltip="Copy">
             <AuiIf condition={(s) => s.message.isCopied}>
-              <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
+              <TickCircleFilled className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
             </AuiIf>
             <AuiIf condition={(s) => !s.message.isCopied}>
-              <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
+              <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
             </AuiIf>
           </TooltipIconButton>
         </ActionBarPrimitive.Copy>
@@ -1956,7 +1947,7 @@ const AssistantActionBar: FC = () => {
             tooltip="More"
             className="data-[state=open]:bg-accent"
           >
-            <MoreHorizontalIcon />
+            <MoreFilled />
           </TooltipIconButton>
         </ActionBarMorePrimitive.Trigger>
         <ActionBarMorePrimitive.Content
@@ -1968,7 +1959,7 @@ const AssistantActionBar: FC = () => {
           {canUseCompleteTextActions ? (
             <ActionBarPrimitive.ExportMarkdown asChild>
               <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none">
-                <DownloadIcon className="size-4" />
+                <ImportFilled className="size-4" />
                 Export as Markdown
               </ActionBarMorePrimitive.Item>
             </ActionBarPrimitive.ExportMarkdown>
@@ -2229,10 +2220,10 @@ const UserActionBar: FC = () => {
         <ActionBarPrimitive.Copy asChild>
           <TooltipIconButton tooltip="Copy" className="aui-user-action-copy">
             <AuiIf condition={(s) => s.message.isCopied}>
-              <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
+              <TickCircleFilled className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
             </AuiIf>
             <AuiIf condition={(s) => !s.message.isCopied}>
-              <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
+              <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
             </AuiIf>
           </TooltipIconButton>
         </ActionBarPrimitive.Copy>

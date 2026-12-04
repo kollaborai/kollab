@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type { AppRow } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +40,7 @@ export function AppRowItem({
     if (pending) {
       return (
         <Button type="button" size="sm" variant="secondary" disabled>
-          <Loader2 className="animate-spin" />
+          <RefreshFilled className="animate-spin" />
           {PENDING_LABEL[pending] ?? "Working…"}
         </Button>
       );
@@ -75,7 +75,7 @@ export function AppRowItem({
       if (row.actions && !row.actions.includes("remove")) {
         return (
           <span className="inline-flex h-8 items-center gap-1 px-3 text-sm font-medium">
-            <Check className="size-4" />
+            <TickCircleFilled className="size-4" />
             Added
           </span>
         );
@@ -102,7 +102,7 @@ export function AppRowItem({
                 : "inline-flex items-center gap-1 group-hover/row:hidden group-focus-within/row:hidden"
             }
           >
-            <Check />
+            <TickCircleFilled />
             Added
           </span>
           <span

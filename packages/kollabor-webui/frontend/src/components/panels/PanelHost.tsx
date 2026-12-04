@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowLeft, CheckCircle2, RefreshCw } from "lucide-react";
+import { InfoCircleFilled, ArrowCircleLeftFilled, TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type {
   EngineApi,
   PanelAction,
@@ -692,7 +692,7 @@ export function PanelHost({
               disabled={busy}
               onClick={back}
             >
-              <ArrowLeft />
+              <ArrowCircleLeftFilled />
               Back
             </Button>
           ) : null}
@@ -707,7 +707,7 @@ export function PanelHost({
               disabled={busy}
               onClick={refresh}
             >
-              <RefreshCw />
+              <RefreshFilled />
               Refresh
             </Button>
           ) : null}
@@ -723,9 +723,9 @@ export function PanelHost({
             )}
           >
             {message.ok ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+              <TickCircleFilled className="mt-0.5 size-4 shrink-0" />
             ) : (
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <InfoCircleFilled className="mt-0.5 size-4 shrink-0" />
             )}
             <span className="min-w-0 break-words">{message.text}</span>
           </div>
