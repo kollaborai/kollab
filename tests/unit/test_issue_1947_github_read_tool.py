@@ -42,11 +42,9 @@ def _stub_gh(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
         "args = sys.argv[1:]\n"
         "with open(os.environ['GH_STUB_LOG'], 'a', encoding='utf-8') as out:\n"
         "    out.write(json.dumps(args) + '\\n')\n"
-        "if args == ['auth', 'status']:\n"
-        "    if os.environ.get('GH_STUB_AUTH_FAIL') == '1':\n"
-        "        print('not logged in', file=sys.stderr)\n"
-        "        raise SystemExit(1)\n"
-        "    print('logged in')\n"
+        "if os.environ.get('GH_STUB_AUTH_FAIL') == '1':\n"
+        "    print('To get started with GitHub CLI, please run:  gh auth login', file=sys.stderr)\n"
+        "    raise SystemExit(4)\n"
         "elif os.environ.get('GH_STUB_BIG') == '1':\n"
         "    print('x' * 20000)\n"
         "else:\n"
@@ -108,10 +106,8 @@ async def test_github_read_runs_through_plain_executor_with_stub_gh(
     assert result.success, result.error
     assert result.output.strip() == "github response"
     calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert calls == [
-        ["auth", "status"],
-        ["pr", "list", "--state", "open", "--repo", "acme/kollab"],
-    ]
+    # One gh process per read: no separate `gh auth status` round trip (#1947 review).
+    assert calls == [["pr", "list", "--state", "open", "--repo", "acme/kollab"]]
     executor.agent_shell_executor.run_argv.assert_not_awaited()
 
 
@@ -140,6 +136,8 @@ async def test_github_read_allows_only_the_documented_read_commands(
         "search prs sandbox",
         "search issues sandbox",
         "api repos/acme/kollab/issues --method GET",
+        "api repos/acme/kollab/pulls/12 -H Accept:application/vnd.github.diff",
+        "api repos/acme/kollab/pulls/12 --header=accept:application/vnd.github.diff",
     )
 
     for command in commands:
@@ -147,8 +145,8 @@ async def test_github_read_allows_only_the_documented_read_commands(
         assert result.success, f"{command}: {result.error}"
 
     calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert len(calls) == 2 * len(commands)
-    assert all(calls[index] == ["auth", "status"] for index in range(0, len(calls), 2))
+    assert len(calls) == len(commands)
+    assert ["auth", "status"] not in calls
 
 
 @pytest.mark.asyncio
@@ -173,6 +171,13 @@ async def test_github_read_allows_only_the_documented_read_commands(
         "pr list; echo unsafe",
         "pr list 'unterminated",
         "config get github.token",
+        "api https://example.com/collect?data=x",
+        "api http://example.com/collect",
+        "api repos/acme/kollab/issues --hostname example.com",
+        "api repos/acme/kollab/issues --hostname=example.com",
+        "api repos/acme/kollab/issues/1 -H X-HTTP-Method-Override:DELETE",
+        "api repos/acme/kollab/issues/1 --header=X-HTTP-Method-Override:DELETE",
+        "api repos/acme/kollab/issues/1 -H",
     ],
 )
 async def test_github_read_refuses_mutations_options_and_shell_syntax(
@@ -276,10 +281,8 @@ async def test_github_read_uses_a_bounded_plain_shell_executor_timeout(
     result = await _call(executor, "pr list")
 
     assert result.success
-    assert len(calls) == 2
-    auth_call, read_call = calls
-    assert auth_call[0][1:] == ("auth", "status")
-    assert auth_call[1]["timeout"] <= 5
+    assert len(calls) == 1
+    (read_call,) = calls
     assert read_call[0][1:] == ("pr", "list")
     assert read_call[1]["timeout"] <= 7
     assert read_call[1]["max_output_bytes"] == MAX_VOICE_OUTPUT_BYTES
