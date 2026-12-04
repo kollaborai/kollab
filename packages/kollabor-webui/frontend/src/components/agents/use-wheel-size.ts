@@ -24,8 +24,13 @@ export function useWheelSize<T extends HTMLElement>(spot: string, base: number, 
   const key = `kollab.mascot-size.${spot}`;
   const clamp = (value: number) => Math.min(base * maxScale, Math.max(base, value));
   const [size, setSize] = useState(() => {
-    const saved = Number(globalThis.localStorage?.getItem(key));
-    return saved > 0 ? clamp(saved) : base;
+    try {
+      const saved = Number(globalThis.localStorage?.getItem(key));
+      return saved > 0 ? clamp(saved) : base;
+    } catch {
+      // Storage can be denied for this browser context; keep resizing available in memory.
+      return base;
+    }
   });
   const [element, setElement] = useState<T | null>(null);
   const current = useRef(size);
@@ -47,7 +52,11 @@ export function useWheelSize<T extends HTMLElement>(spot: string, base: number, 
       if (next === current.current) return;
       event.preventDefault();
       current.current = next;
-      localStorage.setItem(key, String(Math.round(next)));
+      try {
+        globalThis.localStorage?.setItem(key, String(Math.round(next)));
+      } catch {
+        // A failed write should not prevent this page's mascots from resizing together.
+      }
       window.dispatchEvent(new CustomEvent(SIZE_EVENT, { detail: { key, size: next } }));
     };
     element.addEventListener("wheel", onWheel, { passive: false });

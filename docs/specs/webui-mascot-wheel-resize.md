@@ -56,6 +56,7 @@ Owning UI files: `packages/kollabor-webui/frontend/src/components/agents/Avatar.
 4. A wheel gesture would move past either bound: the size stays at the bound and the event is not prevented, so the page or list can scroll.
 5. Ctrl is held during the wheel gesture: the sizing hook ignores it, leaving browser zoom behavior intact.
 6. No greeting or composer mascot is rendered because no agent is available there: there is no mascot wheel target on that surface.
+7. Browser storage is denied: the mascot uses its base size for this page, and wheel resizing still works for mounted mascots; the size cannot persist across reloads.
 
 ## Decisions
 
@@ -65,7 +66,7 @@ Owning UI files: `packages/kollabor-webui/frontend/src/components/agents/Avatar.
 
 ## Test plan
 
-- `packages/kollabor-webui/frontend/tests/mascot-wheel-size-1933.test.ts`: cover growth and shrinkage, both bounds, the sidebar's lower cap, and accumulation of small trackpad deltas.
+- `packages/kollabor-webui/frontend/tests/mascot-wheel-size-1933.test.ts` and `packages/kollabor-webui/frontend/tests/mascot-wheel-size-storage-1933.test.ts`: cover growth and shrinkage, both bounds, the sidebar's lower cap, accumulation of small trackpad deltas, and resizing when browser storage is denied.
 - Keep the web UI workflow inventory current for every `MascotAvatar` call site.
 - In browser proof, exercise sidebar rows, greeting, and composer at desktop and narrow viewport widths; confirm shared sidebar sizing, persistence, no overlap, and normal scrolling at bounds.
 

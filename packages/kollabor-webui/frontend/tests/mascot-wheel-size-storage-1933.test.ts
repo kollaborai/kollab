@@ -7,10 +7,13 @@ import { useWheelSize } from "../src/components/agents/use-wheel-size";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let roots: Root[] = [];
+const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 afterEach(() => {
   act(() => roots.forEach((root) => root.unmount()));
   roots = [];
   vi.unstubAllGlobals();
+  if (localStorageDescriptor) Object.defineProperty(globalThis, "localStorage", localStorageDescriptor);
+  else Reflect.deleteProperty(globalThis, "localStorage");
 });
 
 function mount() {
