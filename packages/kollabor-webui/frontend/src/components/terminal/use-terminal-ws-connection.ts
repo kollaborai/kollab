@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { codeTerminalUrl, codeToken } from "@/lib/code-fetch";
+import { createTerminalSocket, type TerminalSocket } from "@/components/terminal/terminal-http-socket";
 
 // One terminal session over the engine's /code/terminal WebSocket. Each tab owns one socket.
 // Client sends: auth (always first), open (second), input, resize, close.
@@ -131,7 +132,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 export function createTerminalWsClient(options: TerminalWsClientOptions): TerminalWsClient {
   const { engineSessionId, onState, onOutput, onExit } = options;
   let size = { cols: options.cols, rows: options.rows };
-  let socket: WebSocket | null = null;
+  let socket: TerminalSocket | null = null;
   let ready = false;
   let sessionId: string | null = null;
   let cursor: number | null = null;
@@ -151,7 +152,7 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
   }
 
   // The socket is no longer this client's: it closed, or this client ended it.
-  function release(ws: WebSocket): void {
+  function release(ws: TerminalSocket): void {
     if (socket === ws) socket = null;
     ready = false;
   }
@@ -182,9 +183,9 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
       return;
     }
     const [url, token] = endpoint;
-    let ws: WebSocket;
+    let ws: TerminalSocket;
     try {
-      ws = new WebSocket(url);
+      ws = createTerminalSocket(url, engineSessionId);
     } catch {
       scheduleReconnect();
       return;

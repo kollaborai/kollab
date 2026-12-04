@@ -204,6 +204,27 @@
       ]
     },
     {
+      "name": "Terminal over the request transport",
+      "controls": [
+        "Code panel Terminal screen in a proxied web UI",
+        "terminal input"
+      ],
+      "states": [
+        "attached session opens a terminal link",
+        "typed command sent by request",
+        "output rendered from the poll",
+        "no terminal WebSocket"
+      ],
+      "status": "automated",
+      "suites": [
+        "terminal-request-transport"
+      ],
+      "coverage": [
+        "tests/terminal-request-transport-1896-browser-proof.mjs",
+        "tests/terminal-http-socket-1896.test.ts"
+      ]
+    },
+    {
       "name": "Agent sidebar",
       "controls": [
         "agent rows",
@@ -1684,24 +1705,24 @@
       "src/components/media/gallery-view.tsx:183:23:DownloadIcon",
       "src/components/media/gallery-view.tsx:206:11:SentImages",
       "src/components/media/gallery-view.tsx:210:11:Artifacts",
-      "src/components/media/media-view.tsx:50:10:SessionMediaContext.Provider",
-      "src/components/media/media-view.tsx:88:10:MediaImageContext.Provider",
-      "src/components/media/media-view.tsx:137:11:ImageOff",
-      "src/components/media/media-view.tsx:147:9:ImageIcon",
-      "src/components/media/media-view.tsx:153:5:button",
-      "src/components/media/media-view.tsx:184:16:StoredMessageImage",
-      "src/components/media/media-view.tsx:184:52:InlineMessageImage",
-      "src/components/media/media-view.tsx:196:5:MediaThumb",
-      "src/components/media/media-view.tsx:265:5:MediaViewerContext.Provider",
-      "src/components/media/media-view.tsx:268:9:div",
-      "src/components/media/media-view.tsx:275:11:div",
-      "src/components/media/media-view.tsx:276:13:ViewerImage",
-      "src/components/media/media-view.tsx:279:17:button",
-      "src/components/media/media-view.tsx:286:19:ChevronLeftIcon",
-      "src/components/media/media-view.tsx:293:17:button",
-      "src/components/media/media-view.tsx:300:19:ChevronRightIcon",
-      "src/components/media/media-view.tsx:304:13:button",
-      "src/components/media/media-view.tsx:310:15:XIcon",
+      "src/components/media/media-view.tsx:52:5:SessionMediaContext.Provider",
+      "src/components/media/media-view.tsx:93:10:MediaImageContext.Provider",
+      "src/components/media/media-view.tsx:162:11:ImageOff",
+      "src/components/media/media-view.tsx:172:9:ImageIcon",
+      "src/components/media/media-view.tsx:178:5:button",
+      "src/components/media/media-view.tsx:209:16:StoredMessageImage",
+      "src/components/media/media-view.tsx:209:52:InlineMessageImage",
+      "src/components/media/media-view.tsx:221:5:MediaThumb",
+      "src/components/media/media-view.tsx:296:5:MediaViewerContext.Provider",
+      "src/components/media/media-view.tsx:299:9:div",
+      "src/components/media/media-view.tsx:306:11:div",
+      "src/components/media/media-view.tsx:307:13:ViewerImage",
+      "src/components/media/media-view.tsx:310:17:button",
+      "src/components/media/media-view.tsx:317:19:ChevronLeftIcon",
+      "src/components/media/media-view.tsx:324:17:button",
+      "src/components/media/media-view.tsx:331:19:ChevronRightIcon",
+      "src/components/media/media-view.tsx:335:13:button",
+      "src/components/media/media-view.tsx:341:15:XIcon",
       "src/components/panels/CronJobsPanel.tsx:43:9:p",
       "src/components/panels/CronJobsPanel.tsx:48:11:AlertTriangle",
       "src/components/panels/CronJobsPanel.tsx:63:5:button",
