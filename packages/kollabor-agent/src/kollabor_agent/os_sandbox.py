@@ -185,8 +185,16 @@ def sandbox_argv(
             raise AgentShellSandboxError("OS sandbox requires an existing run folder")
         scratch = _scratch_dir()
         args = [launcher, "-p", _seatbelt_profile(cwd, home, scratch, network_access), *argv]
-        # zsh writes here-documents under TMPPREFIX (default /tmp/zsh), not TMPDIR.
-        return args, {**env, "TMPDIR": str(scratch), "TMPPREFIX": str(scratch / "zsh")}
+        sandbox_env = {
+            **env,
+            "TMPDIR": str(scratch),
+            # zsh writes here-documents under TMPPREFIX (default /tmp/zsh), not TMPDIR.
+            "TMPPREFIX": str(scratch / "zsh"),
+            # ~/.gitconfig is a hidden credential store and git stops at a config file it may
+            # not open. The Linux sandbox shows git an empty file there; this does the same.
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        }
+        return args, sandbox_env
     raise AgentShellSandboxError(
         f"OS sandbox is unavailable on {system or 'this platform'}"
     )

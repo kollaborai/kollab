@@ -38,7 +38,10 @@ not execute the requested command.
   `TMPPREFIX`), denies reading and writing credential stores even when the run
   folder contains them, and optionally denies network operations. It allows
   what a shell needs to run at all: reading kernel information (`sysctl-read`)
-  and writing to `/dev/null` (#1915).
+  and writing to `/dev/null` (#1915). `GIT_CONFIG_GLOBAL` points at `/dev/null`
+  so git runs without opening the hidden `~/.gitconfig`; as on Linux, git then
+  has no global identity, so a commit needs the repository's own `user.name`
+  and `user.email`.
 - `tools.agent_shell_sandbox.network` defaults to `false`.
 - Background terminal session records include the active sandbox and network
   state so terminal session listings can display the policy.
