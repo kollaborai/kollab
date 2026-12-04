@@ -97,6 +97,53 @@ async def test_download_replies_cross_relay_workers(
     )
 
 
+@pytest.mark.asyncio
+async def test_an_oversized_response_header_does_not_stretch_a_reply(setup_link, monkeypatch):
+    # The reply that carries the headers is sized by its body alone, so one very long header
+    # from a route behind the phone would push it past what crosses relay workers.
+    manager, _, host, *_ = setup_link
+
+    async def app(scope, receive, send):
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"text/plain"),
+                    (b"content-disposition", b"attachment; filename=" + b"x" * 60_000),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    monkeypatch.setattr(manager, "app", app)
+    packet = await secure_phone(setup_link, max_chunk=PHONE_REQUESTED_CHUNK, frame_compression=False)
+    sealed = []
+    send_frame = host._send_frame
+
+    async def record(frame, *args, **kwargs):
+        if frame.get("type") == "send":
+            sealed.append(frame["ciphertext"])
+        return await send_frame(frame, *args, **kwargs)
+
+    monkeypatch.setattr(host, "_send_frame", record)
+    identifier = secrets.token_hex(16)
+    await packet(op="start", id=identifier, method="GET", path="/sessions/long-header", headers=[], size=0)
+    await packet(op="run", id=identifier)
+    headers = None
+    body = bytearray()
+    while (event := await packet(op="read", id=identifier))["type"] != "end":
+        if event["type"] == "headers":
+            headers = dict(event["headers"])
+        if event.get("data"):
+            body += base64.b64decode(event["data"])
+        if event.get("end"):
+            break
+    assert headers == {"content-type": "text/plain"}, "the usable header still arrives"
+    assert bytes(body) == b"ok"
+    assert all(_crosses_workers(ciphertext) for ciphertext in sealed), max(map(len, sealed))
+
+
 def test_the_relay_drops_a_longer_message_between_workers():
     assert _crosses_workers("A" * (48 * 1024))
     assert not _crosses_workers("A" * (48 * 1024 + 4))
