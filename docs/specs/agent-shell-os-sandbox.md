@@ -62,6 +62,8 @@ not execute the requested command.
   shell.
 - Unsupported platform: refuse launch because no OS sandbox is implemented.
 - Missing run folder: refuse launch instead of granting a broader writable root.
+- Linux credential symlink inside a home run folder that resolves outside the
+  folder: refuse launch rather than leave the target readable.
 - Malformed sandbox configuration: use network disabled and keep confinement.
 - Repeated shell launch: each process receives the same independent policy.
 

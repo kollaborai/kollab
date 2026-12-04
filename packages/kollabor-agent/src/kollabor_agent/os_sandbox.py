@@ -110,6 +110,10 @@ def _linux_sandbox_argv(
             raise AgentShellSandboxError(
                 "OS sandbox cannot use a credential store as the run folder"
             )
+        if path.is_relative_to(cwd) and path.is_symlink() and not resolved.is_relative_to(cwd):
+            raise AgentShellSandboxError(
+                "OS sandbox cannot mask a credential symlink outside the run folder"
+            )
         if resolved.is_relative_to(cwd):
             # Inside the run folder (a home run folder): it is part of the writable
             # mount, so mask it there. The run folder's own name links to this mount.
