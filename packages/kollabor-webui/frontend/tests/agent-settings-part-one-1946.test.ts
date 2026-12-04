@@ -34,8 +34,8 @@ describe("Agent Settings part one (#1946)", () => {
 
   it("supports optional field groups and renders group navigation", () => {
     const api = read("api.ts");
-    const host = read("components/panels/PanelHost.tsx");
+    const form = read("components/panels/FormPanel.tsx");
     expect(api).toMatch(/group\?: string/);
-    expect(host).toMatch(/field\.group/);
+    expect(form).toMatch(/field\.group/);
   });
 });

@@ -180,7 +180,7 @@ function AgentSidebarItem({ name, children, onHide, onProperties, onDelete, drag
     transition: "transform " + duration + " cubic-bezier(0.2, 0.8, 0.2, 1), opacity " + (reducedMotion ? "1ms" : "100ms 120ms") + " ease-out",
   } : provided.draggableProps.style;
   const items = [
-    ...(onProperties ? [{ label: "Properties", Icon: Setting4Filled, onSelect: onProperties }] : []),
+    ...(onProperties ? [{ label: "Agent Settings", Icon: Setting4Filled, onSelect: onProperties }] : []),
     { label: "Hide Agent", Icon: EyeSlashFilled, onSelect: onHide },
   ];
   return (
