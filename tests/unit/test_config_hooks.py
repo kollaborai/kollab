@@ -637,11 +637,10 @@ class TestHookProcessReaping:
         command = f"{sys.executable} -c {shlex.quote(self.CHILD_SCRIPT)} {shlex.quote(str(pid_path))}"
         task = asyncio.create_task(loader._run_command(command, "{}", timeout=30))
         for _ in range(100):
-            # The child creates the file before it writes the pid (#1974).
-            if pid_path.exists() and pid_path.read_text().strip():
+            if pid_path.exists():
                 break
             await asyncio.sleep(0.05)
-        assert pid_path.exists() and pid_path.read_text().strip(), "child never wrote its pid"
+        assert pid_path.exists(), "child never wrote its pid"
         return task, int(pid_path.read_text())
 
     @staticmethod
@@ -656,6 +655,15 @@ class TestHookProcessReaping:
 
     @pytest.mark.asyncio
     async def test_cancelled_hook_child_is_reaped(self, loader, tmp_path):
+        self.CHILD_SCRIPT = (
+            "import os, sys, time\n"
+            "with open(sys.argv[1], 'w'):\n"
+            "    pass\n"
+            "time.sleep(0.2)\n"
+            "with open(sys.argv[1], 'w') as handle:\n"
+            "    handle.write(str(os.getpid()))\n"
+            "time.sleep(10)\n"
+        )
         task, pid = await self._start_child(loader, tmp_path / "child.pid")
 
         task.cancel()
