@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { hasLucideImport } from "./icons-no-lucide-scanner-1940";
 
 // One icon set in the web UI: @aliimam/icons Filled (#1940). This fails on any PR that brings lucide back.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -17,7 +18,7 @@ function sources(dir: string): string[] {
 describe("one icon set (#1940)", () => {
   it("no web UI source imports lucide-react", () => {
     const offenders = sources(path.join(root, "src"))
-      .filter((file) => /(?:from|import\(|require\()\s*["']lucide-react["']/.test(readFileSync(file, "utf8")))
+      .filter((file) => hasLucideImport(readFileSync(file, "utf8")))
       .map((file) => path.relative(root, file));
     expect(offenders).toEqual([]);
   });
