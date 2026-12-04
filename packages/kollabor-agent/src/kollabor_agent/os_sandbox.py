@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import platform
 import shutil
+import stat
+import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -127,16 +131,91 @@ def _linux_sandbox_argv(
     return args, sandbox_env
 
 
-_scratch: Path | None = None
+_own_scratch: set[Path] = set()
 
 
-def _scratch_dir() -> Path:
-    """One private temp folder per Kollab process: agent shells get it as TMPDIR (here-documents, mktemp)."""
-    global _scratch
-    if _scratch is None or not _scratch.is_dir():
-        _scratch = Path(tempfile.mkdtemp(prefix="kollab-agent-shell-")).resolve()
-        atexit.register(shutil.rmtree, _scratch, ignore_errors=True)
-    return _scratch
+def _scratch_root() -> Path:
+    """The folder that holds every agent shell's temp folder. Every profile hides all of it."""
+    root = Path(tempfile.gettempdir()).resolve() / f"kollab-agent-shells-{os.getuid()}"
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise AgentShellSandboxError("OS sandbox temp folder is not owned by this user")
+    root.chmod(0o700)
+    return root
+
+
+def _owner_alive(name: str) -> bool:
+    try:
+        pid = int(name.split("-", 1)[0])
+    except ValueError:
+        return True  # not ours to judge
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+@lru_cache(maxsize=1)
+def _user_temp_dir() -> Path | None:
+    try:
+        out = subprocess.run(
+            ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, timeout=5, check=False
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(out) if out else None
+
+
+def _seed_tool_cache(scratch: Path) -> None:
+    """Copy the user's xcrun path cache into a new temp folder.
+
+    Apple's /usr/bin tool shims (git, make, clang) keep that cache in TMPDIR; in an empty folder
+    each call runs xcodebuild, which is slow and prints warnings. A copy, never a link: the sandbox
+    may rewrite its own cache but must not change the one unsandboxed tools trust.
+    """
+    user_temp = _user_temp_dir()
+    if user_temp is None:
+        return
+    try:
+        shutil.copyfile(user_temp / "xcrun_db", scratch / "xcrun_db")
+    except OSError:
+        pass  # no cache yet: the first shim call builds one in this folder
+
+
+def _new_scratch() -> Path:
+    """A temp folder for one shell (here-documents, mktemp): no other sandbox can read or write it.
+
+    Removed when the command ends (release_scratch), when Kollab exits, or, after a crash, by the
+    next Kollab process that starts a shell.
+    """
+    root = _scratch_root()
+    for child in root.iterdir():
+        if not _owner_alive(child.name):
+            shutil.rmtree(child, ignore_errors=True)
+    scratch = Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=root)).resolve()
+    _own_scratch.add(scratch)
+    _seed_tool_cache(scratch)
+    return scratch
+
+
+def release_scratch(env: Mapping[str, str]) -> None:
+    """Remove the temp folder sandbox_argv made for this environment; anything else is left alone."""
+    scratch = Path(env.get("TMPDIR") or "/nonexistent").resolve()
+    if scratch in _own_scratch:
+        _own_scratch.discard(scratch)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+@atexit.register
+def _remove_own_scratch() -> None:
+    for scratch in list(_own_scratch):
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 # Kernel values a shell and ordinary tools read at startup: hardware and OS facts. zsh exits 1 and
@@ -179,7 +258,10 @@ def _seatbelt_profile(cwd: Path, home: Path, scratch: Path, network_access: bool
         f"(allow sysctl-read {sysctl})",
         '(allow file-write-data (literal "/dev/null"))',
         f"(allow file-write* (subpath {sb_path(cwd)}))",
-        f"(allow file-write* (subpath {sb_path(scratch)}))",
+        # Every shell's temp folder sits under one root that every profile hides; then this shell's
+        # own folder is opened again. Seatbelt applies the last matching rule.
+        f"(deny file-read* file-write* (subpath {sb_path(scratch.parent)}))",
+        f"(allow file-read* file-write* (subpath {sb_path(scratch)}))",
     ]
     # Seatbelt applies the last matching rule, so these come after every allow: a run folder that
     # holds a credential store (the home folder) does not make that store readable or writable.
@@ -222,7 +304,7 @@ def sandbox_argv(
                 raise AgentShellSandboxError(
                     "OS sandbox cannot use a credential store as the run folder"
                 )
-        scratch = _scratch_dir()
+        scratch = _new_scratch()
         args = [launcher, "-p", _seatbelt_profile(cwd, home, scratch, network_access), *argv]
         sandbox_env = {
             **env,

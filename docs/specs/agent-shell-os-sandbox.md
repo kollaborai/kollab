@@ -14,8 +14,8 @@ folder. File-tool policies do not constrain arbitrary child processes.
 ## Goal and non-goals
 
 Every agent terminal shell is confined by the operating system to read-only host
-files, with write access limited to its run folder and, on macOS, one private
-temp folder. Credential directories are
+files, with write access limited to its run folder and, on macOS, its own
+private temp folder. Credential directories are
 hidden. Network access is disabled by default and can be enabled by the owner.
 Linux uses bubblewrap and macOS uses Seatbelt. If the platform's enforcement
 mechanism is unavailable, the shell fails closed. Other shell entry points such
@@ -35,8 +35,9 @@ not execute the requested command.
 - Linux: bubblewrap mounts the host read-only, makes the run folder writable,
   masks credential stores and optionally unshares the network namespace.
 - macOS: Seatbelt allows reads, restricts writes to the run folder and one
-  private temp folder per Kollab process (the shell's `TMPDIR`, and zsh's
-  `TMPPREFIX`), denies reading and writing credential stores even when the run
+  private temp folder per command (the shell's `TMPDIR`, and zsh's
+  `TMPPREFIX`; no other sandbox can read or write it, and it is removed when
+  the command ends), denies reading and writing credential stores even when the run
   folder contains them, and optionally denies network operations. It allows
   what a shell needs to run at all: a named list of hardware and OS values
   (`sysctl-read`, never the whole tree), writing to `/dev/null`, and starting,
@@ -45,9 +46,9 @@ not execute the requested command.
 - macOS refuses a run folder that is the disk root, a top-level folder, a
   folder that contains the home folder, or a credential store.
 - macOS limits, by design of path rules: a hard link that already exists inside
-  the run folder and points at a credential file is not protected; files in the
-  temp folder are readable by other sandboxed shells of the same user; the temp
-  folder is removed on a normal exit only. `GIT_CONFIG_GLOBAL` points at `/dev/null`
+  the run folder and points at a credential file is not protected. A background
+  session's temp folder lives until Kollab exits; after a crash the next Kollab
+  process removes it. `GIT_CONFIG_GLOBAL` points at `/dev/null`
   so git runs without opening the hidden `~/.gitconfig`; as on Linux, git then
   has no global identity, so a commit needs the repository's own `user.name`
   and `user.email`.
