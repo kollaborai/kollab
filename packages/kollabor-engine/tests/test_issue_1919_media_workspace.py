@@ -14,6 +14,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from kollabor_engine.media_store import bind_queue_handoff, save, save_queue_handoff_media
+from kollabor_engine.routes import artifacts, web_queue
 from kollabor_engine.server import create_app, get_session_registry
 from kollabor_engine.session import EngineSession
 
@@ -45,8 +46,12 @@ def _register(session_id: str, workspace: Path, conversation_id: str) -> EngineS
 
 
 @pytest.fixture
-def workspace(tmp_path: Path):
+def workspace(tmp_path: Path, monkeypatch):
     """A repo folder that is not the engine's own (the test's cwd), with one registered agent."""
+    # A route module first imported while another test patched the registry keeps that stale
+    # binding, so pin the real registry the way test_web_queue_routes.py does.
+    monkeypatch.setattr(artifacts, "get_session_registry", get_session_registry)
+    monkeypatch.setattr(web_queue, "get_session_registry", get_session_registry)
     folder = tmp_path / "repo"
     folder.mkdir()
     assert get_project_data_dir(folder) != get_project_data_dir()

@@ -10,6 +10,7 @@ as every other engine route covers these reads.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query  # type: ignore[import-not-found]
 from fastapi.responses import Response  # type: ignore[import-not-found]
@@ -25,12 +26,50 @@ def _conversations_dir() -> Path:
     return get_project_data_dir() / "conversations"
 
 
+def workspace_scope(session: Any) -> tuple[Path, str] | None:
+    """Where a session's daemon keeps its files: its workspace project folder, keyed by its
+    conversation id (#1919). None for a remote session or one with no conversation yet."""
+    where = getattr(session, "_disk_conversation_dir", None)
+    directory = where() if callable(where) else None
+    conversation_id = getattr(session, "conversation_id", "")
+    if directory is None or not conversation_id:
+        return None
+    return Path(directory), conversation_id
+
+
+def session_scopes(session_id: str, session: Any) -> list[tuple[Path, str]]:
+    """Every (conversations dir, key) holding this session's files, the daemon's copy first.
+
+    The engine also saves some sent images itself, in its own folder under the engine session id,
+    so that scope stays. A daemon opened in another folder than the engine's writes elsewhere.
+    """
+    scopes = [(_conversations_dir(), session_id)]
+    daemon = workspace_scope(session)
+    return [daemon, *scopes] if daemon and daemon != scopes[0] else scopes
+
+
+def _media_dirs() -> list[Path]:
+    """The engine's folder and every live session's workspace folder: a bare ref names no session."""
+    from ..server import get_session_registry
+
+    directories = [_conversations_dir()]
+    for session in list(get_session_registry().values()):
+        scope = workspace_scope(session)
+        if scope and scope[0] not in directories:
+            directories.append(scope[0])
+    return directories
+
+
 @router.get("/{ref}")
 async def get_media(ref: str) -> Response:
-    try:
-        payload, mime = media_store.open_media(_conversations_dir(), ref)
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="Unknown media ref") from None
+    for directory in _media_dirs():
+        try:
+            payload, mime = media_store.open_media(directory, ref)
+            break
+        except FileNotFoundError:
+            continue
+    else:
+        raise HTTPException(status_code=404, detail="Unknown media ref")
     return Response(
         content=payload,
         media_type=mime,
@@ -44,7 +83,13 @@ async def list_media(session_id: str = Query(...)) -> dict:
         media_store._safe_component(session_id)
     except media_store.MediaError:
         raise HTTPException(status_code=400, detail="Bad session id") from None
+    from ..server import get_session_registry
+
+    media: dict[str, dict] = {}
+    for directory, key in session_scopes(session_id, get_session_registry().get(session_id)):
+        for entry in media_store.list_for(directory, key):
+            media.setdefault(entry["ref"], entry)
     return {
         "session_id": session_id,
-        "media": media_store.list_for(_conversations_dir(), session_id),
+        "media": sorted(media.values(), key=lambda entry: entry.get("ts", 0)),
     }
