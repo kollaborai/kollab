@@ -15,21 +15,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
-import {
-  Bell,
-  Bot,
-  Box,
-  ChartColumn,
-  GitBranch,
-  GitPullRequest,
-  Hand,
-  LayoutDashboard,
-  ListChecks,
-  Plug,
-  Puzzle,
-  Rocket,
-  type LucideIcon,
-} from "lucide-react";
+import { NotificationFilled, GhostFilled, BoxFilled, ChartFilled, Hierarchy2Filled, LinkCircleFilled, Like1Filled, Element4Filled, TaskSquareFilled, ElectricityFilled, ComponentFilled, FlashFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PluginPortalScopeContext } from "@/components/ui/plugin-portal-scope";
@@ -40,19 +26,19 @@ import { describePluginError, logPluginFailure, pluginRenderFailureMessage } fro
 
 // ponytail: a short list of lucide names a manifest's `icon` can use; importing lucide's whole set by name
 // would ship every icon. Add names here as plugins need them.
-const ICONS: Readonly<Record<string, LucideIcon>> = {
-  bell: Bell,
-  bot: Bot,
-  box: Box,
-  "chart-column": ChartColumn,
-  "git-branch": GitBranch,
-  "git-pull-request": GitPullRequest,
-  hand: Hand,
-  "layout-dashboard": LayoutDashboard,
-  "list-checks": ListChecks,
-  plug: Plug,
-  puzzle: Puzzle,
-  rocket: Rocket,
+const ICONS: Readonly<Record<string, ComponentType<{ className?: string }>>> = {
+  bell: NotificationFilled,
+  bot: GhostFilled,
+  box: BoxFilled,
+  "chart-column": ChartFilled,
+  "git-branch": Hierarchy2Filled,
+  "git-pull-request": LinkCircleFilled,
+  hand: Like1Filled,
+  "layout-dashboard": Element4Filled,
+  "list-checks": TaskSquareFilled,
+  plug: ElectricityFilled,
+  puzzle: ComponentFilled,
+  rocket: FlashFilled,
 };
 
 /** The icon for a manifest icon name (a puzzle piece for an unknown one), or a component a plugin passed. */
@@ -66,7 +52,7 @@ export function pluginIcon(icon: unknown): ElementType<{ className?: string }> {
   ) {
     return icon as ElementType<{ className?: string }>;
   }
-  return (typeof icon === "string" && ICONS[icon]) || Puzzle;
+  return (typeof icon === "string" && ICONS[icon]) || ComponentFilled;
 }
 
 /** Kollab's own panel for a plugin that failed: Retry, and its error text a click away. */

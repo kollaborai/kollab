@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert, Play, RefreshCw, X } from "lucide-react";
+import { InfoCircleFilled, PlayFilled, RefreshFilled, CloseCircleFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
@@ -97,7 +97,7 @@ function WorkflowMedia({ media, success }: { media: LearnWorkflow["media"]; succ
       )}
       {media.caption || (media.kind === "video" && mediaSource) ? <figcaption className="flex items-start justify-between gap-3 text-xs text-muted-foreground">
         <span>{media.caption?.trim() !== success.trim() ? media.caption : ""}</span>
-        {media.kind === "video" && mediaSource ? <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 gap-1.5 px-2 text-xs" onClick={() => setWatching((value) => !value)}>{!watching ? <Play className="size-3" aria-hidden="true" /> : null}{watching ? "Show preview" : "Watch walkthrough"}</Button> : null}
+        {media.kind === "video" && mediaSource ? <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 gap-1.5 px-2 text-xs" onClick={() => setWatching((value) => !value)}>{!watching ? <PlayFilled className="size-3" aria-hidden="true" /> : null}{watching ? "Show preview" : "Watch walkthrough"}</Button> : null}
       </figcaption> : null}
     </figure>
   );
@@ -161,7 +161,7 @@ export function LearnPage({ route, onNavigate, onExit }: LearnPageProps) {
   return (
     <main aria-label="Learn" className="relative flex h-full min-h-0 min-w-0 flex-col bg-background text-sm text-foreground">
       <TooltipIconButton tooltip="Close Learn" className="absolute right-2 top-2 z-10 size-8" onClick={onExit}>
-        <X className="size-4" aria-hidden="true" />
+        <CloseCircleFilled className="size-4" aria-hidden="true" />
       </TooltipIconButton>
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[12rem_minmax(0,1fr)] md:grid-rows-1">
         <nav aria-label="Learn topics" className="min-w-0 overflow-hidden bg-muted/20 pt-9 md:overflow-y-auto md:pt-0">
@@ -174,14 +174,14 @@ export function LearnPage({ route, onNavigate, onExit }: LearnPageProps) {
         <div ref={topicScrollRef} className="min-h-0 min-w-0 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6 md:px-8">
             {route.kind === "invalid" ? <section className="space-y-3" role="alert">
-              <CircleAlert className="size-5 text-destructive" aria-hidden="true" />
+              <InfoCircleFilled className="size-5 text-destructive" aria-hidden="true" />
               <h1 ref={topicHeadingRef} tabIndex={-1} className="text-lg font-medium outline-none">That topic is not available</h1>
               <p className="text-sm text-muted-foreground">“{route.requestedTopic}” is not a Learn topic. Choose a topic from the menu.</p>
               <Button type="button" variant="outline" onClick={() => onNavigate(LEARN_TOPICS[0].id)}>Browse topics</Button>
             </section> : !topic ? <section role="status" className="space-y-3">
               <h1 ref={topicHeadingRef} tabIndex={-1} className="text-lg font-medium outline-none">Topics are not available in this build</h1>
               <p className="text-sm text-muted-foreground">Refresh the Web UI. If topics are still missing, update the Web UI bundle.</p>
-              <Button type="button" variant="outline" onClick={() => window.location.reload()}><RefreshCw aria-hidden="true" /> Refresh Learn</Button>
+              <Button type="button" variant="outline" onClick={() => window.location.reload()}><RefreshFilled aria-hidden="true" /> Refresh Learn</Button>
             </section> : <>
               <section className="space-y-2 pr-8">
                 <h1 ref={topicHeadingRef} tabIndex={-1} className="text-lg font-medium outline-none">{topic.id === "networks" ? "Connect" : topic.title}</h1>

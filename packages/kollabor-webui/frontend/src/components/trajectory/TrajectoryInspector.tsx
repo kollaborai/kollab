@@ -1,13 +1,6 @@
 import { useEffect, useState } from "react";
-import {
-  ArrowDownUp,
-  BrainCircuit,
-  CircleAlert,
-  FileInput,
-  FileOutput,
-  PanelRight,
-  type LucideIcon,
-} from "lucide-react";
+import type { ComponentType } from "react";
+import { SortFilled, CpuFilled, InfoCircleFilled, DocumentUploadFilled, DocumentDownloadFilled, SidebarRightFilled } from "@aliimam/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { detailTitle, type TrajectoryRecord } from "./trajectory-records";
 import {
@@ -27,14 +20,14 @@ const DETAIL_TABS: Array<{ id: DetailTab; label: string }> = [
   { id: "thinking", label: "Thinking" },
 ];
 
-function detailIcon(tab: DetailTab): LucideIcon {
+function detailIcon(tab: DetailTab): ComponentType<{ className?: string }> {
   switch (tab) {
     case "input":
-      return FileInput;
+      return DocumentUploadFilled;
     case "output":
-      return FileOutput;
+      return DocumentDownloadFilled;
     default:
-      return BrainCircuit;
+      return CpuFilled;
   }
 }
 
@@ -68,7 +61,7 @@ export function TrajectoryInspector({
       >
         <div className="bg-muted/30 flex shrink-0 items-center gap-3 px-4 py-3">
           <div className="text-muted-foreground flex size-8 items-center justify-center">
-            <PanelRight className="size-4" />
+            <SidebarRightFilled className="size-4" />
           </div>
           <div className="min-w-0">
             <p className="text-muted-foreground text-[0.625rem] font-semibold tracking-[0.14em] uppercase">
@@ -80,7 +73,7 @@ export function TrajectoryInspector({
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
           <div className="w-full max-w-xs rounded-2xl bg-background/50 p-5">
             <div className="text-muted-foreground mx-auto flex size-11 items-center justify-center">
-              <PanelRight className="size-5" />
+              <SidebarRightFilled className="size-5" />
             </div>
             <p className="mt-4 text-sm font-semibold">Inspect a Record</p>
             <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
@@ -88,7 +81,7 @@ export function TrajectoryInspector({
             </p>
             <div className="text-muted-foreground mt-4 flex items-center justify-center gap-2 text-[0.625rem]">
               <span className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-2 py-1 font-mono">
-                <ArrowDownUp className="size-3" />
+                <SortFilled className="size-3" />
                 ↑ ↓ navigate
               </span>
               <span className="rounded-md bg-muted/70 px-2 py-1 font-mono">
@@ -113,7 +106,7 @@ export function TrajectoryInspector({
       <div className="bg-muted/30 flex shrink-0 flex-col gap-3 p-4">
         <div className="flex items-start gap-3">
           <div className="text-muted-foreground flex size-8 shrink-0 items-center justify-center">
-            <PanelRight className="size-4" />
+            <SidebarRightFilled className="size-4" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-muted-foreground text-[0.625rem] font-semibold tracking-[0.14em] uppercase">
@@ -129,7 +122,7 @@ export function TrajectoryInspector({
           </div>
           {record.isError && (
             <span className="text-destructive flex shrink-0 items-center gap-1 text-xs font-medium">
-              <CircleAlert className="size-3" />
+              <InfoCircleFilled className="size-3" />
               Error
             </span>
           )}
