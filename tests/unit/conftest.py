@@ -1,5 +1,8 @@
 """Fixtures shared by several tests/unit modules."""
 
+import gc
+import warnings
+
 import pytest
 
 from kollabor_config import config_utils
@@ -86,3 +89,18 @@ def _private_prompt_compositions(monkeypatch, tmp_path_factory):
     folder = tmp_path_factory.mktemp("prompt-compositions")
     monkeypatch.setenv("KOLLAB_PROMPT_LIBRARIES_DIR", str(folder / "libraries"))
     monkeypatch.setenv("KOLLAB_PROMPT_ROLES_DIR", str(folder / "roles"))
+
+
+@pytest.fixture
+def no_unclosed_resources():
+    """Fail when a test leaves a ResourceWarning-producing resource unclosed."""
+    yield
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        gc.collect()
+    messages = [
+        str(warning.message)
+        for warning in caught
+        if issubclass(warning.category, ResourceWarning)
+    ]
+    assert not messages, "resources left unclosed: " + "; ".join(messages)

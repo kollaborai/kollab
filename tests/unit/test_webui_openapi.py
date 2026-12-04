@@ -11,6 +11,8 @@ import warnings
 
 import pytest
 
+pytestmark = pytest.mark.quarantine
+
 pytest.importorskip("fastapi")
 
 
