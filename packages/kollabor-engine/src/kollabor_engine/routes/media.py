@@ -115,16 +115,32 @@ def _without_upload_mirrors(entries: list[dict]) -> list[dict]:
     """Drop the model-upload copy of a picture whose queue hand-off copy is listed (#1924).
 
     One send stores both copies of the same bytes. The same picture sent twice has two queue
-    copies, so each upload copy cancels one earlier queue copy; an upload copy with none stays.
+    copies, so each matching upload cancels one queue copy; an unpaired upload stays listed.
     """
-    unmatched: dict[object, int] = {}
-    kept = []
-    for entry in entries:  # oldest first
+    queue_counts: dict[str, int] = {}
+    upload_counts: dict[str, int] = {}
+    for entry in entries:
         digest = entry.get("sha256")
+        if not isinstance(digest, str):
+            continue
         if entry.get("queue_request_id"):
-            unmatched[digest] = unmatched.get(digest, 0) + 1
-        elif entry.get("managed_upload_id") and unmatched.get(digest):
-            unmatched[digest] -= 1
+            queue_counts[digest] = queue_counts.get(digest, 0) + 1
+        elif entry.get("managed_upload_id"):
+            upload_counts[digest] = upload_counts.get(digest, 0) + 1
+
+    mirrors = {
+        digest: min(count, upload_counts.get(digest, 0))
+        for digest, count in queue_counts.items()
+    }
+    kept = []
+    for entry in entries:
+        digest = entry.get("sha256")
+        if (
+            isinstance(digest, str)
+            and entry.get("managed_upload_id")
+            and mirrors.get(digest, 0)
+        ):
+            mirrors[digest] -= 1
             continue
         kept.append(entry)
     return kept
