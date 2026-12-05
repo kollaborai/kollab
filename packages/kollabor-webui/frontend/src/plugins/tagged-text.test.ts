@@ -24,6 +24,10 @@ describe("plugin tagged text", () => {
     const text = ">     <card>example</card>";
     expect(splitPluginTags(text, ["card"])).toEqual([{ type: "text", text }]);
   });
+  it("keeps single-line indented code on the Markdown masking path", () => {
+    const text = "    <card>example</card>";
+    expect(splitPluginTags(text, ["card"])).toEqual([{ type: "text", text }]);
+  });
   it("keeps inline-code protection across a lazy blockquote continuation", () => {
     const text = "> `<card>literal</card>\nlazy continuation\n> still inside code span`";
     expect(splitPluginTags(text, ["card"])).toEqual([{ type: "text", text }]);
