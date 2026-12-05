@@ -86,10 +86,10 @@ describe("settings pages follow the design, round 2 (#2038)", () => {
     await act(async () => root.render(<CronJobsPanel api={api} />));
     await act(async () => {});
 
-    const refresh = host.querySelector('button[aria-label="Refresh"]');
+    const refresh = host.querySelector('button[aria-label="Refresh cron jobs"]');
     expect(host.textContent).toContain("Agent Cron Jobs");
     expect(refresh).toBeTruthy();
     expect(refresh?.textContent?.trim()).toBe("");
-    expect(host.querySelector('button[aria-label="Refresh cron jobs"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Refresh schedules"]')).toBeTruthy();
   });
 });
