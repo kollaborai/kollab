@@ -661,6 +661,11 @@ anchor, status = int(sys.argv[1]), int(sys.argv[2])
 pid = os.fork()
 if pid == 0:
     os.close(status)
+    # Let go of the adapter's pipes before the anchor's interpreter starts,
+    # so a failed exec reaches end-of-file at once, not after that startup.
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
     anchor_env = dict(os.environ)
     anchor_env.pop("KOLLAB_ACP_OWNER_TOKEN", None)
     anchor_script = '''
@@ -669,9 +674,6 @@ anchor = int(sys.argv[1])
 os.setpgid(0, 0)
 for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(signum, signal.SIG_IGN)
-null = os.open(os.devnull, os.O_RDWR)
-for fd in (0, 1, 2):
-    os.dup2(null, fd)
 try:
     while os.read(anchor, 1):
         pass
