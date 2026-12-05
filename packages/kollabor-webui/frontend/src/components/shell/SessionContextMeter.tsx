@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import type { EngineApi, SessionContext } from "@/api";
 import { ApiError } from "@/api";
-import { CloseCircleFilled, RotateLeftFilled, SpeedometerFilled } from "@aliimam/icons";
+import {
+  CloseCircleFilled,
+  RotateLeftFilled,
+  SpeedometerFilled,
+} from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 
 const formatTokens = (tokens: number | null | undefined) => {
   if (tokens == null) return "—";
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 ? 1 : 0)}M`;
+  if (tokens >= 1_000_000)
+    return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 ? 1 : 0)}M`;
   if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
   return String(tokens);
 };
@@ -20,7 +28,8 @@ const HARD_CAP = 272_000;
 const SNAP = 5_000;
 
 function unavailableReason(error: unknown) {
-  if (error instanceof ApiError && error.status === 409) return "Agent is not running";
+  if (error instanceof ApiError && error.status === 409)
+    return "Agent is not running";
   return "Context is unavailable";
 }
 
@@ -44,7 +53,10 @@ function ContextCard({
   percent: number;
   onClose: () => void;
   onCompact: () => void;
-  onSaveThreshold: (tokens: number | null, scope: "session" | "loadout") => Promise<SessionContext>;
+  onSaveThreshold: (
+    tokens: number | null,
+    scope: "session" | "loadout",
+  ) => Promise<SessionContext>;
   busy: boolean;
   compacted: boolean;
   result: string;
@@ -53,18 +65,30 @@ function ContextCard({
 }) {
   const hardLimit = Math.min(windowSize, context.hard_cap ?? HARD_CAP);
   const floor = Math.min(FLOOR, hardLimit);
-  const serverThreshold = context.threshold ?? Math.min(windowSize * 0.75, hardLimit);
-  const [threshold, setThreshold] = useState(Math.min(serverThreshold, hardLimit));
+  const serverThreshold =
+    context.threshold ?? Math.min(windowSize * 0.75, hardLimit);
+  const [threshold, setThreshold] = useState(
+    Math.min(serverThreshold, hardLimit),
+  );
   const [scope, setScope] = useState<"session" | "loadout">("session");
   const [moved, setMoved] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef(false);
   const thresholdRef = useRef(threshold);
   const keyTimer = useRef<number | null>(null);
-  const canEdit = context.window != null && context.threshold_source != null && context.enabled !== false;
-  const showControls = moved || context.threshold_source === "session" || context.threshold_source === "loadout";
+  const canEdit =
+    context.window != null &&
+    context.threshold_source != null &&
+    context.enabled !== false;
+  const showControls =
+    moved ||
+    context.threshold_source === "session" ||
+    context.threshold_source === "loadout";
   useEffect(() => {
-    const next = Math.min(context.threshold ?? Math.min(windowSize * 0.75, hardLimit), hardLimit);
+    const next = Math.min(
+      context.threshold ?? Math.min(windowSize * 0.75, hardLimit),
+      hardLimit,
+    );
     setThreshold(next);
     thresholdRef.current = next;
   }, [context.threshold, windowSize, hardLimit]);
@@ -72,24 +96,45 @@ function ContextCard({
     if (context.threshold_source === "session") setScope("session");
     if (context.threshold_source === "loadout") setScope("loadout");
   }, [context.threshold_source]);
-  useEffect(() => () => { if (keyTimer.current != null) window.clearTimeout(keyTimer.current); }, []);
+  useEffect(
+    () => () => {
+      if (keyTimer.current != null) window.clearTimeout(keyTimer.current);
+    },
+    [],
+  );
   const hardPercent = Math.min(100, (hardLimit / windowSize) * 100);
-  const thresholdPercent = Math.min(100, Math.max(0, (threshold / windowSize) * 100));
+  const thresholdPercent = Math.min(
+    100,
+    Math.max(0, (threshold / windowSize) * 100),
+  );
   const automatic = context.threshold_source === "automatic";
-  const heldAtLimit = automatic && context.threshold != null && context.threshold < windowSize * 0.75;
+  const heldAtLimit =
+    automatic &&
+    context.threshold != null &&
+    context.threshold < windowSize * 0.75;
 
-  const commitThreshold = async (tokens: number | null, selectedScope = scope) => {
+  const commitThreshold = async (
+    tokens: number | null,
+    selectedScope = scope,
+  ) => {
     setResult("");
     try {
       const next = await onSaveThreshold(tokens, selectedScope);
-      const value = Math.min(next.threshold ?? Math.min(windowSize * 0.75, hardLimit), hardLimit);
+      const value = Math.min(
+        next.threshold ?? Math.min(windowSize * 0.75, hardLimit),
+        hardLimit,
+      );
       thresholdRef.current = value;
       setThreshold(value);
       setResult("");
     } catch (error) {
-      const rollback = Math.min(context.threshold ?? Math.min(windowSize * 0.75, hardLimit), hardLimit);
+      const rollback = Math.min(
+        context.threshold ?? Math.min(windowSize * 0.75, hardLimit),
+        hardLimit,
+      );
       thresholdRef.current = rollback;
       setThreshold(rollback);
+      setScope(scope);
       setResult(error instanceof Error ? error.message : String(error));
     }
   };
@@ -97,8 +142,14 @@ function ContextCard({
   const updatePointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     const bounds = barRef.current?.getBoundingClientRect();
     if (!bounds?.width) return;
-    const ratio = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-    const next = Math.max(floor, Math.min(hardLimit, Math.round((ratio * windowSize) / SNAP) * SNAP));
+    const ratio = Math.max(
+      0,
+      Math.min(1, (event.clientX - bounds.left) / bounds.width),
+    );
+    const next = Math.max(
+      floor,
+      Math.min(hardLimit, Math.round((ratio * windowSize) / SNAP) * SNAP),
+    );
     thresholdRef.current = next;
     setThreshold(next);
     setMoved(true);
@@ -108,8 +159,10 @@ function ContextCard({
     if (!canEdit) return;
     const step = event.shiftKey ? 25_000 : SNAP;
     let next: number | null = null;
-    if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = thresholdRef.current - step;
-    if (event.key === "ArrowRight" || event.key === "ArrowUp") next = thresholdRef.current + step;
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown")
+      next = thresholdRef.current - step;
+    if (event.key === "ArrowRight" || event.key === "ArrowUp")
+      next = thresholdRef.current + step;
     if (event.key === "PageDown") next = thresholdRef.current - 25_000;
     if (event.key === "PageUp") next = thresholdRef.current + 25_000;
     if (event.key === "Home") next = floor;
@@ -121,7 +174,9 @@ function ContextCard({
     setThreshold(next);
     setMoved(true);
     if (keyTimer.current != null) window.clearTimeout(keyTimer.current);
-    keyTimer.current = window.setTimeout(() => { void commitThreshold(next); }, 400);
+    keyTimer.current = window.setTimeout(() => {
+      void commitThreshold(next);
+    }, 400);
   };
 
   const reset = () => {
@@ -143,8 +198,19 @@ function ContextCard({
     >
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-semibold">Context</h3>
-        <span className="text-muted-foreground ml-auto text-[11px] tabular-nums">{formatTokens(used)} / {formatTokens(windowSize)} · {Math.round(percent)}%</span>
-        <Button type="button" variant="ghost" size="icon" aria-label="Close context" title="Close" onClick={onClose} className="text-muted-foreground -mr-1 size-6">
+        <span className="text-muted-foreground ml-auto text-[11px] tabular-nums">
+          {formatTokens(used)} / {formatTokens(windowSize)} ·{" "}
+          {Math.round(percent)}%
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Close context"
+          title="Close"
+          onClick={onClose}
+          className="text-muted-foreground -mr-1 size-6"
+        >
           <CloseCircleFilled className="size-3.5" />
         </Button>
       </div>
@@ -165,11 +231,17 @@ function ContextCard({
           event.currentTarget.setPointerCapture(event.pointerId);
           updatePointer(event);
         }}
-        onPointerMove={(event) => { if (dragRef.current) updatePointer(event); }}
+        onPointerMove={(event) => {
+          if (dragRef.current) updatePointer(event);
+        }}
         onPointerUp={(event) => {
           if (!dragRef.current) return;
           dragRef.current = false;
-          if (event.currentTarget.hasPointerCapture(event.pointerId) && typeof event.currentTarget.releasePointerCapture === "function") event.currentTarget.releasePointerCapture(event.pointerId);
+          if (
+            event.currentTarget.hasPointerCapture(event.pointerId) &&
+            typeof event.currentTarget.releasePointerCapture === "function"
+          )
+            event.currentTarget.releasePointerCapture(event.pointerId);
           void commitThreshold(thresholdRef.current);
         }}
         onPointerCancel={() => {
@@ -177,49 +249,144 @@ function ContextCard({
           dragRef.current = false;
           void commitThreshold(thresholdRef.current);
         }}
-        className={cn("relative h-3 touch-none rounded-full bg-muted", canEdit ? "cursor-pointer" : "cursor-default")}
+        className={cn(
+          "relative h-3 touch-none rounded-full bg-muted",
+          canEdit ? "cursor-pointer" : "cursor-default",
+        )}
       >
         {hardPercent < 100 ? (
-          <div aria-hidden="true" title="Past the hard limit" className="absolute inset-y-0 right-0" style={{ left: `${hardPercent}%`, backgroundImage: "repeating-linear-gradient(135deg, transparent 0 2px, color-mix(in srgb, var(--foreground) 32%, transparent) 2px 4px)" }} />
+          <div
+            aria-hidden="true"
+            title="Past the hard limit"
+            className="absolute inset-y-0 right-0"
+            style={{
+              left: `${hardPercent}%`,
+              backgroundImage:
+                "repeating-linear-gradient(135deg, transparent 0 2px, color-mix(in srgb, var(--foreground) 32%, transparent) 2px 4px)",
+            }}
+          />
         ) : null}
-        <div className="bg-highlight absolute inset-y-0 left-0 rounded-full" style={{ width: `${percent}%` }} />
-        <span aria-hidden="true" className="bg-foreground/70 absolute inset-y-[-2px] z-10 w-0.5 -translate-x-1/2 rounded-full" style={{ left: `${thresholdPercent}%` }} />
+        <div
+          className="bg-highlight absolute inset-y-0 left-0 rounded-full"
+          style={{ width: `${percent}%` }}
+        />
+        <span
+          aria-hidden="true"
+          className="bg-foreground/70 absolute inset-y-[-2px] z-10 w-0.5 -translate-x-1/2 rounded-full"
+          style={{ left: `${thresholdPercent}%` }}
+        />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11px]">
-        <span className="font-medium whitespace-nowrap">Compacts at {formatTokens(threshold)}</span>
-        <span className="text-muted-foreground whitespace-nowrap">{formatTokens(hardLimit)} hard limit</span>
+        <span className="font-medium whitespace-nowrap">
+          Compacts at {formatTokens(threshold)}
+        </span>
+        <span className="text-muted-foreground whitespace-nowrap">
+          {formatTokens(hardLimit)} hard limit
+        </span>
       </div>
       <p className="text-muted-foreground m-0 text-[11px]">
-        {automatic ? heldAtLimit ? `Automatic: held at the ${formatTokens(hardLimit)} limit` : "Automatic: 75% of the window" : `Threshold source: ${context.threshold_source ?? "unavailable"}`}
+        {automatic
+          ? heldAtLimit
+            ? `Automatic: held at the ${formatTokens(hardLimit)} limit`
+            : "Automatic: 75% of the window"
+          : `Threshold source: ${context.threshold_source ?? "unavailable"}`}
         {automatic ? <span className="sr-only"> automatic</span> : null}
       </p>
       {showControls ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div role="group" aria-label="Threshold scope" className={segmentedTrack}>
-            <button type="button" aria-pressed={scope === "session"} disabled={!canEdit} className={segmentedItem(scope === "session")} onClick={() => { setScope("session"); void commitThreshold(thresholdRef.current, "session"); }}>This Agent</button>
-            <button type="button" aria-pressed={scope === "loadout"} disabled={!canEdit} className={segmentedItem(scope === "loadout")} onClick={() => { setScope("loadout"); void commitThreshold(thresholdRef.current, "loadout"); }}>Loadout</button>
+          <div
+            role="group"
+            aria-label="Threshold scope"
+            className={segmentedTrack}
+          >
+            <button
+              type="button"
+              aria-pressed={scope === "session"}
+              disabled={!canEdit}
+              className={segmentedItem(scope === "session")}
+              onClick={() => {
+                setScope("session");
+                void commitThreshold(thresholdRef.current, "session");
+              }}
+            >
+              This Agent
+            </button>
+            <button
+              type="button"
+              aria-pressed={scope === "loadout"}
+              disabled={!canEdit}
+              className={segmentedItem(scope === "loadout")}
+              onClick={() => {
+                setScope("loadout");
+                void commitThreshold(thresholdRef.current, "loadout");
+              }}
+            >
+              Loadout
+            </button>
           </div>
-          <Button type="button" variant="ghost" size="sm" disabled={!canEdit} onClick={reset} className="h-7 px-2 text-xs">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={!canEdit}
+            onClick={reset}
+            className="h-7 px-2 text-xs"
+          >
             <RotateLeftFilled className="size-3.5" /> Reset To Automatic
           </Button>
         </div>
       ) : null}
-      <Button type="button" size="sm" variant="secondary" disabled={busy || compacted || context.status === "compacting"} onClick={onCompact} className="h-7 w-full text-xs">
-        {busy || context.status === "compacting" ? "Compacting…" : compacted ? "Compacted" : "Compact Now"}
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={busy || compacted || context.status === "compacting"}
+        onClick={onCompact}
+        className="h-7 w-full text-xs"
+      >
+        {busy || context.status === "compacting"
+          ? "Compacting…"
+          : compacted
+            ? "Compacted"
+            : "Compact Now"}
       </Button>
-      {result ? <p role="status" className={cn("m-0 break-words text-[11px]", result.toLowerCase().includes("failed") ? "text-destructive" : "text-muted-foreground")}>{result}</p> : null}
+      {result ? (
+        <p
+          role="status"
+          className={cn(
+            "m-0 break-words text-[11px]",
+            result.toLowerCase().includes("failed")
+              ? "text-destructive"
+              : "text-muted-foreground",
+          )}
+        >
+          {result}
+        </p>
+      ) : null}
     </section>
   );
 }
 
-export function SessionContextMeter({ api, sessionId, cardHost, cardSurface = "panel" }: { api: EngineApi; sessionId: string; cardHost?: HTMLElement | null; cardSurface?: "panel" | "sheet" | "peek" }) {
+export function SessionContextMeter({
+  api,
+  sessionId,
+  cardHost,
+  cardSurface = "panel",
+}: {
+  api: EngineApi;
+  sessionId: string;
+  cardHost?: HTMLElement | null;
+  cardSurface?: "panel" | "sheet" | "peek";
+}) {
   const [context, setContext] = useState<SessionContext | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [compacted, setCompacted] = useState(false);
   const [result, setResult] = useState("");
-  const saveQueue = useRef<Promise<SessionContext>>(Promise.resolve(null as unknown as SessionContext));
+  const saveQueue = useRef<Promise<SessionContext>>(
+    Promise.resolve(null as unknown as SessionContext),
+  );
   const writeGeneration = useRef(0);
 
   useEffect(() => {
@@ -233,20 +400,30 @@ export function SessionContextMeter({ api, sessionId, cardHost, cardSurface = "p
         if (!current) return;
         setContext(value);
         if (value.status === "unavailable" || value.used == null) {
-          setReason(value.status === "unavailable" && value.source === "daemon" ? "Context is unavailable" : "Context usage is unavailable");
+          setReason(
+            value.status === "unavailable" && value.source === "daemon"
+              ? "Context is unavailable"
+              : "Context usage is unavailable",
+          );
         }
       },
       (error: unknown) => {
         if (current) setReason(unavailableReason(error));
       },
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [api, sessionId]);
 
   const used = context?.used ?? null;
   const windowSize = context?.window ?? context?.hard_cap ?? null;
-  const percent = used != null && windowSize ? Math.max(0, Math.min(100, used / windowSize * 100)) : 0;
-  const available = !reason && context != null && context.status !== "unavailable";
+  const percent =
+    used != null && windowSize
+      ? Math.max(0, Math.min(100, (used / windowSize) * 100))
+      : 0;
+  const available =
+    !reason && context != null && context.status !== "unavailable";
 
   const compact = async () => {
     setBusy(true);
@@ -263,9 +440,14 @@ export function SessionContextMeter({ api, sessionId, cardHost, cardSurface = "p
     }
   };
 
-  const saveThreshold = (tokens: number | null, scope: "session" | "loadout") => {
+  const saveThreshold = (
+    tokens: number | null,
+    scope: "session" | "loadout",
+  ) => {
     const generation = ++writeGeneration.current;
-    const queued = saveQueue.current.catch(() => context as SessionContext).then(() => api.setContextThreshold(sessionId, tokens, scope));
+    const queued = saveQueue.current
+      .catch(() => context as SessionContext)
+      .then(() => api.setContextThreshold(sessionId, tokens, scope));
     saveQueue.current = queued;
     return queued.then((value) => {
       if (generation === writeGeneration.current) setContext(value);
@@ -273,23 +455,26 @@ export function SessionContextMeter({ api, sessionId, cardHost, cardSurface = "p
     });
   };
 
-  const label = available ? `Context: ${formatTokens(used)} / ${formatTokens(windowSize)}` : "Context unavailable";
-  const card = expanded && available && context ? (
-    <ContextCard
-      context={context}
-      used={used ?? 0}
-      windowSize={windowSize ?? 0}
-      percent={percent}
-      onClose={() => setExpanded(false)}
-      onCompact={() => void compact()}
-      onSaveThreshold={saveThreshold}
-      busy={busy}
-      compacted={compacted}
-      result={result}
-      setResult={setResult}
-      surface={cardSurface}
-    />
-  ) : null;
+  const label = available
+    ? `Context: ${formatTokens(used)} / ${formatTokens(windowSize)}`
+    : "Context unavailable";
+  const card =
+    expanded && available && context ? (
+      <ContextCard
+        context={context}
+        used={used ?? 0}
+        windowSize={windowSize ?? 0}
+        percent={percent}
+        onClose={() => setExpanded(false)}
+        onCompact={() => void compact()}
+        onSaveThreshold={saveThreshold}
+        busy={busy}
+        compacted={compacted}
+        result={result}
+        setResult={setResult}
+        surface={cardSurface}
+      />
+    ) : null;
 
   return (
     <>
@@ -305,22 +490,45 @@ export function SessionContextMeter({ api, sessionId, cardHost, cardSurface = "p
           "h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11",
           expanded && "bg-accent text-accent-foreground",
         )}
-        onClick={() => { if (available) setExpanded((open) => !open); }}
+        onClick={() => {
+          if (available) setExpanded((open) => !open);
+        }}
       >
         <SpeedometerFilled className="size-3.5 shrink-0" />
         <span className="shrink-0">Context</span>
         {available ? (
           <>
-            <span aria-hidden="true" className="bg-muted relative mx-1 h-1.5 min-w-8 flex-1 overflow-hidden rounded-full">
-              <span className="bg-highlight absolute inset-y-0 left-0 rounded-full" style={{ width: `${percent}%` }} />
-              {context?.threshold != null && windowSize ? <span className="bg-foreground/70 absolute inset-y-[-2px] z-10 w-0.5 -translate-x-1/2 rounded-full" style={{ left: `${Math.min(100, (Math.min(context.threshold, context.hard_cap ?? windowSize) / windowSize) * 100)}%` }} /> : null}
+            <span
+              aria-hidden="true"
+              className="bg-muted relative mx-1 h-1.5 min-w-8 flex-1 overflow-hidden rounded-full"
+            >
+              <span
+                className="bg-highlight absolute inset-y-0 left-0 rounded-full"
+                style={{ width: `${percent}%` }}
+              />
+              {context?.threshold != null && windowSize ? (
+                <span
+                  className="bg-foreground/70 absolute inset-y-[-2px] z-10 w-0.5 -translate-x-1/2 rounded-full"
+                  style={{
+                    left: `${Math.min(100, (Math.min(context.threshold, context.hard_cap ?? windowSize) / windowSize) * 100)}%`,
+                  }}
+                />
+              ) : null}
             </span>
-            <span className="text-muted-foreground shrink-0 tabular-nums">{Math.round(percent)}%</span>
-            <span className="sr-only">{formatTokens(used)} / {formatTokens(windowSize)}</span>
+            <span className="text-muted-foreground shrink-0 tabular-nums">
+              {Math.round(percent)}%
+            </span>
+            <span className="sr-only">
+              {formatTokens(used)} / {formatTokens(windowSize)}
+            </span>
           </>
-        ) : <span className="text-muted-foreground ml-auto truncate">{reason ?? "Loading…"}</span>}
+        ) : (
+          <span className="text-muted-foreground ml-auto truncate">
+            {reason ?? "Loading…"}
+          </span>
+        )}
       </Button>
-      {cardHost ? card ? createPortal(card, cardHost) : null : card}
+      {cardHost ? (card ? createPortal(card, cardHost) : null) : card}
     </>
   );
 }
