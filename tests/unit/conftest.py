@@ -10,6 +10,12 @@ _REAL_CONFIG_DIR = config_utils.get_config_directory()
 
 
 @pytest.fixture(autouse=True)
+def _stable_runtime_channel(monkeypatch):
+    """Use stable defaults unless a test explicitly selects dev."""
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_halt_launch_entry():
     """Each test starts with no launch entry (#642).
 

@@ -590,14 +590,29 @@ def test_the_real_command_serves_and_a_restart_keeps_the_identity(tmp_path):
                 process.stdout.close()
             assert process.stdout.closed
     assert keys[0] == keys[1]
-    assert (tmp_path / ".kollab" / "relay" / domain.replace(":", "-") / "service.key").exists()
+    assert (
+        tmp_path
+        / ".kollab-dev"
+        / ".kollab"
+        / "relay"
+        / domain.replace(":", "-")
+        / "service.key"
+    ).exists()
 
 
 def test_stopping_the_command_takes_the_relay_out_of_the_key_file(tmp_path, monkeypatch):
     domain, port = f"localhost:{_free_port()}", _free_port()
-    monkeypatch.setenv("HOME", str(tmp_path))
+    dev_home = tmp_path / ".kollab-dev"
+    monkeypatch.setenv("HOME", str(dev_home))
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
+    monkeypatch.setenv("KOLLAB_RUNTIME_ORIGINAL_HOME", str(tmp_path))
     key_file = parse("--domain", domain, "--port", str(port)).key_file
-    env = {**os.environ, "HOME": str(tmp_path), "KOLLAB_NO_KEYRING": "1", "PYTHONUNBUFFERED": "1"}
+    env = {
+        **os.environ,
+        "HOME": str(dev_home),
+        "KOLLAB_NO_KEYRING": "1",
+        "PYTHONUNBUFFERED": "1",
+    }
     command = [sys.executable, "kollabor_cli_main.py", "relay", "serve", "--domain", domain, "--port", str(port)]
     process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
     try:
