@@ -27,6 +27,7 @@ const PHONE_DIAGNOSTIC_EVENTS = new Set([
   "visibility_hidden",
   "visibility_visible",
   "online",
+  "wake_probe",
   "offline",
   "load_failure",
   "render_failure",
@@ -188,16 +189,16 @@ export class WireSequence {
 // bounded replay window rather than treating every reordered reply as a replay.
 export class ReplySequenceWindow {
   private highest = -1;
-  private seen = new Set<number>();
+  private seen = Array<number>(512).fill(-1);
 
   accept(sequence: unknown): boolean {
     if (typeof sequence !== "number" || !Number.isSafeInteger(sequence) ||
-        sequence < 0 || sequence <= this.highest - 512 || this.seen.has(sequence))
+        sequence < 0 || sequence <= this.highest - 512)
       return false;
+    const index = sequence % this.seen.length;
+    if (this.seen[index] === sequence) return false;
     this.highest = Math.max(this.highest, sequence);
-    this.seen.add(sequence);
-    for (const value of this.seen)
-      if (value <= this.highest - 512) this.seen.delete(value);
+    this.seen[index] = sequence;
     return true;
   }
 }
@@ -210,7 +211,18 @@ export class ReplySequenceWindow {
 export class RequestSlots {
   private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0 };
   private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0 };
-  private waiters: Array<{ lane: RequestLane; wake: () => void }> = [];
+  private waiters: Array<{
+    lane: RequestLane;
+    wake: () => void;
+    signal?: AbortSignal;
+    abort?: () => void;
+  }> = [];
+
+  private admit(waiter: (typeof this.waiters)[number]) {
+    waiter.signal?.removeEventListener("abort", waiter.abort!);
+    this.active[waiter.lane] += 1;
+    waiter.wake();
+  }
 
   /** Takes the lanes from a computer's session reply; anything else keeps the two shared slots. */
   configure(lanes: unknown) {
@@ -227,8 +239,7 @@ export class RequestSlots {
     // Wider lanes admit requests that were already waiting.
     this.waiters = this.waiters.filter((waiter) => {
       if (this.active[waiter.lane] >= this.limits[waiter.lane]) return true;
-      this.active[waiter.lane] += 1;
-      waiter.wake();
+      this.admit(waiter);
       return false;
     });
   }
@@ -241,7 +252,8 @@ export class RequestSlots {
     return this.active.normal + this.active.call;
   }
 
-  async acquire(lane: RequestLane) {
+  async acquire(lane: RequestLane, signal?: AbortSignal) {
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
     if (
       this.active[lane] < this.limitFor(lane) &&
       !this.waiters.some((waiter) => waiter.lane === lane)
@@ -249,7 +261,17 @@ export class RequestSlots {
       this.active[lane] += 1;
       return;
     }
-    await new Promise<void>((wake) => this.waiters.push({ lane, wake }));
+    await new Promise<void>((wake, reject) => {
+      const waiter: (typeof this.waiters)[number] = { lane, wake, signal };
+      waiter.abort = () => {
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        signal?.removeEventListener("abort", waiter.abort!);
+        reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+      };
+      signal?.addEventListener("abort", waiter.abort, { once: true });
+      this.waiters.push(waiter);
+    });
   }
 
   release(lane: RequestLane) {
@@ -259,8 +281,7 @@ export class RequestSlots {
     );
     if (index < 0) return;
     const [waiter] = this.waiters.splice(index, 1);
-    this.active[lane] += 1;
-    waiter.wake();
+    this.admit(waiter);
   }
 }
 
@@ -623,6 +644,7 @@ export class PhoneTransport {
   private roomHash = "";
   private pending = new Map<string, Pending>();
   private seen = new Map<string, number>();
+  private seenByExpiry = new Map<number, Set<string>>();
   private opening: Promise<void> | null = null;
   private incoming: Uint8Array | null = null;
   private outgoing: Uint8Array | null = null;
@@ -639,6 +661,8 @@ export class PhoneTransport {
   private pace = new SendPace();
   private closed = false;
   private retry: ReturnType<typeof setTimeout> | null = null;
+  private waking: Promise<void> | null = null;
+  private lastWakeProbeAt = Number.NEGATIVE_INFINITY;
   private reconnectCount = 0;
   private diagnosticQueue: PhoneDiagnostic[] = [];
   private flushingDiagnostics: Promise<void> | null = null;
@@ -784,6 +808,47 @@ export class PhoneTransport {
         this.opening = null;
       });
     return this.opening;
+  }
+
+  /** Recheck the relay promptly when the page returns to the foreground or network. */
+  wake(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (this.waking) return this.waking;
+    this.waking = this.wakeNow().finally(() => {
+      this.waking = null;
+    });
+    return this.waking;
+  }
+
+  private async wakeNow() {
+    if (this.retry) {
+      clearTimeout(this.retry);
+      this.retry = null;
+    }
+    if (this.opening) await this.opening.catch(() => undefined);
+    if (this.closed) return;
+    if (this.retry) {
+      clearTimeout(this.retry);
+      this.retry = null;
+    }
+    const socket = this.socket;
+    if (socket?.readyState === WebSocket.OPEN) {
+      const now = performance.now();
+      if (now - this.lastWakeProbeAt < 1000) return;
+      this.lastWakeProbeAt = now;
+      try {
+        await this.request("phone_diagnostic", { event: "wake_probe" }, undefined, 2000);
+        return;
+      } catch {
+        this.closeSocket(socket);
+        if (this.socket === socket) this.socket = null;
+        if (this.retry) {
+          clearTimeout(this.retry);
+          this.retry = null;
+        }
+      }
+    }
+    if (!this.closed) await this.connect().catch(() => undefined);
   }
 
   private resetPacketSession() {
@@ -1087,6 +1152,7 @@ export class PhoneTransport {
     this.incoming = incoming;
     this.wire = new WireSequence();
     this.received = new ReplySequenceWindow();
+    this.pace = new SendPace();
     this.identity.approved = true;
     this.reconnectCount = 0;
     this.reportDiagnostic("relay_socket_opened");
@@ -1134,10 +1200,18 @@ export class PhoneTransport {
       body.expires_at > body.sent_at + 60
     )
       throw lost();
-    for (const [id, expiry] of this.seen)
-      if (expiry < now) this.seen.delete(id);
+    // Expiries are constrained to the next 90 seconds; scanning these bounded
+    // buckets keeps per-frame work independent of the number of replay IDs.
+    for (const [expiry, ids] of this.seenByExpiry) {
+      if (expiry >= now) continue;
+      for (const id of ids) this.seen.delete(id);
+      this.seenByExpiry.delete(expiry);
+    }
     if (this.seen.has(body.id) || this.seen.size >= 4096) throw lost();
     this.seen.set(body.id, body.expires_at);
+    const expiring = this.seenByExpiry.get(body.expires_at) ?? new Set<string>();
+    expiring.add(body.id);
+    this.seenByExpiry.set(body.expires_at, expiring);
     const payload = body.payload;
     if (body.kind !== "response" || !payload) throw lost();
     const pending = this.pending.get(payload.reply_to);
@@ -1190,6 +1264,8 @@ export class PhoneTransport {
     const job = this.sending
       .catch(() => undefined)
       .then(async () => {
+        if (socket !== this.socket || socket?.readyState !== WebSocket.OPEN)
+          throw lost();
         const delay = this.pace.next(performance.now());
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
         if (socket !== this.socket || socket?.readyState !== WebSocket.OPEN)
@@ -1215,7 +1291,7 @@ export class PhoneTransport {
     timeout = 30000,
     lane: RequestLane = "normal",
   ): Promise<Json> {
-    await this.slots.acquire(lane);
+    await this.slots.acquire(lane, signal);
     const id = randomId();
     let timer: ReturnType<typeof setTimeout>;
     let abort: () => void = () => {};
@@ -1485,6 +1561,8 @@ export class PhoneTransport {
     this.httpExchanges.reset();
     this.closed = true;
     this.diagnosticQueue = [];
+    this.seen.clear();
+    this.seenByExpiry.clear();
     if (this.retry) clearTimeout(this.retry);
     this.clearHostMissingTimer();
     this.hostMissingSince = 0;

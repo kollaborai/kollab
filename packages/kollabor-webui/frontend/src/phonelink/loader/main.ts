@@ -196,12 +196,15 @@ async function main() {
     activeTransport = transport;
     window.addEventListener("pagehide", () => transport.reportDiagnostic("pagehide"), { once: true });
     document.addEventListener("freeze", () => transport.reportDiagnostic("freeze"));
-    document.addEventListener("visibilitychange", () =>
-      transport.reportDiagnostic(
-        document.visibilityState === "hidden" ? "visibility_hidden" : "visibility_visible",
-      ),
-    );
-    window.addEventListener("online", () => transport.reportDiagnostic("online"));
+    document.addEventListener("visibilitychange", () => {
+      const visible = document.visibilityState !== "hidden";
+      void transport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
+      if (visible) void transport.wake();
+    });
+    window.addEventListener("online", () => {
+      void transport.reportDiagnostic("online");
+      void transport.wake();
+    });
     window.addEventListener("offline", () => transport.reportDiagnostic("offline"));
     window.addEventListener("error", () => transport.reportDiagnostic("runtime_error"));
     window.addEventListener("unhandledrejection", () =>
