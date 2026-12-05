@@ -874,6 +874,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
           spellCheck={false}
           className={cn(
             "bg-background placeholder:text-muted-foreground min-h-0 flex-1 resize-none rounded-lg p-4 font-mono text-base leading-6 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xs md:leading-5",
+            !selected && "bg-transparent px-0 font-sans text-sm md:text-sm",
             perTurn && "text-muted-foreground",
           )}
         />
