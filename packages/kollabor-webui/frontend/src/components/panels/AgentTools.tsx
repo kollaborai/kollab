@@ -99,6 +99,7 @@ export function AgentTools({ api, agent, workspace, displayName }: { api: Engine
   const selected = new Set(assigned?.filter((name) => name !== "*") ?? []);
 
   const chooseMode = (mode: "All Tools" | "Selected Tools") => {
+    if ((mode === "All Tools") === allTools) return;
     if (mode === "All Tools") {
       assignedRef.current = ["*"];
       setAssigned(["*"]);
