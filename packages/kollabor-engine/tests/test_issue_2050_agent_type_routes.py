@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -156,3 +157,21 @@ async def test_post_validation_and_copy_source_statuses(client):
     assert (
         await client.post("/agent-types", json={"name": "Copy", "description": "", "copy_from": "missing"})
     ).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_restore_rejects_unpublished_version_above_current(client):
+    created = await client.post("/agent-types", json=type_body())
+    assert created.status_code == 201
+    slug = created.json()["slug"]
+    versions = client.home / ".kollab" / "agent-types" / slug / "versions"
+    shutil.copytree(versions / "1", versions / "2")
+    metadata_path = versions / "2" / "type.json"
+    metadata = metadata_path.read_text(encoding="utf-8").replace('"version": 1', '"version": 2')
+    metadata_path.write_text(metadata, encoding="utf-8")
+
+    response = await client.post(
+        f"/agent-types/{slug}/versions/2/restore", json={"base_version": 1}
+    )
+
+    assert response.status_code == 404
