@@ -281,6 +281,9 @@ class AgentRuntime:
     tools: Optional[List[str]] = None
     """Allowed registry names; None allows all, an empty list allows none."""
 
+    agent_type: Optional[str] = None
+    """Shared prompt type assigned in the agent definition, when present."""
+
     # ── runtime ─────────────────────────────────────────────────
     # Process-level state. Changes every session.
     # Everything here is ephemeral -- dies with the process.
@@ -685,6 +688,7 @@ class AgentRuntime:
             capabilities=list(agent.capabilities),
             vault_enabled=agent.vault_enabled,
             tools=None if getattr(agent, "tools", None) is None else list(agent.tools),
+            agent_type=getattr(agent, "agent_type", None),
             # hub -- agent.identity carries over
             identity=agent.identity,
             # bridge -- keep original Agent for skill/prompt proxying
@@ -725,6 +729,7 @@ class AgentRuntime:
             rt.active_skills = list(agent.active_skills)
             rt.vault_enabled = agent.vault_enabled
             rt.tools = None if getattr(agent, "tools", None) is None else list(agent.tools)
+            rt.agent_type = getattr(agent, "agent_type", None)
             # capabilities: prefer agent's if identity's is empty
             if not rt.capabilities and agent.capabilities:
                 rt.capabilities = list(agent.capabilities)

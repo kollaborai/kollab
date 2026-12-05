@@ -609,6 +609,7 @@ class Agent:
     """Tool names from agent.json 'tools' field. Used for bundle scoping."""
     agent_type: Optional[str] = None
     type_sections: Optional[List[str]] = None
+    _warned_missing_agent_type: bool = field(default=False, repr=False)
 
     @classmethod
     def from_directory(
@@ -806,7 +807,12 @@ class Agent:
                 logger.warning("Failed to read agent type '%s' for session: %s", self.agent_type, e)
                 type_data = None
             if type_data is None:
-                logger.warning("Agent type '%s' is missing; rendering agent as untyped", self.agent_type)
+                if not self._warned_missing_agent_type:
+                    logger.warning(
+                        "Agent type '%s' is missing; rendering agent as untyped",
+                        self.agent_type,
+                    )
+                    self._warned_missing_agent_type = True
             else:
                 selected = (
                     type_data.get("enabled_sections", [])
@@ -1616,7 +1622,11 @@ class AgentManager:
                 if skill_name in self._agents[agent_name].skills:
                     self._agents[agent_name].load_skill(skill_name)
 
-    def get_system_prompt(self, skip_volatile: bool = False) -> Optional[str]:
+    def get_system_prompt(
+        self,
+        skip_volatile: bool = False,
+        provider_id: Optional[str] = None,
+    ) -> Optional[str]:
         """
         Get the full system prompt for the active agent.
 
@@ -1635,6 +1645,7 @@ class AgentManager:
             return agent.get_full_system_prompt(
                 agent_manager=self, event_bus=self.event_bus,
                 skip_volatile=skip_volatile,
+                provider_id=provider_id,
             )
         return None
 
