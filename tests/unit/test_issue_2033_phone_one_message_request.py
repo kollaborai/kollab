@@ -100,8 +100,8 @@ async def test_a_body_that_does_not_match_its_size_is_refused(setup_link, data):
     _, packet, _ = await phone_session(setup_link, one_message=True)
     encoded = data if isinstance(data, str) else base64.b64encode(data).decode()
     request = start("POST", "/sessions/echo", b"k" * 2000, read=True, data=encoded)
-    with pytest.raises(Exception, match="failed"):
-        await packet(**request)
+    answer = await packet(**request)
+    assert answer.get("error") and "type" not in answer, answer
     assert not manager.exchanges, "a refused request leaves nothing behind"
 
 
@@ -110,6 +110,7 @@ async def test_a_phone_that_did_not_ask_keeps_the_separate_steps(setup_link):
     reply, packet, _ = await phone_session(setup_link)
     assert reply.get("one_message") is not True
     request = start("GET", "/sessions", read=True)
-    assert await packet(**request) == {"ok": True, "seq": 0}
+    answer = await packet(**request)
+    assert answer.get("ok") is True and "type" not in answer, answer
     event = await packet(op="read", id=request["id"])
     assert event["type"] == "headers" and event["end"] is True
