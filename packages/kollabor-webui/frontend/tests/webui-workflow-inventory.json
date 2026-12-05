@@ -313,14 +313,17 @@
         "send and receive",
         "switch session and return",
         "reload and recreate browser profile",
-        "history error with cached messages"
+        "history error with cached messages",
+        "reply growing past the bottom of the chat"
       ],
       "status": "partial",
       "suites": [
-        "remote-chat-lifecycle"
+        "remote-chat-lifecycle",
+        "chat-follow"
       ],
       "coverage": [
-        "tests/remote-chat-lifecycle-browser-acceptance.mjs"
+        "tests/remote-chat-lifecycle-browser-acceptance.mjs",
+        "tests/acceptance/chat-follow-2035.browser.mjs"
       ],
       "limitation": "The suite uses isolated synthetic services; live remote persistence and real service reconnect are not covered."
     },

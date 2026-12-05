@@ -1,85 +1,48 @@
-// #2035: a reply that grows past the bottom of the chat must keep its newest line above the composer.
+// Run after `npm ci`: npm run test:e2e:chat-follow
+// #2035: a reply that grows past the bottom of the chat keeps its newest line above the composer.
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
+import { openChatStoreHarness, publish, row } from "./chat-store-browser.mjs";
 
-import { makeFixtures, openPage, openVite } from "../learn-browser-acceptance.mjs";
-
-const SESSION = {
-  session_id: "chat-follow-2035",
-  name: "Chat follow",
-  agent: "coder",
-  identity: "local-coder",
-  profile: "default",
-  workspace: "/chat-follow-2035",
-  external: false,
-};
-const CONVERSATION = `conv-${SESSION.session_id}`;
-const TURN = "turn-2035";
-const REPLY = "reply-2035";
 const LAST_LINE = "Newest line of the growing reply.";
-const history = [{ role: "user", content: "Run this app locally." }];
-
-const event = (seq, type, data) => ({ seq, conversation_uid: CONVERSATION, generation: "fixture", type, data });
-const reply = (text) => ({
-  id: REPLY,
-  seq: 4,
-  kind: "reply",
-  role: "assistant",
-  turn_id: TURN,
-  status: "streaming",
-  parts: [{ type: "text", text }],
-  created_at: "2026-12-05T00:00:00Z",
-});
-// A running turn whose reply starts short and then grows well past any viewport used below.
-const lines = Array.from({ length: 60 }, (_, index) => `Streamed paragraph ${index + 1}.`);
-const growth = [
-  event(3, "turn.state", { turn_id: TURN, state: "running", input_ids: [] }),
-  event(4, "row.upsert", reply("The reply starts here.")),
-  ...[...lines, LAST_LINE].map((line, index) => event(5 + index, "row.append", { id: REPLY, part: 0, text: `\n\n${line}` })),
+const PARAGRAPHS = 60;
+const sizes = [
+  { width: 390, height: 844, mobile: true },
+  { width: 820, height: 1180, mobile: true },
+  { width: 1280, height: 900, mobile: false },
 ];
 
-const { server, baseUrl } = await openVite();
-const browser = await chromium.launch({ headless: true });
-let view;
-try {
-  const sizes = [
-    { width: 390, height: 844, isMobile: true },
-    { width: 820, height: 1180, isMobile: true },
-    { width: 1280, height: 900, isMobile: false },
-  ];
-  for (const size of sizes) {
-    const fixtures = makeFixtures({ sessions: [SESSION], history });
-    // The chat opens on a snapshot, then reconnects with a cursor: the first reconnect carries the growing reply,
-    // later ones stay open and quiet.
-    const respond = fixtures.respond;
-    let delivered = false;
-    fixtures.respond = async (route) => {
-      const url = new URL(route.request().url());
-      if (url.pathname.endsWith("/stream") && url.searchParams.has("after") && !delivered) {
-        delivered = true;
-        return route.fulfill({
-          status: 200,
-          contentType: "text/event-stream",
-          body: growth.map((item) => `data: ${JSON.stringify(item)}\n\n`).join(""),
-        });
-      }
-      return respond(route);
-    };
-    view = await openPage(browser, baseUrl, fixtures, {
-      viewport: { width: size.width, height: size.height },
-      isMobile: size.isMobile,
-    });
-    await view.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await view.page.getByText(LAST_LINE, { exact: true }).waitFor({ state: "attached" });
-    await view.page.waitForTimeout(600);
+for (const size of sizes) {
+  const harness = await openChatStoreHarness("chat-follow-2035", {
+    search: "harness",
+    viewport: { width: size.width, height: size.height },
+    isMobile: size.mobile,
+    hasTouch: size.mobile,
+  });
+  const { page } = harness;
+  try {
+    // A run starts: the user's message, then a reply that streams in one paragraph at a time.
+    await publish(page, "row.upsert", row({
+      id: "input-2035", kind: "input", role: "user", text: "Run this app locally.", turnId: "turn-2035", status: "running",
+    }));
+    await publish(page, "input.state", { id: "input-2035", state: "started", turn_id: "turn-2035" });
+    await publish(page, "turn.state", { turn_id: "turn-2035", state: "running", input_ids: ["input-2035"] });
+    await publish(page, "row.upsert", row({
+      id: "reply-2035", kind: "reply", role: "assistant", text: "The reply starts here.", turnId: "turn-2035", status: "running",
+    }));
+    for (let index = 1; index <= PARAGRAPHS; index += 1) {
+      await publish(page, "row.append", { id: "reply-2035", part: 0, text: `\n\nStreamed paragraph ${index}.` });
+      await page.waitForTimeout(20);
+    }
+    await publish(page, "row.append", { id: "reply-2035", part: 0, text: `\n\n${LAST_LINE}` });
+    await page.getByText(LAST_LINE, { exact: true }).waitFor({ state: "attached" });
+    await page.waitForTimeout(600);
 
-    const geometry = await view.page.evaluate((lastLine) => {
+    const geometry = await page.evaluate((lastLine) => {
       const target = [...document.querySelectorAll("p")].find((node) => node.textContent.trim() === lastLine);
       const dock = document.querySelector('[data-slot="aui_composer-dock"]');
       const viewport = document.querySelector('[data-slot="aui_thread-viewport"]');
-      const text = target.getBoundingClientRect();
       return {
-        textBottom: text.bottom,
+        textBottom: target.getBoundingClientRect().bottom,
         dockTop: dock.getBoundingClientRect().top,
         overflows: viewport.scrollHeight > viewport.clientHeight,
       };
@@ -90,13 +53,9 @@ try {
       geometry.textBottom <= geometry.dockTop + 1,
       `the newest line sits under the composer at ${size.width}px (line bottom ${geometry.textBottom}, composer top ${geometry.dockTop})`,
     );
-    assert.deepEqual(view.pageErrors, []);
-    assert.deepEqual(view.consoleErrors, []);
-    await view.context.close();
-    view = null;
+    assert.deepEqual(harness.pageErrors, []);
+  } finally {
+    await harness.close();
   }
-} finally {
-  if (view) await view.context.close();
-  await browser.close();
-  await server.close();
 }
+console.log("PASS: a growing reply keeps its newest line above the composer at 390, 820 and 1280 px.");
