@@ -124,6 +124,16 @@ describe("plugin tagged text", () => {
       { type: "tag", name: "x", content: "" },
     ]);
   });
+  it("keeps pairing cost bounded when a large unmatched run has multiple closes", () => {
+    const started = performance.now();
+    const parts = splitPluginTags("<x>".repeat(200000) + "</x></x>", ["x"]);
+
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(parts).toEqual([
+      { type: "text", text: "<x>".repeat(199998) },
+      { type: "tag", name: "x", content: "<x></x>" },
+    ]);
+  });
   it("does not let a close inside a code span, escape or fence end a real tag", () => {
     expect(splitPluginTags("<todo_write>a `</todo_write>` b</todo_write>", ["todo_write"])).toEqual([
       { type: "tag", name: "todo_write", content: "a `</todo_write>` b" },
