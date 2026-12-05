@@ -33,7 +33,14 @@ def type_body(name="Research", text="Body"):
         "enabled_sections": ["role"],
         "tools": ["future-tool"],
         "skills": ["future-skill"],
-        "sections": [{"id": "role", "title": "Role", "text": text, "provider_variants": [{"provider": "openai", "text": "OpenAI body"}]}],
+        "sections": [
+            {
+                "id": "role",
+                "title": "Role",
+                "text": text,
+                "provider_variants": [{"provider": "openai", "text": "OpenAI body"}],
+            }
+        ],
     }
 
 
@@ -70,7 +77,9 @@ async def test_list_sorted_counts_effective_bundles_and_handles_agent_layers(cli
 async def test_create_copy_get_ordered_sections_and_unique_slug_suffix(client):
     source = await client.post("/agent-types", json=type_body("My Type"))
     assert source.status_code == 201
-    copied = await client.post("/agent-types", json={"name": "My Type", "description": "Copy", "copy_from": source.json()["slug"]})
+    copied = await client.post(
+        "/agent-types", json={"name": "My Type", "description": "Copy", "copy_from": source.json()["slug"]}
+    )
     assert copied.status_code == 201
     assert copied.json()["slug"].endswith("-2")
     assert copied.json()["sections"] == source.json()["sections"]
@@ -119,5 +128,6 @@ async def test_bad_workspace_malformed_metadata_and_auth_statuses(client, monkey
 @pytest.mark.asyncio
 async def test_post_validation_and_copy_source_statuses(client):
     assert (await client.post("/agent-types", json={"name": ""})).status_code == 400
-    assert (await client.post("/agent-types", json={"name": "Copy", "description": "", "copy_from": "missing"})).status_code == 404
-
+    assert (
+        await client.post("/agent-types", json={"name": "Copy", "description": "", "copy_from": "missing"})
+    ).status_code == 404

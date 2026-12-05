@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import multiprocessing
 import os
 from pathlib import Path
@@ -86,9 +85,7 @@ def test_failed_publish_keeps_old_current_readable(store, monkeypatch):
     assert store.get(item["slug"])["sections"][0]["text"] == "Body"
 
 
-@pytest.mark.parametrize("field,value", [
-    ("slug", "../x"), ("section id", "Bad_ID"), ("provider", "open ai")
-])
+@pytest.mark.parametrize("field,value", [("slug", "../x"), ("section id", "Bad_ID"), ("provider", "open ai")])
 def test_slug_section_and_provider_patterns_are_enforced(store, field, value):
     data = payload()
     if field == "slug":
@@ -216,4 +213,3 @@ def test_missing_base_file_and_provider_only_section_rejected(store):
     base.unlink()
     with pytest.raises(ValueError):
         store.get(item["slug"])
-

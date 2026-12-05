@@ -25,6 +25,10 @@ class AgentTypeConflictError(ValueError):
     """The requested base version is no longer current."""
 
 
+class AgentTypeValidationError(ValueError):
+    """An editable type payload violates the storage contract."""
+
+
 class AgentTypeStore:
     """Read and publish immutable agent type snapshots under ``~/.kollab``."""
 
@@ -46,6 +50,8 @@ class AgentTypeStore:
     def _type_dir(self, slug: str, *, must_exist: bool = True) -> Path:
         if not self.valid_identifier(slug):
             raise ValueError("invalid agent type slug")
+        if self.root.is_symlink():
+            raise ValueError("agent type root cannot be a symlink")
         path = self.root / slug
         if path.is_symlink():
             raise ValueError("agent type path cannot be a symlink")
@@ -68,48 +74,48 @@ class AgentTypeStore:
 
     def _normalize(self, data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(data, dict):
-            raise ValueError("agent type must be an object")
+            raise AgentTypeValidationError("agent type must be an object")
         name, description = data.get("name"), data.get("description")
         if not isinstance(name, str) or not name.strip():
-            raise ValueError("name must be a non-empty string")
+            raise AgentTypeValidationError("name must be a non-empty string")
         if not isinstance(description, str):
-            raise ValueError("description must be a string")
+            raise AgentTypeValidationError("description must be a string")
         order = data.get("section_order")
         enabled = data.get("enabled_sections")
         sections = data.get("sections")
         if not isinstance(order, list) or not all(self.valid_identifier(x) for x in order):
-            raise ValueError("section_order must contain valid section IDs")
+            raise AgentTypeValidationError("section_order must contain valid section IDs")
         if not isinstance(enabled, list) or not all(self.valid_identifier(x) for x in enabled):
-            raise ValueError("enabled_sections must contain valid section IDs")
+            raise AgentTypeValidationError("enabled_sections must contain valid section IDs")
         if not isinstance(sections, list) or len(sections) > _MAX_SECTIONS:
-            raise ValueError("sections must contain at most 100 sections")
+            raise AgentTypeValidationError("sections must contain at most 100 sections")
         if not isinstance(data.get("tools", []), list) or not all(isinstance(x, str) for x in data.get("tools", [])):
-            raise ValueError("tools must be a list of strings")
+            raise AgentTypeValidationError("tools must be a list of strings")
         if not isinstance(data.get("skills", []), list) or not all(isinstance(x, str) for x in data.get("skills", [])):
-            raise ValueError("skills must be a list of strings")
+            raise AgentTypeValidationError("skills must be a list of strings")
         found: dict[str, dict[str, Any]] = {}
         for section in sections:
             if not isinstance(section, dict):
-                raise ValueError("section must be an object")
+                raise AgentTypeValidationError("section must be an object")
             section_id, title, text = section.get("id"), section.get("title"), section.get("text")
             if not self.valid_identifier(section_id) or section_id in found:
-                raise ValueError("section IDs must be valid and unique")
+                raise AgentTypeValidationError("section IDs must be valid and unique")
             if not isinstance(title, str) or not isinstance(text, str):
-                raise ValueError("section title and text must be strings")
+                raise AgentTypeValidationError("section title and text must be strings")
             if len(text.encode("utf-8")) > _MAX_TEXT_BYTES:
-                raise ValueError("section text exceeds 64 KiB")
+                raise AgentTypeValidationError("section text exceeds 64 KiB")
             variants = section.get("provider_variants", [])
             if not isinstance(variants, list):
-                raise ValueError("provider_variants must be a list")
+                raise AgentTypeValidationError("provider_variants must be a list")
             variant_map: dict[str, str] = {}
             for variant in variants:
                 if not isinstance(variant, dict):
-                    raise ValueError("provider variant must be an object")
+                    raise AgentTypeValidationError("provider variant must be an object")
                 provider, variant_text = variant.get("provider"), variant.get("text")
                 if not self.valid_identifier(provider) or provider in variant_map:
-                    raise ValueError("provider names must be valid and unique")
+                    raise AgentTypeValidationError("provider names must be valid and unique")
                 if not isinstance(variant_text, str) or len(variant_text.encode("utf-8")) > _MAX_TEXT_BYTES:
-                    raise ValueError("provider variant text must be a string no larger than 64 KiB")
+                    raise AgentTypeValidationError("provider variant text must be a string no larger than 64 KiB")
                 variant_map[provider] = variant_text
             found[section_id] = {
                 "id": section_id,
@@ -118,9 +124,9 @@ class AgentTypeStore:
                 "provider_variants": variant_map,
             }
         if len(order) != len(found) or len(set(order)) != len(order) or set(order) != set(found):
-            raise ValueError("section_order must contain every section ID exactly once")
+            raise AgentTypeValidationError("section_order must contain every section ID exactly once")
         if len(set(enabled)) != len(enabled) or not set(enabled).issubset(found):
-            raise ValueError("enabled_sections must refer to unique section IDs")
+            raise AgentTypeValidationError("enabled_sections must refer to unique section IDs")
         return {
             "name": name.strip(),
             "description": description,
@@ -142,17 +148,26 @@ class AgentTypeStore:
         staging = Path(tempfile.mkdtemp(prefix=f".{version}.", dir=versions))
         try:
             stamp = datetime.now(timezone.utc).isoformat()
-            metadata = {key: normalized[key] for key in (
-                "name", "description", "section_order", "enabled_sections", "tools", "skills"
-            )}
+            metadata = {
+                key: normalized[key]
+                for key in ("name", "description", "section_order", "enabled_sections", "tools", "skills")
+            }
             metadata.update(version=version, updated_at=stamp)
             (staging / "sections").mkdir()
-            self._write_file(staging / "type.json", (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode())
+            self._write_file(
+                staging / "type.json", (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode()
+            )
             for section in normalized["sections"]:
                 section_dir = staging / "sections"
-                self._write_file(section_dir / f"{section['id']}.md", self._section_text(section["title"], section["text"]).encode("utf-8"))
+                self._write_file(
+                    section_dir / f"{section['id']}.md",
+                    self._section_text(section["title"], section["text"]).encode("utf-8"),
+                )
                 for provider, text in section["provider_variants"].items():
-                    self._write_file(section_dir / f"{section['id']}@{provider}.md", self._section_text(section["title"], text).encode("utf-8"))
+                    self._write_file(
+                        section_dir / f"{section['id']}@{provider}.md",
+                        self._section_text(section["title"], text).encode("utf-8"),
+                    )
             self._fsync_dir(staging / "sections")
             self._fsync_dir(staging)
             destination = versions / str(version)
@@ -220,6 +235,8 @@ class AgentTypeStore:
         if not isinstance(version, int) or version < 1:
             raise ValueError("invalid version")
         snapshot = folder / "versions" / str(version)
+        if (folder / "versions").is_symlink():
+            raise ValueError("versions directory cannot be a symlink")
         if snapshot.is_symlink() or not snapshot.is_dir():
             raise FileNotFoundError(f"agent type version not found: {version}")
         metadata_path = snapshot / "type.json"
@@ -253,7 +270,19 @@ class AgentTypeStore:
             sections.append({"id": section_id, "title": title, "text": text, "provider_variants": variants})
         return {
             "slug": slug,
-            **{key: metadata[key] for key in ("name", "description", "version", "updated_at", "section_order", "enabled_sections", "tools", "skills")},
+            **{
+                key: metadata[key]
+                for key in (
+                    "name",
+                    "description",
+                    "version",
+                    "updated_at",
+                    "section_order",
+                    "enabled_sections",
+                    "tools",
+                    "skills",
+                )
+            },
             "sections": sections,
         }
 
@@ -295,13 +324,23 @@ class AgentTypeStore:
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object")
         base_version = payload.get("base_version")
-        editable = {key: payload[key] for key in ("name", "description", "section_order", "enabled_sections", "tools", "skills", "sections") if key in payload}
+        editable = {
+            key: payload[key]
+            for key in ("name", "description", "section_order", "enabled_sections", "tools", "skills", "sections")
+            if key in payload
+        }
         with locked_file(folder / ".lock", "a+", private=True):
             current = self.resolve_current(slug)
+            if not isinstance(base_version, int) or isinstance(base_version, bool) or base_version < 1:
+                raise AgentTypeValidationError("base_version must be a positive integer")
             if base_version != current:
                 raise AgentTypeConflictError("base_version does not match current version")
             self._write_snapshot(folder, current + 1, editable)
-            self._publish(folder, current + 1)
+            try:
+                self._publish(folder, current + 1)
+            except BaseException:
+                shutil.rmtree(folder / "versions" / str(current + 1), ignore_errors=True)
+                raise
             self._prune(folder, current + 1)
         return self.get(slug)
 
@@ -318,7 +357,9 @@ class AgentTypeStore:
         if versions_dir.is_symlink() or not versions_dir.is_dir():
             raise ValueError("invalid versions directory")
         result = []
-        for path in sorted((x for x in versions_dir.iterdir() if x.name.isdigit()), key=lambda x: int(x.name), reverse=True):
+        for path in sorted(
+            (x for x in versions_dir.iterdir() if x.name.isdigit()), key=lambda x: int(x.name), reverse=True
+        ):
             data = self.read_version(slug, int(path.name))
             result.append({"version": data["version"], "updated_at": data["updated_at"]})
         return result
@@ -330,10 +371,27 @@ class AgentTypeStore:
             if base_version != current:
                 raise AgentTypeConflictError("base_version does not match current version")
             old = self.read_version(slug, version)
-            self._write_snapshot(folder, current + 1, {key: old[key] for key in (
-                "name", "description", "section_order", "enabled_sections", "tools", "skills", "sections"
-            )})
-            self._publish(folder, current + 1)
+            self._write_snapshot(
+                folder,
+                current + 1,
+                {
+                    key: old[key]
+                    for key in (
+                        "name",
+                        "description",
+                        "section_order",
+                        "enabled_sections",
+                        "tools",
+                        "skills",
+                        "sections",
+                    )
+                },
+            )
+            try:
+                self._publish(folder, current + 1)
+            except BaseException:
+                shutil.rmtree(folder / "versions" / str(current + 1), ignore_errors=True)
+                raise
             self._prune(folder, current + 1)
         return self.get(slug)
 
