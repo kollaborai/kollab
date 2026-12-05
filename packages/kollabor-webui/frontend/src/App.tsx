@@ -836,7 +836,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       resetEventActivity();
       setSupervisorEvents([]);
       while (!controller.signal.aborted && activeId) {
-        let streamOpenedThisAttempt = false;
         try {
           await api.streamEvents(activeId, controller.signal, (event) => {
             const type = event.type ?? "";
@@ -859,19 +858,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setEventActivity(liveActivity(eventActivityRef.current));
             if (refreshesSessionData(type)) refreshAfterEvent();
           }, () => {
-            // A reconnect may have missed the last turn's end; refresh after this stream attempt finishes.
-            streamOpenedThisAttempt = true;
             resetEventActivity();
+            // The boot fetch covers the first open. A reconnect may have missed the last turn's end.
+            if (eventStreamOpenedRef.current) refreshAfterEvent();
+            eventStreamOpenedRef.current = true;
           });
         } catch {
           if (controller.signal.aborted) break;
           await waitForRetry(controller.signal, 1000, retryTimerRef);
           continue;
-        } finally {
-          if (streamOpenedThisAttempt) {
-            if (eventStreamOpenedRef.current) refreshAfterEvent();
-            eventStreamOpenedRef.current = true;
-          }
         }
         await waitForRetry(controller.signal, 50, retryTimerRef);
       }
