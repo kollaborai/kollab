@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import pytest
+
+from kollabor.state.handlers import register_state_handlers
+from kollabor.state.remote import RemoteStateService
 from tests.unit.test_context_compaction_runtime_status import _plugin
 
 
@@ -45,3 +50,27 @@ def test_loadout_clear_uses_config_source_and_snapshot_reports_winner() -> None:
     snapshot = plugin.get_runtime_status_snapshot()
     assert snapshot["automatic_compaction_threshold_tokens"] == 155_000
     assert snapshot["threshold_source"] == "session"
+
+
+@pytest.mark.asyncio
+async def test_loadout_save_failure_keeps_500_classification_across_state_rpc() -> None:
+    state = SimpleNamespace(
+        set_context_threshold=AsyncMock(side_effect=RuntimeError("Loadout threshold save failed"))
+    )
+    handlers: dict[str, object] = {}
+    register_state_handlers(SimpleNamespace(register=handlers.__setitem__), state)
+    handler = handlers["state.set_context_threshold"]
+    payload = await handler({"tokens": 150_000, "scope": "loadout"})  # type: ignore[operator]
+    assert payload == {
+        "error": "Loadout threshold save failed",
+        "error_code": "context_threshold_save_failed",
+    }
+
+    async def call(
+        _method: str, _params: dict[str, object], *, timeout: float
+    ) -> object:
+        return payload
+
+    remote = RemoteStateService(SimpleNamespace(call=call))
+    with pytest.raises(RuntimeError, match="Loadout threshold save failed"):
+        await remote.set_context_threshold(150_000, "loadout")
