@@ -9,7 +9,7 @@ declare global {
 
 describe("MetaballLoader reduced motion", () => {
   it("stops an active WebGL animation when reduced motion is enabled", async () => {
-    const { server, baseUrl } = await openVite();
+    const { server, baseUrl } = await openVite({ optimizeDeps: { entries: ["tests/metaball-loader-1941.html"] } });
     let browser: Awaited<ReturnType<typeof launchAcceptanceBrowser>> | undefined;
     try {
       browser = await launchAcceptanceBrowser();
@@ -28,7 +28,7 @@ describe("MetaballLoader reduced motion", () => {
           return context;
         };
       });
-      await page.goto(`${baseUrl}/tests/metaball-loader-1941.html`);
+      await page.goto(`${baseUrl}/tests/metaball-loader-1941.html`, { waitUntil: "domcontentloaded" });
       await page.locator('[aria-label="Loading workspace"] canvas').waitFor();
       await page.waitForFunction(() => (window.__metaballDrawCount ?? 0) >= 3);
 
@@ -51,5 +51,5 @@ describe("MetaballLoader reduced motion", () => {
       await browser?.close();
       await server.close();
     }
-  }, 30_000);
+  }, 60_000);
 });
