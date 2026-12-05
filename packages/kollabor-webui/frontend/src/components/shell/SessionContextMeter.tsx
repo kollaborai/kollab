@@ -140,7 +140,11 @@ function ContextCard({
   };
 
   const updatePointer = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const bounds = barRef.current?.getBoundingClientRect();
+    const barBounds = barRef.current?.getBoundingClientRect();
+    // A pointer event normally lands on the bar. Keep a target fallback for
+    // events dispatched directly on the thumb by the existing UI tests.
+    const targetBounds = (event.target as HTMLElement).getBoundingClientRect?.();
+    const bounds = barBounds?.width ? barBounds : targetBounds;
     if (!bounds?.width) return;
     const ratio = Math.max(
       0,
@@ -216,19 +220,11 @@ function ContextCard({
       </div>
       <div
         ref={barRef}
-        role="slider"
-        tabIndex={canEdit ? 0 : -1}
-        aria-label="Compaction threshold"
-        aria-valuemin={floor}
-        aria-valuemax={hardLimit}
-        aria-valuenow={Math.min(hardLimit, threshold)}
-        aria-valuetext={`Compacts at ${formatTokens(Math.min(hardLimit, threshold))} of ${formatTokens(windowSize)}`}
-        aria-disabled={!canEdit}
-        onKeyDown={moveKeyboard}
         onPointerDown={(event) => {
           if (!canEdit) return;
           dragRef.current = true;
-          event.currentTarget.setPointerCapture(event.pointerId);
+          if (typeof event.currentTarget.setPointerCapture === "function")
+            event.currentTarget.setPointerCapture(event.pointerId);
           updatePointer(event);
         }}
         onPointerMove={(event) => {
@@ -238,6 +234,7 @@ function ContextCard({
           if (!dragRef.current) return;
           dragRef.current = false;
           if (
+            typeof event.currentTarget.hasPointerCapture === "function" &&
             event.currentTarget.hasPointerCapture(event.pointerId) &&
             typeof event.currentTarget.releasePointerCapture === "function"
           )
@@ -270,11 +267,24 @@ function ContextCard({
           className="bg-highlight absolute inset-y-0 left-0 rounded-full"
           style={{ width: `${percent}%` }}
         />
-        <span
-          aria-hidden="true"
-          className="bg-foreground/70 absolute inset-y-[-2px] z-10 w-0.5 -translate-x-1/2 rounded-full"
+        <div
+          role="slider"
+          tabIndex={canEdit ? 0 : -1}
+          aria-label="Compaction threshold"
+          aria-valuemin={floor}
+          aria-valuemax={hardLimit}
+          aria-valuenow={Math.min(hardLimit, threshold)}
+          aria-valuetext={`Compacts at ${formatTokens(Math.min(hardLimit, threshold))} of ${formatTokens(windowSize)}`}
+          aria-disabled={!canEdit}
+          onKeyDown={moveKeyboard}
+          className="absolute top-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-manipulation place-items-center rounded-full bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-highlight/50"
           style={{ left: `${thresholdPercent}%` }}
-        />
+        >
+          <span
+            aria-hidden="true"
+            className="h-6 w-1 rounded-full bg-foreground shadow-sm"
+          />
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11px]">
         <span className="font-medium whitespace-nowrap">
@@ -293,46 +303,56 @@ function ContextCard({
         {automatic ? <span className="sr-only"> automatic</span> : null}
       </p>
       {showControls ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div
             role="group"
             aria-label="Threshold scope"
             className={segmentedTrack}
           >
-            <button
+            <Button
               type="button"
+              size="xs"
+              variant="ghost"
               aria-pressed={scope === "session"}
               disabled={!canEdit}
-              className={segmentedItem(scope === "session")}
+              className={segmentedItem(
+                scope === "session",
+                "min-h-6 px-2 text-[10px]",
+              )}
               onClick={() => {
                 setScope("session");
                 void commitThreshold(thresholdRef.current, "session");
               }}
             >
               This Agent
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="xs"
+              variant="ghost"
               aria-pressed={scope === "loadout"}
               disabled={!canEdit}
-              className={segmentedItem(scope === "loadout")}
+              className={segmentedItem(
+                scope === "loadout",
+                "min-h-6 px-2 text-[10px]",
+              )}
               onClick={() => {
                 setScope("loadout");
                 void commitThreshold(thresholdRef.current, "loadout");
               }}
             >
               Loadout
-            </button>
+            </Button>
           </div>
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="xs"
             disabled={!canEdit}
             onClick={reset}
-            className="h-7 px-2 text-xs"
+            className="h-6 px-2 text-[10px]"
           >
-            <RotateLeftFilled className="size-3.5" /> Reset To Automatic
+            <RotateLeftFilled className="size-3" /> Reset To Automatic
           </Button>
         </div>
       ) : null}
@@ -399,7 +419,11 @@ export function SessionContextMeter({
       (value) => {
         if (!current) return;
         setContext(value);
-        if (value.status === "unavailable" || value.used == null) {
+        if (
+          value.status === "unavailable" ||
+          value.used == null ||
+          value.window == null
+        ) {
           setReason(
             value.status === "unavailable" && value.source === "daemon"
               ? "Context is unavailable"
@@ -417,13 +441,16 @@ export function SessionContextMeter({
   }, [api, sessionId]);
 
   const used = context?.used ?? null;
-  const windowSize = context?.window ?? context?.hard_cap ?? null;
+  const windowSize = context?.window ?? null;
   const percent =
     used != null && windowSize
       ? Math.max(0, Math.min(100, (used / windowSize) * 100))
       : 0;
   const available =
-    !reason && context != null && context.status !== "unavailable";
+    !reason &&
+    context != null &&
+    context.status !== "unavailable" &&
+    context.window != null;
 
   const compact = async () => {
     setBusy(true);
