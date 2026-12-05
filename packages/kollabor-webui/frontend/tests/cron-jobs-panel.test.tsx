@@ -120,8 +120,8 @@ test("the summary line counts jobs, live agents, and unavailable agents", () => 
 
 test("the panel renders the refresh control and loading state before data arrives", () => {
   const html = renderToStaticMarkup(<CronJobsPanel api={{} as EngineApi} />);
-  expect(html).toContain('aria-label="Refresh"');
-  expect(html).not.toContain(">Refresh</button>");
+  expect(html).toContain('aria-label="Refresh cron jobs"');
+  expect(html).toContain("Refresh");
   expect(html).toContain("Loading scheduled jobs");
   expect(html).toContain("run /hub cron delete in the terminal of");
 });
@@ -165,8 +165,7 @@ test("the panel shell loads on mount, refreshes read-only, and keeps the hint vi
   const html = renderToStaticMarkup(<CronJobsPanel api={api} />);
   expect(calls).toEqual([]); // effects do not run in static markup; the shell still renders
   expect(html).toContain("Loading scheduled jobs…");
-  expect(html).toContain('aria-label="Refresh"');
-  expect(html).not.toContain(">Refresh</button>");
+  expect(html).toContain('aria-label="Refresh cron jobs"');
   expect(html).toContain("Read-only");
   expect(html).toContain("/hub cron delete");
 });

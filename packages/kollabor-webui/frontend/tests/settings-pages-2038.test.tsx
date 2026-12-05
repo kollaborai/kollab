@@ -61,8 +61,11 @@ describe("settings pages follow the approved design (#2038)", () => {
     vi.stubGlobal("window", { location: { pathname: "/settings" }, setInterval, clearInterval, setTimeout, clearTimeout, matchMedia: () => ({ matches: false }) });
     await act(async () => root.render(<PluginsSettings api={{} as EngineApi} />));
 
-    expect(host.textContent).toContain("INSTALLED");
-    expect(host.textContent).toContain("BUILT IN");
+    const groupHeadings = [...host.querySelectorAll("h2")];
+    expect(groupHeadings.map((heading) => heading.textContent)).toContain("Installed");
+    expect(groupHeadings.map((heading) => heading.textContent)).toContain("Built In");
+    expect(groupHeadings.find((heading) => heading.textContent === "Installed")?.className).toContain("uppercase");
+    expect(groupHeadings.find((heading) => heading.textContent === "Built In")?.className).toContain("uppercase");
     const installed = [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "stopped-addon");
     const builtin = [...host.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "core");
     expect(installed?.textContent).toContain("Off");
@@ -75,7 +78,7 @@ describe("settings pages follow the approved design (#2038)", () => {
     await act(async () => {});
 
     expect(host.textContent).toContain("Prompt Schedules");
-    const refresh = host.querySelector('button[aria-label="Refresh"]');
+    const refresh = host.querySelector('button[aria-label="Refresh schedules"]');
     expect(refresh).toBeTruthy();
     expect(refresh?.textContent?.trim()).toBe("");
   });
