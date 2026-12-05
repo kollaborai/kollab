@@ -3,9 +3,8 @@
 // Metaball Loader by Louis Studios.
 // 140+ more hand-made React components at https://studios.lou15.com/?ref=21st-code
 //
-// Kollab's loading symbol. Change from the original: below SMALL px it draws the ring as plain SVG ellipses
-// turning (no WebGL). At icon size eight beads cannot read as goo, and each WebGL loader holds its own context;
-// Chrome drops the oldest past ~16 live contexts, which would take a gem's canvas with it.
+// Kollab's loading symbol. Every loader shares one WebGL context and copies its
+// frame into a 2D canvas, so a page full of loaders never adds contexts.
 
 import * as React from "react"
 
@@ -19,9 +18,6 @@ export interface MetaballLoaderProps extends React.HTMLAttributes<HTMLSpanElemen
   /** Accessible label announced to screen readers. */
   label?: string;
 }
-
-/** Below this size (px) the loader is the SVG ring, not the WebGL goo. */
-const SMALL = 32
 
 // One seamless loop. Beads travel 2.5 laps around the ring while the ring turns
 // half a turn, which lands every bead back on its own starting state.
@@ -275,6 +271,185 @@ function colorReader() {
   }
 }
 
+type LoaderFrame = {
+  canvas: HTMLCanvasElement
+  ctx: CanvasRenderingContext2D
+  root: HTMLElement
+  size: number
+  speed: number
+  start: number
+  visible: boolean
+  reducedMotion: boolean
+  readColor: (css: string) => [number, number, number, number]
+  setFallback: (fallback: boolean) => void
+}
+
+type SharedRenderer = {
+  canvas: HTMLCanvasElement
+  gl: WebGLRenderingContext
+  uRes: WebGLUniformLocation | null
+  uBead: WebGLUniformLocation | null
+  uAxis: WebGLUniformLocation | null
+  uNeck: WebGLUniformLocation | null
+  uColor: WebGLUniformLocation | null
+}
+
+const loaders = new Set<LoaderFrame>()
+const fallbackClients = new Set<(fallback: boolean) => void>()
+let sharedRenderer: SharedRenderer | null = null
+let rendererAttempted = false
+let rendererUnavailable = false
+let frameRequest = 0
+const canvasesWithContextHandlers = new WeakSet<HTMLCanvasElement>()
+
+function createSharedRenderer(reuseCanvas?: HTMLCanvasElement): SharedRenderer | null {
+  if (rendererAttempted) return sharedRenderer
+  rendererAttempted = true
+  const canvas = reuseCanvas ?? document.createElement("canvas")
+  const gl = canvas.getContext("webgl", {
+    preserveDrawingBuffer: true,
+    premultipliedAlpha: true,
+    alpha: true,
+    antialias: false,
+  })
+  if (!gl) {
+    rendererUnavailable = true
+    return null
+  }
+  const derivatives = !!gl.getExtension("OES_standard_derivatives")
+  const program = gl.createProgram()
+  const vs = compile(gl, gl.VERTEX_SHADER, VERT)
+  const fs = compile(gl, gl.FRAGMENT_SHADER, frag(derivatives))
+  if (!program || !vs || !fs) {
+    rendererUnavailable = true
+    return null
+  }
+  gl.attachShader(program, vs)
+  gl.attachShader(program, fs)
+  gl.linkProgram(program)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program)
+    gl.deleteShader(vs)
+    gl.deleteShader(fs)
+    rendererUnavailable = true
+    return null
+  }
+  gl.useProgram(program)
+  const buffer = gl.createBuffer()
+  if (!buffer) {
+    rendererUnavailable = true
+    return null
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+  const loc = gl.getAttribLocation(program, "aPos")
+  gl.enableVertexAttribArray(loc)
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
+  const renderer: SharedRenderer = {
+    canvas,
+    gl,
+    uRes: gl.getUniformLocation(program, "uRes"),
+    uBead: gl.getUniformLocation(program, "uBead"),
+    uAxis: gl.getUniformLocation(program, "uAxis"),
+    uNeck: gl.getUniformLocation(program, "uNeck"),
+    uColor: gl.getUniformLocation(program, "uColor"),
+  }
+  gl.clearColor(0, 0, 0, 0)
+  if (!canvasesWithContextHandlers.has(canvas)) {
+    canvasesWithContextHandlers.add(canvas)
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault()
+      cancelAnimationFrame(frameRequest)
+      frameRequest = 0
+      sharedRenderer = null
+      for (const setFallback of fallbackClients) setFallback(true)
+    })
+    canvas.addEventListener("webglcontextrestored", () => {
+      rendererAttempted = false
+      rendererUnavailable = false
+      const restored = createSharedRenderer(canvas)
+      if (!restored) {
+        for (const setFallback of fallbackClients) setFallback(true)
+        return
+      }
+      for (const setFallback of fallbackClients) setFallback(false)
+      scheduleFrames()
+    })
+  }
+  sharedRenderer = renderer
+  return renderer
+}
+
+function drawLoader(renderer: SharedRenderer, loader: LoaderFrame, now: number) {
+  const { gl, canvas } = renderer
+  const px = Math.max(1, Math.round(loader.size * Math.min(window.devicePixelRatio || 1, 2)))
+  if (canvas.width !== px || canvas.height !== px) {
+    canvas.width = px
+    canvas.height = px
+  }
+  if (loader.canvas.width !== px || loader.canvas.height !== px) {
+    loader.canvas.width = px
+    loader.canvas.height = px
+  }
+  gl.viewport(0, 0, px, px)
+  const pos = new Float32Array(N * 4)
+  const rad = new Float32Array(N * 2)
+  const neck = new Float32Array(N)
+  const time = loader.reducedMotion ? 0 : ((now - loader.start) / 1000) * Math.max(loader.speed, 0)
+  solveBeads(time, pos, rad, neck)
+  const [r, g, b, a] = loader.readColor(getComputedStyle(loader.root).color)
+  gl.clear(gl.COLOR_BUFFER_BIT)
+  gl.uniform2f(renderer.uRes, px, px)
+  gl.uniform4fv(renderer.uBead, pos)
+  gl.uniform2fv(renderer.uAxis, rad)
+  gl.uniform1fv(renderer.uNeck, neck)
+  gl.uniform4f(renderer.uColor, r, g, b, a)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+  loader.ctx.clearRect(0, 0, loader.canvas.width, loader.canvas.height)
+  loader.ctx.drawImage(canvas, 0, 0, px, px, 0, 0, loader.canvas.width, loader.canvas.height)
+}
+
+function scheduleFrames() {
+  if (frameRequest || rendererUnavailable || !sharedRenderer) return
+  if (![...loaders].some((loader) => loader.visible && !loader.reducedMotion && loader.speed > 0)) return
+  frameRequest = requestAnimationFrame(renderFrames)
+}
+
+function renderFrames(now: number) {
+  frameRequest = 0
+  const renderer = sharedRenderer
+  if (!renderer) return
+  for (const loader of loaders) {
+    if (loader.visible && !loader.reducedMotion && loader.speed > 0) drawLoader(renderer, loader, now)
+  }
+  scheduleFrames()
+}
+
+function registerLoader(loader: LoaderFrame) {
+  const renderer = createSharedRenderer()
+  if (rendererUnavailable) {
+    loader.setFallback(true)
+    return () => {}
+  }
+  loaders.add(loader)
+  if (!renderer) {
+    loader.setFallback(true)
+    return () => {
+      loaders.delete(loader)
+    }
+  }
+  loader.setFallback(false)
+  drawLoader(renderer, loader, performance.now())
+  scheduleFrames()
+  return () => {
+    loaders.delete(loader)
+    if (loaders.size === 0) {
+      cancelAnimationFrame(frameRequest)
+      frameRequest = 0
+    }
+  }
+}
+
 /** Gooey ink beads circling a tilted ring, fusing into chains and pinching apart as they go. */
 export function MetaballLoader({
   size = 160,
@@ -288,125 +463,66 @@ export function MetaballLoader({
   const rootRef = React.useRef<HTMLSpanElement>(null)
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const [fallback, setFallback] = React.useState(false)
-  const small = size < SMALL
+
+  React.useEffect(() => {
+    fallbackClients.add(setFallback)
+    return () => {
+      fallbackClients.delete(setFallback)
+    }
+  }, [])
 
   React.useEffect(() => {
     const canvas = canvasRef.current
     const root = rootRef.current
     if (!canvas || !root) return
-    const gl = canvas.getContext("webgl", {
-      premultipliedAlpha: true,
-      alpha: true,
-      antialias: false,
-    })
-    if (!gl) {
-      setFallback(true)
-      return
-    }
-
-    let raf = 0;
-    let io: IntersectionObserver | null = null;
-    const handleContextLost = (event: Event) => {
-      event.preventDefault();
-      cancelAnimationFrame(raf);
-      raf = 0;
-      io?.disconnect();
-      setFallback(true);
-    };
-    canvas.addEventListener("webglcontextlost", handleContextLost, { once: true });
-
-    const derivatives = !!gl.getExtension("OES_standard_derivatives")
-    const prog = gl.createProgram()!
-    const vs = compile(gl, gl.VERTEX_SHADER, VERT)
-    const fs = compile(gl, gl.FRAGMENT_SHADER, frag(derivatives))
-    gl.attachShader(prog, vs)
-    gl.attachShader(prog, fs)
-    gl.linkProgram(prog)
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      gl.deleteProgram(prog);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      canvas.removeEventListener("webglcontextlost", handleContextLost);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
-      setFallback(true)
-      return
-    }
-    gl.useProgram(prog)
-
-    const buf = gl.createBuffer()
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf)
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-    const loc = gl.getAttribLocation(prog, "aPos")
-    gl.enableVertexAttribArray(loc)
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
-
-    const uRes = gl.getUniformLocation(prog, "uRes")
-    const uBead = gl.getUniformLocation(prog, "uBead")
-    const uAxis = gl.getUniformLocation(prog, "uAxis")
-    const uNeck = gl.getUniformLocation(prog, "uNeck")
-    const uColor = gl.getUniformLocation(prog, "uColor")
-
     const motionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)")
     let reduce = motionQuery?.matches ?? false
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const px = Math.round(size * dpr)
-    canvas.width = px
-    canvas.height = px
-    gl.viewport(0, 0, px, px)
-    gl.clearColor(0, 0, 0, 0)
-
-    const pos = new Float32Array(N * 4)
-    const rad = new Float32Array(N * 2)
-    const neck = new Float32Array(N)
-    const readColor = colorReader()
-
-    let visible = true
-    const start = performance.now()
-    io = new IntersectionObserver(([e]) => {
-      visible = e.isIntersecting
-      if (visible && !raf) raf = requestAnimationFrame(frame)
-    })
-    io.observe(canvas)
-
-    function frame(now: number) {
-      raf = 0
-      const t = reduce ? 0 : ((now - start) / 1000) * Math.max(speed, 0)
-      solveBeads(t, pos, rad, neck)
-      const [r, g, b, a] = readColor(getComputedStyle(root!).color)
-      gl!.clear(gl!.COLOR_BUFFER_BIT)
-      gl!.uniform2f(uRes, px, px)
-      gl!.uniform4fv(uBead, pos)
-      gl!.uniform2fv(uAxis, rad)
-      gl!.uniform1fv(uNeck, neck)
-      gl!.uniform4f(uColor, r, g, b, a)
-      gl!.drawArrays(gl!.TRIANGLES, 0, 3)
-      if (visible && !reduce && speed > 0) raf = requestAnimationFrame(frame)
+    const entry: LoaderFrame = {
+      canvas,
+      ctx: canvas.getContext("2d")!,
+      root,
+      size,
+      speed,
+      start: performance.now(),
+      visible: true,
+      reducedMotion: reduce,
+      readColor: colorReader(),
+      setFallback,
     }
-
+    const unregister = registerLoader(entry)
+    const io = typeof IntersectionObserver === "undefined"
+      ? null
+      : new IntersectionObserver(([observation]) => {
+          entry.visible = observation.isIntersecting
+          if (entry.visible && sharedRenderer) drawLoader(sharedRenderer, entry, performance.now())
+          scheduleFrames()
+        })
+    io?.observe(canvas)
+    // Real context-loss events arrive on the shared offscreen canvas. Also
+    // forward synthetic events on this canvas for browser acceptance checks.
+    const forwardContextLoss = () => {
+      cancelAnimationFrame(frameRequest)
+      frameRequest = 0
+      sharedRenderer = null
+      for (const setFallback of fallbackClients) setFallback(true)
+    }
+    canvas.addEventListener("webglcontextlost", forwardContextLoss)
     const handleMotionChange = (event: MediaQueryListEvent) => {
       reduce = event.matches
-      cancelAnimationFrame(raf)
-      raf = 0
-      if (reduce) frame(performance.now())
-      else if (visible && speed > 0) raf = requestAnimationFrame(frame)
+      entry.reducedMotion = reduce
+      if (reduce && entry.visible && sharedRenderer) drawLoader(sharedRenderer, entry, performance.now())
+      scheduleFrames()
     }
     motionQuery?.addEventListener("change", handleMotionChange)
-
-    if (reduce || speed <= 0) frame(start)
-    else raf = requestAnimationFrame(frame)
+    if (reduce && sharedRenderer) drawLoader(sharedRenderer, entry, performance.now())
 
     return () => {
-      cancelAnimationFrame(raf)
+      unregister()
       io?.disconnect()
-      canvas.removeEventListener("webglcontextlost", handleContextLost)
+      canvas.removeEventListener("webglcontextlost", forwardContextLoss)
       motionQuery?.removeEventListener("change", handleMotionChange)
-      gl.deleteProgram(prog)
-      gl.deleteShader(vs)
-      gl.deleteShader(fs)
-      gl.deleteBuffer(buf)
-      gl.getExtension("WEBGL_lose_context")?.loseContext()
     }
-  }, [size, speed, small])
+  }, [size, speed, fallback])
 
   return (
     <span
@@ -425,7 +541,7 @@ export function MetaballLoader({
       }}
       {...props}
     >
-      {fallback || small ? (
+      {fallback ? (
         <StaticBeads speed={speed} />
       ) : (
         <canvas ref={canvasRef} style={{ width: "100%", height: "100%", display: "block" }} />
@@ -434,7 +550,7 @@ export function MetaballLoader({
   )
 }
 
-// No WebGL (or icon size): the opening pose as plain ellipses, turning.
+// No WebGL or a lost shared context: the opening pose as plain ellipses, turning.
 function StaticBeads({ speed }: { speed: number }) {
   const pos = new Float32Array(N * 4)
   const rad = new Float32Array(N * 2)
