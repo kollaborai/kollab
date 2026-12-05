@@ -1462,15 +1462,16 @@ class PhoneLink:
 
         async def send(message):
             if message["type"] == "http.response.start":
-                # The headers go to the phone in one reply, so a very long value, or one that
-                # takes them past 2048 bytes in all, is left out and the reply still fits (#1977).
-                allowed = {b"content-type", b"content-disposition"}
-                headers, budget = [], 2048
+                # The headers go to the phone in one reply, so their written length has a ceiling:
+                # one content-type and one content-disposition, each at most 1024 bytes (#1977).
+                headers = {}
                 for k, v in message.get("headers", []):
-                    if k.lower() in allowed and len(v) <= min(1024, budget):
-                        headers.append([k.decode(), v.decode()])
-                        budget -= len(v)
-                await exchange.events.put({"type": "headers", "status": message["status"], "headers": headers})
+                    name = k.lower()
+                    if name in (b"content-type", b"content-disposition") and name not in headers and len(v) <= 1024:
+                        headers[name] = [k.decode(), v.decode()]
+                await exchange.events.put(
+                    {"type": "headers", "status": message["status"], "headers": list(headers.values())}
+                )
             elif message["type"] == "http.response.body":
                 body = message.get("body", b"")
                 for offset in range(0, len(body), exchange.chunk_size):
