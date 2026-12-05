@@ -1,5 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { InfoCircleFilled, ArrowCircleLeftFilled, TickCircleFilled, RefreshFilled } from "@aliimam/icons";
+import { useCallback, useEffect, useMemo, useRef, useState, type ElementType } from "react";
+import {
+  ArrowCircleLeftFilled,
+  CalendarFilled,
+  ComponentFilled,
+  CpuFilled,
+  DocumentTextFilled,
+  GlobalFilled,
+  InfoCircleFilled,
+  KeyFilled,
+  LayerFilled,
+  Microphone2Filled,
+  MobileFilled,
+  PlayCircleFilled,
+  RefreshFilled,
+  Setting2Filled,
+  TickCircleFilled,
+} from "@aliimam/icons";
 import type {
   AgentPoolEntry,
   EngineApi,
@@ -54,8 +70,23 @@ import {
   type PanelControlSubmission,
   type PanelIntent,
   type PanelTab,
+  type SettingsIconKey,
   type SettingsTab,
 } from "./panel-model";
+
+const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
+  "play-circle": PlayCircleFilled,
+  "setting-2": Setting2Filled,
+  layer: LayerFilled,
+  cpu: CpuFilled,
+  key: KeyFilled,
+  global: GlobalFilled,
+  mobile: MobileFilled,
+  "microphone-2": Microphone2Filled,
+  component: ComponentFilled,
+  "document-text": DocumentTextFilled,
+  calendar: CalendarFilled,
+};
 
 type Message = { ok: boolean; text: string };
 /** One screen on a tab's stack: the panel plus what the user has typed into it. */
@@ -886,7 +917,8 @@ export function PanelHost({
     </SettingsShell>
   );
 
-  const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id));
+  const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id))
+    .map((item) => ({ ...item, icon: SETTINGS_ICONS[item.icon] }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
   const appContent = selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>

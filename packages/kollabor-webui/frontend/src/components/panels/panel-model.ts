@@ -1,17 +1,3 @@
-import type { ElementType } from "react";
-import {
-  CalendarFilled,
-  ComponentFilled,
-  CpuFilled,
-  DocumentTextFilled,
-  GlobalFilled,
-  KeyFilled,
-  LayerFilled,
-  Microphone2Filled,
-  MobileFilled,
-  PlayCircleFilled,
-  Setting2Filled,
-} from "@aliimam/icons";
 import type { PanelActionResult, PanelField, SlashCommand } from "@/api";
 
 export type SettingsTab =
@@ -30,6 +16,18 @@ export type PanelTab = Exclude<
   SettingsTab,
   "session" | "phonelink" | "plugins" | "cron"
 >;
+export type SettingsIconKey =
+  | "play-circle"
+  | "setting-2"
+  | "layer"
+  | "cpu"
+  | "key"
+  | "global"
+  | "mobile"
+  | "microphone-2"
+  | "component"
+  | "document-text"
+  | "calendar";
 
 /** A step to run once the tab is ready: `/connect code`, `/connect knocks`. */
 export type PanelIntent = "new_code" | "knocks" | "halt";
@@ -40,49 +38,49 @@ export const SETTINGS_TABS: readonly {
   id: SettingsTab;
   label: string;
   scope: string;
-  icon: ElementType<{ className?: string }>;
+  icon: SettingsIconKey;
 }[] = [
-  { id: "session", label: "Session", scope: "This session only, not saved", icon: PlayCircleFilled },
+  { id: "session", label: "Session", scope: "This session only, not saved", icon: "play-circle" },
   {
     id: "configuration",
     label: "Configuration",
     scope: "Saved to the Project or Global config file",
-    icon: Setting2Filled,
+    icon: "setting-2",
   },
   {
     id: "loadouts",
     label: "Loadouts",
     scope: "Saved to the provider profile; applies to every session using it",
-    icon: LayerFilled,
+    icon: "layer",
   },
   {
     id: "model",
     label: "Model",
     scope:
       "Saved to the active provider profile; applies to every session using it",
-    icon: CpuFilled,
+    icon: "cpu",
   },
   {
     id: "setup",
     label: "Setup",
     scope: "Adds a provider profile and makes it the active one",
-    icon: KeyFilled,
+    icon: "key",
   },
-  { id: "network", label: "Network", scope: "This device's agent network", icon: GlobalFilled },
-  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: MobileFilled },
-  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: Microphone2Filled },
-  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: ComponentFilled },
+  { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
+  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
+  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
+  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: "component" },
   {
     id: "prompts",
     label: "Prompts",
     scope: "Shared libraries and each role's picks, saved in ~/.kollab",
-    icon: DocumentTextFilled,
+    icon: "document-text",
   },
   {
     id: "cron",
     label: "Schedules",
     scope: "Scheduled prompts on every live agent",
-    icon: CalendarFilled,
+    icon: "calendar",
   },
 ];
 

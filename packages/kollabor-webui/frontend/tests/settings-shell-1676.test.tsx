@@ -20,7 +20,8 @@ describe("Settings shell (#1676)", () => {
     expect(host).toMatch(/SettingsShell\s+areas=\{appAreas\}/);
     expect(shellPath).toBe("components/shell/SettingsShell.tsx");
     expect(shell).toMatch(/aria-label="Settings areas"/);
-    expect(model).toMatch(/icon:\s*\w+Filled/);
+    expect(model).toMatch(/icon:\s*"[\w-]+"/);
+    expect(host).toMatch(/SETTINGS_ICONS/);
     expect(host).not.toMatch(/<TabsList[\s\S]*?aria-label="Settings sections"/);
   });
 

@@ -307,8 +307,7 @@ export function AppsDialog({
           event.preventDefault();
           searchRef.current?.focus();
         }}
-      >
-        <div aria-hidden="true" className="mesh-backdrop" />
+      ><div aria-hidden="true" className="mesh-backdrop" />
         <header className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-4 sm:px-6 sm:pt-5">
           <div className="flex min-w-0 items-center gap-3">
             <DialogTitle className="shrink-0 text-lg leading-none font-semibold">
