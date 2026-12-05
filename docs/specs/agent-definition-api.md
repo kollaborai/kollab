@@ -58,7 +58,16 @@ chosen target before applying the edit. An existing target definition is used
 as the copy source when present; otherwise the effective resolved definition
 is copied. The agent directory contents are copied without following links
 outside their source root, and existing target files are preserved before the
-requested file is changed. The bundled source is never a write target.
+requested file is changed. Python package artifacts (`__init__.py` and
+`__pycache__/`) are not part of the copied agent definition. The bundled source
+is never a write target.
+
+When a copied prompt includes a missing relative `../_base/...` file, runtime
+include resolution checks the local, global, then bundled agent tier for that
+shared base file. A file already present at the prompt's direct tier-relative
+path wins, so an existing tier `_base` directory continues to replace matching
+base sections. Bundled fallback files remain in the installed bundle and
+receive updates with new releases; they are not copied into user agent folders.
 
 Names must be non-empty single path components and may not be `.` or `..`,
 contain `..`, `/`, `\\`, or NUL. Workspace paths pass the engine's
@@ -82,6 +91,11 @@ arbitrary filesystem paths.
   answers reads for that workspace and other workspaces remain unaffected.
 - If a definition update omits an unknown metadata key, then that key remains
   in `agent.json`.
+- If a copied bundled prompt includes `../_base/base_prompt.md`, then the copy
+  renders the shared base prompt from the highest available agent tier without
+  freezing bundled files in the user folder.
+- If a tier already has the included `_base` file, then that file continues to
+  take precedence over lower tiers.
 - If a session already has a built prompt when a definition changes, then the
   session keeps its prompt until it rebuilds through the existing session
   system-prompt route.

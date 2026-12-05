@@ -111,6 +111,36 @@ async def test_definition_copy_keeps_bundled_base_prompt_renderable(client, scop
     prompt = agent.get_full_system_prompt(agent_manager=manager)
     assert "[trender error:" not in prompt
     assert "mandatory: tool-first workflow" in prompt
+    copied_agent = (
+        client.home / ".kollab/agents/research"
+        if scope == "global"
+        else client.workspace / ".kollab/agents/research"
+    )
+    assert not (copied_agent / "__init__.py").exists()
+    assert not list(copied_agent.rglob("__pycache__"))
+
+
+@pytest.mark.asyncio
+async def test_manual_agent_uses_existing_tier_base_prompt_override(client):
+    from kollabor_agent.agent_manager import AgentManager
+
+    global_agents = client.home / ".kollab" / "agents"
+    write_agent(
+        global_agents,
+        "manual-copy",
+        '<trender type="include" path="../_base/base_prompt.md" />',
+    )
+    base_prompt = global_agents / "_base" / "base_prompt.md"
+    base_prompt.parent.mkdir(parents=True)
+    base_prompt.write_text("Existing tier-specific base", encoding="utf-8")
+
+    manager = AgentManager(project_path=client.workspace)
+    agent = manager.get_agent("manual-copy")
+
+    assert agent is not None
+    prompt = agent.get_full_system_prompt(agent_manager=manager)
+    assert "Existing tier-specific base" in prompt
+    assert "mandatory: tool-first workflow" not in prompt
 
 
 @pytest.mark.asyncio

@@ -128,6 +128,7 @@ def _copy_agent_definition(source: Path, source_root: Path, target: Path, target
     target.mkdir(parents=True, exist_ok=True)
     _within(target, target_root, "agent")
     for current, directories, files in os.walk(source, followlinks=False):
+        directories[:] = [dirname for dirname in directories if dirname != "__pycache__"]
         source_dir = _within(Path(current), source_root, "agent")
         relative_dir = source_dir.relative_to(source.resolve())
         target_dir = _within(target / relative_dir, target_root, "agent")
@@ -139,7 +140,7 @@ def _copy_agent_definition(source: Path, source_root: Path, target: Path, target
                 continue
             _within(child, source_root, "agent directory")
         for filename in files:
-            if filename == ".agent-definition.lock":
+            if filename in {".agent-definition.lock", "__init__.py"}:
                 continue
             source_file = _within(source_dir / filename, source_root, "agent file")
             destination = _within(target_dir / filename, target_root, "agent file")
