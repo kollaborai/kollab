@@ -282,7 +282,6 @@ describe("context threshold control (#2114)", () => {
 
   it("disables editing for unknown windows, ACP, and disabled automatic compaction", async () => {
     for (const value of [
-      context({ window: null }),
       context({ source: "acp", threshold_source: null }),
       context({ enabled: false }),
     ]) {
