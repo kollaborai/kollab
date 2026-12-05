@@ -36,13 +36,20 @@ describe("settings pages follow the design, round 2 (#2038)", () => {
       steps: [{
         id: "provider",
         title: "Provider",
+        // Same shape as kollabor/panels/setup.py SetupPanel.describe(): a dropdown of provider labels.
         fields: [{
           path: "provider",
-          type: "select",
+          type: "dropdown",
           label: "Provider",
-          value: "anthropic",
-          options: ["anthropic", "openai"],
-          option_labels: { anthropic: "Anthropic (Claude)", openai: "OpenAI" },
+          value: "Anthropic (Claude)",
+          options: [
+            "Anthropic (Claude)",
+            "OpenAI (API key)",
+            "OpenAI (sign in with ChatGPT)",
+            "Google Gemini",
+            "OpenRouter (100+ models)",
+            "Custom / Local (OpenAI-compatible)",
+          ],
           editable: true,
         }],
       }],
@@ -52,7 +59,7 @@ describe("settings pages follow the design, round 2 (#2038)", () => {
     act(() => root.render(<WizardSteps panel={panel} draft={{}} step={0} errors={{}} busy={false} onDraftChange={() => {}} onStepChange={() => {}} onAction={() => {}} />));
 
     const options = host.querySelector('[role="group"][aria-label="Provider"]');
-    expect(options?.querySelectorAll('button[aria-pressed]')).toHaveLength(2);
+    expect(options?.querySelectorAll('button[aria-pressed]')).toHaveLength(6);
     expect(options?.querySelector('button[aria-pressed="true"]')?.textContent).toContain("Anthropic (Claude)");
   });
 
