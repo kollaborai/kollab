@@ -27,6 +27,7 @@ export const browserSuites = Object.freeze([
   { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
   { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
   { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
+  { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

@@ -341,9 +341,9 @@ const ThreadRoot: FC<{
   const userScrollRef = useRef(false);
   const touchStartYRef = useRef<number | null>(null);
 
-  // A voice room's turns arrive from the room, not from this composer's runs,
-  // so the top anchor never moves for them: while the room is live the chat
-  // follows the bottom, from the latest turn when the room starts.
+  // A voice room's turns arrive from the room, not from this composer's runs:
+  // when the room starts the chat jumps to the latest turn, and from there it
+  // follows the bottom like any other reply.
   const voiceLive = useVoiceRoomLive();
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -421,8 +421,6 @@ const ThreadRoot: FC<{
           if (viewport && viewport.scrollTop <= 64) requestLoadOlder(viewport);
         }}
         onScroll={(event) => requestLoadOlder(event.currentTarget)}
-        turnAnchor="top"
-        autoScroll={voiceLive || undefined}
         data-slot="aui_thread-viewport"
         className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll"
       >
