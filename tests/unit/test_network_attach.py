@@ -77,13 +77,22 @@ class Pair:
         """A stand-in agent socket: greets, then echoes each line back upper-cased."""
 
         async def serve(reader, writer):
-            self.agent_writers.append(writer)
-            writer.write(b"hello\n")
-            await writer.drain()
-            while line := await reader.readline():
-                self.agent_lines.append(line)
-                writer.write(line.upper())
+            try:
+                writer.write(b"hello\n")
                 await writer.drain()
+                self.agent_writers.append(writer)
+                while line := await reader.readline():
+                    self.agent_lines.append(line)
+                    writer.write(line.upper())
+                    await writer.drain()
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except ConnectionError:
+                    pass
 
         self.agent_server = await asyncio.start_unix_server(serve, path=self.agent_path)
 
@@ -91,6 +100,13 @@ class Pair:
         await self.mac.close()
         await self.server.close()
         self.agent_server.close()
+        await self.agent_server.wait_closed()
+        for writer in self.agent_writers:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except ConnectionError:
+                pass
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
@@ -116,6 +132,7 @@ def test_an_opened_agent_talks_both_ways_and_closes_on_both_ends():
         assert not Path(path).exists(), "the socket is one-shot"
 
         writer.close()
+        await writer.wait_closed()
         await _settle(lambda: not pair.server._channels)
         assert pair.notices[-1] == "mac closed lapis"
         await pair.stop()
@@ -131,6 +148,7 @@ def test_a_capture_opens_and_closes_without_a_line_on_the_device():
         reader, writer = await asyncio.open_unix_connection(path)
         assert await reader.readline() == b"hello\n"
         writer.close()
+        await writer.wait_closed()
         await _settle(lambda: not pair.server._channels)
         assert pair.notices == []
         await pair.stop()
@@ -189,6 +207,8 @@ def test_a_retried_send_is_written_once_and_a_gap_closes_the_channel():
         gap = {"channel": channel.id, "seq": channel.recv_seq + 5, "data": packed}
         assert (await pair.server.receive(MAC, ATTACH_DATA, gap)) == {"closed": True}
         assert not pair.server._channels
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -261,6 +281,8 @@ def test_keepalives_never_take_the_seq_of_real_data(monkeypatch):
             assert await asyncio.wait_for(reader.readline(), 3) == f"LINE {n}\n".encode()
             await asyncio.sleep(0.01)  # quiet long enough for a keepalive to come due
         assert pair.agent_lines == [f"line {n}\n".encode() for n in range(20)]
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -272,11 +294,13 @@ def test_an_idle_channel_closes_once_the_device_withdraws_it(monkeypatch):
     async def run():
         pair = Pair()
         await pair.start_agent()
-        reader, _ = await _opened(pair)
+        reader, writer = await _opened(pair)
         pair.refuse = "mac is not a member of server's network"
         assert await asyncio.wait_for(reader.read(), 3) == b""
         await _settle(lambda: not pair.mac._channels and not pair.server._channels)
         assert pair.notices[-1] == "closed lapis for mac: it may no longer open it"
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -292,6 +316,8 @@ def test_a_line_sent_after_the_device_withdraws_it_never_reaches_the_agent():
         await writer.drain()
         assert await asyncio.wait_for(reader.read(), 3) == b""
         assert pair.agent_lines == []
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -319,6 +345,8 @@ def test_a_line_within_the_cached_allow_window_after_a_revoke_never_reaches_the_
         await writer.drain()
         assert await asyncio.wait_for(reader.read(), 3) == b""
         assert pair.agent_lines == [b"before\n"]
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -332,11 +360,13 @@ def test_a_withdrawn_device_stops_sending_agent_output_at_once():
     async def run():
         pair = Pair()
         await pair.start_agent()
-        reader, _ = await _opened(pair)
+        reader, writer = await _opened(pair)
         pair.refuse = "server uses trust manual"
         pair.agent_writers[0].write(b"secret out\n")
         await pair.agent_writers[0].drain()
         assert await asyncio.wait_for(reader.read(), 3) == b""
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -346,11 +376,13 @@ def test_recheck_closes_a_withdrawn_channel_at_once():
     async def run():
         pair = Pair()
         await pair.start_agent()
-        reader, _ = await _opened(pair)
+        reader, writer = await _opened(pair)
         pair.refuse = "mac is not a member of server's network"
         await pair.server.recheck()
         assert not pair.server._channels
         assert await asyncio.wait_for(reader.read(), 3) == b""
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -375,6 +407,7 @@ def test_a_withdrawal_and_the_cap_count_only_the_agents_the_peer_holds_here():
         assert [ch.requester for ch in pair.server._channels.values()] == [True] * 4
         for writer in callers:
             writer.close()
+            await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
@@ -418,13 +451,15 @@ def test_the_peers_data_counts_against_this_devices_frame_budget():
 
         pair = Pair()
         await pair.start_agent()
-        await _opened(pair)
+        reader, writer = await _opened(pair)
         (channel,) = pair.server._channels.values()
         packed = network_attach._pack(os.urandom(20000))
         frame = {"channel": channel.id, "seq": channel.recv_seq, "data": packed}
         before = pair.server._pacer.tokens
         await pair.server.receive(MAC, ATTACH_DATA, frame)
         assert pair.server._pacer.tokens < before - 5  # about 7 reply frames for 27 KiB
+        writer.close()
+        await writer.wait_closed()
         await pair.stop()
 
     asyncio.run(run())
