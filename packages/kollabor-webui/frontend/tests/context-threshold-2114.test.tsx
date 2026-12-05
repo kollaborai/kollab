@@ -195,6 +195,73 @@ describe("context threshold control (#2114)", () => {
     expect(slider?.getAttribute("aria-valuenow")).toBe("150000");
   });
 
+  it("runs overlapping saves in order and leaves the last response visible", async () => {
+    vi.useFakeTimers();
+    let resolveFirst!: (value: SessionContext) => void;
+    let resolveSecond!: (value: SessionContext) => void;
+    setContextThreshold.mockImplementation(
+      (_id: string, tokens: number | null) =>
+        new Promise((resolve) => {
+          if (tokens === 100_000) resolveFirst = resolve;
+          else resolveSecond = resolve;
+        }),
+    );
+    const slider = await mount();
+    Object.defineProperty(slider, "getBoundingClientRect", {
+      value: () => ({
+        left: 0,
+        width: 200,
+        right: 200,
+        top: 0,
+        bottom: 12,
+        height: 12,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+    Object.defineProperty(slider, "setPointerCapture", { value: () => {} });
+    Object.defineProperty(slider, "hasPointerCapture", { value: () => true });
+    const pointer = (name: string) => {
+      const event = new Event(name, { bubbles: true });
+      Object.defineProperties(event, {
+        clientX: { value: 100 },
+        pointerId: { value: 1 },
+      });
+      return event;
+    };
+    await act(async () => slider!.dispatchEvent(pointer("pointerdown")));
+    await act(async () => slider!.dispatchEvent(pointer("pointerup")));
+    await act(async () => Promise.resolve());
+    expect(setContextThreshold).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      slider!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      ),
+    );
+    await act(async () => vi.advanceTimersByTime(400));
+    expect(setContextThreshold).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      resolveFirst(
+        context({ threshold: 100_000, threshold_source: "session" }),
+      ),
+    );
+    await act(async () => Promise.resolve());
+    expect(setContextThreshold).toHaveBeenCalledTimes(2);
+    expect(setContextThreshold).toHaveBeenLastCalledWith(
+      "s1",
+      105_000,
+      "session",
+    );
+    await act(async () =>
+      resolveSecond(
+        context({ threshold: 105_000, threshold_source: "session" }),
+      ),
+    );
+    expect(slider?.getAttribute("aria-valuenow")).toBe("105000");
+  });
+
   it("disables editing for unknown windows, ACP, and disabled automatic compaction", async () => {
     for (const value of [
       context({ window: null }),
