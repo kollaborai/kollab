@@ -7,12 +7,19 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { FieldRenderer, type Draft } from "./FieldRenderer";
 import { PanelSummary } from "./PanelSummary";
-import { pickerControlNeedsApply, titleCase } from "./panel-model";
+import { displayTitle, pickerControlNeedsApply, titleCase } from "./panel-model";
 
 const SEARCH_FROM_ROWS = 8;
 
-function actionLabel(action: PanelAction): string {
-  return action.label || titleCase(action.id);
+function actionLabel(action: PanelAction, panelName: string): string {
+  const label = action.label || titleCase(action.id);
+  return panelName === "llm" || panelName === "model" ? displayTitle(label) : label;
+}
+
+/** Provider groups read as concise section labels ("Models — Custom" → "CUSTOM MODELS"). */
+function groupLabel(group: string): string {
+  const parts = group.split(" — ");
+  return (parts.length === 2 ? `${parts[1]} ${parts[0]}` : group).toLocaleUpperCase();
 }
 
 /**
@@ -164,7 +171,7 @@ export function PickerList({
                 onToolbarAction(action);
               }}
             >
-              {armed === `toolbar:${action.id}` ? "Confirm" : actionLabel(action)}
+              {armed === `toolbar:${action.id}` ? "Confirm" : actionLabel(action, panel.panel)}
             </Button>
           ))}
         </div>
@@ -173,8 +180,8 @@ export function PickerList({
       {groups.map(([group, groupRows]) => (
         <section key={group || "rows"} className="flex min-w-0 flex-col gap-2">
           {group ? (
-            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide capitalize">
-              {group}
+            <h3 className={cn("text-muted-foreground", panel.panel === "llm" || panel.panel === "model" ? "text-[11px] font-medium tracking-wider uppercase" : "text-xs font-semibold tracking-wide capitalize")}>
+              {panel.panel === "llm" || panel.panel === "model" ? groupLabel(group) : group}
             </h3>
           ) : null}
           <ul className="flex min-w-0 flex-col gap-2">
@@ -218,7 +225,8 @@ export function PickerList({
                       .filter((action) => !row.actions || row.actions.includes(action.id))
                       .map((action) => {
                         const isArmed = armed === `${row.id}:${action.id}`;
-                        const label = row.action_labels?.[action.id] || actionLabel(action);
+                        const rawLabel = row.action_labels?.[action.id] || actionLabel(action, panel.panel);
+                        const label = panel.panel === "llm" || panel.panel === "model" ? displayTitle(rawLabel) : rawLabel;
                         return (
                           <span key={action.id} className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
                             <Button
@@ -254,8 +262,8 @@ export function PickerList({
         );
         return (
         <section key={`empty-${entry.group}`} className="flex flex-col gap-1">
-          <h3 className="text-muted-foreground text-xs font-semibold tracking-wide capitalize">
-            {entry.group}
+          <h3 className={cn("text-muted-foreground", panel.panel === "llm" || panel.panel === "model" ? "text-[11px] font-medium tracking-wider uppercase" : "text-xs font-semibold tracking-wide capitalize")}>
+            {panel.panel === "llm" || panel.panel === "model" ? groupLabel(entry.group) : entry.group}
           </h3>
           <div className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted/30 px-3 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -267,7 +275,8 @@ export function PickerList({
                 if (!action || !entry.id) return null;
                 const key = `empty:${entry.group}:${action.id}`;
                 const isArmed = armed === key;
-                const label = entry.action_labels?.[action.id] || actionLabel(action);
+                const rawLabel = entry.action_labels?.[action.id] || actionLabel(action, panel.panel);
+                const label = panel.panel === "llm" || panel.panel === "model" ? displayTitle(rawLabel) : rawLabel;
                 const emptyRow: PanelRow = {
                   id: entry.id,
                   label: entry.group,

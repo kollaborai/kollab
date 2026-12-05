@@ -588,8 +588,6 @@ export function PanelHost({
       ? null
       : tabs[tab];
   const top = state?.views[state.views.length - 1];
-  const activeTab =
-    SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
   const message = top?.message ?? null;
 
   const refresh = async () => {
@@ -730,6 +728,21 @@ export function PanelHost({
       });
     return (
       <>
+        {state.views.length === 1 || networkKnocksTab ? (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={refresh}
+            aria-label="Refresh"
+            title="Refresh"
+            className="text-muted-foreground hover:text-foreground absolute top-2.5 right-12 z-10"
+          >
+            <RefreshFilled className="size-4" />
+          </Button>
+        ) : null}
+        {state.views.length > 1 && !networkKnocksTab ? (
         <div className="flex shrink-0 items-center gap-2 px-4 pt-3 sm:px-6">
           {state.views.length > 1 && !networkKnocksTab ? (
             <Button
@@ -743,22 +756,11 @@ export function PanelHost({
               Back
             </Button>
           ) : null}
-          {state.views.length > 1 || panel.title.trim().toLocaleLowerCase() !== activeTab.label.toLocaleLowerCase() ? <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {state.views.length > 1 ? <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">
             {networkPicker && networkRoot ? networkRoot.title : panel.title}
           </h3> : <span className="min-w-0 flex-1" />}
-          {state.views.length === 1 || networkKnocksTab ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={refresh}
-            >
-              <RefreshFilled />
-              Refresh
-            </Button>
-          ) : null}
         </div>
+        ) : null}
         {message ? (
           <div
             role="status"
@@ -906,7 +908,7 @@ export function PanelHost({
     <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={<DialogDescription className="truncate text-xs">Agent Settings for {displayName || session.identity || "Agent"}</DialogDescription>}>
+      caption={<DialogDescription className="truncate text-xs">For {displayName || session.identity || "Agent"}</DialogDescription>}>
       {shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></div>
       ) : (
@@ -939,9 +941,8 @@ export function PanelHost({
   const body = mode === "agent" ? agentContent : (
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
-      scope={scope}
-      caption={<DialogDescription className="truncate text-xs">{top?.panel.scope_note || "Settings for this computer and every agent"}</DialogDescription>}>
-      <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? activeTab.label} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      scope={scope}>
+      <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {appContent}
       </div>
     </SettingsShell>
@@ -958,7 +959,6 @@ export function PanelHost({
         </SheetContent>
       ) : (
         <PanelDialogSurface>
-          <div aria-hidden="true" className="mesh-backdrop" />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {body}
           </div>

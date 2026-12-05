@@ -133,6 +133,18 @@ export function SessionSettings({
           Live settings for this session. They apply now and
           do not rewrite your saved profile.
         </p>
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 rounded-lg bg-muted/30 px-3 py-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
+          <span className="text-muted-foreground">Session</span>
+          <span className="font-mono break-all">{sessionLabel}</span>
+          <span className="text-muted-foreground">Agent</span>
+          <span className="break-words">
+            {session.identity ? agentName(session.identity, displayName) : "Unassigned"}
+          </span>
+          <span className="text-muted-foreground">Type</span>
+          <span className="break-words">{bundleName(session.agent)}</span>
+          <span className="text-muted-foreground">Workspace</span>
+          <PathText path={workspace} />
+        </div>
         {hub ? (
           <div className="flex items-start justify-between gap-3 rounded-lg bg-muted/30 px-3 py-3">
             <div className="flex min-w-0 flex-col gap-0.5">
@@ -146,18 +158,6 @@ export function SessionSettings({
             <Switch id="settings-hub" checked={hubOn} onCheckedChange={(next) => void switchHub(next)} disabled={hub.on === null || hubBusy} />
           </div>
         ) : null}
-        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
-          <span className="text-muted-foreground">Session</span>
-          <span className="font-mono break-all">{sessionLabel}</span>
-          <span className="text-muted-foreground">Agent</span>
-          <span className="break-words">
-            {session.identity ? agentName(session.identity, displayName) : "Unassigned"}
-          </span>
-          <span className="text-muted-foreground">Type</span>
-          <span className="break-words">{bundleName(session.agent)}</span>
-          <span className="text-muted-foreground">Workspace</span>
-          <PathText path={workspace} />
-        </div>
         <div className="grid gap-2">
           <label
             className="text-muted-foreground text-xs font-medium"
@@ -264,22 +264,25 @@ export function SessionSettings({
             {message.text}
           </p>
         ) : null}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <div className="flex items-center gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Refresh"
+            title="Refresh"
+            className="text-muted-foreground hover:text-foreground mr-auto -ml-2"
+            onClick={() => void loadSettings()}
+          >
+            <RefreshFilled className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
             onClick={reset}
             disabled={applyBusy}
           >
             Reset
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void loadSettings()}
-          >
-            <RefreshFilled className="size-4" />
-            Refresh
           </Button>
           <Button
             type="button"
