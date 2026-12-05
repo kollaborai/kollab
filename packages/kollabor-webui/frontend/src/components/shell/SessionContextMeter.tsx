@@ -114,6 +114,17 @@ function ContextCard({
     automatic &&
     context.threshold != null &&
     context.threshold < windowSize * 0.75;
+  const nearThreshold =
+    context.used != null &&
+    context.window != null &&
+    context.threshold != null &&
+    threshold - used <= threshold * 0.1;
+  const stagedCompaction =
+    context.used != null &&
+    context.window != null &&
+    context.threshold != null &&
+    used >= threshold &&
+    context.status === "ready_to_retry";
 
   const commitThreshold = async (
     tokens: number | null,
@@ -275,7 +286,10 @@ function ContextCard({
           />
         ) : null}
         <div
-          className="bg-highlight absolute inset-y-0 left-0 rounded-full"
+          className={cn(
+            nearThreshold ? "bg-amber-500" : "bg-highlight",
+            "absolute inset-y-0 left-0 rounded-full",
+          )}
           style={{ width: `${percent}%` }}
         />
         <div
@@ -367,10 +381,13 @@ function ContextCard({
           </Button>
         </div>
       ) : null}
+      {stagedCompaction ? (
+        <p role="status" className="text-amber-700 dark:text-amber-400 m-0 text-[11px]">Compacts before the next message</p>
+      ) : null}
       <Button
         type="button"
         size="sm"
-        variant="secondary"
+        variant={nearThreshold ? "default" : "secondary"}
         disabled={busy || compacted || context.status === "compacting"}
         onClick={onCompact}
         className="h-7 w-full text-xs"
@@ -499,6 +516,15 @@ export function SessionContextMeter({
     used != null && windowSize
       ? Math.max(0, Math.min(100, (used / windowSize) * 100))
       : 0;
+  const rowThreshold =
+    context?.threshold != null && windowSize != null
+      ? Math.min(context.threshold, Math.min(windowSize, context.hard_cap ?? HARD_CAP))
+      : null;
+  const rowNearThreshold =
+    used != null &&
+    windowSize != null &&
+    rowThreshold != null &&
+    rowThreshold - used <= rowThreshold * 0.1;
   const available =
     !reason &&
     context != null &&
@@ -584,7 +610,10 @@ export function SessionContextMeter({
               className="bg-muted relative mx-1 h-1.5 min-w-8 flex-1 overflow-hidden rounded-full"
             >
               <span
-                className="bg-highlight absolute inset-y-0 left-0 rounded-full"
+                className={cn(
+                  rowNearThreshold ? "bg-amber-500" : "bg-highlight",
+                  "absolute inset-y-0 left-0 rounded-full",
+                )}
                 style={{ width: `${percent}%` }}
               />
               {context?.threshold != null && windowSize ? (
