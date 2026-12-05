@@ -44,7 +44,12 @@ describe("PhoneLink wake and replay behavior (#2056)", () => {
     try {
       await Promise.all([transport.wake(), transport.wake()]);
       expect(request).toHaveBeenCalledTimes(1);
-      expect(request).toHaveBeenCalledWith("phone_diagnostic", { event: "wake_probe" }, undefined, 2000);
+      expect(request).toHaveBeenCalledWith(
+        "phone_diagnostic",
+        { event: "wake_probe" },
+        expect.any(AbortSignal),
+        2000,
+      );
       expect(socket.close).toHaveBeenCalledTimes(1);
     } finally {
       transport.close();
