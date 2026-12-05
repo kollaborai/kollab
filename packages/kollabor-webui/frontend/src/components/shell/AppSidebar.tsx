@@ -920,7 +920,7 @@ export function AppSidebar({
           <Popover open={hiddenOpen} onOpenChange={setHiddenOpen}>
             <MenuHoverCard card={MENU_CARDS.hiddenAgents} side="top" off={hiddenOpen}>
               <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" data-sidebar-hide-target aria-label="Hidden Agents" className={`${FOOTER_BUTTON} w-auto gap-1 px-2 md:px-1`}>
+                <Button type="button" variant="ghost" size="icon" data-sidebar-hide-target aria-label={hiddenList.length ? `Hidden Agents (${hiddenList.length})` : "Hidden Agents"} className={`active:scale-90 ${FOOTER_BUTTON} w-auto gap-1 px-2 md:px-1`}>
                   <EyeSlashFilled className="size-4" />
                   {hiddenList.length ? <span className="text-xs tabular-nums" aria-hidden>{hiddenList.length}</span> : null}
                 </Button>
@@ -953,15 +953,6 @@ export function AppSidebar({
             disabled={!activeId}
           >
             <CategoryFilled className="size-4" />
-          </FooterButton>
-          <FooterButton
-            card={MENU_CARDS.agents}
-            onClick={() => {
-              setOpenMobile(false);
-              onAgents();
-            }}
-          >
-            <PeopleFilled className="size-4" />
           </FooterButton>
           <FooterButton
             card={MENU_CARDS.learn}
