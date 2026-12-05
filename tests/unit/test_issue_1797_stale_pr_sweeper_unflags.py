@@ -94,6 +94,7 @@ def test_live_sweep_removes_recent_label_and_lists_removal(monkeypatch, tmp_path
 
     monkeypatch.setattr(sweeper, "datetime", FrozenDateTime)
     monkeypatch.setattr(sweeper, "fetch_open_prs", lambda repo: [recent, inactive, exempt])
+    monkeypatch.setattr(sweeper, "fetch_compare", lambda repo, head: {"behind_by": 0})
     calls = []
 
     def fake_run(cmd, **kwargs):
