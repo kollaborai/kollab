@@ -27,6 +27,11 @@ function filterSections(sections: PanelSection[], q: string): PanelSection[] {
   });
 }
 
+/** Named subgroups are useful when a section has multiple distinct parts. */
+function groupsOf(section: PanelSection): string[] {
+  return [...new Set(section.fields.map((field) => field.group).filter((group): group is string => Boolean(group)))];
+}
+
 const TARGET_NAMES: Record<string, string> = { local: "Project", global: "Global" };
 
 function buttonLabel(action: PanelAction, target: string | null): string {
@@ -86,15 +91,23 @@ export function FormPanel({
   const isMobile = useIsMobile();
   const split = !small && !flat && !isMobile;
   const [picked, setPicked] = useState<string | null>(null);
+  const [pickedGroup, setPickedGroup] = useState<string | null>(null);
   const current = sections.find((s) => s.id === picked) ?? sections[0];
-  // A failed save shows the first section with an error, so the message is never off screen.
+  const currentGroups = current ? groupsOf(current) : [];
+  const currentGroup = currentGroups.length > 1
+    ? currentGroups.includes(pickedGroup ?? "") ? pickedGroup : currentGroups[0]
+    : null;
+  // A failed save shows the section and subgroup with an error, so the message is never off screen.
   useEffect(() => {
     const failed = (panel.sections ?? []).find((s) => s.fields.some((f) => f.path in errors));
-    if (failed) setPicked(failed.id);
+    if (failed) {
+      setPicked(failed.id);
+      setPickedGroup(failed.fields.find((f) => f.path in errors)?.group ?? null);
+    }
   }, [errors, panel.sections]);
 
-  const fieldsOf = (section: PanelSection) =>
-    section.fields.map((field) => (
+  const fieldsOf = (section: PanelSection, group: string | null = null) =>
+    section.fields.filter((field) => !group || field.group === group).map((field) => (
       <FieldRenderer
         key={field.path}
         field={field}
@@ -147,23 +160,40 @@ export function FormPanel({
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
               {sections.map((section) => {
                 const changed = section.fields.filter((f) => f.path in draft).length;
+                const open = section.id === current?.id;
+                const groups = open && groupsOf(section).length > 1 ? groupsOf(section) : [];
                 return (
-                  <button
-                    key={section.id}
-                    type="button"
-                    aria-current={section.id === current?.id ? "true" : undefined}
-                    onClick={() => setPicked(section.id)}
-                    className={cn(
-                      "hover:bg-accent flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                      section.id === current?.id && "bg-highlight/15",
-                      section.fields.some((f) => f.path in errors) && "text-destructive",
-                    )}
-                  >
-                    <span className="min-w-0 flex-1 break-words">{section.title}</span>
-                    <span className={cn("shrink-0 text-xs font-normal", changed ? "text-highlight" : "text-muted-foreground")}>
-                      {changed ? `${changed} changed` : section.fields.length}
-                    </span>
-                  </button>
+                  <div key={section.id} className="flex flex-col">
+                    <button
+                      type="button"
+                      aria-current={open && !groups.length ? "true" : undefined}
+                      aria-expanded={groups.length ? open : undefined}
+                      onClick={() => { setPicked(section.id); setPickedGroup(null); }}
+                      className={cn(
+                        "hover:bg-accent flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                        open && "bg-highlight/15",
+                        section.fields.some((f) => f.path in errors) && "text-destructive",
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 break-words">{section.title}</span>
+                      <span className={cn("shrink-0 text-xs font-normal", changed ? "text-highlight" : "text-muted-foreground")}>
+                        {changed ? `${changed} changed` : section.fields.length}
+                      </span>
+                    </button>
+                    {groups.map((group) => {
+                      const fields = section.fields.filter((field) => field.group === group);
+                      const active = currentGroup === group;
+                      const groupChanged = fields.filter((field) => field.path in draft).length;
+                      return (
+                        <button key={group} type="button" aria-current={active ? "true" : undefined}
+                          onClick={() => setPickedGroup(group)}
+                          className={cn("flex items-center gap-2 rounded-md py-1 pl-6 pr-2 text-left text-xs text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60", active && "bg-highlight/10 text-foreground", fields.some((field) => field.path in errors) && "text-destructive")}>
+                          <span className="min-w-0 flex-1 truncate">{group}</span>
+                          <span>{groupChanged ? `${groupChanged} changed` : fields.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
               {!sections.length ? <p className="text-muted-foreground px-3 py-2 text-sm">No settings match your search.</p> : null}
@@ -176,7 +206,7 @@ export function FormPanel({
             {current ? (
               <>
                 <h3 className="pt-3 pb-1 text-sm font-medium">{current.title}</h3>
-                {fieldsOf(current)}
+                {fieldsOf(current, currentGroup)}
               </>
             ) : null}
           </section>
@@ -217,7 +247,11 @@ export function FormPanel({
                     {section.fields.length}
                   </span>
                 </summary>
-                <div className="px-3 pb-1">{fieldsOf(section)}</div>
+                <div className="px-3 pb-1">
+                  {groupsOf(section).length > 1
+                    ? groupsOf(section).map((group) => <div key={group}><p className="text-muted-foreground pt-3 text-xs font-medium">{group}</p>{fieldsOf(section, group)}</div>)
+                    : fieldsOf(section)}
+                </div>
               </details>
             );
           })}
