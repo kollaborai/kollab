@@ -115,3 +115,36 @@ def test_live_sweep_removes_recent_label_and_lists_removal(monkeypatch, tmp_path
     assert "#1450" in digest
     assert "#1451" not in digest.split("## Stale labels removed", 1)[1]
     assert "flag summary" in capsys.readouterr().out
+
+
+def test_dry_run_lists_pending_removal_without_changing_labels(
+    monkeypatch, tmp_path
+):
+    recent = _pr(
+        1453,
+        last_commit=NOW - timedelta(days=1),
+        labels=[{"name": "status/stale"}],
+    )
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(sweeper, "datetime", FrozenDateTime)
+    monkeypatch.setattr(sweeper, "fetch_open_prs", lambda repo: [recent])
+    monkeypatch.setattr(sweeper, "fetch_compare", lambda repo, head: {"behind_by": 0})
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("dry run must not change labels")
+
+    monkeypatch.setattr(sweeper.subprocess, "run", fail_if_called)
+    digest_path = tmp_path / "dry-run-digest.md"
+
+    assert sweeper.main(
+        ["--repo", "owner/repo", "--dry-run", "--digest", str(digest_path)]
+    ) == 0
+
+    digest = digest_path.read_text(encoding="utf-8")
+    assert "## Stale labels to remove (dry run)" in digest
+    assert "#1453: would remove status/stale" in digest
