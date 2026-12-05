@@ -40,6 +40,7 @@ function ProfileMark({ profile, provider, className }: { profile: string; provid
 }
 
 const FAVORITES = "\u0000favorites";
+const ALL_PROFILES = "\u0000all-profiles";
 const STATUS = "text-muted-foreground flex items-start justify-between gap-3 px-3 pb-3 text-xs leading-relaxed";
 const FAVORITES_KEY = "kollab.model-favorites.v1";
 const keyOf = (choice: Pick<ModelChoice, "profile" | "model" | "effort">) => `${choice.profile}\u0000${choice.model}\u0000${choice.effort}`;
@@ -89,7 +90,7 @@ export function ModelPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [rail, setRail] = useState(value.profile);
+  const [rail, setRail] = useState(ALL_PROFILES);
   const [favorites, setFavorites] = useState(readFavorites);
   // The page keeps one list per workspace (model-choices.ts): the engine folder's was asked for when the shell
   // loaded, so it is usually complete before this opens. Each opening asks again, quietly; the list held stays
@@ -135,16 +136,25 @@ export function ModelPicker({
           ? matchesChoice(choice, query.trim())
           : rail === FAVORITES
             ? favorites.has(keyOf(choice))
-            : choice.profile === rail,
+            : rail === ALL_PROFILES || choice.profile === rail,
       ),
     [choices, query, searching, rail, favorites],
   );
+  const shownGroups = useMemo(() => {
+    const groups = new Map<string, { choice: ModelChoice; index: number }[]>();
+    shown.forEach((choice, index) => {
+      const group = groups.get(choice.profile) ?? [];
+      group.push({ choice, index });
+      groups.set(choice.profile, group);
+    });
+    return [...groups];
+  }, [shown]);
 
   const toggle = (next: boolean) => {
     setOpen(next);
     setQuery("");
     setActive(0);
-    if (next) setRail(value.profile);
+    if (next) setRail(ALL_PROFILES);
   };
   const pick = (choice: ModelChoice | undefined) => {
     if (!choice) return;
@@ -212,7 +222,8 @@ export function ModelPicker({
             variant="ghost"
             size="sm"
             disabled={disabled}
-            aria-label={`Model: ${choiceLabel(value, current).filter(Boolean).join(" · ")}`}
+            aria-label="Model"
+            aria-description={choiceLabel(value, current).filter(Boolean).join(" · ")}
             className={cn("w-full min-w-0 justify-start font-normal", className, open && "bg-accent text-accent-foreground")}
           >
             {icon}
@@ -297,61 +308,66 @@ export function ModelPicker({
             </p>
           ) : null}
           <div ref={list} id={listId} role="listbox" aria-label="Models" className="max-h-80 min-h-24 overflow-y-auto px-1.5 pb-1.5">
-            {shown.map((choice, index) => {
-              const isCurrent = sameChoice(choice, value);
-              const isFavorite = favorites.has(keyOf(choice));
-              const name = choice.model || "Default Model";
-              return (
-                <div
-                  key={keyOf(choice)}
-                  id={`${listId}-${index}`}
-                  role="option"
-                  aria-selected={index === active}
-                  aria-current={isCurrent || undefined}
-                  data-index={index}
-                  onMouseEnter={() => setActive(index)}
-                  onClick={() => pick(choice)}
-                  className={cn(
-                    "group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2",
-                    index === active && "bg-accent text-accent-foreground",
-                  )}
-                >
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex min-w-0 items-center text-[13px]">
-                      <span className={cn("truncate", isCurrent && "font-medium")}>{name}</span>
-                      {choice.effort ? <span className="text-muted-foreground shrink-0 whitespace-pre"> · {choice.effort}</span> : null}
-                      {/* The star rides beside the name: shown on hover, on the keyboard row, on touch, and always once starred. */}
-                      <button
-                        type="button"
-                        aria-pressed={isFavorite}
-                        aria-label={`${isFavorite ? "Remove" : "Add"} ${name} ${isFavorite ? "from" : "to"} Favorites`}
-                        title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          star(choice);
-                        }}
-                        className={cn(
-                          "text-muted-foreground hover:text-foreground ml-1 grid size-5 shrink-0 place-items-center rounded outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100",
-                          isFavorite || index === active ? "opacity-100" : "opacity-0 group-hover:opacity-100",
-                        )}
-                      >
-                        <Star1Filled className={cn("size-3", isFavorite && "fill-current text-foreground")} />
-                      </button>
-                    </span>
-                    <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
-                      <ProfileMark profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
-                      <span className="truncate">{choice.profile}</span>
-                    </span>
-                  </span>
-                  {isCurrent ? (
-                    <>
-                      <TickCircleFilled className="text-highlight size-4 shrink-0" aria-hidden="true" />
-                      <span className="sr-only">, current</span>
-                    </>
-                  ) : null}
-                </div>
-              );
-            })}
+            {shownGroups.map(([profile, entries]) => (
+              <div key={profile} role="group" aria-label={profile}>
+                {entries.map(({ choice, index }) => {
+                  const isCurrent = sameChoice(choice, value);
+                  const isFavorite = favorites.has(keyOf(choice));
+                  const name = choice.model || "Default Model";
+                  return (
+                    <div
+                      key={keyOf(choice)}
+                      id={`${listId}-${index}`}
+                      role="option"
+                      aria-label={name}
+                      aria-selected={index === active}
+                      aria-current={isCurrent || undefined}
+                      data-index={index}
+                      onMouseEnter={() => setActive(index)}
+                      onClick={() => pick(choice)}
+                      className={cn(
+                        "group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2",
+                        index === active && "bg-accent text-accent-foreground",
+                      )}
+                    >
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex min-w-0 items-center text-[13px]">
+                          <span className={cn("truncate", isCurrent && "font-medium")}>{name}</span>
+                          {choice.effort ? <span className="text-muted-foreground shrink-0 whitespace-pre"> · {choice.effort}</span> : null}
+                          {/* The star rides beside the name: shown on hover, on the keyboard row, on touch, and always once starred. */}
+                          <button
+                            type="button"
+                            aria-pressed={isFavorite}
+                            aria-label={`${isFavorite ? "Remove" : "Add"} ${name} ${isFavorite ? "from" : "to"} Favorites`}
+                            title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              star(choice);
+                            }}
+                            className={cn(
+                              "text-muted-foreground hover:text-foreground ml-1 grid size-5 shrink-0 place-items-center rounded outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100",
+                              isFavorite || index === active ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                            )}
+                          >
+                            <Star1Filled className={cn("size-3", isFavorite && "fill-current text-foreground")} />
+                          </button>
+                        </span>
+                        <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
+                          <ProfileMark profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
+                          <span className="truncate">{choice.profile}</span>
+                        </span>
+                      </span>
+                      {isCurrent ? (
+                        <>
+                          <TickCircleFilled className="text-highlight size-4 shrink-0" aria-hidden="true" />
+                          <span className="sr-only">, current</span>
+                        </>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
             {!shown.length && loaded !== null ? (
               <p className="text-muted-foreground px-2.5 py-2 text-xs">
                 {searching ? "No model matches." : rail === FAVORITES ? "No favorites yet. Star a model to keep it here." : "No models for this profile."}
