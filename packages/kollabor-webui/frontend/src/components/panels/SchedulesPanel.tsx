@@ -4,6 +4,7 @@ import { RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, HubSchedule, HubScheduleFields } from "@/api";
 import { errorText } from "@/api";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const UNITS: [string, number][] = [
   ["d", 86400],
@@ -366,22 +367,23 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
 
   return (
     <section aria-label="Schedules" className="text-sm">
-      {file ? (
-        <p className="text-muted-foreground mb-2 text-xs wrap-anywhere">
-          Schedules file: <code className="text-foreground">{file}</code>
-        </p>
-      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-medium">
-          Schedules{" "}
-          <span className="text-muted-foreground text-sm font-normal">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">
+            Prompt Schedules{" "}
+            <span className="text-muted-foreground font-normal tabular-nums">
             {rows ? `${rows.length}${paused ? ` · ${paused} paused` : ""}` : ""}
-          </span>
-        </h2>
-        <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={() => void load()} disabled={busy}>
+            </span>
+          </h2>
+          {file ? (
+            <p className="text-muted-foreground mt-0.5 text-[11px] wrap-anywhere">
+              Saved in <code className="font-mono">{file}</code>
+            </p>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="ghost" size="icon-sm" onClick={() => void load()} disabled={busy} aria-label="Refresh" title="Refresh" className="text-muted-foreground hover:text-foreground">
             {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" aria-hidden="true" />}
-            Refresh
           </Button>
           <Button
             type="button"
@@ -401,8 +403,8 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
           {error}
         </p>
       ) : null}
-      <div className="mt-3 grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="bg-muted/30 min-w-0 self-start rounded-lg p-1">
+      <div className={cn("mt-3 grid gap-4", rows && !rows.length && mode !== "add" ? "" : "md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
+        <div className="bg-muted/30 min-w-0 self-start rounded-xl p-1">
           {rows && !rows.length ? (
             <p className="text-muted-foreground p-3">
               No schedules yet. Add Schedule sends a prompt to an agent on a timer.

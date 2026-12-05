@@ -118,13 +118,12 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
         className="grid w-full min-w-0 gap-5 pb-3"
       >
         <div className="min-w-0">
-          <h3 className="text-lg font-semibold">PhoneLink</h3>
-          <p className="text-muted-foreground mt-1 text-sm">
+          <p className="text-muted-foreground text-sm">
             Open this computer’s Kollab app on your phone. Your agents keep
             running on this computer.
           </p>
         </div>
-        <ol className="grid list-decimal gap-6 pl-5 text-sm xl:grid-cols-3">
+        <ol className="grid max-w-2xl list-decimal gap-5 pl-5 text-sm marker:text-muted-foreground">
           <li className="min-w-0 pl-1">
             <div className="grid min-w-0 flex-1 gap-3">
               <div>

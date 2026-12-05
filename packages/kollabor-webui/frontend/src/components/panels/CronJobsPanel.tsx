@@ -115,7 +115,7 @@ export function CronJobsBody({ view }: { view: HubCronJobsView }) {
           </thead>
           <tbody>
             {view.jobs.map((job: HubCronJob) => (
-              <tr key={`${job.agent}:${job.id}`} className="border-b last:border-b-0">
+              <tr key={`${job.agent}:${job.id}`} className="border-b bg-muted/30 last:border-b-0">
                 <td className="py-2 pr-3 align-top whitespace-nowrap">
                   {job.agent}{" "}
                   <span className="text-muted-foreground text-xs">
@@ -147,7 +147,7 @@ export function CronJobsBody({ view }: { view: HubCronJobsView }) {
       </div>
       <div className="space-y-3 md:hidden">
         {view.jobs.map((job: HubCronJob) => (
-          <div key={`${job.agent}:${job.id}`} className="rounded-lg border p-3 text-sm">
+          <div key={`${job.agent}:${job.id}`} className="rounded-lg bg-muted/30 p-3 text-sm">
             <div className="flex items-baseline justify-between gap-2">
               <span className="min-w-0 font-medium wrap-anywhere">
                 {job.agent}{" "}

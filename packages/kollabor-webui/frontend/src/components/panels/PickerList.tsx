@@ -177,7 +177,10 @@ export function PickerList({
               {group}
             </h3>
           ) : null}
-          <ul className="flex min-w-0 flex-col gap-2">
+          <ul className={cn(
+            "flex min-w-0 flex-col",
+            panel.panel === "setup" ? "overflow-hidden rounded-xl bg-muted/30 p-1" : "gap-2",
+          )}>
             {groupRows.map((row) => {
               const armedAction = rowActions.find((action) => armed === `${row.id}:${action.id}`);
               const confirmation = armedAction
@@ -187,7 +190,10 @@ export function PickerList({
               <li
                 key={row.id}
                 data-current={row.current ? "true" : undefined}
-                className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted/30 p-3 data-[current=true]:bg-accent/60"
+                className={cn(
+                  "flex min-w-0 flex-col gap-2 rounded-lg p-3",
+                  panel.panel === "setup" ? "bg-transparent hover:bg-muted/50 data-[current=true]:bg-muted" : "bg-muted/30 data-[current=true]:bg-accent/60",
+                )}
               >
                 <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">

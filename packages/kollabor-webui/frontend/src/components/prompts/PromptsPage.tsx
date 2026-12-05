@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft3Filled, ArrowRight2Filled, ArchiveBookFilled, LockFilled, EditFilled, AddFilled, RotateLeftFilled, SearchNormal1Filled, CloseCircleFilled } from "@aliimam/icons";
+import { ArrowLeft3Filled, ArrowRight2Filled, ArchiveBookFilled, LockFilled, EditFilled, AddFilled, RotateLeftFilled, SearchNormal1Filled, CloseCircleFilled, DocumentTextFilled } from "@aliimam/icons";
 import { errorText } from "@/api";
 import {
   AlertDialog,
@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { bundleName } from "@/components/panels/panel-model";
-import { cn } from "@/lib/utils";
+import { cn, onOffIcon } from "@/lib/utils";
 import { formatTokens } from "@/components/trajectory/trajectory-format";
 import type {
   Composition,
@@ -530,7 +530,7 @@ export function PromptsView(props: {
       <aside
         aria-label="Libraries and roles"
         data-testid="prompts-sidebar"
-        className="bg-sidebar hidden w-52 shrink-0 overflow-y-auto rounded-lg px-2 py-3 lg:block"
+        className="hidden w-52 shrink-0 overflow-y-auto px-2 py-3 lg:block"
       >
         {props.loadError ? null : libraries === null ? (
           <p className="text-muted-foreground px-3 py-2 text-xs">Loading…</p>
@@ -592,7 +592,7 @@ export function PromptsView(props: {
       <div
         aria-label="Prompt sections"
         data-testid="prompts-sections"
-        className="flex min-h-0 w-full flex-1 flex-col lg:w-[22rem] lg:flex-none lg:overflow-hidden lg:rounded-lg lg:bg-card"
+        className="flex min-h-0 w-full flex-1 flex-col lg:w-[22rem] lg:flex-none lg:overflow-hidden"
       >
         <div className="flex flex-col gap-2 px-4 pt-3 pb-2">
           {picker}
@@ -695,16 +695,26 @@ export function PromptsView(props: {
                         {isRole && (
                           <label className="flex size-11 shrink-0 items-center justify-center lg:size-9">
                             {row.checkable || row.origin === "per-turn" ? (
-                              <input
-                                type="checkbox"
-                                data-testid="section-include"
-                                checked={row.included}
-                                disabled={!row.checkable || busy}
-                                onChange={(event) => props.onToggleRow(row, event.target.checked)}
-                                aria-label={`Include ${row.title}`}
-                                className="size-4"
-                                style={{ accentColor: "var(--highlight)" }}
-                              />
+                              <>
+                                <input
+                                  type="checkbox"
+                                  data-testid="section-include"
+                                  checked={row.included}
+                                  disabled={!row.checkable || busy}
+                                  onChange={(event) => props.onToggleRow(row, event.target.checked)}
+                                  aria-label={`Include ${row.title}`}
+                                  className="peer sr-only"
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "grid size-7 cursor-pointer place-items-center rounded-lg transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/60 peer-disabled:cursor-default peer-disabled:opacity-60",
+                                    onOffIcon(row.included),
+                                  )}
+                                >
+                                  <DocumentTextFilled className="size-7" />
+                                </span>
+                              </>
                             ) : null}
                           </label>
                         )}
@@ -795,7 +805,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
       aria-label="Section editor"
       data-testid="prompts-editor"
       className={cn(
-        "bg-card flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:rounded-lg lg:px-6",
+        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:px-6",
         props.editorOpen ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]" : "hidden lg:flex",
       )}
     >

@@ -451,7 +451,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
           {groups.filter((group) => group.entries.length || group.title === "Installed").map((group) => (
             <section key={group.title} className="mb-5">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <h2 className="text-muted-foreground text-xs font-semibold">{group.title}</h2>
+                <h2 className="text-muted-foreground text-xs font-semibold tracking-wide">{group.title.toUpperCase()}</h2>
                 {group.title === "Installed" && !snapshot.off && !remote ? (
                   <Button type="button" size="xs" variant="outline" className="pointer-coarse:min-h-11" disabled={busyPluginKey !== null} onClick={(event) => { operationOpener.current = event.currentTarget; setOperation({ action: "install" }); }}>
                   Add Plugin
@@ -461,7 +461,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
               {group.title === "Installed" && !group.entries.length && snapshot.listed && !inventory.error && !snapshot.off ? (
                 <p className="text-muted-foreground mb-2 text-sm">No plugins yet.</p>
               ) : null}
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-2">
                 {group.entries.map((entry) => {
                   const key = entryKey(entry);
                   const isSelected = selected !== undefined && entryKey(selected) === key;
@@ -473,7 +473,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                       key={key}
                       type="button"
                       variant={isSelected ? "secondary" : "ghost"}
-                      className="h-auto min-h-12 w-full min-w-0 justify-start gap-2 whitespace-normal px-2 py-2 text-left"
+                      className="h-auto min-h-12 w-full min-w-0 justify-between gap-3 rounded-lg bg-muted/30 px-3 py-2 text-left whitespace-normal hover:bg-muted/50"
                       aria-label={entry.name}
                       aria-describedby={descriptionId}
                       aria-pressed={isSelected}
@@ -491,7 +491,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                         }
                       }}
                     >
-                      <span className="flex min-w-0 flex-col items-start">
+                      <span className="flex min-w-0 flex-1 flex-col items-start">
                         <span className="max-w-full truncate font-medium">{entry.name}</span>
                         <span id={descriptionId} className="text-muted-foreground flex max-w-full flex-col items-start text-xs">
                           <span>{status}</span>
@@ -503,6 +503,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                           ))}
                         </span>
                       </span>
+                      <span className="shrink-0 text-sm font-medium">{entry.enabled ? "On" : "Off"}</span>
                     </Button>
                   );
                 })}
