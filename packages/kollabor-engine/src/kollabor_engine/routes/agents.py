@@ -38,13 +38,11 @@ def _agent_name(name: str) -> str:
 
 def _within(path: Path, root: Path, label: str) -> Path:
     """Resolve a path and ensure it remains under its designated tier root."""
-    resolved_root = root.resolve()
-    resolved_path = path.resolve()
-    try:
-        resolved_path.relative_to(resolved_root)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid {label} path") from exc
-    return resolved_path
+    base = os.path.join(os.path.realpath(root), "")
+    candidate = os.path.realpath(path)
+    if not candidate.startswith(base):
+        raise HTTPException(status_code=400, detail=f"Invalid {label} path")
+    return Path(candidate)
 
 
 def _workspace_path(workspace: Optional[str]) -> Path:
@@ -67,7 +65,7 @@ def _resolved_agent(name: str, workspace: Optional[str]):
     tier_root = dict(manager.agent_tiers()).get(tier)
     if tier_root is None:
         raise HTTPException(status_code=404, detail=f"Unknown agent: {name}")
-    _within(agent_dir, tier_root, "agent")
+    agent_dir = _within(agent_dir, tier_root, "agent")
     return name, agent_dir, tier, tier_root, manager
 
 
@@ -93,13 +91,13 @@ def _atomic_agent_write(
     """Lock an agent directory and atomically replace one file within its tier."""
     path = _within(path, root, "agent")
     path.parent.mkdir(parents=True, exist_ok=True)
-    _within(path.parent, root, "agent")
+    path = _within(path.parent, root, "agent") / path.name
     lock_path = (lock_dir or path.parent) / ".agent-definition.lock"
-    _within(lock_path, root, "agent lock")
+    lock_path = _within(lock_path, root, "agent lock")
     temporary: Optional[Path] = None
     try:
         with locked_file(lock_path, "a+", private=True):
-            _within(path, root, "agent")
+            path = _within(path, root, "agent")
             contents = data() if callable(data) else data
             with tempfile.NamedTemporaryFile(
                 dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
@@ -108,7 +106,7 @@ def _atomic_agent_write(
                 temp.write(contents)
                 temp.flush()
                 os.fsync(temp.fileno())
-            _within(temporary, root, "agent temporary")
+            temporary = _within(temporary, root, "agent temporary")
             os.replace(temporary, path)
             temporary = None
     except HTTPException:
@@ -126,19 +124,20 @@ def _copy_agent_definition(source: Path, source_root: Path, target: Path, target
     source = _within(source, source_root, "agent")
     target = _within(target, target_root, "agent")
     target.mkdir(parents=True, exist_ok=True)
-    _within(target, target_root, "agent")
+    target = _within(target, target_root, "agent")
     for current, directories, files in os.walk(source, followlinks=False):
         directories[:] = [dirname for dirname in directories if dirname != "__pycache__"]
         source_dir = _within(Path(current), source_root, "agent")
         relative_dir = source_dir.relative_to(source.resolve())
         target_dir = _within(target / relative_dir, target_root, "agent")
         target_dir.mkdir(parents=True, exist_ok=True)
-        for dirname in list(directories):
+        for index, dirname in enumerate(directories[:]):
             child = source_dir / dirname
             if child.is_symlink():
                 directories.remove(dirname)
                 continue
-            _within(child, source_root, "agent directory")
+            child = _within(child, source_root, "agent directory")
+            directories[index] = child.name
         for filename in files:
             if filename in {".agent-definition.lock", "__init__.py"}:
                 continue
@@ -599,6 +598,7 @@ async def put_agent_prompt(name: str, body: Dict[str, Any] = Body(...)) -> Dict[
     except (OSError, UnicodeError) as exc:
         raise HTTPException(status_code=500, detail="Could not read agent prompt") from exc
     target_prompt = root / source_name / "system_prompt.md"
+    target_prompt = _within(target_prompt, root, "agent prompt")
     if not target_prompt.exists():
         _copy_agent_definition(source_dir, source_root, target_prompt.parent, root)
     _atomic_agent_write(target_prompt, root, text.encode("utf-8"), lock_dir=target_prompt.parent)
@@ -627,7 +627,7 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
     root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
     source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
     target_dir = _within(root / source_name, root, "agent")
-    target_metadata = target_dir / "agent.json"
+    target_metadata = _within(target_dir / "agent.json", root, "agent metadata")
     if not (target_dir / "system_prompt.md").exists():
         _copy_agent_definition(source_dir, source_root, target_dir, root)
     source_metadata = _within(source_dir / "agent.json", source_root, "agent metadata")
