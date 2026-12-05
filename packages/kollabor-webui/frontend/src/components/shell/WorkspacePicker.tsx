@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { TickCircleFilled, ArrowRight2Filled, ArrowUp3Filled, FolderFilled, FolderOpenFilled, RefreshFilled } from "@aliimam/icons";
+import { TickCircleFilled, ArrowRight2Filled, ArrowUp3Filled, FolderFilled, FolderOpenFilled } from "@aliimam/icons";
 import type { EngineApi, WorkspaceEntry } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -178,7 +179,7 @@ export function WorkspacePicker({
           ) : null}
           <p className="text-muted-foreground flex items-center gap-1 px-2 pt-2 pb-0.5 text-[0.6875rem] font-medium">
             Browse
-            {loading ? <RefreshFilled className="size-3 animate-spin" /> : null}
+            {loading ? <MetaballLoader size={12} aria-hidden="true" /> : null}
           </p>
           {listing ? (
             <>

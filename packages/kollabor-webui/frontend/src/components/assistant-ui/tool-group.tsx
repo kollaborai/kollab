@@ -1,5 +1,7 @@
 "use client";
 
+import { MetaballLoader } from "@/components/ui/metaball-loader";
+
 import {
   memo,
   useCallback,
@@ -138,10 +140,7 @@ function ToolGroupTrigger({
       {...props}
     >
       {active && (
-        <RefreshFilled
-          data-slot="tool-group-trigger-loader"
-          className="aui-tool-group-trigger-loader size-3 shrink-0 animate-spin [animation-duration:0.6s]"
-        />
+        <MetaballLoader size={12} data-slot="tool-group-trigger-loader" className="aui-tool-group-trigger-loader shrink-0" aria-hidden="true" />
       )}
       <span
         data-slot="tool-group-trigger-label"
