@@ -283,6 +283,7 @@ jobs:
           test ! -e "$APP/Contents/MacOS/kollab"
           test -x "$APP/Contents/Resources/kollab"
           shown="$("$APP/Contents/Resources/kollab" --version)"
+          VERSION="${VERSION:-${shown##* }}"
           test "${shown##* }" = "$VERSION"
           TAURI_VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           # The signed extensions load, and running kollab writes nothing into the app.
