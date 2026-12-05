@@ -27,6 +27,10 @@ const FLOOR = 40_000;
 const HARD_CAP = 272_000;
 const SNAP = 5_000;
 
+function isNearThreshold(used: number | null, threshold: number | null): boolean {
+  return used != null && threshold != null && threshold - used <= threshold * 0.1;
+}
+
 function unavailableReason(error: unknown) {
   if (error instanceof ApiError && error.status === 409)
     return "Agent is not running";
@@ -114,11 +118,10 @@ function ContextCard({
     automatic &&
     context.threshold != null &&
     context.threshold < windowSize * 0.75;
-  const nearThreshold =
-    context.used != null &&
-    context.window != null &&
-    context.threshold != null &&
-    threshold - used <= threshold * 0.1;
+  const nearThreshold = isNearThreshold(
+    context.used != null && context.window != null ? used : null,
+    context.threshold != null ? threshold : null,
+  );
   const stagedCompaction =
     context.used != null &&
     context.window != null &&
@@ -520,11 +523,10 @@ export function SessionContextMeter({
     context?.threshold != null && windowSize != null
       ? Math.min(context.threshold, Math.min(windowSize, context.hard_cap ?? HARD_CAP))
       : null;
-  const rowNearThreshold =
-    used != null &&
-    windowSize != null &&
-    rowThreshold != null &&
-    rowThreshold - used <= rowThreshold * 0.1;
+  const rowNearThreshold = isNearThreshold(
+    windowSize != null ? used : null,
+    rowThreshold,
+  );
   const available =
     !reason &&
     context != null &&
