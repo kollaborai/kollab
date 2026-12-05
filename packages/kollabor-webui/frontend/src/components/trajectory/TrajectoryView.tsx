@@ -4,16 +4,8 @@ import { InfoCircleFilled, RefreshFilled, SearchNormal1Filled, Setting3Filled } 
 import type { EngineApi, SessionEvent } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { TrajectoryInspector } from "./TrajectoryInspector";
 import { projectTrajectory, type TrajectoryRecord } from "./trajectory-records";
 import { TrajectoryTable } from "./TrajectoryTable";
 import { TrajectoryWaterfall } from "./TrajectoryWaterfall";
@@ -198,13 +190,6 @@ export function TrajectoryView({
     [records],
   );
 
-  const selectedRecord =
-    records.find((record) => record.id === selectedId) || null;
-  // The two-pane inspector needs more room than the global mobile breakpoint
-  // allows. Keep the ledger readable on compact laptop/tablet widths and use
-  // the same bottom sheet interaction there.
-  const isMobile = useIsMobile(1024);
-
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -300,7 +285,7 @@ export function TrajectoryView({
         )}
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 md:p-4">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card/60 lg:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card/60">
           {layout === "table" ? (
             <TrajectoryTable
               records={visibleRecords}
@@ -322,24 +307,8 @@ export function TrajectoryView({
               onSelect={setSelectedId}
             />
           )}
-          <div className="hidden min-h-0 min-w-0 w-[min(30rem,42%)] lg:flex">
-            <TrajectoryInspector record={selectedRecord} className="w-full" />
-          </div>
         </div>
       </div>
-      <Sheet
-        open={isMobile && Boolean(selectedRecord)}
-        onOpenChange={(open) => {
-          if (!open) setSelectedId(null);
-        }}
-      >
-        <SheetContent side="bottom" className="max-h-[75vh] rounded-t-2xl p-0 pointer-coarse:pt-14">
-          <SheetHeader className="sr-only">
-            <SheetTitle>Record Details</SheetTitle>
-          </SheetHeader>
-          <TrajectoryInspector record={selectedRecord} className="min-h-0" />
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }

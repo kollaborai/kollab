@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
-import { useCallback, useEffect, useState } from "react";
-import { TickCircleFilled, ArrowRight2Filled, ArrowUp3Filled, FolderFilled, FolderOpenFilled, RefreshFilled } from "@aliimam/icons";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { TickCircleFilled, ArrowRight2Filled, ArrowUp3Filled, FolderFilled, FolderOpenFilled } from "@aliimam/icons";
 import type { EngineApi, WorkspaceEntry } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,25 +8,47 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { HoverHelp } from "@/components/ui/hover-help";
 
-type Listing = { path: string; name: string; parent: string | null; dirs: string[] };
+export type FolderListing = { path: string; name: string; parent: string | null; dirs: string[] };
+export type FolderEntry = WorkspaceEntry & { note?: string };
+
+/** The folders available to a picker, from either the engine or a remote agent. */
+export type FolderSource = {
+  list: () => Promise<{ home: FolderEntry; recent: FolderEntry[] }>;
+  browse: (path: string) => Promise<FolderListing>;
+  recentLabel?: string;
+  help?: string;
+  /** When true, selecting home returns its absolute path instead of the engine-default empty value. */
+  absolute?: boolean;
+};
+
+function engineSource(api: EngineApi): FolderSource {
+  return {
+    list: async () => {
+      const result = await api.listWorkspaces();
+      return { home: { ...result.home, note: "Engine Folder" }, recent: result.recent };
+    },
+    browse: (path) => api.browseWorkspace(path),
+  };
+}
 
 /** New Session's folder: the engine's own (empty value), a recent one, or any folder browsed to or typed. */
 export function WorkspacePicker({
   api,
+  source: givenSource,
   value,
   onChange,
   id = "new-session-workspace",
 }: {
-  api: EngineApi;
   value: string;
   onChange: (path: string) => void;
   /** The trigger's id, for the label that names it. */
   id?: string;
-}) {
+} & ({ api: EngineApi; source?: undefined } | { api?: undefined; source: FolderSource })) {
+  const source = useMemo(() => givenSource ?? engineSource(api!), [givenSource, api]);
   const [open, setOpen] = useState(false);
-  const [home, setHome] = useState<WorkspaceEntry | null>(null);
-  const [recent, setRecent] = useState<WorkspaceEntry[]>([]);
-  const [listing, setListing] = useState<Listing | null>(null);
+  const [home, setHome] = useState<FolderEntry | null>(null);
+  const [recent, setRecent] = useState<FolderEntry[]>([]);
+  const [listing, setListing] = useState<FolderListing | null>(null);
   const [typed, setTyped] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -36,7 +58,7 @@ export function WorkspacePicker({
       setLoading(true);
       setError("");
       try {
-        const next = await api.browseWorkspace(path);
+        const next = await source.browse(path);
         setListing(next);
         return next;
       } catch (reason) {
@@ -46,38 +68,39 @@ export function WorkspacePicker({
         setLoading(false);
       }
     },
-    [api],
+    [source],
   );
 
   // The engine's folder names the field before it is ever opened.
   useEffect(() => {
-    api
-      .listWorkspaces()
+    source
+      .list()
       .then((result) => setHome(result.home))
       .catch(() => {});
-  }, [api]);
+  }, [source]);
 
   useEffect(() => {
     if (!open) return;
     setTyped("");
-    api
-      .listWorkspaces()
+    source
+      .list()
       .then((result) => {
         setHome(result.home);
         setRecent(result.recent);
         void browse(value || result.home.path);
       })
       .catch(() => void browse(value));
-  }, [open, api, browse, value]);
+  }, [open, source, browse, value]);
 
   const choose = (path: string) => {
-    onChange(path === home?.path ? "" : path);
+    onChange(path === home?.path && !source.absolute ? "" : path);
     setOpen(false);
   };
   const chosen = value || home?.path || "";
   const name = value ? value.split("/").filter(Boolean).pop() || value : home?.name;
+  const isDefault = !value || value === home?.path;
 
-  const row = (entry: WorkspaceEntry, label?: string) => (
+  const row = (entry: FolderEntry, label = entry.note) => (
     <button
       key={entry.path}
       type="button"
@@ -113,7 +136,7 @@ export function WorkspacePicker({
         >
           <FolderOpenFilled className="text-muted-foreground size-3.5 shrink-0" />
           <span className="truncate">{name || "Default Folder"}</span>
-          {value ? null : <span className="text-muted-foreground shrink-0">· Default</span>}
+          {isDefault ? <span className="text-muted-foreground shrink-0">· Default</span> : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -145,12 +168,12 @@ export function WorkspacePicker({
           {home ? (
             <>
               <p className="text-muted-foreground px-2 pt-1 pb-0.5 text-[0.6875rem] font-medium">Default</p>
-              {row(home, "Engine Folder")}
+              {row(home)}
             </>
           ) : null}
           {recent.length ? (
             <>
-              <p className="text-muted-foreground px-2 pt-2 pb-0.5 text-[0.6875rem] font-medium">Recent</p>
+              <p className="text-muted-foreground px-2 pt-2 pb-0.5 text-[0.6875rem] font-medium">{source.recentLabel ?? "Recent"}</p>
               {recent.map((entry) => row(entry))}
             </>
           ) : null}
@@ -196,7 +219,7 @@ export function WorkspacePicker({
           <HoverHelp
             className="w-full"
             side="bottom"
-            text="New sessions start in this folder. Each folder keeps its own sessions and local agents."
+            text={source.help ?? "New sessions start in this folder. Each folder keeps its own sessions and local agents."}
           >
             <Button
               type="button"

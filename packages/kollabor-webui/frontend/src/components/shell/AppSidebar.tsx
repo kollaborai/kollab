@@ -5,7 +5,7 @@ import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAge
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
 import { AgentPicker, choiceLabel } from "@/components/agents/AgentPicker";
-import { Avatar } from "@/components/agents/Avatar";
+import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { LaunchChoice } from "@/components/agents/launch-choices";
 import { presenceActivity } from "@/components/gems/activity";
 import type { Activity } from "@/components/gems/gem-face";
@@ -413,7 +413,9 @@ export function AppSidebar({
                             className="contents"
                             onDoubleClick={session.identity ? () => openProperties() : undefined}
                           >
-                            <Avatar
+                            <MascotAvatar
+                              spot="sidebar"
+                              maxScale={2}
                               gem={gem}
                               avatar={look?.avatar}
                               displayName={look?.display_name}
@@ -478,7 +480,9 @@ export function AppSidebar({
                       className={ROW_CLASS}
                       data-testid={`offline-${agent.identity}`}
                     >
-                      <Avatar
+                      <MascotAvatar
+                        spot="sidebar"
+                        maxScale={2}
                         gem={agent.identity}
                         avatar={offlineLook(agent)?.avatar}
                         displayName={offlineLook(agent)?.display_name}
@@ -778,7 +782,9 @@ export function AppSidebar({
                               title={`Open ${remoteName(agent.name)} on ${agent.device}`}
                               className={ROW_CLASS}
                             >
-                              <Avatar
+                              <MascotAvatar
+                                spot="sidebar"
+                                maxScale={2}
                                 gem={agent.name}
                                 avatar={poolByName.get(agent.name)?.avatar}
                                 displayName={poolByName.get(agent.name)?.display_name}
@@ -840,7 +846,9 @@ export function AppSidebar({
                       className={`${ROW_CLASS} text-muted-foreground cursor-default`}
                       title={`Accepted contact (${contact.trust || "no trust"}): nothing is permitted until /connect allow`}
                     >
-                      <Avatar
+                      <MascotAvatar
+                        spot="sidebar"
+                        maxScale={2}
                         gem={contact.key}
                         where={contact.device || ""}
                         state="offline"
