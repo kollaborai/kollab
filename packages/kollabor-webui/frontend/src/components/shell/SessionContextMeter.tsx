@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
@@ -427,6 +427,50 @@ export function SessionContextMeter({
   const previousRequest = useRef({ api, sessionId, refreshSignal });
   const requestStarted = useRef(false);
 
+  const loadContext = useCallback(
+    (
+      requestedSession: string,
+      { clearCompactResult = false }: { clearCompactResult?: boolean } = {},
+    ) => {
+      const generation = ++requestGeneration.current;
+      void api.getSessionContext(requestedSession).then(
+        (value) => {
+          if (
+            generation !== requestGeneration.current ||
+            currentSessionId.current !== requestedSession
+          )
+            return;
+          setContext(value);
+          if (
+            value.status === "unavailable" ||
+            value.used == null ||
+            value.window == null
+          ) {
+            setReason(
+              value.status === "unavailable" && value.source === "daemon"
+                ? "Context is unavailable"
+                : "Context usage is unavailable",
+            );
+          } else {
+            setReason(null);
+          }
+          if (clearCompactResult) {
+            setCompacted(false);
+            setResult("");
+          }
+        },
+        (error: unknown) => {
+          if (
+            generation === requestGeneration.current &&
+            currentSessionId.current === requestedSession
+          )
+            setReason(unavailableReason(error));
+        },
+      );
+    },
+    [api],
+  );
+
   useEffect(() => {
     const previous = previousRequest.current;
     const initialRequest = !requestStarted.current;
@@ -445,44 +489,9 @@ export function SessionContextMeter({
       return;
     }
 
-    const generation = ++requestGeneration.current;
-    const requestedSession = sessionId;
     const clearCompactResult = refreshChanged && !sessionChanged;
-    void api.getSessionContext(requestedSession).then(
-      (value) => {
-        if (
-          generation !== requestGeneration.current ||
-          currentSessionId.current !== requestedSession
-        )
-          return;
-        setContext(value);
-        if (
-          value.status === "unavailable" ||
-          value.used == null ||
-          value.window == null
-        ) {
-          setReason(
-            value.status === "unavailable" && value.source === "daemon"
-              ? "Context is unavailable"
-              : "Context usage is unavailable",
-          );
-        } else {
-          setReason(null);
-        }
-        if (clearCompactResult) {
-          setCompacted(false);
-          setResult("");
-        }
-      },
-      (error: unknown) => {
-        if (
-          generation === requestGeneration.current &&
-          currentSessionId.current === requestedSession
-        )
-          setReason(unavailableReason(error));
-      },
-    );
-  }, [api, refreshSignal, sessionId]);
+    loadContext(sessionId, { clearCompactResult });
+  }, [api, loadContext, refreshSignal, sessionId]);
 
   const used = context?.used ?? null;
   const windowSize = context?.window ?? null;
@@ -504,37 +513,7 @@ export function SessionContextMeter({
       const response = await api.compactSession(sessionId);
       setResult(response.result);
       setCompacted(true);
-      const generation = ++requestGeneration.current;
-      void api.getSessionContext(sessionId).then(
-        (value) => {
-          if (
-            generation !== requestGeneration.current ||
-            currentSessionId.current !== sessionId
-          )
-            return;
-          setContext(value);
-          if (
-            value.status === "unavailable" ||
-            value.used == null ||
-            value.window == null
-          ) {
-            setReason(
-              value.status === "unavailable" && value.source === "daemon"
-                ? "Context is unavailable"
-                : "Context usage is unavailable",
-            );
-          } else {
-            setReason(null);
-          }
-        },
-        (error: unknown) => {
-          if (
-            generation === requestGeneration.current &&
-            currentSessionId.current === sessionId
-          )
-            setReason(unavailableReason(error));
-        },
-      );
+      loadContext(sessionId);
     } catch (error) {
       setResult(error instanceof Error ? error.message : String(error));
     } finally {
