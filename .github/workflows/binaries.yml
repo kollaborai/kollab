@@ -284,6 +284,7 @@ jobs:
           test -x "$APP/Contents/Resources/kollab"
           shown="$("$APP/Contents/Resources/kollab" --version)"
           VERSION="${VERSION:-${shown##* }}"
+          printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
           test "${shown##* }" = "$VERSION"
           TAURI_VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           # The signed extensions load, and running kollab writes nothing into the app.
@@ -313,8 +314,6 @@ jobs:
           ls -lh dist/desktop
 
       - name: Verify the dmg layout (Applications shortcut, sealed app)
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           APP_NAME="Kollab"
@@ -339,7 +338,6 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
-          VERSION: ${{ inputs.version }}
         run: |
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           export APPLE_SIGNING_STATE_DIR="$RUNNER_TEMP/kollab-apple-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-dmg"
