@@ -10,9 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.26.3] - 2026-12-04
 
 ### Added
+- Each agent has one Settings dialog for its appearance, live session controls and Hub switch (#1946).
+- The folded session rail now peeks open near the pointer or keyboard focus, with a button to keep it open (#1943).
 - Sidebar agent mascots, the home and welcome gems and the composer gem grow when you scroll up over them and shrink back when you scroll down; each place keeps its own size (#1933).
 
 ### Changed
+- Code and Git use the shared workspace picker to choose folders on the agent's computer (#1945).
+- Trajectory records now open their details inline in the Table and Waterfall views (#1944).
+- Refreshed the chat shell, menu guidance, provider marks, and Learn topic titles (#1942).
 - Every icon in the web UI now comes from one filled icon set (@aliimam/icons) instead of lucide outline icons (#1940).
 - The chat recorder (`npm run record:chat`) opens each flow on a fresh browser profile and adds three permission-prompt flows: `prompt-stop`, `prompt-turn-ended` and `prompt-stale-stop` (#1451).
 
@@ -20,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the redundant Who Is Online menu and roster panel; agent messaging guidance remains in Learn under Hub messaging (#1680).
 
 ### Fixed
+- **The phone app no longer gets stuck on "Getting Kollab from your computer"**: a relay with more than one worker dropped the larger pieces of the phone app whenever the phone and the computer were connected to different workers, so a first load (a new link, or the first launch after the computer was updated) could wait 30 seconds and then fail. The computer now sends the app in pieces small enough to always pass. The fix is on the computer, so it works through a relay that has not been updated (#1977).
+- Relay self-host tests close child process output pipes after shutdown (#1912).
 - **The phone app's home screen icon is the Kollab mark**: the iOS and Android phone apps carried the stock icon of the toolkit they are built with. Both now use the same white mark on black as the Mac and Windows apps. A phone gets the new icon when the app is built and installed again (#1971).
 - **A phone whose link was removed can link again without reinstalling the app**: when the Kollab phone app cannot reach your computer, its "Reconnecting to your computer…" bar now has a Scan QR Code button that opens the app's link screen. Before this, removing a phone in Settings → PhoneLink left the app waiting forever, and the only way back was to delete it and install it again. The bar is served by the relay and your computer, so the phone app itself needs no reinstall (#1967).
 - Bootstrap logging closes a file handler that cannot be attached to an already configured root logger (#1932).
