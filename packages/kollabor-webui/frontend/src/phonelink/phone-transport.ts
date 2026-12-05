@@ -630,6 +630,7 @@ export class PhoneTransport {
   private frameCompression = false;
   private chunkSize = LEGACY_CHUNK;
   private zeroBodyAutorun = false;
+  private oneMessage = false;
   private wire = new WireSequence();
   private received = new ReplySequenceWindow();
   private slots = new RequestSlots();
@@ -793,6 +794,7 @@ export class PhoneTransport {
     this.frameCompression = false;
     this.chunkSize = LEGACY_CHUNK;
     this.zeroBodyAutorun = false;
+    this.oneMessage = false;
     for (const request of this.pending.values()) request.reject(lost());
     this.pending.clear();
   }
@@ -1029,6 +1031,7 @@ export class PhoneTransport {
 
             coalesce_reads: true,
             zero_body_autorun: true,
+            one_message: true,
           },
           undefined,
           this.identity.approved ? 15000 : 3000,
@@ -1055,6 +1058,7 @@ export class PhoneTransport {
         ? response.chunk_size
         : LEGACY_CHUNK;
     this.zeroBodyAutorun = response.zero_body_autorun === true;
+    this.oneMessage = response.one_message === true;
     this.slots.configure(response.request_lanes);
     const shared = sodium.crypto_box_beforenm(
       sodium.from_hex(response.public_key),
@@ -1339,27 +1343,6 @@ export class PhoneTransport {
           }).finally(release);
       };
       signal?.addEventListener("abort", cancel, { once: true });
-      await packet(
-        {
-          op: "start",
-          id,
-          method: request.method,
-          path,
-          headers: Array.from(request.headers),
-          size: body.length,
-        },
-      );
-      for (let offset = 0; offset < body.length; offset += this.chunkSize)
-        await packet(
-          {
-            op: "write",
-            id,
-            offset,
-            data: base64(body.slice(offset, offset + this.chunkSize)),
-          },
-        );
-      if (body.length > 0 || !this.zeroBodyAutorun)
-        await packet({ op: "run", id });
       // A read can wait on the computer for many seconds. Once this response is an
       // event stream, or a read had to wait, its reads use the stream lane (#2021).
       let waits = false;
@@ -1369,10 +1352,37 @@ export class PhoneTransport {
         if (event.type === "waiting") waits = true;
         return event;
       };
+      const start = {
+        op: "start",
+        id,
+        method: request.method,
+        path,
+        headers: Array.from(request.headers),
+        size: body.length,
+      };
       let first: Json;
-      do {
+      // A small request is one message (#2033): start carries the whole body and its
+      // reply is the first response event. Half a chunk leaves room for the address
+      // and the headers in the same message.
+      if (this.oneMessage && body.length <= this.chunkSize / 2) {
+        first = await packet({ ...start, read: true, ...(body.length ? { data: base64(body) } : {}) });
+        if (first.type === "waiting") waits = true;
+      } else {
+        await packet(start);
+        for (let offset = 0; offset < body.length; offset += this.chunkSize)
+          await packet(
+            {
+              op: "write",
+              id,
+              offset,
+              data: base64(body.slice(offset, offset + this.chunkSize)),
+            },
+          );
+        if (body.length > 0 || !this.zeroBodyAutorun)
+          await packet({ op: "run", id });
         first = await read();
-      } while (first.type === "waiting");
+      }
+      while (first.type === "waiting") first = await read();
       if (first.type !== "headers") throw lost();
       waits ||= Array.isArray(first.headers) && first.headers.some(
         (header: unknown) =>
