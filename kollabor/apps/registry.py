@@ -17,6 +17,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import Future as ConcurrentFuture
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -138,16 +139,17 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
     loop = asyncio.get_running_loop()
     deadline = loop.time() + CALL_SECONDS
     running: set[asyncio.Future[dict[str, Any]]] = set()
-    started_futures: set[asyncio.Future[dict[str, Any]]] = set()
+    started_futures: dict[asyncio.Future[dict[str, Any]], ConcurrentFuture[dict[str, Any]]] = {}
     handled_futures: set[asyncio.Future[dict[str, Any]]] = set()
     started = 0
     failure: Exception = TimeoutError(f"no answer in {CALL_SECONDS} s")
     try:
         while (left := deadline - loop.time()) > 0:
             if started < tries:
-                future = loop.run_in_executor(_executor, get, path)
+                concurrent_future = _executor.submit(get, path)
+                future = asyncio.wrap_future(concurrent_future)
                 running.add(future)
-                started_futures.add(future)
+                started_futures[future] = concurrent_future
                 started += 1
             elif not running:
                 break
@@ -176,14 +178,14 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
                 failure = exc
     finally:
         # A winner can leave hedged executor calls in flight; close their errors when they finish.
-        def close_losing_error(future: asyncio.Future[dict[str, Any]]) -> None:
+        def close_losing_error(future: ConcurrentFuture[dict[str, Any]]) -> None:
             if not future.cancelled():
                 exc = future.exception()
                 if isinstance(exc, urllib.error.HTTPError):
                     exc.close()
 
-        for future in started_futures - handled_futures:
-            future.add_done_callback(close_losing_error)
+        for future in started_futures.keys() - handled_futures:
+            started_futures[future].add_done_callback(close_losing_error)
     raise failure
 
 
