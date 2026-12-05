@@ -1343,7 +1343,13 @@ class PhoneLink:
             return {"closed": True}
         raw = request.get("data")
         if raw is not None:
-            if not isinstance(raw, str) or len(raw) > 256 * 1024:
+            if not isinstance(raw, str):
+                raise PhoneLinkError("WebSocket message exceeds its limit.")
+            try:
+                message_size = len(raw.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise PhoneLinkError("WebSocket message exceeds its limit.") from None
+            if message_size > 256 * 1024:
                 raise PhoneLinkError("WebSocket message exceeds its limit.")
             await websocket.incoming.put({"type": "websocket.receive", "text": raw})
             return {"sent": True}
