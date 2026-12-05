@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useState, type ReactNode } from "react";
 import { TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type { AppRow } from "@/api";
@@ -40,7 +41,7 @@ export function AppRowItem({
     if (pending) {
       return (
         <Button type="button" size="sm" variant="secondary" disabled>
-          <RefreshFilled className="animate-spin" />
+          <MetaballLoader size={16} aria-hidden="true" />
           {PENDING_LABEL[pending] ?? "Working…"}
         </Button>
       );

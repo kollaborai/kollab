@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, RefreshFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, Setting4Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
@@ -539,7 +540,7 @@ export function AppSidebar({
                 data-testid="new-session"
                 className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8 pointer-coarse:size-11"
               >
-                {busy ? <RefreshFilled className="size-4 animate-spin" /> : <UserAddFilled className="size-4" />}
+                {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <UserAddFilled className="size-4" />}
               </Button>
           </MenuHoverCard>
           <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>

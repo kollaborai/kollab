@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useState } from "react";
 import { ArrowCircleLeftFilled, RefreshFilled, FlashFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { EngineApi, Profile, Team, TeamLaunchResult } from "@/api";
@@ -320,7 +321,7 @@ export function TeamLaunchSheet({
           disabled={!preview || launching || teamLookupLoading || Boolean(teamLookupError)}
           onClick={() => void launch()}
         >
-          {launching ? <RefreshFilled className="size-4 animate-spin" /> : <FlashFilled className="size-4" />}
+          {launching ? <MetaballLoader size={16} aria-hidden="true" /> : <FlashFilled className="size-4" />}
           Launch Team
         </Button>
       </div>

@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorShortcutEnabled } from "@/components/code/editor-shortcuts";
 import { mutateFileTree } from "@/components/code/file-mutations";
 import {
@@ -683,7 +684,7 @@ export function FileTree({
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <RefreshFilled className="size-4 animate-spin text-muted-foreground" />
+        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }
