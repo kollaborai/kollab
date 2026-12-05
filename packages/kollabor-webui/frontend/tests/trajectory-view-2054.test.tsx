@@ -83,7 +83,7 @@ describe("TrajectoryView history loading (#2054)", () => {
       root.render(<TrajectoryView api={api} sessionId="s1" />);
     });
     const loadEarlier = [...host.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("Load earlier"),
+      button.textContent?.toLowerCase().includes("load earlier"),
     );
     expect(loadEarlier).toBeTruthy();
     await act(async () => loadEarlier!.click());
