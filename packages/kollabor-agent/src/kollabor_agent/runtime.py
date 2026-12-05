@@ -284,6 +284,9 @@ class AgentRuntime:
     agent_type: Optional[str] = None
     """Shared prompt type assigned in the agent definition, when present."""
 
+    type_snapshot_loaded: bool = False
+    """Whether the most recent prompt build resolved its assigned type."""
+
     # ── runtime ─────────────────────────────────────────────────
     # Process-level state. Changes every session.
     # Everything here is ephemeral -- dies with the process.
@@ -532,7 +535,11 @@ class AgentRuntime:
         Passes through agent_manager and event_bus kwargs for trender rendering.
         """
         if self._agent_ref and hasattr(self._agent_ref, "get_full_system_prompt"):
-            return cast(str, self._agent_ref.get_full_system_prompt(**kwargs))
+            prompt = cast(str, self._agent_ref.get_full_system_prompt(**kwargs))
+            self.type_snapshot_loaded = bool(
+                getattr(self._agent_ref, "type_snapshot_loaded", False)
+            )
+            return prompt
         return self.system_prompt
 
     # ─────────────────────────────────────────────────────────────
@@ -689,6 +696,7 @@ class AgentRuntime:
             vault_enabled=agent.vault_enabled,
             tools=None if getattr(agent, "tools", None) is None else list(agent.tools),
             agent_type=getattr(agent, "agent_type", None),
+            type_snapshot_loaded=getattr(agent, "type_snapshot_loaded", False),
             # hub -- agent.identity carries over
             identity=agent.identity,
             # bridge -- keep original Agent for skill/prompt proxying

@@ -609,6 +609,7 @@ class Agent:
     """Tool names from agent.json 'tools' field. Used for bundle scoping."""
     agent_type: Optional[str] = None
     type_sections: Optional[List[str]] = None
+    type_snapshot_loaded: bool = False
     _warned_missing_agent_type: bool = field(default=False, repr=False)
 
     @classmethod
@@ -798,6 +799,7 @@ class Agent:
 
         # Type section bodies are trusted authored text and intentionally bypass
         # PromptRenderer so embedded <trender> directives remain literal.
+        self.type_snapshot_loaded = False
         if self.agent_type:
             try:
                 type_data = _read_agent_type(self.agent_type)
@@ -814,6 +816,7 @@ class Agent:
                     )
                     self._warned_missing_agent_type = True
             else:
+                self.type_snapshot_loaded = True
                 selected = (
                     type_data.get("enabled_sections", [])
                     if self.type_sections is None

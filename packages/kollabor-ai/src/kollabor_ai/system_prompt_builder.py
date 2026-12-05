@@ -224,7 +224,7 @@ class SystemPromptBuilder:
                 # Get agent's directory for correct section path resolution
                 active_agent = self.agent_manager.get_active_agent()
                 agent_path = active_agent.directory if active_agent else None
-                if active_agent and getattr(active_agent, "agent_type", None):
+                if active_agent and getattr(active_agent, "type_snapshot_loaded", False):
                     # Agent.get_full_system_prompt already rendered the role
                     # prompt and leaves type section bodies deliberately raw.
                     base_prompt = agent_prompt
