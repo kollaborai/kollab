@@ -161,7 +161,7 @@ async def put_agent_type(slug: str, body: Any = Body(...)) -> dict[str, Any]:
     try:
         return _store().save(slug, body)
     except Exception as exc:
-        raise _http_error(exc, invalid_status=400) from exc
+        raise _http_error(exc) from exc
 
 
 @router.get("/{slug}/versions")

@@ -322,19 +322,20 @@ class AgentTypeStore:
     def save(self, slug: str, payload: dict[str, Any]) -> dict[str, Any]:
         folder = self._type_dir(slug)
         if not isinstance(payload, dict):
-            raise ValueError("payload must be an object")
+            raise AgentTypeValidationError("payload must be an object")
+        required = ("name", "description", "section_order", "enabled_sections", "tools", "skills", "sections")
+        missing = [key for key in required if key not in payload]
+        if missing:
+            raise AgentTypeValidationError(f"missing required fields: {', '.join(missing)}")
         base_version = payload.get("base_version")
-        editable = {
-            key: payload[key]
-            for key in ("name", "description", "section_order", "enabled_sections", "tools", "skills", "sections")
-            if key in payload
-        }
+        editable = {key: payload[key] for key in required}
         with locked_file(folder / ".lock", "a+", private=True):
             current = self.resolve_current(slug)
             if not isinstance(base_version, int) or isinstance(base_version, bool) or base_version < 1:
                 raise AgentTypeValidationError("base_version must be a positive integer")
             if base_version != current:
                 raise AgentTypeConflictError("base_version does not match current version")
+            self._remove_unpublished_versions(folder, current)
             self._write_snapshot(folder, current + 1, editable)
             try:
                 self._publish(folder, current + 1)
@@ -343,6 +344,15 @@ class AgentTypeStore:
                 raise
             self._prune(folder, current + 1)
         return self.get(slug)
+
+    @staticmethod
+    def _remove_unpublished_versions(folder: Path, current: int) -> None:
+        versions = folder / "versions"
+        if versions.is_symlink() or not versions.is_dir():
+            raise ValueError("invalid versions directory")
+        for path in versions.iterdir():
+            if path.name.isdigit() and int(path.name) > current and not path.is_symlink() and path.is_dir():
+                shutil.rmtree(path)
 
     def _prune(self, folder: Path, latest: int) -> None:
         versions = folder / "versions"
@@ -353,12 +363,15 @@ class AgentTypeStore:
 
     def versions(self, slug: str) -> list[dict[str, Any]]:
         folder = self._type_dir(slug)
+        current = self.resolve_current(slug)
         versions_dir = folder / "versions"
         if versions_dir.is_symlink() or not versions_dir.is_dir():
             raise ValueError("invalid versions directory")
         result = []
         for path in sorted(
-            (x for x in versions_dir.iterdir() if x.name.isdigit()), key=lambda x: int(x.name), reverse=True
+            (x for x in versions_dir.iterdir() if x.name.isdigit() and int(x.name) <= current),
+            key=lambda x: int(x.name),
+            reverse=True,
         ):
             data = self.read_version(slug, int(path.name))
             result.append({"version": data["version"], "updated_at": data["updated_at"]})
@@ -371,6 +384,7 @@ class AgentTypeStore:
             if base_version != current:
                 raise AgentTypeConflictError("base_version does not match current version")
             old = self.read_version(slug, version)
+            self._remove_unpublished_versions(folder, current)
             self._write_snapshot(
                 folder,
                 current + 1,
