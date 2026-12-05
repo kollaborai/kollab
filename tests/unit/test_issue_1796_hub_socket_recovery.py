@@ -1,0 +1,103 @@
+"""Regressions for replaced and unresponsive Hub sockets (#1796)."""
+
+import asyncio
+import json
+import os
+import socket
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from kollabor.cli import _handle_cli_hub
+from plugins.hub.messenger import AgentSocketServer
+
+
+def _server(socket_dir: Path, name: str) -> AgentSocketServer:
+    return AgentSocketServer(
+        agent_id=name,
+        on_message=lambda *_args, **_kwargs: None,
+        socket_name=name,
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires Unix domain sockets")
+@pytest.mark.asyncio
+async def test_replaced_socket_is_rebound_without_unlinking_a_live_listener(
+    tmp_path, monkeypatch
+):
+    from plugins.hub import messenger
+
+    socket_dir = Path(tempfile.mkdtemp(prefix="k1796-", dir="/tmp"))
+    monkeypatch.setattr(messenger, "get_socket_dir", lambda: socket_dir)
+    owner = _server(socket_dir, "lapis")
+    await owner.start()
+    original = owner.socket_path.stat()
+
+    owner.socket_path.unlink()
+    replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    replacement.bind(str(owner.socket_path))
+    replacement.close()
+
+    assert not owner.socket_path_matches_bound_socket()
+    await owner.reconnect_if_socket_path_changed()
+    rebound = owner.socket_path.stat()
+    assert (rebound.st_dev, rebound.st_ino) != (original.st_dev, original.st_ino)
+
+    reader, writer = await asyncio.open_unix_connection(str(owner.socket_path))
+    writer.close()
+    await writer.wait_closed()
+    await owner.stop()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires Unix domain sockets")
+@pytest.mark.asyncio
+async def test_start_does_not_unlink_an_existing_live_listener(tmp_path, monkeypatch):
+    from plugins.hub import messenger
+
+    socket_dir = Path(tempfile.mkdtemp(prefix="k1796-", dir="/tmp"))
+    monkeypatch.setattr(messenger, "get_socket_dir", lambda: socket_dir)
+    first = _server(socket_dir, "lapis")
+    second = _server(socket_dir, "lapis")
+    await first.start()
+    first_inode = first.socket_path.stat().st_ino
+
+    with pytest.raises(RuntimeError, match="already accepting connections"):
+        await second.start()
+
+    assert first.socket_path.stat().st_ino == first_inode
+    reader, writer = await asyncio.open_unix_connection(str(first.socket_path))
+    writer.close()
+    await writer.wait_closed()
+    await first.stop()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires Unix domain sockets")
+def test_cli_status_marks_a_live_process_with_a_refused_socket_unreachable(
+    tmp_path, monkeypatch, capsys
+):
+    from plugins.hub import presence
+
+    socket_path = Path(tempfile.mkdtemp(prefix="k1796-", dir="/tmp")) / "dead.sock"
+    dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    dead.bind(str(socket_path))
+    dead.close()
+    (tmp_path / "lapis.json").write_text(
+        json.dumps(
+            {
+                "identity": "lapis",
+                "pid": os.getpid(),
+                "last_heartbeat": time.time(),
+                "socket_path": str(socket_path),
+            }
+        )
+    )
+    monkeypatch.setattr(presence, "get_presence_dir", lambda: tmp_path)
+
+    asyncio.run(_handle_cli_hub(["status"]))
+
+    output = capsys.readouterr().out
+    assert "lapis" in output
+    assert "unreachable" in output
+    assert "idle" not in output
