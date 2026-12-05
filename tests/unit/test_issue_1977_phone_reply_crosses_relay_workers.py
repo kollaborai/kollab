@@ -147,3 +147,67 @@ async def test_an_oversized_response_header_does_not_stretch_a_reply(setup_link,
 def test_the_relay_drops_a_longer_message_between_workers():
     assert _crosses_workers("A" * (48 * 1024))
     assert not _crosses_workers("A" * (48 * 1024 + 4))
+
+
+# Header values that take the most room once the reply is written as JSON: a control
+# byte becomes six characters, a two-byte letter becomes six as well.
+LONGEST_HEADERS = {
+    "control bytes": b"\0" * 1024,
+    "two-byte letters": ("é" * 512).encode(),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frame_compression", [True, False])
+@pytest.mark.parametrize("value", LONGEST_HEADERS.values(), ids=LONGEST_HEADERS.keys())
+@pytest.mark.parametrize("copies", [1, 40])
+async def test_headers_and_first_body_bytes_cross_relay_workers_together(
+    setup_link, monkeypatch, frame_compression, value, copies
+):
+    # A phone that asks for it gets the headers and the first body bytes in one reply, so
+    # the two together have to fit, however many allowed headers the route sends.
+    manager, _, host, *_ = setup_link
+    payload = random.Random(1977).randbytes(60_000)
+
+    async def app(scope, receive, send):
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-type", value)] + [(b"content-disposition", value)] * copies,
+            }
+        )
+        await send({"type": "http.response.body", "body": payload})
+
+    monkeypatch.setattr(manager, "app", app)
+    packet = await secure_phone(
+        setup_link,
+        max_chunk=PHONE_REQUESTED_CHUNK,
+        frame_compression=frame_compression,
+        coalesce_reads=True,
+    )
+    sealed = []
+    send_frame = host._send_frame
+
+    async def record(frame, *args, **kwargs):
+        if frame.get("type") == "send":
+            sealed.append(frame["ciphertext"])
+        return await send_frame(frame, *args, **kwargs)
+
+    monkeypatch.setattr(host, "_send_frame", record)
+    identifier = secrets.token_hex(16)
+    await packet(op="start", id=identifier, method="GET", path="/sessions/long-headers", headers=[], size=0)
+    await packet(op="run", id=identifier)
+    status = None
+    body = bytearray()
+    while True:
+        event = await packet(op="read", id=identifier)
+        if event["type"] == "headers":
+            status = event["status"]
+        if event.get("data"):
+            body += base64.b64decode(event["data"])
+        if event["type"] == "end" or event.get("end"):
+            break
+    assert status == 200
+    assert bytes(body) == payload
+    assert all(_crosses_workers(ciphertext) for ciphertext in sealed), max(map(len, sealed))
