@@ -86,10 +86,14 @@ def test_late_plain_search_error_closes_after_loop_shutdown(monkeypatch):
         finally:
             finished.set()
 
+    async def run():
+        search_task = asyncio.create_task(registry.search("xx", get))
+        assert await asyncio.to_thread(plain_started.wait, 2), "plain registry request did not start"
+        await search_task
+
     try:
-        asyncio.run(registry.search("xx", get))
+        asyncio.run(run())
         release.set()
-        assert plain_started.is_set(), "plain registry request did not start"
         assert finished.wait(2), "plain registry request did not finish"
         assert body.closed_event.wait(2), "late plain HTTP error body stayed open after loop shutdown"
     finally:
