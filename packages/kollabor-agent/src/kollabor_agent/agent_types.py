@@ -383,6 +383,8 @@ class AgentTypeStore:
             current = self.resolve_current(slug)
             if base_version != current:
                 raise AgentTypeConflictError("base_version does not match current version")
+            if version > current:
+                raise FileNotFoundError(f"agent type version not found: {version}")
             old = self.read_version(slug, version)
             self._remove_unpublished_versions(folder, current)
             self._write_snapshot(
