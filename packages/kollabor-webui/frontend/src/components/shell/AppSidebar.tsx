@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, RefreshFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, Setting4Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -529,20 +529,6 @@ export function AppSidebar({
         <div className="flex h-8 shrink-0 items-center gap-0.5 px-2">
           <KollabLogo glass className="h-6 w-auto shrink-0" />
           <span className="sr-only">kollab</span>
-          <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" status={`Starts ${identityLabel} on ${modelLabel}.`}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={create}
-                disabled={busy}
-                aria-label="New Session"
-                data-testid="new-session"
-                className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8 pointer-coarse:size-11"
-              >
-                {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <UserAddFilled className="size-4" />}
-              </Button>
-          </MenuHoverCard>
           <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
             <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" off={optionsOpen} status={`Starts ${identityLabel} on ${modelLabel}.`}>
               <PopoverTrigger asChild>
@@ -551,11 +537,11 @@ export function AppSidebar({
                   variant="ghost"
                   size="icon"
                   disabled={busy}
-                  aria-label="Session Options"
+                  aria-label={MENU_CARDS.sessionOptions.title}
                   data-testid="new-session-options"
-                  className="text-muted-foreground hover:text-foreground size-8 shrink-0"
+                  className="text-muted-foreground hover:text-foreground ml-auto size-8 shrink-0 pointer-coarse:size-11"
                 >
-                  <Setting4Filled className="size-4" />
+                  {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <UserAddFilled className="size-4" />}
                 </Button>
               </PopoverTrigger>
             </MenuHoverCard>
