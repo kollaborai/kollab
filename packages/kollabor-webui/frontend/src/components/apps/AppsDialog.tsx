@@ -303,7 +303,7 @@ export function AppsDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="relative isolate flex h-[min(46rem,90dvh)] w-full flex-col gap-0 overflow-hidden border-0 p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
+        className="isolate flex h-[min(46rem,90dvh)] w-full flex-col gap-0 overflow-hidden border-0 p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           searchRef.current?.focus();
