@@ -36,6 +36,7 @@ import {
   ToolGroupTrigger,
 } from "@/components/assistant-ui/tool-group";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { MENU_CARDS, MenuHoverCard } from "@/components/shell/MenuHoverCard";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { resolveMediaSegment, splitMediaSegments } from "@/components/media/media-tokens";
 import {
@@ -374,7 +375,7 @@ const ThreadRoot: FC<{
 
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root bg-background @container flex h-full flex-col"
+      className="aui-root aui-thread-root bg-background dark:bg-transparent @container flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
@@ -452,7 +453,7 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer bg-background flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
+              "aui-thread-viewport-footer bg-background dark:bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
               isEmpty
                 ? "mb-auto"
                 : "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
@@ -1574,6 +1575,9 @@ export const composerSlotMode = (
 // data-mode names it; visibility flips at the end of the fade-out.
 const SLOT_BUTTON =
   "absolute inset-0 size-9 rounded-full p-1 scale-50 opacity-0 invisible transition-all duration-200 ease-out motion-reduce:transition-none";
+// The mic opens a feature, so it gets a hover card (MenuHoverCard) instead of a tooltip; this is the look
+// TooltipIconButton gives the other slot buttons.
+const MIC_BUTTON = "aui-button-icon size-6 p-1 active:scale-90";
 const SLOT_SHOWS_MIC =
   "group-data-[mode=mic]/composer:scale-100 group-data-[mode=mic]/composer:opacity-100 group-data-[mode=mic]/composer:visible";
 const SLOT_SHOWS_SEND =
@@ -1631,30 +1635,32 @@ const ComposerSlot: FC<{
     >
       {voice && (
         <>
-          <TooltipIconButton
-            tooltip="Start Voice"
-            side="top"
-            type="button"
-            variant="default"
-            disabled={voice.pending}
-            onClick={voice.toggle}
-            className={cn(SLOT_BUTTON, SLOT_SHOWS_MIC)}
-            aria-label="Start voice mode"
-          >
-            <Microphone2Filled className="size-5" />
-          </TooltipIconButton>
-          <TooltipIconButton
-            tooltip="Stop Listening"
-            side="top"
-            type="button"
-            variant="destructive"
-            disabled={voice.pending}
-            onClick={voice.toggle}
-            className={cn(SLOT_BUTTON, SLOT_SHOWS_LISTENING)}
-            aria-label="Stop listening"
-          >
-            <Microphone2Filled className="size-5 animate-pulse" />
-          </TooltipIconButton>
+          <MenuHoverCard card={MENU_CARDS.voiceStart} side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="default"
+              disabled={voice.pending}
+              onClick={voice.toggle}
+              className={cn(MIC_BUTTON, SLOT_BUTTON, SLOT_SHOWS_MIC)}
+              aria-label="Start voice mode"
+            >
+              <Microphone2Filled className="size-5" />
+            </Button>
+          </MenuHoverCard>
+          <MenuHoverCard card={MENU_CARDS.voiceStop} side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="destructive"
+              disabled={voice.pending}
+              onClick={voice.toggle}
+              className={cn(MIC_BUTTON, SLOT_BUTTON, SLOT_SHOWS_LISTENING)}
+              aria-label="Stop listening"
+            >
+              <Microphone2Filled className="size-5 animate-pulse" />
+            </Button>
+          </MenuHoverCard>
         </>
       )}
       {running ? (
