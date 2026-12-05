@@ -85,6 +85,21 @@ def test_failed_publish_keeps_old_current_readable(store, monkeypatch):
     assert store.get(item["slug"])["sections"][0]["text"] == "Body"
 
 
+def test_unpublished_snapshot_is_hidden_and_replaced_by_next_save(store):
+    item = store.create(**payload())
+    folder = store.root / item["slug"]
+    changed = payload()
+    changed["sections"][0]["text"] = "Published after recovery"
+    store._write_snapshot(folder, 2, changed)
+
+    assert [version["version"] for version in store.versions(item["slug"])] == [1]
+    saved = store.save(item["slug"], {**changed, "base_version": 1})
+
+    assert saved["version"] == 2
+    assert saved["sections"][0]["text"] == "Published after recovery"
+    assert [version["version"] for version in store.versions(item["slug"])] == [2, 1]
+
+
 @pytest.mark.parametrize("field,value", [("slug", "../x"), ("section id", "Bad_ID"), ("provider", "open ai")])
 def test_slug_section_and_provider_patterns_are_enforced(store, field, value):
     data = payload()

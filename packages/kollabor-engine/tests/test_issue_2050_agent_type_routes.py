@@ -114,6 +114,31 @@ async def test_put_stale_and_invalid_data_versions_and_restore(client):
 
 
 @pytest.mark.asyncio
+async def test_put_requires_complete_editable_object_and_preserves_defaults(client):
+    created = await client.post("/agent-types", json=type_body())
+    slug = created.json()["slug"]
+    incomplete = {**type_body(text="Changed"), "base_version": 1}
+    incomplete.pop("tools")
+
+    response = await client.put(f"/agent-types/{slug}", json=incomplete)
+
+    assert response.status_code == 400
+    fetched = await client.get(f"/agent-types/{slug}")
+    assert fetched.json()["tools"] == ["future-tool"]
+
+
+@pytest.mark.asyncio
+async def test_put_reports_corrupt_current_pointer_as_server_error(client):
+    created = await client.post("/agent-types", json=type_body())
+    slug = created.json()["slug"]
+    (client.home / ".kollab/agent-types" / slug / "current").write_text("x", encoding="ascii")
+
+    response = await client.put(f"/agent-types/{slug}", json={**type_body(), "base_version": 1})
+
+    assert response.status_code == 500
+
+
+@pytest.mark.asyncio
 async def test_bad_workspace_malformed_metadata_and_auth_statuses(client, monkeypatch):
     assert (await client.get("/agent-types", params={"workspace": "/etc"})).status_code == 400
     created = await client.post("/agent-types", json=type_body())
