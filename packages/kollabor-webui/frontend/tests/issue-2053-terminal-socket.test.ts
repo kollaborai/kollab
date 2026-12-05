@@ -99,4 +99,35 @@ describe("TerminalHttpSocket fallback (#2053)", () => {
     expect(lanes.every((lane) => lane === "stream")).toBe(true);
     socket.close();
   });
+
+  it("reads legacy terminal HTTP polls in the stream lane", async () => {
+    await sodium.ready;
+    vi.stubGlobal("location", new URL("https://phone.example/"));
+    const transport = new PhoneTransport({} as ConstructorParameters<typeof PhoneTransport>[0], () => {});
+    const internal = transport as unknown as {
+      incoming: Uint8Array | null;
+      slots: { configure(lanes: unknown): void };
+      packet(packet: Record<string, unknown>, signal?: AbortSignal, lane?: string): Promise<Record<string, unknown>>;
+    };
+    internal.incoming = new Uint8Array([1]);
+    internal.slots.configure({ normal: 4, stream: 12 });
+    vi.spyOn(transport, "connect").mockResolvedValue();
+    const reads: string[] = [];
+    vi.spyOn(internal, "packet").mockImplementation(async (packet, _signal, lane) => {
+      if (packet.op === "read") {
+        reads.push(lane ?? "normal");
+        return { type: "headers", status: 200, headers: [["content-type", "application/json"]] };
+      }
+      return {};
+    });
+
+    const response = await transport.fetch("/terminal/links/legacy-link/poll", {
+      method: "POST",
+      body: JSON.stringify({ ack: 0 }),
+    });
+    await response.body?.cancel();
+
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((lane) => lane === "stream")).toBe(true);
+  });
 });

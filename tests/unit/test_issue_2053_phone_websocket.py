@@ -67,3 +67,64 @@ async def test_phone_mux_bridges_two_authenticated_terminal_websockets(tmp_path,
     assert len(auth_tokens) == 2
     assert all(auth["token"] == "private-loopback-token" for _, auth in auth_tokens)
     assert all((b"authorization", b"Bearer private-loopback-token") in headers for headers, _ in auth_tokens)
+
+
+@pytest.mark.asyncio
+async def test_phone_disconnect_cancels_active_terminal_websocket(tmp_path, monkeypatch):
+    cancelled = asyncio.Event()
+
+    async def app(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        await receive()
+        await receive()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(phone_link, "get_token", lambda: "private-loopback-token")
+    manager = PhoneLink(app, tmp_path)
+    mux_id = "c" * 32
+    key = ("phone", mux_id)
+    await manager._websocket(
+        "phone",
+        object(),
+        {"op": "WS_OPEN", "id": mux_id, "path": "/sessions/session-1/code/terminal"},
+    )
+    task = manager.websockets[key].task
+
+    manager._invalidate("phone", cause="disconnect")
+    await cancelled.wait()
+    await asyncio.gather(task, return_exceptions=True)
+
+    assert task.cancelled()
+    assert key not in manager.websockets
+
+
+@pytest.mark.asyncio
+async def test_phone_mux_preserves_terminal_output_burst(tmp_path, monkeypatch):
+    sent = asyncio.Event()
+
+    async def app(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        await receive()
+        await receive()
+        for index in range(40):
+            await send({"type": "websocket.send", "text": f"chunk-{index}"})
+        sent.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(phone_link, "get_token", lambda: "private-loopback-token")
+    manager = PhoneLink(app, tmp_path)
+    mux_id = "d" * 32
+    await manager._websocket(
+        "phone",
+        object(),
+        {"op": "WS_OPEN", "id": mux_id, "path": "/sessions/session-1/code/terminal"},
+    )
+    try:
+        await sent.wait()
+        first = await manager._websocket("phone", object(), {"op": "WS_MSG", "id": mux_id})
+        assert first == {"event": "message", "data": "chunk-0"}
+    finally:
+        await manager._websocket("phone", object(), {"op": "WS_CLOSE", "id": mux_id})
