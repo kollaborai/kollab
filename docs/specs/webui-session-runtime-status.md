@@ -170,7 +170,7 @@ interface SessionRuntimeStatusSnapshot {
       automatic_compaction_enabled: Metric<boolean>;
       automatic_compaction_disabled_reason:
         Metric<"configuration" | "session_failures">;
-      threshold_source: "automatic" | "manual" | "fallback" | "unknown" | "not_applicable";
+      threshold_source: "session" | "loadout" | "config" | "automatic" | "fallback" | "unknown" | "not_applicable";
       tokens_until_compaction_gate: Metric<number>;
       hard_cap_tokens: Metric<number>;
       status:
@@ -301,12 +301,10 @@ interface SessionRuntimeStatusSnapshot {
   cap for a 1,000,000-token context window and a known 100,000-token fallback
   when the model window is unknown. A known fallback threshold must not cause an
   unknown model window to be displayed as known.
-- `threshold_source` is `manual` only when a positive configured manual token
-  threshold actually lowers the automatic policy ceiling after ratio clamping
-  and the global cap. If the configured value is equal to or above that ceiling,
-  it is non-binding: report `automatic` for a known model window or `fallback`
-  for an unknown window. A manual value that lowers the fallback ceiling is
-  `manual`; use `unknown` if its effective source cannot be established. In ACP
+- `threshold_source` reports the winning explicit source in precedence order:
+  `session`, `loadout`, then `config`. Without an explicit value, report
+  `automatic` for a known model window or `fallback` for an unknown window.
+  Use `unknown` if its effective source cannot be established. In ACP
   mode the native source is `not_applicable`.
 - Native `status` values are the plugin's actual state vocabulary:
   `idle`, `compacting`, `ready_to_retry`, `applied`, `failed`, `paused`,

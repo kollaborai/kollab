@@ -201,6 +201,19 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         snapshot = await state_service.get_context_compaction_snapshot()
         return snapshot.to_dict()
 
+    async def _set_context_threshold(params: dict[str, Any]) -> dict[str, Any]:
+        tokens = params.get("tokens")
+        scope = params.get("scope")
+        if tokens is not None and (isinstance(tokens, bool) or not isinstance(tokens, int)):
+            return {"error": "tokens must be an integer or null"}
+        if not isinstance(scope, str):
+            return {"error": "scope must be session or loadout"}
+        try:
+            snapshot = await state_service.set_context_threshold(tokens, scope)
+        except (ValueError, RuntimeError) as exc:
+            return {"error": str(exc)}
+        return snapshot.to_dict()
+
     async def _get_active_profile(params: dict[str, Any]) -> dict[str, Any]:
         profile = await state_service.get_active_profile()
         return profile.to_dict()
@@ -908,6 +921,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.save_conversation": _save_conversation,
         "state.get_session_stats": _get_session_stats,
         "state.get_context_compaction_snapshot": _get_context_compaction_snapshot,
+        "state.set_context_threshold": _set_context_threshold,
         "state.get_active_profile": _get_active_profile,
         "state.list_profiles": _list_profiles,
         "state.get_permission_state": _get_permission_state,
