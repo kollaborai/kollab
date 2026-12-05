@@ -122,9 +122,13 @@ async def test_phone_mux_preserves_terminal_output_burst(tmp_path, monkeypatch):
         object(),
         {"op": "WS_OPEN", "id": mux_id, "path": "/sessions/session-1/code/terminal"},
     )
+    websocket = manager.websockets[("phone", mux_id)]
+    received = []
     try:
-        await sent.wait()
-        first = await manager._websocket("phone", object(), {"op": "WS_MSG", "id": mux_id})
-        assert first == {"event": "message", "data": "chunk-0"}
+        while not sent.is_set() or not websocket.outgoing.empty():
+            event = await manager._websocket("phone", object(), {"op": "WS_MSG", "id": mux_id})
+            if event.get("event") == "message":
+                received.append(event["data"])
+        assert received == [f"chunk-{index}" for index in range(40)]
     finally:
         await manager._websocket("phone", object(), {"op": "WS_CLOSE", "id": mux_id})
