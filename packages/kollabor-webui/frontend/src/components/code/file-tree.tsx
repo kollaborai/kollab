@@ -13,7 +13,7 @@ import {
   type ReactElement,
   type SetStateAction,
 } from "react";
-import { ChevronsDownUp, FilePlus, Folder, FolderOpen, FolderPlus, Loader2, LocateFixed } from "lucide-react";
+import { MinusSquareFilled, NoteAddFilled, FolderFilled, FolderOpenFilled, FolderAddFilled, RefreshFilled, GpsFilled } from "@aliimam/icons";
 import { useEditorStore } from "@/components/code/editor-store";
 import { codeFetch, getCodeSessionGeneration, OUTDATED_NOTICE, unwrapCodeData } from "@/lib/code-fetch";
 import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
@@ -683,7 +683,7 @@ export function FileTree({
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <Loader2 className="size-4 animate-spin text-muted-foreground" />
+        <RefreshFilled className="size-4 animate-spin text-muted-foreground" />
       </div>
     );
   }
@@ -723,17 +723,17 @@ export function FileTree({
         {/* tree toolbar */}
         <div className="flex shrink-0 items-center gap-0.5 px-2 py-0.5">
           <button type="button" onClick={() => handleCreateFile(workspace)} className={TOOLBAR_BUTTON} title="New file">
-            <FilePlus className="size-3.5" />
+            <NoteAddFilled className="size-3.5" />
           </button>
           <button type="button" onClick={() => handleCreateFolder(workspace)} className={TOOLBAR_BUTTON} title="New folder">
-            <FolderPlus className="size-3.5" />
+            <FolderAddFilled className="size-3.5" />
           </button>
           <button type="button" onClick={collapseAll} className={TOOLBAR_BUTTON} title="Collapse all">
-            <ChevronsDownUp className="size-3.5" />
+            <MinusSquareFilled className="size-3.5" />
           </button>
           {activeFilePath && (
             <button type="button" onClick={revealActiveFile} className={TOOLBAR_BUTTON} title="Reveal active file">
-              <LocateFixed className="size-3.5" />
+              <GpsFilled className="size-3.5" />
             </button>
           )}
         </div>
@@ -792,7 +792,7 @@ export function FileTree({
           {inlineCreate && (
             <div className="mb-0.5 flex items-center gap-1.5 px-2 py-0.5">
               {inlineCreate.type === "dir" ? (
-                <Folder className="size-3 shrink-0 fill-current text-muted-foreground" />
+                <FolderFilled className="size-3 shrink-0 fill-current text-muted-foreground" />
               ) : (
                 <span className="flex size-3 shrink-0 items-center justify-center text-[9px] text-muted-foreground">F</span>
               )}
@@ -1084,8 +1084,8 @@ function AccordionFolder({
         >
           <span className="shrink-0" style={{ color }}>
             {isOpen
-              ? <FolderOpen className="size-3.5 fill-current" />
-              : <Folder className="size-3.5 fill-current" />
+              ? <FolderOpenFilled className="size-3.5 fill-current" />
+              : <FolderFilled className="size-3.5 fill-current" />
             }
           </span>
           <span className="truncate font-mono text-[11px] text-foreground/80 transition-colors group-hover:text-foreground">

@@ -232,3 +232,31 @@
     min-height: 44px;
   }
 }
+
+/* Fine triangle lattice rising from the bottom edge: texture behind the sidebar's agent list. Put it first inside
+   a positioned surface; z-index -1 keeps it under the rows. The color is shadcn's stock dark border, which this
+   pattern was drawn for, raised to read on the black sidebar (this theme's --border is transparent). */
+.tri-lattice {
+  --tri-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='23.09' viewBox='0 0 40 23.09'%3E%3Cpath d='M0 23.09 L40 0 M0 0 L40 23.09 M0 0 V23.09 M20 0 V23.09' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
+  --tri-fade: linear-gradient(to top, #000 0%, transparent 85%);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: oklch(1 0 0 / 18%);
+  opacity: 0.4;
+  -webkit-mask-image: var(--tri-tile), var(--tri-fade);
+  mask-image: var(--tri-tile), var(--tri-fade);
+  -webkit-mask-repeat: repeat, no-repeat;
+  mask-repeat: repeat, no-repeat;
+  -webkit-mask-size: 40px 23.09px, 100% 100%;
+  mask-size: 40px 23.09px, 100% 100%;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* The left sidebar sits on black in dark mode. Only its own subtree: cards and popovers it opens are portaled to
+   the body and keep --sidebar. */
+.dark [data-slot="sidebar"] {
+  --sidebar: oklch(0 0 0);
+}

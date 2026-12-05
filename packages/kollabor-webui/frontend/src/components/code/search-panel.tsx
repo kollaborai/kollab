@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Loader2, Search } from "lucide-react";
+import { RefreshFilled, SearchNormal1Filled } from "@aliimam/icons";
 import { useEditorStore } from "@/components/code/editor-store";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
 import { openWorkspaceFile } from "@/components/code/open-file";
@@ -136,7 +136,7 @@ export function SearchPanel({ workspace }: SearchPanelProps) {
     <div className="flex flex-col h-full bg-muted">
       {/* search input */}
       <div className="flex items-center gap-2 px-3 py-2 shrink-0">
-        <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <SearchNormal1Filled className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
           ref={inputRef}
           type="text"
@@ -147,7 +147,7 @@ export function SearchPanel({ workspace }: SearchPanelProps) {
           className="flex-1 min-w-0 bg-muted text-xs text-foreground placeholder:text-muted-foreground outline-none font-mono"
         />
         {loading && (
-          <Loader2 aria-label="Searching" className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />
+          <RefreshFilled aria-label="Searching" className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />
         )}
       </div>
 
@@ -160,7 +160,7 @@ export function SearchPanel({ workspace }: SearchPanelProps) {
           </div>
         ) : loading && results.length === 0 ? (
           <div className="px-3 py-4 flex justify-center">
-            <Loader2 aria-label="Searching" className="h-4 w-4 animate-spin text-muted-foreground" />
+            <RefreshFilled aria-label="Searching" className="h-4 w-4 animate-spin text-muted-foreground" />
           </div>
         ) : error ? (
           <div role="alert" className="px-3 py-4 text-xs text-destructive text-center">{error}</div>

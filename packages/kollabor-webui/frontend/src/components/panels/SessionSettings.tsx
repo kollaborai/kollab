@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, RefreshCw } from "lucide-react";
+import { TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, Profile, Session, SessionState } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { PathText } from "@/components/ui/path-text";
 import {
   Select,
@@ -25,6 +26,7 @@ export function SessionSettings({
   displayName,
   profiles,
   onSessionUpdated,
+  hub,
 }: {
   api: EngineApi;
   session: Session;
@@ -32,6 +34,7 @@ export function SessionSettings({
   displayName?: string;
   profiles: Profile[];
   onSessionUpdated: (session: Session) => void;
+  hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const [settings, setSettings] = useState<SessionState | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -44,6 +47,22 @@ export function SessionSettings({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null,
   );
+  const [hubOn, setHubOn] = useState(hub?.on ?? false);
+  const [hubBusy, setHubBusy] = useState(false);
+  useEffect(() => setHubOn(hub?.on ?? false), [hub?.on]);
+  const switchHub = async (enabled: boolean) => {
+    if (!hub || hub.on === null || hubBusy) return;
+    setHubOn(enabled);
+    setHubBusy(true);
+    try {
+      await hub.set(enabled);
+    } catch (error) {
+      setHubOn(!enabled);
+      setMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setHubBusy(false);
+    }
+  };
 
   const sessionLabel = sessionHeading(session, displayName);
   const workspace = String(
@@ -118,6 +137,19 @@ export function SessionSettings({
           Live settings for this session. They apply now and
           do not rewrite your saved profile.
         </p>
+        {hub ? (
+          <div className="flex items-start justify-between gap-3 rounded-lg bg-muted/30 px-3 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <label htmlFor="settings-hub" className="font-medium">Hub</label>
+              <p className="text-muted-foreground text-xs">
+                {hub.on === null ? "This session has no running agent, so there is nothing to switch."
+                  : hubOn ? "On the hub: it can see and message your other agents."
+                    : "Off the hub: your other agents can't see it or message it. Your chat with it keeps working."}
+              </p>
+            </div>
+            <Switch id="settings-hub" checked={hubOn} onCheckedChange={(next) => void switchHub(next)} disabled={hub.on === null || hubBusy} />
+          </div>
+        ) : null}
         <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <span className="text-muted-foreground">Session</span>
           <span className="font-mono break-all">{sessionLabel}</span>
@@ -204,7 +236,7 @@ export function SessionSettings({
           ) : settings ? (
             <div className="grid gap-1.5">
               <div className="flex items-center gap-2 font-medium">
-                <CheckCircle2 className="size-3.5 text-emerald-500" />
+                <TickCircleFilled className="size-3.5 text-emerald-500" />
                 Connected
               </div>
               <span className="text-muted-foreground break-words">
@@ -263,7 +295,7 @@ export function SessionSettings({
             variant="outline"
             onClick={() => void loadSettings()}
           >
-            <RefreshCw className="size-4" />
+            <RefreshFilled className="size-4" />
             Refresh
           </Button>
           <Button

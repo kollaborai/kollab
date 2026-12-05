@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, HubSchedule, HubScheduleFields } from "@/api";
 import { errorText } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -379,7 +379,7 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
         </h2>
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={() => void load()} disabled={busy}>
-            <RefreshCw className={busy ? "size-4 animate-spin" : "size-4"} aria-hidden="true" />
+            <RefreshFilled className={busy ? "size-4 animate-spin" : "size-4"} aria-hidden="true" />
             Refresh
           </Button>
           <Button

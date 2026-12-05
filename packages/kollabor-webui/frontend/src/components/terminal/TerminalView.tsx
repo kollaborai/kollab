@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, PanelLeft, Plus, Terminal, X } from "lucide-react";
+import { RefreshFilled, SidebarLeftFilled, AddFilled, Code1Filled, CloseCircleFilled } from "@aliimam/icons";
 
 import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
 import { FloatingFileSidebar, useFileSidebarVisibility } from "@/components/code/floating-sidebar";
@@ -90,7 +90,7 @@ function TerminalTab({
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 px-6 text-center">
           {status === "connecting" && (
             <>
-              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              <RefreshFilled className="h-4 w-4 animate-spin text-muted-foreground" />
               <p className="text-xs text-muted-foreground" aria-live="polite">
                 {reconnecting ? "Reconnecting..." : "Connecting..."}
               </p>
@@ -255,7 +255,7 @@ export function TerminalView({
             className={cn(sidebar.visible ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
             onClick={sidebar.toggle}
           >
-            <PanelLeft className="h-4 w-4" />
+            <SidebarLeftFilled className="h-4 w-4" />
           </Button>
         )}
         <span className="min-w-0 truncate">
@@ -294,7 +294,7 @@ export function TerminalView({
               className="text-muted-foreground"
               onClick={newTab}
             >
-              <Plus className="h-4 w-4" />
+              <AddFilled className="h-4 w-4" />
             </Button>
           </div>
           <div className="flex flex-col gap-0.5 px-2 pb-2" role="tablist" aria-label="Terminals">
@@ -319,7 +319,7 @@ export function TerminalView({
                     onClick={() => setActiveId(tab.id)}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
-                    <Terminal className="h-3.5 w-3.5 shrink-0" />
+                    <Code1Filled className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{label}</span>
                     {status !== "attached" && (
                       <span className="shrink-0 text-[10px] text-muted-foreground">
@@ -334,7 +334,7 @@ export function TerminalView({
                     title="Close terminal"
                     className="rounded p-0.5 hover:bg-muted"
                   >
-                    <X className="h-3 w-3" />
+                    <CloseCircleFilled className="h-3 w-3" />
                   </button>
                 </div>
               );

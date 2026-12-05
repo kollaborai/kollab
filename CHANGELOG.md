@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.3] - 2026-12-04
+
+### Changed
+- The chat recorder (`npm run record:chat`) opens each flow on a fresh browser profile and adds three permission-prompt flows: `prompt-stop`, `prompt-turn-ended` and `prompt-stale-stop` (#1451).
+
+### Fixed
+- Explicit shell cancellation remains safe when run cleanup races a detached child (#1906).
+- The Gallery lists each sent image once; it showed the queue copy and the model-upload copy of every picture (#1924).
+- Chat images and the Gallery now show the images and tool outputs of an agent opened in a different folder than the one the app engine started from; they were blank or broken before (#1919).
+- PhoneLink settings opened from another device say that phones are managed on the computer running Kollab,
+  instead of showing setup steps and a retry button that cannot work there (#1901).
+- **The phone app no longer hides its top row under the iPhone status bar**: the notice line, the chat header, the sidebar, the session panel and dialogs now start below the status bar. The phone app is served by your computer, so the fix reaches a phone once Kollab on that computer is updated to this release; the phone app itself needs no reinstall (#1893).
+- Selecting another chat cancels a pending remote-agent open so a late result cannot switch the view (#1619).
+- The session panel reports MCP configuration failures and session-only servers accurately (#923).
+
 ## [0.26.2] - 2026-12-04
 
 ### Changed

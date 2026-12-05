@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, RefreshCw, Search, Wrench } from "lucide-react";
+import { InfoCircleFilled, RefreshFilled, SearchNormal1Filled, Setting3Filled } from "@aliimam/icons";
 import type { EngineApi, SessionEvent } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { TrajectoryInspector } from "./TrajectoryInspector";
 import { projectTrajectory, type TrajectoryRecord } from "./trajectory-records";
 import { TrajectoryTable } from "./TrajectoryTable";
 import { TrajectoryWaterfall } from "./TrajectoryWaterfall";
@@ -197,13 +189,6 @@ export function TrajectoryView({
     [records],
   );
 
-  const selectedRecord =
-    records.find((record) => record.id === selectedId) || null;
-  // The two-pane inspector needs more room than the global mobile breakpoint
-  // allows. Keep the ledger readable on compact laptop/tablet widths and use
-  // the same bottom sheet interaction there.
-  const isMobile = useIsMobile(1024);
-
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -228,7 +213,7 @@ export function TrajectoryView({
             </p>
             {refreshing && (
               <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
-                <RefreshCw className="size-3 animate-spin" />
+                <RefreshFilled className="size-3 animate-spin" />
                 Refreshing
               </span>
             )}
@@ -259,7 +244,7 @@ export function TrajectoryView({
               ))}
             </div>
             <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
-              <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+              <SearchNormal1Filled className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -286,20 +271,20 @@ export function TrajectoryView({
               aria-label="Refresh trajectory"
               className="rounded-lg shadow-none"
             >
-              <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
+              <RefreshFilled className={cn("size-4", refreshing && "animate-spin")} />
               <span className="hidden sm:inline">Refresh</span>
             </Button>
           </div>
         </div>
         {error && (
           <div className="text-destructive flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs">
-            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <InfoCircleFilled className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0 break-words">{error}</span>
           </div>
         )}
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 md:p-4">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card/60 lg:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card/60">
           {layout === "table" ? (
             <TrajectoryTable
               records={visibleRecords}
@@ -321,24 +306,8 @@ export function TrajectoryView({
               onSelect={setSelectedId}
             />
           )}
-          <div className="hidden min-h-0 min-w-0 w-[min(30rem,42%)] lg:flex">
-            <TrajectoryInspector record={selectedRecord} className="w-full" />
-          </div>
         </div>
       </div>
-      <Sheet
-        open={isMobile && Boolean(selectedRecord)}
-        onOpenChange={(open) => {
-          if (!open) setSelectedId(null);
-        }}
-      >
-        <SheetContent side="bottom" className="max-h-[75vh] rounded-t-2xl p-0 pointer-coarse:pt-14">
-          <SheetHeader className="sr-only">
-            <SheetTitle>Record Details</SheetTitle>
-          </SheetHeader>
-          <TrajectoryInspector record={selectedRecord} className="min-h-0" />
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }

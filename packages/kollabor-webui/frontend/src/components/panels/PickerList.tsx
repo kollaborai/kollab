@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Search } from "lucide-react";
+import { TickCircleFilled, SearchNormal1Filled } from "@aliimam/icons";
 import type { PanelAction, PanelField, PanelPicker, PanelRow } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -135,7 +135,7 @@ export function PickerList({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {rows.length >= SEARCH_FROM_ROWS ? (
             <div className="relative min-w-0 flex-1 basis-48">
-              <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+              <SearchNormal1Filled className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
               <Input
                 type="search"
                 aria-label="Search"
@@ -197,7 +197,7 @@ export function PickerList({
                       </span>
                       {row.current ? (
                         <Badge>
-                          <Check />
+                          <TickCircleFilled />
                           Current
                         </Badge>
                       ) : null}

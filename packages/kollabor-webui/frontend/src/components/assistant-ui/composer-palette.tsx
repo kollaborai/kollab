@@ -9,14 +9,7 @@ import {
   ComposerPrimitive,
   unstable_useTriggerPopoverScopeContext,
 } from "@assistant-ui/react";
-import {
-  BotIcon,
-  ChevronRightIcon,
-  CommandIcon,
-  CornerDownRightIcon,
-  MegaphoneIcon,
-  SearchIcon,
-} from "lucide-react";
+import { GhostFilled, ArrowRight2Filled, CommandFilled, ArrowRight3Filled, VolumeHighFilled, SearchNormal1Filled } from "@aliimam/icons";
 import { Fragment, useEffect, useMemo, type FC } from "react";
 import { cn } from "@/lib/utils";
 
@@ -187,7 +180,7 @@ const PaletteContent: FC<{
         {(visibleItems) =>
           visibleItems.length === 0 ? (
             <div className="text-muted-foreground flex items-center gap-3 px-3 py-5 text-sm">
-              <SearchIcon className="size-4 shrink-0 opacity-60" />
+              <SearchNormal1Filled className="size-4 shrink-0 opacity-60" />
               <div className="min-w-0">
                 <p className="text-foreground/80 font-medium">{emptyMessage}</p>
                 <p className="mt-0.5 text-xs">{emptyHint}</p>
@@ -262,7 +255,7 @@ const PaletteContent: FC<{
                           </span>
                         </span>
                       ) : null}
-                      <ChevronRightIcon className="text-muted-foreground/60 group-data-[highlighted]:text-accent-foreground/70 size-4 shrink-0" />
+                      <ArrowRight2Filled className="text-muted-foreground/60 group-data-[highlighted]:text-accent-foreground/70 size-4 shrink-0" />
                     </ComposerPrimitive.Unstable_TriggerPopoverItem>
                   </Fragment>
                 );
@@ -300,7 +293,7 @@ const PaletteIcon: FC<{ item: Unstable_TriggerItem }> = ({ item }) => {
   if (depth > 0) {
     return (
       <span className="text-muted-foreground/60 flex size-6 shrink-0 items-center justify-center">
-        <CornerDownRightIcon className="size-3.5" />
+        <ArrowRight3Filled className="size-3.5" />
       </span>
     );
   }
@@ -308,14 +301,14 @@ const PaletteIcon: FC<{ item: Unstable_TriggerItem }> = ({ item }) => {
   const icon = readMetadata(item, "icon");
   const Icon =
     icon === "broadcast"
-      ? MegaphoneIcon
+      ? VolumeHighFilled
       : item.type === "agent"
         ? item.id === "broadcast"
-          ? MegaphoneIcon
-          : BotIcon
+          ? VolumeHighFilled
+          : GhostFilled
         : icon === "command"
-          ? CommandIcon
-          : CommandIcon;
+          ? CommandFilled
+          : CommandFilled;
 
   return (
     <span
