@@ -525,7 +525,7 @@ export function PromptsView(props: {
       <aside
         aria-label="Libraries and roles"
         data-testid="prompts-sidebar"
-        className="hidden w-52 shrink-0 overflow-y-auto px-2 py-3 lg:block"
+        className="-ml-2.5 hidden w-52 shrink-0 overflow-y-auto pt-1 pb-3 lg:block"
       >
         {props.loadError ? null : libraries === null ? (
           <p className="text-muted-foreground px-3 py-2 text-xs">Loading…</p>
@@ -546,8 +546,8 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "library", name: l.name })}
                   className={cn(
-                    "hover:bg-accent flex w-full flex-col rounded-lg px-3 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                    current && "bg-highlight/15",
+                    "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    current && "bg-white/[0.1] hover:bg-white/[0.1]",
                   )}
                 >
                   <span className="flex items-center gap-2 text-sm font-medium">
@@ -572,7 +572,7 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "role", name: r })}
                   className={cn(
-                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-3 text-left text-[13px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60",
+                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
                     current && "text-foreground bg-white/[0.1] font-medium hover:bg-white/[0.1]",
                   )}
                 >
@@ -633,7 +633,7 @@ export function PromptsView(props: {
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
             <InlineCreate label="New section" placeholder="tool-workflow" busy={busy} onCreate={(key) => props.onAddSection(key)} />
           )}
-          <label className="bg-muted text-muted-foreground flex h-9 items-center gap-2 rounded-lg px-3">
+          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-white/[0.05] px-2.5">
             <SearchNormal1Filled className="size-4" />
             <input
               type="search"
@@ -684,32 +684,32 @@ export function PromptsView(props: {
                         data-key={row.key}
                         className={cn(
                           "flex min-h-11 items-center gap-1 rounded-lg pr-1 lg:min-h-9",
-                          current && "bg-highlight/15",
+                          current && "bg-white/[0.1]",
                         )}
                       >
                         {isRole && (
                           <label className="flex size-11 shrink-0 items-center justify-center lg:size-9">
                             {row.checkable || row.origin === "per-turn" ? (
-                              <>
-                                <input
-                                  type="checkbox"
-                                  data-testid="section-include"
-                                  checked={row.included}
-                                  disabled={!row.checkable || busy}
-                                  onChange={(event) => props.onToggleRow(row, event.target.checked)}
-                                  aria-label={`Include ${row.title}`}
-                                  className="peer sr-only"
-                                />
-                                <span
-                                  aria-hidden="true"
-                                  className={cn(
-                                    "grid size-7 cursor-pointer place-items-center rounded-lg transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/60 peer-disabled:cursor-default peer-disabled:opacity-60",
-                                    onOffIcon(row.included),
-                                  )}
-                                >
-                                  <DocumentTextFilled className="size-7" />
-                                </span>
-                              </>
+                              <input
+                                type="checkbox"
+                                data-testid="section-include"
+                                checked={row.included}
+                                disabled={!row.checkable || busy}
+                                onChange={(event) => props.onToggleRow(row, event.target.checked)}
+                                aria-label={`Include ${row.title}`}
+                                className="peer sr-only"
+                              />
+                            ) : null}
+                            {row.checkable || row.origin === "per-turn" ? (
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "grid size-7 cursor-pointer place-items-center rounded-lg transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/60 peer-disabled:cursor-default peer-disabled:opacity-60",
+                                  onOffIcon(row.included),
+                                )}
+                              >
+                                <DocumentTextFilled className="size-7" />
+                              </span>
                             ) : null}
                           </label>
                         )}
@@ -800,7 +800,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
       aria-label="Section editor"
       data-testid="prompts-editor"
       className={cn(
-        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:rounded-xl lg:bg-white/[0.03] lg:px-6",
+        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:rounded-xl lg:bg-white/[0.03] lg:px-5",
         props.editorOpen ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]" : "hidden lg:flex",
       )}
     >
@@ -874,8 +874,8 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
           spellCheck={false}
           className={cn(
             "bg-background placeholder:text-muted-foreground min-h-0 flex-1 resize-none rounded-lg p-4 font-mono text-base leading-6 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xs md:leading-5",
-            !selected && "bg-transparent px-0 font-sans text-sm md:text-sm",
             perTurn && "text-muted-foreground",
+            !selected && "bg-transparent px-0 font-sans text-sm md:text-sm",
           )}
         />
       )}

@@ -164,7 +164,7 @@ export function NetworkPanel({
         <TabsTrigger className={segmentedTab} value="knocks" disabled={busy || !canKnock}>Knocks</TabsTrigger>
       </TabsList>
       <TabsContent value="overview" className="min-w-0 space-y-4">
-        {rootPanel.notice ? <p className="rounded-xl bg-muted/40 px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
+        {rootPanel.notice ? <p className="rounded-xl bg-white/[0.035] px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
         <PanelSummary summary={networkSummaryRows(rootPanel.summary)} />
         {toolbar.some((action) => action.id !== "new_code" && action.id !== "knocks") ? (
           <div className="flex flex-wrap gap-2">
@@ -177,7 +177,7 @@ export function NetworkPanel({
         ) : null}
       </TabsContent>
       <TabsContent value="access" className="min-w-0 space-y-5">
-        {rootPanel.notice ? <p className="rounded-xl bg-muted/40 px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
+        {rootPanel.notice ? <p className="rounded-xl bg-white/[0.035] px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}
         {trust ? <TrustControl field={trust} busy={busy} error={errors[trust.path]} onChange={(value) => onControlChange(trust, value)} /> : null}
         {deviceName ? <DeviceNameControl field={deviceName} draft={draft} busy={busy} error={errors[deviceName.path]} onDraftChange={onDraftChange} onSave={(value) => onControlChange(deviceName, value, true)} /> : null}
         <PickerList
