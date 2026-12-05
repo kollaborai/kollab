@@ -63,7 +63,7 @@ async def test_reads_project_global_and_bundled_layers(client):
     assert global_response.json()["system_prompt"] == "Global prompt"
     assert global_response.json()["layer"] == "global"
     assert global_response.json()["description"] == "global"
-    assert global_response.json()["tools"] == []
+    assert global_response.json()["tools"] is None
     assert global_response.json()["skills"] == []
     assert project_response.status_code == 200
     assert project_response.json()["system_prompt"] == "Project prompt"
