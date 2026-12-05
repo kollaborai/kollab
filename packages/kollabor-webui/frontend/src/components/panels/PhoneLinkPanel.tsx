@@ -112,7 +112,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
   const phones = state?.phones ?? [];
   if (elsewhere) return <ManagedOnComputer />;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
       <section
         aria-label="PhoneLink"
         className="grid w-full min-w-0 gap-5 pb-3"
@@ -138,7 +138,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                 <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
                   <Input
                     aria-label="Phone name"
-                    placeholder="Phone name (optional)"
+                    placeholder="Phone Name (Optional)"
                     value={name}
                     maxLength={48}
                     disabled={busy || !state}
