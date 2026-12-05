@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Frontier model registry for kollab",
-    "updated": "2026-12-04",
+    "updated": "2026-12-05",
     "notes": "User overrides: ~/.kollab/models.json (merged on top). Lookup is longest-prefix match on the model string, so keep an explicit entry for every point release whose window differs from its family (e.g. grok-4.5 vs grok-4). supports_sampling=false means the model rejects temperature/top_p/top_k with a 400 -- providers omit them; absent means allowed. supports_vision=true/false declares whether the model accepts image input; unknown models are treated as unsupported."
   },
   "models": {
@@ -1545,13 +1545,13 @@
     "deepseek/deepseek-v3.2": {
       "provider": "openrouter",
       "context_window": 163840,
-      "max_output": 147456,
+      "max_output": 65536,
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.26,
-      "pricing_out": 0.38,
-      "pricing_cached_in": 0.13,
+      "pricing_in": 0.28,
+      "pricing_out": 0.42,
+      "pricing_cached_in": 0.028,
       "released": "2025-12-01",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -1613,9 +1613,9 @@
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.6863,
-      "pricing_out": 1.5428,
-      "pricing_cached_in": 0.21,
+      "pricing_in": 0.89,
+      "pricing_out": 1.5069,
+      "pricing_cached_in": 0.2,
       "released": "2026-04-24",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -2640,13 +2640,13 @@
     },
     "gryphe/mythomax-l2-13b": {
       "provider": "openrouter",
-      "context_window": 8192,
+      "context_window": 4096,
       "max_output": 4096,
       "supports_vision": false,
       "supports_tools": false,
       "supports_thinking": false,
-      "pricing_in": 0.3,
-      "pricing_out": 0.5,
+      "pricing_in": 0.08,
+      "pricing_out": 0.11,
       "released": "2023-07-02",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them. max_output aligned to OpenRouter FAQ cap 4096; catalog API reported 7372.",
       "pricing_cached_in": 0.2
@@ -3457,9 +3457,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.65,
-      "pricing_out": 3.41,
-      "pricing_cached_in": 0.15,
+      "pricing_in": 0.95,
+      "pricing_out": 4.0,
+      "pricing_cached_in": 0.16,
       "released": "2026-04-20",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -4454,8 +4454,8 @@
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.03,
-      "pricing_out": 0.187,
+      "pricing_in": 0.09,
+      "pricing_out": 0.36,
       "pricing_cached_in": 0.03,
       "released": "2025-08-05",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
@@ -4463,13 +4463,13 @@
     "openai/gpt-oss-20b": {
       "provider": "openrouter",
       "context_window": 131072,
-      "max_output": 65536,
+      "max_output": 117964,
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.17,
-      "pricing_out": 0.36,
-      "pricing_cached_in": 0.09,
+      "pricing_in": 0.03,
+      "pricing_out": 0.13,
+      "pricing_cached_in": 0.03,
       "released": "2025-08-05",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -5096,9 +5096,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.12,
-      "pricing_out": 0.9,
-      "pricing_cached_in": 0.108,
+      "pricing_in": 0.106,
+      "pricing_out": 0.794,
+      "pricing_cached_in": 0.095,
       "released": "2026-04-27",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -6890,6 +6890,18 @@
       "pricing_cached_in": 1.25,
       "released": "2026-10-29",
       "notes": "Auto-generated from OpenRouter on 2026-12-04; review capability and pricing before relying on them."
+    },
+    "stealth/tinsel-alpha": {
+      "provider": "openrouter",
+      "context_window": 1048576,
+      "max_output": 943718,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "pricing_in": 0.0,
+      "pricing_out": 0.0,
+      "released": "2026-12-04",
+      "notes": "Auto-generated from OpenRouter on 2026-12-05; review capability and pricing before relying on them."
     }
   },
   "provider_defaults": {
