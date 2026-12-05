@@ -21,5 +21,17 @@ def test_macos_packaging_uses_runtime_version_when_dispatch_input_is_empty():
 
     assert 'shown="$("$APP/Contents/Resources/kollab" --version)"' in script
     assert 'VERSION="${VERSION:-${shown##* }}"' in script
+    assert 'printf \'VERSION=%s\\n\' "$VERSION" >> "$GITHUB_ENV"' in script
     assert 'test "${shown##* }" = "$VERSION"' in script
     assert 'base="kollab-desktop-${{ matrix.platform }}-${VERSION}"' in script
+
+    verify = next(
+        step for step in desktop["steps"]
+        if step.get("name", "").startswith("Verify the dmg layout")
+    )
+    notarize = next(
+        step for step in desktop["steps"]
+        if step.get("name", "").startswith("Notarize and staple the dmg")
+    )
+    assert "VERSION" not in verify.get("env", {})
+    assert "VERSION" not in notarize.get("env", {})
