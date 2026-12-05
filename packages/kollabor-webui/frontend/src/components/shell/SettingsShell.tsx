@@ -40,7 +40,7 @@ export function SettingsShell<T extends string>({ areas, selected, onSelect, tit
       <div className="sr-only">{title}</div>
       <header className="flex shrink-0 items-center gap-1 px-2 pt-3 pb-1">
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Back to settings areas" onClick={() => setView("menu")}><ArrowLeft3Filled className="size-4" /></Button>
-        <h2 className="flex items-center gap-2 text-[15px] font-semibold">{current?.label}</h2>
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold"><CurrentIcon area={current} />{current?.label}</h2>
       </header>{children}
     </section>
   );

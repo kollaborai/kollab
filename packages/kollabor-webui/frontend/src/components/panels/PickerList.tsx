@@ -215,7 +215,15 @@ export function PickerList({
                       ))}
                     </div>
                     {row.detail ? (
-                      <span className="text-muted-foreground font-mono text-xs break-words">
+                      <span
+                        className={cn(
+                          "text-muted-foreground font-mono text-xs",
+                          panel.panel === "llm" && row.group === "ACP Agents"
+                            ? "block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+                            : "break-words",
+                        )}
+                        title={row.detail}
+                      >
                         {row.detail}
                       </span>
                     ) : null}

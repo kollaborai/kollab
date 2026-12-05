@@ -206,9 +206,9 @@ export function SessionSettings({
             id="settings-effort"
             value={editEffort}
             onChange={(event) => setEditEffort(event.target.value)}
-            placeholder={session.effort || "profile default"}
+            placeholder={session.effort || "Profile Default"}
             disabled={applyBusy}
-            className="font-mono text-xs"
+            className="text-[13px]"
           />
         </div>
         <div className="bg-muted/30 rounded-md p-3 text-xs">

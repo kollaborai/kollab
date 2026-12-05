@@ -18,7 +18,7 @@ export function VersionsSection({ api }: { api: EngineApi }) {
 
   return (
     <section aria-label="Versions" className="grid gap-2 border-t pt-3">
-      <h4 className="text-muted-foreground text-xs font-medium">Versions</h4>
+      <h4 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">Versions</h4>
       <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
         {versionRows(config, __APP_VERSION__, {
           branch: __KOLLAB_BUILD_BRANCH__,
