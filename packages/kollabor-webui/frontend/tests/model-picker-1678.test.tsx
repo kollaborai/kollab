@@ -56,6 +56,16 @@ test("the current model row opens the picker and applies a selected model", asyn
     listModelChoices: vi.fn(async () => ({ choices: [selected] })),
     getSessionMcp: vi.fn(async () => ({ servers: {} })),
     listMcpServers: vi.fn(async () => ({ servers: {} })),
+    getSessionContext: vi.fn(async () => ({
+      used: 0,
+      window: 200_000,
+      hard_cap: 200_000,
+      threshold: 150_000,
+      threshold_source: "automatic",
+      estimated: true,
+      status: "idle",
+      source: "daemon" as const,
+    })),
     setSessionProfile,
   } as unknown as EngineApi;
   const onSessionUpdated = vi.fn();
