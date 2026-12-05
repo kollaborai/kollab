@@ -505,6 +505,7 @@ function RuntimeShell({
         <SessionPanel
           api={api}
           session={session}
+          refreshSignal={refreshSignal}
           profiles={profiles}
           pool={targets.agents}
           usage={usageLabel}
