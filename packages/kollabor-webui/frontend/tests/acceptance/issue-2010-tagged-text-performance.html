@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Plugin tag performance acceptance (#2010)</title>
+    <style>
+      body { margin: 24px; font: 16px system-ui, sans-serif; }
+      main { max-width: 720px; margin: 0 auto; }
+      h1 { font-size: 20px; }
+      section { margin-top: 24px; }
+      #result { margin-top: 12px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Issue 2010 browser proof</h1>
+      <p id="issue-2010-scenario">Input: 200,000 unclosed &lt;x&gt; tags followed by one &lt;/x&gt;.</p>
+      <section aria-label="Parsed assistant output">
+        <h2>Parsed assistant output</h2>
+        <div id="result"></div>
+      </section>
+    </main>
+    <script type="module" src="/tests/acceptance/issue-2010-tagged-text-performance.fixture.ts"></script>
+  </body>
+</html>

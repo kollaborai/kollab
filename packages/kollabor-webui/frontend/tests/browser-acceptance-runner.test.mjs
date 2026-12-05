@@ -319,6 +319,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
     { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
     { name: "plugins", script: "tests/acceptance/plugins.browser.mjs" },
+    { name: "tagged-text-2010", script: "tests/acceptance/issue-2010-tagged-text-performance.browser.mjs" },
     { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },
     { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs" },
     { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
