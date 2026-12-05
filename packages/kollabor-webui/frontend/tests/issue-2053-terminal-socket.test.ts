@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TerminalHttpSocket } from "@/components/terminal/terminal-http-socket";
+import sodium from "libsodium-wrappers";
+import { PhoneTransport } from "../src/phonelink/phone-transport";
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/code-fetch", () => ({ codeFetch: request }));
@@ -10,6 +12,7 @@ function json(body: unknown): Response {
 
 afterEach(() => {
   request.mockReset();
+  vi.unstubAllGlobals();
 });
 
 describe("TerminalHttpSocket fallback (#2053)", () => {
@@ -57,5 +60,35 @@ describe("TerminalHttpSocket fallback (#2053)", () => {
     socket.close();
     await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(pollSignal?.aborted).toBe(true);
+  });
+
+  it("tunnels engine WebSockets through the phone mux and keeps auth host-side", async () => {
+    await sodium.ready;
+    class NativeWebSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      constructor(readonly url: string) {}
+    }
+    vi.stubGlobal("location", new URL("https://phone.example/"));
+    vi.stubGlobal("window", { fetch: vi.fn(), WebSocket: NativeWebSocket });
+    const transport = new PhoneTransport({} as ConstructorParameters<typeof PhoneTransport>[0], () => {});
+    const ops: Record<string, unknown>[] = [];
+    vi.spyOn(transport, "phoneMuxPacket").mockImplementation(async (packet) => {
+      ops.push(packet);
+      if (packet.op === "WS_MSG" && !packet.data) return new Promise(() => {});
+      return packet.op === "WS_OPEN" ? { opened: true } : { sent: true };
+    });
+    transport.installFetch();
+    const socket = new window.WebSocket("wss://phone.example/engine/sessions/s/code/terminal");
+    const opened = new Promise<void>((resolve) => { socket.onopen = () => resolve(); });
+    await opened;
+    socket.send('{"type":"auth","token":"host-only"}');
+    socket.send('{"type":"open","cols":80,"rows":24}');
+    await vi.waitFor(() => expect(ops.some((packet) => packet.op === "WS_MSG" && packet.data === '{"type":"open","cols":80,"rows":24}')).toBe(true));
+    expect(ops[0]).toMatchObject({ op: "WS_OPEN", path: "/sessions/s/code/terminal" });
+    expect(ops.some((packet) => String(packet.data).includes("host-only"))).toBe(false);
+    socket.close();
   });
 });
