@@ -21,6 +21,25 @@ export async function openChatStoreHarness(fixture, options = {}) {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   };
+  const openPage = async (pageOptions) => {
+    const page = await browser.newPage(pageOptions);
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    const suffix = pageOptions.search ? `?${pageOptions.search}` : "";
+    await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
+      waitUntil: "commit",
+      timeout: 120_000,
+    });
+    await page.waitForFunction(
+      (expected) => document.getElementById("connection")?.textContent === expected,
+      pageOptions.expectedConnection ?? "live",
+      { timeout: 120_000 },
+    );
+    await page.getByRole("textbox", { name: "Message input" }).waitFor({ timeout: 120_000 });
+    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1, null, { timeout: 120_000 });
+    return { page, pageErrors };
+  };
+  let address;
   try {
     vite = await createServer({
       root: frontendRoot,
@@ -36,33 +55,18 @@ export async function openChatStoreHarness(fixture, options = {}) {
       server: { host: "127.0.0.1", port: 0, strictPort: false },
     });
     await vite.listen();
-    const address = vite.httpServer?.address();
+    address = vite.httpServer?.address();
     assert.ok(address && typeof address !== "string", "Vite did not bind a local port");
     browser = await chromium.launch({
       headless: true,
       executablePath: process.env.CHROME_PATH ?? chromium.executablePath(),
     });
-    const page = await browser.newPage(options);
-    const pageErrors = [];
-    page.on("pageerror", (error) => pageErrors.push(error.message));
-    const suffix = options.search ? `?${options.search}` : "";
-    await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
-      waitUntil: "commit",
-      timeout: 120_000,
-    });
-    await page.waitForFunction(
-      (expected) => document.getElementById("connection")?.textContent === expected,
-      options.expectedConnection ?? "live",
-      { timeout: 120_000 },
-    );
-    await page.getByRole("textbox", { name: "Message input" }).waitFor({ timeout: 120_000 });
-    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1, null, { timeout: 120_000 });
+    const opened = await openPage(options);
     return {
-      page,
-      pageErrors,
+      ...opened,
+      newPage: openPage,
       async close() {
         try {
-          await page.close();
           await browser?.close();
         } finally {
           await closeVite();

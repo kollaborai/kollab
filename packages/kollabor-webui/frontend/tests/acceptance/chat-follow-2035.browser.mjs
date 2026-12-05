@@ -21,19 +21,16 @@ const harness = await openChatStoreHarness("chat-follow-2035", {
   isMobile: firstSize.mobile,
   hasTouch: firstSize.mobile,
 });
-const { page } = harness;
+let { page, pageErrors } = harness;
 try {
   for (const [sizeIndex, size] of sizes.entries()) {
     if (sizeIndex > 0) {
-      await page.setViewportSize({ width: size.width, height: size.height });
-      await page.reload({ waitUntil: "commit", timeout: 120_000 });
-      await page.waitForFunction(
-        () => document.getElementById("connection")?.textContent === "live",
-        null,
-        { timeout: 120_000 },
-      );
-      await page.getByRole("textbox", { name: "Message input" }).waitFor({ timeout: 120_000 });
-      await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1, null, { timeout: 120_000 });
+      ({ page, pageErrors } = await harness.newPage({
+        search: "harness",
+        viewport: { width: size.width, height: size.height },
+        isMobile: size.mobile,
+        hasTouch: size.mobile,
+      }));
     }
     // A run starts: the user's message, then a reply that streams in one paragraph at a time.
     await publish(page, "row.upsert", row({
@@ -72,7 +69,7 @@ try {
       geometry.textBottom <= geometry.dockTop + 1,
       `the newest line sits under the composer at ${size.width}px (line bottom ${geometry.textBottom}, composer top ${geometry.dockTop})`,
     );
-    assert.deepEqual(harness.pageErrors, []);
+    assert.deepEqual(pageErrors, []);
   }
 } finally {
   await harness.close();
