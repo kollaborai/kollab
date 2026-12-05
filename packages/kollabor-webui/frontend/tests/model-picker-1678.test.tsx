@@ -79,10 +79,11 @@ test("the current model row opens the picker and applies a selected model", asyn
     );
   });
 
-  const modelRow = [...host.querySelectorAll("button")].find((button) =>
-    button.getAttribute("aria-label")?.startsWith("Model:"),
+  const modelRow = [...host.querySelectorAll("button")].find(
+    (button) => button.getAttribute("aria-label") === "Model",
   );
   expect(modelRow, "the current model is presented as one named row").toBeTruthy();
+  expect(modelRow!.getAttribute("aria-description")).toContain("claude-sonnet-4");
   expect(modelRow!.textContent).toContain("claude-sonnet-4");
   expect(modelRow!.textContent).toContain("high");
   expect(modelRow!.textContent).toContain("Claude Code");
