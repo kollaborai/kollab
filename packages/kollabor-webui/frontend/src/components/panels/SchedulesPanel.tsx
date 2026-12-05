@@ -1,10 +1,11 @@
-import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshFilled } from "@aliimam/icons";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
 import type { EngineApi, HubSchedule, HubScheduleFields } from "@/api";
 import { errorText } from "@/api";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 const UNITS: [string, number][] = [
   ["d", 86400],
@@ -198,7 +199,7 @@ function ScheduleForm({
           </label>
           <div>
             <span className="block font-medium">If the Agent Is Busy</span>
-            <div className="bg-muted/50 mt-1 grid w-full grid-cols-2 gap-1 rounded-md p-1 sm:inline-grid sm:w-auto">
+            <div role="group" aria-label="If the Agent Is Busy" className={cn(segmentedTrack, "mt-1 grid w-full grid-cols-2 sm:inline-grid sm:w-auto")}>
               {(
                 [
                   ["queue", "Add to Its Queue"],
@@ -210,9 +211,7 @@ function ScheduleForm({
                   type="button"
                   aria-pressed={d.whenBusy === value}
                   onClick={() => set({ whenBusy: value })}
-                  className={`rounded px-3 py-1.5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
-                    d.whenBusy === value ? "bg-background font-medium" : "text-muted-foreground"
-                  }`}
+                  className={segmentedItem(d.whenBusy === value)}
                 >
                   {label}
                 </button>
@@ -372,7 +371,7 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
           <h2 className="text-sm font-semibold">
             Prompt Schedules{" "}
             <span className="text-muted-foreground font-normal tabular-nums">
-            {rows ? `${rows.length}${paused ? ` · ${paused} paused` : ""}` : ""}
+              {rows ? `${rows.length}${paused ? ` · ${paused} paused` : ""}` : ""}
             </span>
           </h2>
           {file ? (
@@ -382,7 +381,7 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
           ) : null}
         </div>
         <div className="flex items-center gap-1">
-          <Button type="button" variant="ghost" size="icon-sm" onClick={() => void load()} disabled={busy} aria-label="Refresh" title="Refresh" className="text-muted-foreground hover:text-foreground">
+          <Button type="button" variant="ghost" size="icon-sm" onClick={() => void load()} disabled={busy} aria-label="Refresh schedules" title="Refresh" className="text-muted-foreground hover:text-foreground">
             {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" aria-hidden="true" />}
           </Button>
           <Button
@@ -404,9 +403,9 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
         </p>
       ) : null}
       <div className={cn("mt-3 grid gap-4", rows && !rows.length && mode !== "add" ? "" : "md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
-        <div className="bg-muted/30 min-w-0 self-start rounded-xl p-1">
+        <div className="min-w-0 self-start rounded-xl bg-white/[0.035] p-1">
           {rows && !rows.length ? (
-            <p className="text-muted-foreground p-3">
+            <p className="text-muted-foreground px-3 py-2.5">
               No schedules yet. Add Schedule sends a prompt to an agent on a timer.
             </p>
           ) : null}
@@ -424,7 +423,7 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
                   setMode("view");
                 }}
                 className={`block w-full rounded-md px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
-                  r.id === selected && mode !== "add" ? "bg-muted" : "hover:bg-muted/60"
+                  r.id === selected && mode !== "add" ? "bg-white/[0.1]" : "hover:bg-white/[0.04]"
                 }`}
               >
                 <span className="flex items-baseline justify-between gap-2">
