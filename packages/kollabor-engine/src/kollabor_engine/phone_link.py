@@ -83,6 +83,11 @@ API_ROOTS = frozenset(
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
+# How many requests one phone may have in flight, by kind: ordinary app requests, and reads
+# that wait on a response with nothing to send yet (an idle event stream waits 15 seconds per
+# read). Named to the phone so those waits never hold up its other requests (#2021). With the
+# four call packets they add up to relay_client.MAX_PEER_DISPATCH.
+PHONE_REQUEST_LANES = {"normal": 4, "stream": 12}
 APP_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 SEEN_SAVE_SECONDS = 60
 
@@ -1085,6 +1090,7 @@ class PhoneLink:
                 "chunk_size": chunk_size,
                 "coalesce_reads": coalesce_reads,
                 "zero_body_autorun": zero_body_autorun,
+                "request_lanes": dict(PHONE_REQUEST_LANES),
             }
         session = self.sessions.get(identifier)
         if method == "phone_diagnostic":

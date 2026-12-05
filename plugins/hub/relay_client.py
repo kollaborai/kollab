@@ -119,10 +119,12 @@ def _application_payload_limit(method: str) -> int:
         else MAX_APPLICATION_PAYLOAD
     )
 MAX_PEER_PENDING = 4
-MAX_DISPATCH = 16
-# PhoneLink reserves two app requests plus three media packets and one close.
-# The global dispatch cap still bounds competing approved peers.
-MAX_PEER_DISPATCH = 6
+MAX_DISPATCH = 64
+# PhoneLink holds at once up to twelve reads that wait on event streams, four app
+# requests, three media packets and one close (#2021; the lanes are named in
+# phone_link.PHONE_REQUEST_LANES). The global dispatch cap still bounds competing
+# approved peers.
+MAX_PEER_DISPATCH = 20
 MAX_REQUEST_TIMEOUT = 300
 APPLICATION_ERRORS = frozenset(
     {"busy", "not_supported", "failed", "deadline", "cancelled"}
