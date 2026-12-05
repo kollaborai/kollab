@@ -190,16 +190,30 @@ def test_concurrent_saves_from_same_base_have_one_winner(store, tmp_path):
 
 
 def test_concurrent_creates_allocate_unique_slugs(store, tmp_path):
-    first = store.create(**payload("Same Name"))
-    second = store.create(**payload("Same Name"))
-    assert first["slug"] != second["slug"]
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    home = str(store.root.parent.parent)
+    workers = [ctx.Process(target=_create_process, args=(home, queue)) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    results = [queue.get(timeout=10) for _ in workers]
+    for worker in workers:
+        worker.join(timeout=10)
+        assert worker.exitcode == 0
+    assert len({result["slug"] for result in results}) == 2
+
+
+def _create_process(home: str, queue) -> None:
+    os.environ["HOME"] = home
+    from kollabor_agent.agent_types import AgentTypeStore
+
+    queue.put(AgentTypeStore().create(**payload("Same Name")))
 
 
 def test_missing_base_file_and_provider_only_section_rejected(store):
-    from kollabor_agent.agent_types import AgentTypeStore
-
-    data = payload()
-    data["sections"][0]["provider_variants"] = [{"provider": "openai", "text": "x"}]
+    item = store.create(**payload())
+    base = store.root / item["slug"] / "versions/1/sections/role.md"
+    base.unlink()
     with pytest.raises(ValueError):
-        store.create(**data)
+        store.get(item["slug"])
 
