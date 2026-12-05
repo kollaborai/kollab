@@ -210,8 +210,13 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": "scope must be session or loadout"}
         try:
             snapshot = await state_service.set_context_threshold(tokens, scope)
-        except (ValueError, RuntimeError) as exc:
+        except ValueError as exc:
             return {"error": str(exc)}
+        except RuntimeError as exc:
+            return {
+                "error": str(exc),
+                "error_code": "context_threshold_save_failed",
+            }
         return snapshot.to_dict()
 
     async def _get_active_profile(params: dict[str, Any]) -> dict[str, Any]:
