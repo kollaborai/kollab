@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, RefreshFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, Setting4Filled, PeopleFilled } from "@aliimam/icons";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, RefreshFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, Setting4Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -23,6 +23,7 @@ import type { SidebarOrder } from "@/hooks/use-sidebar-order";
 import { HaltedLine } from "@/components/shell/HaltedLine";
 import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName } from "@/components/shell/sidebar-order";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
+import { MENU_CARDS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { lastRanLabel, since } from "@/last-ran";
 import { Button } from "@/components/ui/button";
@@ -33,8 +34,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { agentName, formatSessionName, sessionHeading } from "@/utils/session-display";
 import { cliHarness } from "@/utils/cli-harness";
 import { sessionFolder, sessionSubtitle } from "@/utils/session-subtitle";
@@ -124,7 +123,19 @@ function FoldGroup({
 const FOOTER_BUTTON =
   "size-[44px] min-w-[44px] p-2 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:size-7 lg:min-w-7 lg:p-1.5";
 
-const ROW_CLASS = "h-auto gap-2.5 overflow-visible rounded-lg px-2.5 py-2.5 transition-colors";
+/** One footer icon with its hover card above it; the card's title is the button's name. */
+function FooterButton({ card, className = "", off, ...props }: { card: MenuCard; off?: boolean } & ComponentProps<typeof Button>) {
+  return (
+    <MenuHoverCard card={card} side="top" off={off}>
+      <Button type="button" variant="ghost" size="icon" aria-label={card.title} className={`active:scale-90 ${FOOTER_BUTTON} ${className}`} {...props} />
+    </MenuHoverCard>
+  );
+}
+
+// The open agent's row has no tile: its name turns green (ROW_NAME).
+const ROW_CLASS =
+  "group/row h-auto gap-2.5 overflow-visible rounded-lg px-2.5 py-2.5 transition-colors data-[active=true]:bg-transparent data-[active=true]:hover:bg-sidebar-accent";
+const ROW_NAME = "min-w-0 truncate transition-colors group-data-[active=true]/row:text-highlight";
 const AVATAR_SIZE = 40;
 
 export function AppSidebar({
@@ -234,7 +245,7 @@ export function AppSidebar({
   onStartOffline: (identity: string, workspace: string) => Promise<boolean>;
   onCreate: () => Promise<boolean>;
   onDelete: (id: string) => void;
-  /** A session's Properties: right-click (long press) its row for the Chat tab, or double-click its gem. */
+  /** A session's Agent Settings: its row menu or a right-click (long press) for Session, a double-click on its gem for Appearance. */
   onProperties: (id: string, tab?: "chat") => void;
 }) {
   const { setOpenMobile } = useSidebar();
@@ -258,6 +269,7 @@ export function AppSidebar({
     [agents],
   );
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
 
   useEffect(() => {
     if (learnActive || whatsNewActive) setOptionsOpen(false);
@@ -432,7 +444,7 @@ export function AppSidebar({
                           </span>
                           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex min-w-0 items-baseline text-sm leading-snug font-medium">
-                              <span className="min-w-0 truncate">{heading}</span>
+                              <span className={ROW_NAME}>{heading}</span>
                               <AgentTypeGlyph type={agentType} />
                             </span>
                             <span className="text-muted-foreground flex min-w-0 items-center gap-1 truncate text-[0.8125rem] leading-snug">
@@ -510,13 +522,13 @@ export function AppSidebar({
 
   return (
     <Sidebar variant="floating" {...props}>
-      {/* One row: the logo, then New Session and its options as icons. */}
+      <div aria-hidden="true" className="tri-lattice" />
+      {/* One row: the logo, then Agent (starts one, with its options) and Agents (rosters and teams) as icons. */}
       <SidebarHeader className="h-[var(--shell-header-height,3rem)] shrink-0 justify-center py-0">
         <div className="flex h-8 shrink-0 items-center gap-0.5 px-2">
           <KollabLogo glass className="h-6 w-auto shrink-0" />
           <span className="sr-only">kollab</span>
-          <Tooltip>
-            <TooltipTrigger asChild>
+          <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" status={`Starts ${identityLabel} on ${modelLabel}.`}>
               <Button
                 type="button"
                 variant="ghost"
@@ -527,28 +539,25 @@ export function AppSidebar({
                 data-testid="new-session"
                 className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8 pointer-coarse:size-11"
               >
-                {busy ? <RefreshFilled className="size-4 animate-spin" /> : <AddFilled className="size-4" />}
+                {busy ? <RefreshFilled className="size-4 animate-spin" /> : <UserAddFilled className="size-4" />}
               </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {busy ? "Starting…" : `New Session: ${identityLabel} on ${modelLabel}`}
-            </TooltipContent>
-          </Tooltip>
+          </MenuHoverCard>
           <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={busy}
-                aria-label="Session Options"
-                title="Session Options"
-                data-testid="new-session-options"
-                className="text-muted-foreground hover:text-foreground size-8 shrink-0"
-              >
-                <Setting4Filled className="size-4" />
-              </Button>
-            </PopoverTrigger>
+            <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" off={optionsOpen} status={`Starts ${identityLabel} on ${modelLabel}.`}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={busy}
+                  aria-label="Session Options"
+                  data-testid="new-session-options"
+                  className="text-muted-foreground hover:text-foreground size-8 shrink-0"
+                >
+                  <Setting4Filled className="size-4" />
+                </Button>
+              </PopoverTrigger>
+            </MenuHoverCard>
             <PopoverContent
               side="bottom"
               align="start"
@@ -662,6 +671,21 @@ export function AppSidebar({
               </div>
             </PopoverContent>
           </Popover>
+          <MenuHoverCard card={MENU_CARDS.agents} side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => {
+                setOpenMobile(false);
+                onAgents();
+              }}
+              aria-label={MENU_CARDS.agents.title}
+              className="text-muted-foreground hover:text-foreground size-8 shrink-0"
+            >
+              <PeopleFilled className="size-4" />
+            </Button>
+          </MenuHoverCard>
         </div>
       </SidebarHeader>
 
@@ -799,7 +823,7 @@ export function AppSidebar({
                               />
                               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                 <span className="flex min-w-0 items-baseline text-sm leading-snug font-medium">
-                                  <span className="min-w-0 truncate">{remoteName(agent.name)}</span>
+                                  <span className={ROW_NAME}>{remoteName(agent.name)}</span>
                                   <AgentTypeGlyph type={agent.agent_type} />
                                 </span>
                                 <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug">
@@ -893,13 +917,15 @@ export function AppSidebar({
           data-sidebar="footer-actions"
           className="grid grid-cols-4 items-center justify-items-center max-lg:gap-x-1 gap-y-1 [&>button]:col-span-1 lg:@min-[14rem]:flex lg:@min-[14rem]:justify-between"
         >
-          <Popover>
-            <PopoverTrigger asChild>
-              <TooltipIconButton data-sidebar-hide-target tooltip={hiddenList.length ? `Hidden Agents (${hiddenList.length})` : "Hidden Agents"} side="top" className={`${FOOTER_BUTTON} w-auto gap-1 px-2 md:px-1`}>
-                <EyeSlashFilled className="size-4" />
-                {hiddenList.length ? <span className="text-xs tabular-nums" aria-hidden>{hiddenList.length}</span> : null}
-              </TooltipIconButton>
-            </PopoverTrigger>
+          <Popover open={hiddenOpen} onOpenChange={setHiddenOpen}>
+            <MenuHoverCard card={MENU_CARDS.hiddenAgents} side="top" off={hiddenOpen}>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" data-sidebar-hide-target aria-label="Hidden Agents" className={`${FOOTER_BUTTON} w-auto gap-1 px-2 md:px-1`}>
+                  <EyeSlashFilled className="size-4" />
+                  {hiddenList.length ? <span className="text-xs tabular-nums" aria-hidden>{hiddenList.length}</span> : null}
+                </Button>
+              </PopoverTrigger>
+            </MenuHoverCard>
             <PopoverContent side="top" align="start" className="w-72 max-w-[calc(100vw-2rem)] p-3">
               <p className="text-sm font-semibold">Hidden Agents</p>
               <p className="text-muted-foreground mt-1 text-xs">Hidden in every window and browser.</p>
@@ -918,10 +944,8 @@ export function AppSidebar({
               {hiddenList.length ? <Button size="sm" variant="outline" className="w-full" onClick={showAll}>Show All</Button> : null}
             </PopoverContent>
           </Popover>
-          <TooltipIconButton
-            tooltip="Apps"
-            side="top"
-            className={FOOTER_BUTTON}
+          <FooterButton
+            card={MENU_CARDS.apps}
             onClick={() => {
               setOpenMobile(false);
               onApps();
@@ -929,22 +953,19 @@ export function AppSidebar({
             disabled={!activeId}
           >
             <CategoryFilled className="size-4" />
-          </TooltipIconButton>
-          <TooltipIconButton
-            tooltip="Agents"
-            side="top"
-            className={FOOTER_BUTTON}
+          </FooterButton>
+          <FooterButton
+            card={MENU_CARDS.agents}
             onClick={() => {
               setOpenMobile(false);
               onAgents();
             }}
           >
             <PeopleFilled className="size-4" />
-          </TooltipIconButton>
-          <TooltipIconButton
-            tooltip="Learn"
-            side="top"
-            className={`${FOOTER_BUTTON} ${learnActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : ""}`}
+          </FooterButton>
+          <FooterButton
+            card={MENU_CARDS.learn}
+            className={learnActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : ""}
             aria-current={learnActive ? "page" : undefined}
             onClick={() => {
               setOpenMobile(false);
@@ -952,11 +973,10 @@ export function AppSidebar({
             }}
           >
             <BookFilled className="size-4" />
-          </TooltipIconButton>
-          <TooltipIconButton
-            tooltip="What’s New"
-            side="top"
-            className={`${FOOTER_BUTTON} ${whatsNewActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : ""}`}
+          </FooterButton>
+          <FooterButton
+            card={MENU_CARDS.whatsNew}
+            className={whatsNewActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : ""}
             aria-current={whatsNewActive ? "page" : undefined}
             onClick={() => {
               setOpenMobile(false);
@@ -964,11 +984,9 @@ export function AppSidebar({
             }}
           >
             <MagicStarFilled className="size-4" />
-          </TooltipIconButton>
-          <TooltipIconButton
-            tooltip="Gem Studio"
-            side="top"
-            className={FOOTER_BUTTON}
+          </FooterButton>
+          <FooterButton
+            card={MENU_CARDS.gemStudio}
             onClick={() => {
               // On a phone the sidebar is a sheet: close it under the studio.
               setOpenMobile(false);
@@ -976,11 +994,9 @@ export function AppSidebar({
             }}
           >
             <BrushFilled className="size-4" />
-          </TooltipIconButton>
-          <TooltipIconButton
-            tooltip="Settings"
-            side="top"
-            className={FOOTER_BUTTON}
+          </FooterButton>
+          <FooterButton
+            card={MENU_CARDS.settings}
             onClick={() => {
               setOpenMobile(false);
               onSettings();
@@ -988,7 +1004,7 @@ export function AppSidebar({
             disabled={!activeId}
           >
             <Setting2Filled className="size-4" />
-          </TooltipIconButton>
+          </FooterButton>
         </div>
       </SidebarFooter>
       <SidebarRail />
