@@ -904,11 +904,12 @@ export function PanelHost({
 
   const scope = <ScopeToggle options={[{ id: "app", label: "App Settings" }, { id: "agent", label: "Agent Settings" }] as const} value={mode} onChange={(next) => onModeChange?.(next)} />;
   const hasSkillTarget = !!session.agent && !!session.workspace;
-  const agentAreas = AGENT_SETTINGS_TABS.filter((area) =>
-    (area.id !== "appearance" || !!appearance) && (area.id !== "skills" || hasSkillTarget),
-  );
-  const shownAgentTab =
-    (agentTab === "appearance" && !appearance) || (agentTab === "skills" && !hasSkillTarget)
+  const agentAreas = appearance
+    ? AGENT_SETTINGS_TABS.filter((area) => area.id !== "skills" || hasSkillTarget)
+    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget));
+  const shownAgentTab = agentTab === "appearance" && !appearance
+    ? "session"
+    : agentTab === "skills" && !hasSkillTarget
       ? "session"
       : agentTab;
   const agentContent = (

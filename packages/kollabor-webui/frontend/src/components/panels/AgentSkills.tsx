@@ -148,7 +148,7 @@ export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error ? <p role="alert" className="text-destructive text-sm break-words px-4 pt-2 sm:px-6">{error}</p> : null}
-      {rows.length ? <ChoiceList rows={rows} selected={selected} onToggle={toggle} /> : <div className="text-muted-foreground flex-1 px-4 py-5 text-sm sm:px-6">No skills found.</div>}
+      {rows.length ? <ChoiceList rows={rows} selected={selected} onToggle={toggle} /> : error ? null : <div className="text-muted-foreground flex-1 px-4 py-5 text-sm sm:px-6">No skills found.</div>}
     </div>
   );
 }
