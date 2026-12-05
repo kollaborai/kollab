@@ -28,6 +28,7 @@ function ContextCard({
   busy,
   compacted,
   result,
+  surface,
 }: {
   context: SessionContext;
   used: number;
@@ -38,6 +39,7 @@ function ContextCard({
   busy: boolean;
   compacted: boolean;
   result: string;
+  surface: "panel" | "sheet" | "peek";
 }) {
   const hardLimit = context.hard_cap ?? windowSize;
   const threshold = context.threshold ?? Math.min(windowSize * 0.75, hardLimit);
@@ -47,7 +49,17 @@ function ContextCard({
   const heldAtLimit = automatic && context.threshold != null && context.threshold < windowSize * 0.75;
 
   return (
-    <section id="session-context-card" aria-label="Context" className="bg-sidebar text-sidebar-foreground flex min-w-0 flex-col gap-2 rounded-xl p-3 shadow-lg">
+    <section
+      id="session-context-card"
+      aria-label="Context"
+      className={
+        surface === "sheet"
+          ? "bg-sidebar-accent text-sidebar-accent-foreground mt-3 flex min-w-0 flex-col gap-2 rounded-xl p-3"
+          : surface === "peek"
+            ? "mt-3 flex min-w-0 flex-col gap-2"
+            : "bg-sidebar text-sidebar-foreground flex min-w-0 flex-col gap-2 rounded-xl p-3 shadow-lg"
+      }
+    >
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-semibold">Context</h3>
         <span className="text-muted-foreground ml-auto text-[11px] tabular-nums">{formatTokens(used)} / {formatTokens(windowSize)} · {Math.round(percent)}%</span>
@@ -78,7 +90,7 @@ function ContextCard({
   );
 }
 
-export function SessionContextMeter({ api, sessionId, cardHost }: { api: EngineApi; sessionId: string; cardHost?: HTMLElement | null }) {
+export function SessionContextMeter({ api, sessionId, cardHost, cardSurface = "panel" }: { api: EngineApi; sessionId: string; cardHost?: HTMLElement | null; cardSurface?: "panel" | "sheet" | "peek" }) {
   const [context, setContext] = useState<SessionContext | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -139,6 +151,7 @@ export function SessionContextMeter({ api, sessionId, cardHost }: { api: EngineA
       busy={busy}
       compacted={compacted}
       result={result}
+      surface={cardSurface}
     />
   ) : null;
 

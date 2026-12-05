@@ -538,7 +538,7 @@ export function SessionPanel({
     opener.current.focus();
   };
 
-  const body = (action: ReactNode) => (
+  const body = (action: ReactNode, cardSurface: "sheet" | "panel" | "peek" = "peek") => (
     <div className="flex min-w-0 flex-col gap-3 text-xs">
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
@@ -679,7 +679,7 @@ export function SessionPanel({
           </Button>
         </MenuHoverCard>
         <MenuHoverCard card={CONTEXT_MENU_CARD}>
-          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} cardHost={contextCardHost} /></div>
+          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
         </MenuHoverCard>
       </div>
     </div>
@@ -693,7 +693,7 @@ export function SessionPanel({
           <SheetContent side="right" className="bg-sidebar top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg">
             <SheetTitle className="sr-only">Session Controls</SheetTitle>
             <SheetDescription className="sr-only">{sessionLabel}</SheetDescription>
-            {body(null)}
+            {body(null, "sheet")}
             {todo ? <TodoCard block={todo} className="bg-sidebar-accent mt-3 shadow-none" /> : null}
           </SheetContent>
         </Sheet>
@@ -709,6 +709,7 @@ export function SessionPanel({
               <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
                 <SidebarRightFilled className="size-4" />
               </TooltipIconButton>,
+              "panel",
             )}
           </aside>
           <div ref={setContextCardHost} />
@@ -720,6 +721,7 @@ export function SessionPanel({
             <TooltipIconButton tooltip="Keep Session Panel Open" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(true)}>
               <SidebarRightFilled className="size-4" />
             </TooltipIconButton>,
+            "peek",
           )}
           rail={
             <>
