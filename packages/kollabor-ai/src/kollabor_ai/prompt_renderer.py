@@ -1237,19 +1237,16 @@ class PromptRenderer:
                     shared_relative = Path(*include.parts[1:])
                     tiers = get_agent_tier_dirs(project_path)
                     resolved_agent = self.base_path.resolve()
+                    resolved_tiers = [Path(agents_dir).resolve() for agents_dir in tiers]
                     agent_tier = next(
                         (
-                            Path(agents_dir).resolve()
-                            for agents_dir in tiers
-                            if resolved_agent.is_relative_to(Path(agents_dir).resolve())
+                            tier
+                            for tier in resolved_tiers
+                            if resolved_agent.is_relative_to(tier)
                         ),
-                        None,
+                        resolved_agent.parent,
                     )
-                    if (
-                        agent_tier is not None
-                        and path.is_relative_to(agent_tier)
-                        and path.is_file()
-                    ):
+                    if path.is_relative_to(agent_tier) and path.is_file():
                         pass
                     else:
                         path = Path("/__kollab_invalid_agent_tier_include__")
