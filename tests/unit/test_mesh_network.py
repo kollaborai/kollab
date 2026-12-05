@@ -564,6 +564,7 @@ async def test_a_spent_transit_budget_turns_the_route_away_at_b_until_the_minute
     assert c.bridge.store.queued(c.bridge.identity.agent_id) == []
 
     clock.now += 61
+    await settle(a, b, c)
     allowed = await a.bridge.send(c.address(), "next minute")
     assert allowed["state"] == "queued"
 
