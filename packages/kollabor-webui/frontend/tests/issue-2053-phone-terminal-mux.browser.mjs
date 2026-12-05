@@ -93,6 +93,15 @@ async function run() {
     assert.ok(muxMessages.some((message) => message.type === "open"));
     assert.ok(muxMessages.filter((message) => message.type === "input").map((message) => message.data).join("").includes(command));
     assert.ok(requests.every((entry) => !entry.path.includes("/terminal/links/")), "the native mux proof used the polling fallback");
+    const normalizedLineEndings = await page.evaluate(() => new Promise((resolve) => {
+      const socket = new WebSocket("ws://phone-mux.test");
+      socket.onmessage = (event) => resolve(JSON.parse(event.data).data);
+      socket.send(JSON.stringify({ type: "input", data: "first\rsecond\r" }));
+    }));
+    assert.ok(
+      normalizedLineEndings.startsWith("first\r\nsecond\r\n"),
+      `all carriage returns should be normalized: ${JSON.stringify(normalizedLineEndings)}`,
+    );
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(consoleErrors, []);
     await page.screenshot({ path: path.join(outputFolder, "issue-2053-phone-terminal.png"), fullPage: true });
