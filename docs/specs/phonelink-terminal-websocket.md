@@ -1,7 +1,7 @@
 # PhoneLink Terminal WebSocket tunnel
 
-Issue: #2053  
-Status: Implemented  
+Issue: #2053
+Status: Implemented
 Owner: Kollab
 
 ## Problem
