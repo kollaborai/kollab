@@ -59,6 +59,21 @@ describe("TrajectoryView history loading (#2054)", () => {
     expect(host.textContent).toContain("1 of 1 records");
   });
 
+  it("handles each later refresh signal with one clean reload", async () => {
+    const getHistoryPage = vi.fn().mockResolvedValue(page([message("latest")], 4));
+    const api = makeApi(getHistoryPage);
+    await act(async () => {
+      root.render(<TrajectoryView api={api} sessionId="s1" refreshSignal={3} />);
+    });
+    await act(async () => {
+      root.render(<TrajectoryView api={api} sessionId="s1" refreshSignal={4} />);
+    });
+
+    expect(getHistoryPage).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("1 of 1 records");
+    expect(host.textContent).not.toContain("Refreshing");
+  });
+
   it("aborts the in-flight history request when unmounted", async () => {
     let requestSignal: AbortSignal | undefined;
     const api = makeApi(vi.fn((_sessionId, options) => {
@@ -77,7 +92,7 @@ describe("TrajectoryView history loading (#2054)", () => {
   it("loads earlier history by cursor and prepends it without duplicates", async () => {
     const getHistoryPage = vi.fn()
       .mockResolvedValueOnce(page([message("newer")], 1, "cursor-older"))
-      .mockResolvedValueOnce(page([message("older")], 0));
+      .mockResolvedValueOnce(page([message("older"), message("newer")], 0));
     const api = makeApi(getHistoryPage);
     await act(async () => {
       root.render(<TrajectoryView api={api} sessionId="s1" />);
