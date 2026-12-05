@@ -29,6 +29,8 @@ export async function openChatStoreHarness(fixture, options = {}) {
       configLoader: "runner",
       // Keep dependency optimizer writes outside the linked node_modules too.
       cacheDir,
+      // Scan the fixture's imports up front; some acceptance fixtures bypass the app entrypoint.
+      optimizeDeps: { entries: [`tests/acceptance/${fixture}.html`] },
       clearScreen: false,
       logLevel: "error",
       server: { host: "127.0.0.1", port: 0, strictPort: false },
@@ -45,14 +47,16 @@ export async function openChatStoreHarness(fixture, options = {}) {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const suffix = options.search ? `?${options.search}` : "";
     await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
-      waitUntil: "domcontentloaded",
+      waitUntil: "commit",
+      timeout: 120_000,
     });
     await page.waitForFunction(
       (expected) => document.getElementById("connection")?.textContent === expected,
       options.expectedConnection ?? "live",
+      { timeout: 120_000 },
     );
-    await page.getByRole("textbox", { name: "Message input" }).waitFor();
-    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1);
+    await page.getByRole("textbox", { name: "Message input" }).waitFor({ timeout: 120_000 });
+    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1, null, { timeout: 120_000 });
     return {
       page,
       pageErrors,
