@@ -1215,6 +1215,51 @@ class PromptRenderer:
             # Resolve any symlinks and .. components
             path = path.resolve()
 
+            # A copied agent keeps includes such as ../_base/base_prompt.md,
+            # but its own tier may not have a sibling _base directory. In
+            # that case, resolve shared base files by agent tier so user
+            # overrides win and bundled files continue to receive releases.
+            include = Path(file_path)
+            # A symlink can make the direct relative path appear to exist while
+            # resolving outside every agent tier. Shared base includes are only
+            # valid when their final target remains in the tier that owns them.
+            is_shared_base_include = (
+                not include.is_absolute()
+                and len(include.parts) > 1
+                and include.parts[0] == ".."
+                and include.parts[1] == "_base"
+            )
+            if is_shared_base_include:
+                try:
+                    from kollabor_config.config_utils import get_agent_tier_dirs
+
+                    project_path = getattr(self.agent_manager, "project_path", None)
+                    shared_relative = Path(*include.parts[1:])
+                    tiers = get_agent_tier_dirs(project_path)
+                    resolved_agent = self.base_path.resolve()
+                    resolved_tiers = [Path(agents_dir).resolve() for agents_dir in tiers]
+                    agent_tier = next(
+                        (
+                            tier
+                            for tier in resolved_tiers
+                            if resolved_agent.is_relative_to(tier)
+                        ),
+                        resolved_agent.parent,
+                    )
+                    if path.is_relative_to(agent_tier) and path.is_file():
+                        pass
+                    else:
+                        path = Path("/__kollab_invalid_agent_tier_include__")
+                        for agents_dir in tiers:
+                            tier = Path(agents_dir).resolve()
+                            candidate = (agents_dir / shared_relative).resolve()
+                            if candidate.is_relative_to(tier) and candidate.is_file():
+                                path = candidate
+                                break
+                except Exception as exc:
+                    logger.debug(f"Could not resolve shared agent include {file_path}: {exc}")
+                    path = Path("/__kollab_invalid_agent_tier_include__")
+
             logger.debug(f"Including file: {path}")
 
             # Security check: ensure path is within allowed bounds

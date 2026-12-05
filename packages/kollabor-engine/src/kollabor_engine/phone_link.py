@@ -83,6 +83,11 @@ API_ROOTS = frozenset(
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
+# How many requests one phone may have in flight, by kind: ordinary app requests, and reads
+# that wait on a response with nothing to send yet (an idle event stream waits 15 seconds per
+# read). Named to the phone so those waits never hold up its other requests (#2021). With the
+# four call packets they add up to relay_client.MAX_PEER_DISPATCH.
+PHONE_REQUEST_LANES = {"normal": 4, "stream": 12}
 APP_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 SEEN_SAVE_SECONDS = 60
 
@@ -286,6 +291,7 @@ class PhoneSession:
     chunk_size: int = LEGACY_CHUNK
     coalesce_reads: bool = False
     zero_body_autorun: bool = False
+    one_message: bool = False
 
     sent: int = 0
     used: float = field(default_factory=time.monotonic)
@@ -1055,6 +1061,7 @@ class PhoneLink:
             frame_compression = payload.get("frame_compression") is True
             coalesce_reads = payload.get("coalesce_reads") is True
             zero_body_autorun = payload.get("zero_body_autorun") is True
+            one_message = payload.get("one_message") is True
             requested_chunk = payload.get("max_chunk")
             if type(requested_chunk) is int and requested_chunk >= LEGACY_CHUNK:
                 chunk_size = min(requested_chunk, CHUNK if frame_compression else UNCOMPRESSED_CHUNK)
@@ -1069,6 +1076,7 @@ class PhoneLink:
                 chunk_size=chunk_size,
                 coalesce_reads=coalesce_reads,
                 zero_body_autorun=zero_body_autorun,
+                one_message=one_message,
             )
             self._event(
                 "connected",
@@ -1085,6 +1093,8 @@ class PhoneLink:
                 "chunk_size": chunk_size,
                 "coalesce_reads": coalesce_reads,
                 "zero_body_autorun": zero_body_autorun,
+                "one_message": one_message,
+                "request_lanes": dict(PHONE_REQUEST_LANES),
             }
         session = self.sessions.get(identifier)
         if method == "phone_diagnostic":
@@ -1145,6 +1155,7 @@ class PhoneLink:
                     chunk_size=session.chunk_size,
                     coalesce_headers=session.coalesce_reads,
                     zero_body_autorun=session.zero_body_autorun,
+                    one_message=session.one_message,
                 )
             except PhoneLinkError as exc:
                 result = {"error": str(exc)}
@@ -1235,6 +1246,7 @@ class PhoneLink:
         chunk_size: int = LEGACY_CHUNK,
         coalesce_headers: bool = False,
         zero_body_autorun: bool = False,
+        one_message: bool = False,
     ) -> dict:
         operation = request.get("op")
         identifier = request.get("id")
@@ -1299,11 +1311,25 @@ class PhoneLink:
                 except PhoneLinkError:
                     self.exchanges.pop(key, None)
                     raise
-            if size == 0 and zero_body_autorun:
+            # One message for a small request (#2033): start carries the whole body and its
+            # reply is the first response event, so the phone saves the write, run and read trips.
+            one_message = one_message and request.get("read") is True
+            if one_message and "data" in request:
+                try:
+                    chunk = base64.b64decode(request["data"], validate=True)
+                except (ValueError, TypeError):
+                    self.exchanges.pop(key, None)
+                    raise PhoneLinkError("Invalid upload chunk.") from None
+                if len(chunk) != size or len(chunk) > exchange.chunk_size:
+                    self.exchanges.pop(key, None)
+                    raise PhoneLinkError("Upload changed or exceeded its limit.")
+                exchange.body.extend(chunk)
+            if (size == 0 and zero_body_autorun) or (one_message and len(exchange.body) == size):
                 serve = self._serve_static if exchange.static else self._serve
                 exchange.task = asyncio.create_task(serve(exchange), name="kollab-phone-http")
-
-            return {"ok": True}
+            if not (one_message and exchange.task):
+                return {"ok": True}
+            operation = "read"
         if operation == "cancel":
             if exchange and exchange.task:
                 exchange.task.cancel()
