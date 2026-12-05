@@ -984,6 +984,83 @@ async def get_session_state(session_id: str):
     }
 
 
+@router.get("/{session_id}/context")
+async def get_session_context(session_id: str):
+    """Return context usage and compaction status for one live session."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.alive:
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+
+    profile = getattr(session, "profile", None)
+    if getattr(profile, "provider", "") == "acp":
+        usage = getattr(session, "acp_usage", {}) or {}
+        used = usage.get("used")
+        window = usage.get("size")
+        available = used is not None and window is not None
+        return {
+            "used": used,
+            "window": window,
+            "hard_cap": None,
+            "threshold": None,
+            "threshold_source": None,
+            "estimated": False,
+            "status": "available" if available else "unavailable",
+            "source": "acp",
+        }
+
+    try:
+        state = getattr(session, "state", None) or getattr(
+            getattr(session, "daemon", None), "state", None
+        )
+        snapshot = await state.get_context_compaction_snapshot()
+        to_dict = getattr(snapshot, "to_dict", None)
+        if callable(to_dict):
+            snapshot = to_dict()
+        if not isinstance(snapshot, dict):
+            raise TypeError("context snapshot must be an object")
+    except Exception as exc:
+        logger.warning("Session %s context snapshot failed: %s", session_id, exc)
+        raise HTTPException(
+            status_code=502, detail="Context status unavailable"
+        ) from exc
+
+    return {
+        "used": snapshot.get("current_prompt_tokens"),
+        "window": snapshot.get("model_context_window_tokens"),
+        "hard_cap": snapshot.get("hard_cap_tokens"),
+        "threshold": snapshot.get("automatic_compaction_threshold_tokens"),
+        "threshold_source": snapshot.get("threshold_source"),
+        "estimated": snapshot.get("current_prompt_tokens_estimated"),
+        "status": (
+            snapshot.get("compaction_status")
+            if snapshot.get("available", True)
+            else "unavailable"
+        ),
+        "source": "daemon",
+    }
+
+
+@router.post("/{session_id}/compact")
+async def compact_session(session_id: str):
+    """Run Compact Now through the session's daemon."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.alive:
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    try:
+        state = getattr(session, "state", None) or getattr(
+            getattr(session, "daemon", None), "state", None
+        )
+        result = await state.compact_command("now")
+    except Exception as exc:
+        logger.warning("Session %s Compact Now failed: %s", session_id, exc)
+        raise HTTPException(status_code=502, detail="Compact Now failed") from exc
+    return {"result": result}
+
+
 @router.get("/{session_id}/goal")
 async def get_session_goal(session_id: str):
     """Return the daemon's persisted goal binding for its current conversation."""

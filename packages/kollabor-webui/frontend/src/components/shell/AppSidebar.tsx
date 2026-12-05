@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, RefreshFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, Setting4Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -528,20 +529,6 @@ export function AppSidebar({
         <div className="flex h-8 shrink-0 items-center gap-0.5 px-2">
           <KollabLogo glass className="h-6 w-auto shrink-0" />
           <span className="sr-only">kollab</span>
-          <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" status={`Starts ${identityLabel} on ${modelLabel}.`}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={create}
-                disabled={busy}
-                aria-label="New Session"
-                data-testid="new-session"
-                className="bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent/80 ml-auto size-8 pointer-coarse:size-11"
-              >
-                {busy ? <RefreshFilled className="size-4 animate-spin" /> : <UserAddFilled className="size-4" />}
-              </Button>
-          </MenuHoverCard>
           <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
             <MenuHoverCard card={MENU_CARDS.sessionOptions} side="bottom" off={optionsOpen} status={`Starts ${identityLabel} on ${modelLabel}.`}>
               <PopoverTrigger asChild>
@@ -550,11 +537,11 @@ export function AppSidebar({
                   variant="ghost"
                   size="icon"
                   disabled={busy}
-                  aria-label="Session Options"
+                  aria-label={MENU_CARDS.sessionOptions.title}
                   data-testid="new-session-options"
-                  className="text-muted-foreground hover:text-foreground size-8 shrink-0"
+                  className="text-muted-foreground hover:text-foreground ml-auto size-8 shrink-0 pointer-coarse:size-11"
                 >
-                  <Setting4Filled className="size-4" />
+                  {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <UserAddFilled className="size-4" />}
                 </Button>
               </PopoverTrigger>
             </MenuHoverCard>
@@ -920,7 +907,7 @@ export function AppSidebar({
           <Popover open={hiddenOpen} onOpenChange={setHiddenOpen}>
             <MenuHoverCard card={MENU_CARDS.hiddenAgents} side="top" off={hiddenOpen}>
               <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" data-sidebar-hide-target aria-label="Hidden Agents" className={`${FOOTER_BUTTON} w-auto gap-1 px-2 md:px-1`}>
+                <Button type="button" variant="ghost" size="icon" data-sidebar-hide-target aria-label={hiddenList.length ? `Hidden Agents (${hiddenList.length})` : "Hidden Agents"} className={`active:scale-90 ${FOOTER_BUTTON} w-auto gap-1 px-2 md:px-1`}>
                   <EyeSlashFilled className="size-4" />
                   {hiddenList.length ? <span className="text-xs tabular-nums" aria-hidden>{hiddenList.length}</span> : null}
                 </Button>
@@ -953,15 +940,6 @@ export function AppSidebar({
             disabled={!activeId}
           >
             <CategoryFilled className="size-4" />
-          </FooterButton>
-          <FooterButton
-            card={MENU_CARDS.agents}
-            onClick={() => {
-              setOpenMobile(false);
-              onAgents();
-            }}
-          >
-            <PeopleFilled className="size-4" />
           </FooterButton>
           <FooterButton
             card={MENU_CARDS.learn}
