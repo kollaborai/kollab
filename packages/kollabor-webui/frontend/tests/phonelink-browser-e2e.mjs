@@ -299,10 +299,15 @@ try {
   if (await terminalSidebar.getAttribute("aria-pressed") === "false") await terminalSidebar.click();
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
   await waitForMetrics((metrics) => metrics.terminal_active === 2);
-  for (const name of ["Terminal 1", "Terminal 2"]) {
-    const tab = page.getByRole("tab", { name, exact: true });
+  for (const terminalNumber of [1, 2]) {
+    const tab = page.getByRole("tab", { name: `Terminal ${terminalNumber}`, exact: true });
     await tab.click();
     await attachedTerminal.waitFor();
+    await terminalSidebar.click();
+    await page.locator(".xterm-rows:visible").getByText(
+      `phone-terminal-${terminalNumber} ready`, { exact: false },
+    ).waitFor();
+    if (terminalNumber === 1) await terminalSidebar.click();
   }
   await shot("phonelink-terminals-390");
   console.log("TERMINAL_E2E two concurrent tabs attached over the push channel");
