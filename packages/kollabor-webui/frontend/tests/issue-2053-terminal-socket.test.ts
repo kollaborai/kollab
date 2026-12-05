@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TerminalHttpSocket } from "@/components/terminal/terminal-http-socket";
+import { createTerminalSocket, TerminalHttpSocket } from "@/components/terminal/terminal-http-socket";
 import sodium from "libsodium-wrappers";
 import { PhoneTransport } from "../src/phonelink/phone-transport";
 
@@ -75,13 +75,15 @@ describe("TerminalHttpSocket fallback (#2053)", () => {
     vi.stubGlobal("window", { fetch: vi.fn(), WebSocket: NativeWebSocket });
     const transport = new PhoneTransport({} as ConstructorParameters<typeof PhoneTransport>[0], () => {});
     const ops: Record<string, unknown>[] = [];
-    vi.spyOn(transport, "phoneMuxPacket").mockImplementation(async (packet) => {
+    const lanes: string[] = [];
+    vi.spyOn(transport, "phoneMuxPacket").mockImplementation(async (packet, _signal, lane) => {
       ops.push(packet);
+      lanes.push(lane ?? "stream");
       if (packet.op === "WS_MSG" && !packet.data) return new Promise(() => {});
       return packet.op === "WS_OPEN" ? { opened: true } : { sent: true };
     });
     transport.installFetch();
-    const socket = new window.WebSocket("wss://phone.example/engine/sessions/s/code/terminal");
+    const socket = createTerminalSocket("/engine/sessions/s/code/terminal", "s");
     const opened = new Promise<void>((resolve) => { socket.onopen = () => resolve(); });
     await opened;
     socket.send('{"type":"auth","token":"host-only"}');
@@ -89,6 +91,7 @@ describe("TerminalHttpSocket fallback (#2053)", () => {
     await vi.waitFor(() => expect(ops.some((packet) => packet.op === "WS_MSG" && packet.data === '{"type":"open","cols":80,"rows":24}')).toBe(true));
     expect(ops[0]).toMatchObject({ op: "WS_OPEN", path: "/sessions/s/code/terminal" });
     expect(ops.some((packet) => String(packet.data).includes("host-only"))).toBe(false);
+    expect(lanes.every((lane) => lane === "stream")).toBe(true);
     socket.close();
   });
 });
