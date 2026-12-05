@@ -61,6 +61,7 @@ Stable macOS apps continue to offer stable releases. A nightly macOS app offers 
 - Tauri receives a SemVer-compatible `-dev.` prerelease form for the Python `.dev` version; the nightly timestamp and source version remain the same.
 - Draft releases are the publication transaction boundary. Update clients cannot see them until the complete asset manifest and provenance pair are uploaded.
 - The nightly workflow reuses the stable packaging jobs so platform package checks and macOS packaged tests run on their native runners.
+- Linux and Windows package smoke checks infer stable or nightly identity from the package filename; nightly checks serve the stand-in on port 8081 and expect a Nightly window title on Linux.
 
 ## Test plan
 
@@ -68,6 +69,7 @@ Stable macOS apps continue to offer stable releases. A nightly macOS app offers 
 - `tests/unit/test_issue_1448_nightly_desktop_identity.py`, `tests/unit/test_issue_1448_nightly_desktop_runtime.py`, and the desktop Rust unit tests check distinct packaging identity, channel-aware attachment, ports, and runtime launch environment.
 - Rust updater tests cover nightly channel parsing, required provenance assets, version normalization, and failed-swap rollback; `binaries.yml` runs them on macOS.
 - The reusable release workflow performs macOS package validation on macOS and Linux/Windows package smoke checks on their native runners.
+- `tests/unit/test_issue_1872_desktop_smoke_identity.py` checks that the packaged checks use the matching channel identity.
 
 ## Docs and changelog fragment
 
