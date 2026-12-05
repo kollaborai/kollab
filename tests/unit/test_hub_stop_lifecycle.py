@@ -392,6 +392,7 @@ def test_agent_pid_alive_reads_another_parents_zombie_as_dead():
     finally:
         parent.kill()
         parent.wait()
+        parent.stdout.close()
         assert parent.stdout.closed
 
 
