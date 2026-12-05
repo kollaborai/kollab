@@ -4,7 +4,6 @@ type Open = { name: string; close: number };
 type Mask = { start: number; end: number };
 type BacktickRun = { start: number; end: number; length: number };
 
-const TAG = /<(\/?)([a-z][\w-]*)>/gi;
 const CONTAINER = /(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))*/y;
 const FENCE_OPEN = / {0,3}(`{3,}|~{3,})/y;
 const FENCE_CLOSE = /^((?: {0,3}>)*) {0,3}(`{3,}|~{3,})\s*$/;
@@ -24,18 +23,21 @@ export function splitPluginTags(text: string, names: readonly string[]): TaggedT
   if (!openers.test(text)) {
     return [{ type: "text", text }];
   }
-  const masked = maskedRanges(text);
-  let maskedCursor = 0;
-  let hasUnmaskedOpener = false;
-  for (const range of masked) {
-    if (openers.test(text.slice(maskedCursor, range.start))) {
-      hasUnmaskedOpener = true;
-      break;
+  const mayContainMarkdownMask = /[\\`\n>~\t]/.test(text) || text.startsWith(" ");
+  const masked = mayContainMarkdownMask ? maskedRanges(text) : [];
+  if (masked.length > 0) {
+    let maskedCursor = 0;
+    let hasUnmaskedOpener = false;
+    for (const range of masked) {
+      if (openers.test(text.slice(maskedCursor, range.start))) {
+        hasUnmaskedOpener = true;
+        break;
+      }
+      maskedCursor = range.end;
     }
-    maskedCursor = range.end;
+    if (!hasUnmaskedOpener) hasUnmaskedOpener = openers.test(text.slice(maskedCursor));
+    if (!hasUnmaskedOpener) return [{ type: "text", text }];
   }
-  if (!hasUnmaskedOpener) hasUnmaskedOpener = openers.test(text.slice(maskedCursor));
-  if (!hasUnmaskedOpener) return [{ type: "text", text }];
 
   const opens = pairTags(text, allowed, masked);
   const parts: TaggedTextPart[] = [];
@@ -53,26 +55,46 @@ export function splitPluginTags(text: string, names: readonly string[]): TaggedT
 /** Pair open tags with closes in one pass: a close takes the nearest pending open of its name. Tags inside a masked range are ignored. */
 function pairTags(text: string, allowed: ReadonlySet<string>, masked: readonly Mask[]): Map<number, Open> {
   const opens = new Map<number, Open>();
-  const pending = new Map<string, Open[]>();
+  const pending = new Map<string, number[]>();
   let mask = 0;
-  for (const match of text.matchAll(TAG)) {
-    const [, slash, name] = match;
-    const index = match.index ?? 0;
-    if (!name || !allowed.has(name)) continue;
+  let scan = 0;
+  while (scan < text.length) {
+    const index = text.indexOf("<", scan);
+    if (index < 0) break;
+    let nameStart = index + 1;
+    const slash = text[nameStart] === "/";
+    if (slash) nameStart++;
+    const first = text.charCodeAt(nameStart);
+    if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122))) {
+      scan = index + 1;
+      continue;
+    }
+    let end = nameStart + 1;
+    while (end < text.length) {
+      const code = text.charCodeAt(end);
+      if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122) ||
+        (code >= 48 && code <= 57) || code === 95 || code === 45)) break;
+      end++;
+    }
+    if (text[end] !== ">") {
+      scan = index + 1;
+      continue;
+    }
+    const name = text.slice(nameStart, end);
+    scan = end + 1;
+    if (!allowed.has(name)) continue;
     while (mask < masked.length && masked[mask].end <= index) mask++;
     if (mask < masked.length && masked[mask].start <= index) continue;
     if (slash) {
       const open = pending.get(name)?.pop();
-      if (open) open.close = index;
+      if (open !== undefined) opens.set(open, { name, close: index });
       continue;
     }
-    const open: Open = { name, close: -1 };
-    opens.set(index, open);
     const stack = pending.get(name);
-    if (stack) stack.push(open);
-    else pending.set(name, [open]);
+    if (stack) stack.push(index);
+    else pending.set(name, [index]);
   }
-  return opens;
+  return new Map([...opens].sort(([left], [right]) => left - right));
 }
 
 /** Ranges no tag may open or close in: code blocks, code spans and backslash escapes, in text order. */
