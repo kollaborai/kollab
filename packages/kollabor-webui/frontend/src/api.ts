@@ -801,6 +801,7 @@ export type SessionContext = {
   hard_cap: number | null;
   threshold: number | null;
   threshold_source: string | null;
+  enabled: boolean | null;
   estimated: boolean | null;
   status: string | null;
   source: "daemon" | "acp";
@@ -1303,6 +1304,13 @@ export class EngineApi {
   getSessionContext(sessionId: string) {
     return this.json<SessionContext>(
       `/sessions/${encodeURIComponent(sessionId)}/context`,
+    );
+  }
+
+  setContextThreshold(sessionId: string, tokens: number | null, scope: "session" | "loadout") {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context/threshold`,
+      { method: "PUT", body: JSON.stringify({ tokens, scope }) },
     );
   }
 
