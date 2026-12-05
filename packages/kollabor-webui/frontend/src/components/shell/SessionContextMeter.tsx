@@ -139,6 +139,14 @@ function ContextCard({
     }
   };
 
+  // The floor and the hard limit are reachable as they are; values between
+  // them snap to the 5k step.
+  const snapToStep = (value: number) => {
+    const clamped = Math.max(floor, Math.min(hardLimit, value));
+    if (clamped === floor || clamped === hardLimit) return clamped;
+    return Math.max(floor, Math.min(hardLimit, Math.round(clamped / SNAP) * SNAP));
+  };
+
   const updatePointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     const barBounds = barRef.current?.getBoundingClientRect();
     // A pointer event normally lands on the bar. Keep a target fallback for
@@ -150,10 +158,7 @@ function ContextCard({
       0,
       Math.min(1, (event.clientX - bounds.left) / bounds.width),
     );
-    const next = Math.max(
-      floor,
-      Math.min(hardLimit, Math.round((ratio * windowSize) / SNAP) * SNAP),
-    );
+    const next = snapToStep(ratio * windowSize);
     thresholdRef.current = next;
     setThreshold(next);
     setMoved(true);
@@ -173,7 +178,7 @@ function ContextCard({
     if (event.key === "End") next = hardLimit;
     if (next == null) return;
     event.preventDefault();
-    next = Math.max(floor, Math.min(hardLimit, Math.round(next / SNAP) * SNAP));
+    next = snapToStep(next);
     thresholdRef.current = next;
     setThreshold(next);
     setMoved(true);
