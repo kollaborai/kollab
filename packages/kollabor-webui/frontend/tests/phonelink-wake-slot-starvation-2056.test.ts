@@ -38,6 +38,8 @@ describe("PhoneLink wake probe slot isolation (#2056)", () => {
 
     try {
       const waking = transport.wake();
+      await Promise.resolve();
+      await Promise.resolve();
       await vi.advanceTimersByTimeAsync(2000);
       await waking;
 
