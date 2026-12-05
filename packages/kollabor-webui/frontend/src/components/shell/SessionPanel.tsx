@@ -21,6 +21,7 @@ import {
   Setting2Filled,
   ShieldTickFilled,
   ShieldSlashFilled,
+  CpuFilled,
   GalleryFilled,
   Code1Filled,
   TrashFilled,
@@ -580,25 +581,27 @@ export function SessionPanel({
         </p>
       ) : null}
       <Separator />
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-muted-foreground font-medium">Model and Profile</p>
-        <MenuHoverCard card={MENU_CARDS.model}>
-          <div className="contents">
-            <ModelPicker
-              api={api}
-              profiles={profiles}
-              value={{
-                profile: session.profile || profiles[0]?.name || "default",
-                model: session.model || "",
-                effort: session.effort || "",
-              }}
-              onPick={(choice) => void changeProfile(choice)}
-              disabled={!profiles.length}
-              className="h-7 text-xs pointer-coarse:min-h-11"
-              folder={session.workspace || ""}
-            />
-          </div>
-        </MenuHoverCard>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <ModelPicker
+          api={api}
+          profiles={profiles}
+          value={{
+            profile: session.profile || profiles[0]?.name || "default",
+            model: session.model || "",
+            effort: session.effort || "",
+          }}
+          onPick={(choice) => void changeProfile(choice)}
+          disabled={!profiles.length}
+          row
+          icon={<CpuFilled className="size-3.5" />}
+          className={ROW}
+          folder={session.workspace || ""}
+          wrapTrigger={(trigger, pickerOpen) => (
+            <MenuHoverCard card={MENU_CARDS.model} off={pickerOpen}>
+              {trigger}
+            </MenuHoverCard>
+          )}
+        />
       </div>
       <MenuHoverCard card={mode === "trust_all" ? MENU_CARDS.approvalOpen : MENU_CARDS.approval}>
         <div className="flex min-w-0 flex-col gap-1">
