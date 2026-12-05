@@ -202,8 +202,7 @@ try {
       await page.getByText("Demo", { exact: false }).first().click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(800);
       await page.getByRole("button", { name: "Settings" }).first().click();
-      await page.getByRole("tabpanel", { name: "Session" }).waitFor({ state: "visible" });
-      await page.getByRole("tab", { name: "PhoneLink" }).click();
+      await page.getByRole("button", { name: "PhoneLink" }).click();
       await page.getByRole("tabpanel", { name: "PhoneLink" }).waitFor({ state: "visible" });
       if (remote) {
         const heading = page.getByRole("heading", { name: "Manage PhoneLink on Your Computer" });

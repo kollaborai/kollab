@@ -1,5 +1,5 @@
 import { BrushFilled, PlayCircleFilled } from "@aliimam/icons";
-import type { SettingsArea } from "./SettingsShell";
+import type { SettingsArea } from "@/components/shell/SettingsShell";
 
 export type AgentSettingsTab = "appearance" | "session";
 

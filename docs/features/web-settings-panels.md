@@ -1,18 +1,17 @@
 # Web Settings Panels
 
-The web UI (`kollab --web-ui`) has a **Settings** dialog with ten tabs. Most mirror the terminal's fullscreen screens (`/config`, `/llm`, `/model`, `/setup`, `/connect`, `/voice config`) through the same daemon-owned code, so a change saved in the browser shows up in the terminal and the other way round. The Prompts tab is browser-only: it edits shared prompt libraries and picks which sections each role sends, per model variant, without changing bundled files ([Prompt Libraries and Roles](prompt-libraries.md)). On a phone the dialog is a full-screen sheet.
+The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app settings areas and an **App Settings / Agent Settings** switch. Each area appears only when its content is available. Most app areas mirror the terminal fullscreen screens (`/config`, `/llm`, `/model`, `/setup`, `/connect`, `/voice config`) through the same daemon-owned code, so a change saved in the browser shows up in the terminal and the other way around. Prompts is browser-only: it edits shared prompt libraries and picks which sections each role sends, per model variant, without changing bundled files ([Prompt Libraries and Roles](prompt-libraries.md)). On a phone Settings opens to the area menu, then shows the selected area as a second screen with Back to the menu.
 
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
 
-## Tabs
+## App Settings areas
 
-| Tab | What it is | Where a change goes |
+| Area | What it is | Where a change goes |
 | --- | --- | --- |
-| Session | This chat's model and profile override. Apply changes the session only. | Nowhere on disk. It lasts as long as the session. |
-| Configuration | Core configuration fields, in collapsed sections with a count per section. Plugin settings have their own Plugins tab. Checkboxes, sliders, dropdowns and text fields; managed settings are read-only. | The footer saves to **Project** (`.kollab/config.json` in the workspace) or **Globally** (`~/.kollab/config.json`). The two real paths are printed on the buttons. Only values that differ from the defaults are written. |
+| Configuration | Core configuration fields, in collapsed sections with a count per section. Plugin settings have their own Plugins area. Checkboxes, sliders, dropdowns and text fields; managed settings are read-only. | The footer saves to **Project** (`.kollab/config.json` in the workspace) or **Globally** (`~/.kollab/config.json`). The two real paths are printed on the buttons. Only values that differ from the defaults are written. |
 | Loadouts | The same list as terminal `/llm`: use one, create, edit, delete (delete asks twice). | The profile manager the terminal `/llm` uses. |
 | Model | Reasoning effort and the model picker for the active provider (terminal `/model`). | The profile manager the terminal `/model` uses. |
-| Setup | The first-run wizard as steps: provider, API key, endpoint, model, optional connection test, Save and Activate. A bad key or failed/timed-out activation shows a redacted error; a missing key jumps back to the key step. A failed activation leaves the previous profile active. | A new profile, activated, through the same code as terminal `/setup`. |
+| Setup | The first-run wizard as steps: provider, API key, endpoint, model, optional connection test, Save and Activate. Step one lists providers as direct choices with provider marks. A bad key or failed/timed-out activation shows a redacted error; a missing key jumps back to the key step. A failed activation leaves the previous profile active. | A new profile, activated, through the same code as terminal `/setup`. |
 | Network | Overview shows the network and this device. Access contains trust, device name, join requests, and New Join Code. Knocks contains incoming and outgoing knocks, missed knocks, blocked routes, contacts, and who may knock. | The network state the terminal `/connect` and `/connect knocks` use. |
 | PhoneLink | Link a phone with an expiring QR code and local approval over the existing Kollab connection. | Private phone identities on this computer; no provider credential sync to the phone. |
 | Voice | Transcript context, speech engine, Kokoro and VibeVoice settings, plus transcription, microphone and current readiness (terminal `/voice config`). | **Save for This Device**, to `~/.kollab/voice/preferences.json` on the device running Kollab. Saving never starts listening. |
@@ -23,20 +22,20 @@ A change that is not saved yet is marked "changed" on its field; closing the dia
 
 ## Agent Settings
 
-The top of the Settings dialog switches between **App Settings** (the tabs above) and **Agent Settings**, the settings of one agent. Agent Settings also opens from an agent row's menu (on Session) and from a double-click on a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
+The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings also opens from an agent row's menu (on Session) and from a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
-| Session | That agent's model and profile override, and its Hub switch. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+| Session | That agent's model and profile override, and its Hub switch. Profiles appear as one-tap choices when there are up to twelve. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
 
 ## Version and build identity
 
-Settings → Session → Versions shows the engine, frontend bundle, and frontend build ID. The Web UI asks for a reload only when the engine release differs from the bundle or their known build IDs differ. A source build's short engine SHA is compared with the frontend build SHA; missing or malformed build IDs do not claim the builds match and do not trigger a reload by themselves. The notice includes the page release and build ID alongside the engine version.
+Settings → Agent Settings → Session → Versions shows the engine, frontend bundle, and frontend build ID. The Web UI asks for a reload only when the engine release differs from the bundle or their known build IDs differ. A source build's short engine SHA is compared with the frontend build SHA; missing or malformed build IDs do not claim the builds match and do not trigger a reload by themselves. The notice includes the page release and build ID alongside the engine version.
 
 ## Network sections
 
-The Network tab has three compact sections:
+The Network area has three compact sections:
 
 - **Overview** shows the daemon's current network, trust, device, connection, and agent details. Its Knocks Address is plain text from the connection that owns the network, with a Copy action only when the daemon explicitly permits it. A missing address reads **Unavailable**. Copy reports the browser's actual result; it does not open the address.
 - **Access** shows Trust as one choice among the options supplied by the daemon. Changing a choice uses the existing trust action and its permission semantics. The device-name field has an explicit **Save** button; its unsaved text stays intact when switching sections or changing Trust. Pending join requests keep their Accept and confirmed Reject actions. **New Join Code** still shows a one-time reveal with no Copy action.
@@ -44,11 +43,11 @@ The Network tab has three compact sections:
 
 Sections do not create another network state or action path. Join forms and wizards still open on the existing panel stack and return with Back. A read-only or unavailable network shows its existing notice and no extra actions; a device with no network retains **Start a New Network** and **Join With a Code** in Overview.
 
-Switching top-level settings tabs retains Knocks route drafts. Leaving Knocks for Overview or Access closes that child view and discards its unsaved route text, matching Back. The device-name draft remains on the Network root until saved or the dialog closes.
+Switching top-level settings areas retains Knocks route drafts. Leaving Knocks for Overview or Access closes that child view and discards its unsaved route text, matching Back. The device-name draft remains on the Network root until saved or the dialog closes.
 
 ## Slash commands in the chat
 
-Typing a panel command in the web chat opens its tab instead of sending a message:
+Typing a panel command in the web chat opens its area instead of sending a message:
 
 | You type | Opens |
 | --- | --- |
@@ -62,7 +61,7 @@ Typing a panel command in the web chat opens its tab instead of sending a messag
 
 `/voice`, `/voice on` and `/voice off` control listening through normal chat commands. `/voice status` reports runtime diagnostics.
 
-`/model effort high` and `/llm <name>` with an argument run as typed and answer in the chat. Picking a command from the slash menu opens its tab too. A command that only works in a terminal (`/matrix`, for one) answers "needs the terminal UI" and the turn ends; it never hangs.
+`/model effort high` and `/llm <name>` with an argument run as typed and answer in the chat. Picking a command from the slash menu opens its area too. A command that only works in a terminal (`/matrix`, for one) answers "needs the terminal UI" and the turn ends; it never hangs.
 
 The terminal commands continue to open their existing fullscreen screens; `/prompts` is a web-chat panel command. An attached terminal (`kollab` in daemon mode) still opens `/config`.
 
@@ -75,7 +74,7 @@ The terminal commands continue to open their existing fullscreen screens; `/prom
 
 ## Read-only network
 
-One process per workspace runs the network. When that is another chat in the same web UI, the engine answers this chat's Network tab from that chat's daemon, Knocks and New Join Code included, so every chat in the folder shows the full tab. Only when a terminal window, or an agent left running by an earlier web UI, runs the network does the tab show the network and device read-only, with one plain line saying so; connect actions then answer 403.
+One process per workspace runs the network. When that is another chat in the same web UI, the engine answers this chat's Network area from that chat's daemon, Knocks and New Join Code included, so every chat in the folder shows the full area. Only when a terminal window, or an agent left running by an earlier web UI, runs the network does the Network area show the network and device read-only, with one plain line saying so; connect actions then answer 403.
 
 ## Config reloads
 
