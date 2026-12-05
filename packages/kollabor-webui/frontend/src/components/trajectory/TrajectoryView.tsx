@@ -134,6 +134,7 @@ export function TrajectoryView({
     }
   }, [api, loadingEarlier, sessionId]);
 
+  // App's session event stream bumps refreshSignal on turn ends and errors; this view opens none of its own (#2054).
   useEffect(() => {
     mountedRef.current = true;
     historyMessagesRef.current = [];

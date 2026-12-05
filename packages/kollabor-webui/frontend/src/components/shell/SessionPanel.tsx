@@ -256,6 +256,7 @@ export function SessionPanel({
   usage,
   status,
   statusError = false,
+  refreshSignal,
   onStatus,
   onSessionUpdated,
   onOpenSettings,
@@ -274,6 +275,7 @@ export function SessionPanel({
   usage?: string | null;
   status?: string | null;
   statusError?: boolean;
+  refreshSignal?: number;
   onStatus: (message: string) => void;
   /** `failed`: the session is read back after a change that did not apply; it still runs what it ran. */
   onSessionUpdated: (session: Session) => void;
@@ -376,8 +378,11 @@ export function SessionPanel({
 
   useEffect(() => {
     setMode(normalizeApprovalMode(session.approval_mode));
+  }, [session.approval_mode]);
+
+  useEffect(() => {
     void loadMcp(session.session_id);
-  }, [loadMcp, session.approval_mode, session.session_id]);
+  }, [loadMcp, session.session_id]);
 
 
   const changeMode = async (next: string) => {
@@ -682,7 +687,7 @@ export function SessionPanel({
           </Button>
         </MenuHoverCard>
         <MenuHoverCard card={CONTEXT_MENU_CARD}>
-          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
+          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
         </MenuHoverCard>
       </div>
     </div>
