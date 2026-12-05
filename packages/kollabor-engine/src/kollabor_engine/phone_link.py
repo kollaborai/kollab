@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import gzip
 import hashlib
 import importlib.metadata
@@ -317,6 +318,19 @@ class HttpExchange:
     read_context: SessionReadContext | None = None
 
 
+@dataclass
+class PhoneWebSocket:
+    path: str
+    accepted: asyncio.Event = field(default_factory=asyncio.Event)
+    incoming: asyncio.Queue = field(default_factory=asyncio.Queue)
+    outgoing: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=32))
+    task: asyncio.Task | None = None
+    closed: bool = False
+
+
+WS_OPS = frozenset({"WS_OPEN", "WS_MSG", "WS_CLOSE"})
+
+
 CALL_OPS = frozenset({"call_open", "call_tick", "call_close"})
 CALL_FIELDS = {
     "call_open": frozenset({"op", "id", "voice_session_id", "generation"}),
@@ -365,6 +379,7 @@ class PhoneLink:
         self.sessions: dict[str, PhoneSession] = {}
         self._idle_announced: set[str] = set()
         self.exchanges: dict[tuple[str, str], HttpExchange] = {}
+        self.websockets: dict[tuple[str, str], PhoneWebSocket] = {}
         # Calls stay unavailable until the voice bridge is injected (lane B).
         self.audio = PhoneAudioManager(open_phone_bridge or _no_phone_bridge)
         self._call_stops: set[asyncio.Task] = set()
@@ -690,6 +705,9 @@ class PhoneLink:
                 if exchange.task:
                     exchange.task.cancel()
                 self.exchanges.pop(key, None)
+        for key, websocket in tuple(self.websockets.items()):
+            if key[0] == identifier:
+                asyncio.create_task(self._close_phone_websocket(key, websocket))
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -1146,6 +1164,11 @@ class PhoneLink:
         self._touch(identifier, row)
         if request.get("op") in CALL_OPS:
             result = await self._call(identifier, session, request)
+        elif request.get("op") in WS_OPS:
+            try:
+                result = await self._websocket(identifier, session, request)
+            except PhoneLinkError as exc:
+                result = {"error": str(exc)}
         else:
             try:
                 result = await self._http(
@@ -1207,6 +1230,148 @@ class PhoneLink:
                 # An invalid tick ends the call (sprint plan section 2: fail closed).
                 await self.audio.invalidate(identifier, cause="invalid_tick")
             return {"error": exc.code}
+
+    async def _websocket(self, phone: str, session: PhoneSession, request: dict) -> dict:
+        """Bridge a phone mux stream to one authenticated engine ASGI WebSocket."""
+        operation = request.get("op")
+        mux_id = request.get("id")
+        if not isinstance(mux_id, str) or not ID.fullmatch(mux_id):
+            raise PhoneLinkError("Invalid WebSocket stream.")
+        key = (phone, mux_id)
+        websocket = self.websockets.get(key)
+        if operation == "WS_OPEN":
+            if websocket is not None or sum(item[0] == phone for item in self.websockets) >= 8:
+                raise PhoneLinkError("Too many WebSocket streams are open.")
+            path = request.get("path")
+            parsed = urlsplit(path) if isinstance(path, str) else None
+            decoded = unquote(parsed.path) if parsed else ""
+            if (
+                not parsed
+                or parsed.scheme
+                or parsed.netloc
+                or parsed.fragment
+                or parsed.path != decoded
+                or not re.fullmatch(r"/sessions/[^/]+/code/terminal", decoded)
+                or "\\" in decoded
+                or "\x00" in decoded
+                or any(part in {".", ".."} for part in decoded.split("/"))
+            ):
+                raise PhoneLinkError("This WebSocket is not available to PhoneLink.")
+            token = get_token() or read_token_from_disk()
+            if not isinstance(token, str) or not token:
+                raise PhoneLinkError("The engine authentication token is unavailable.")
+            websocket = PhoneWebSocket(decoded)
+            self.websockets[key] = websocket
+            query = parsed.query.encode()
+            scope = {
+                "type": "websocket",
+                "asgi": {"version": "3.0", "spec_version": "2.4"},
+                "http_version": "1.1",
+                "scheme": "ws",
+                "path": decoded,
+                "raw_path": parsed.path.encode(),
+                "query_string": query,
+                "root_path": "",
+                "headers": [
+                    (b"authorization", ("Bearer " + token).encode()),
+                    (b"host", b"127.0.0.1"),
+                ],
+                "client": ("127.0.0.1", 0),
+                "server": ("127.0.0.1", 0),
+                "subprotocols": [],
+                "state": {},
+            }
+            first_receive = True
+
+            async def receive():
+                nonlocal first_receive
+                if first_receive:
+                    first_receive = False
+                    return {"type": "websocket.connect"}
+                if not websocket.accepted.is_set():
+                    await websocket.accepted.wait()
+                if not getattr(receive, "authenticated", False):
+                    receive.authenticated = True
+                    return {
+                        "type": "websocket.receive",
+                        "text": json.dumps({"type": "auth", "token": token}),
+                    }
+                return await websocket.incoming.get()
+
+            async def send(event):
+                if event["type"] == "websocket.accept":
+                    websocket.accepted.set()
+                elif event["type"] == "websocket.send":
+                    text = event.get("text")
+                    binary = event.get("bytes")
+                    await websocket.outgoing.put({
+                        "event": "message",
+                        "data": text if text is not None else base64.b64encode(binary or b"").decode(),
+                        **({"binary": True} if binary is not None else {}),
+                    })
+                elif event["type"] == "websocket.close":
+                    websocket.closed = True
+                    await websocket.outgoing.put({"event": "close", "code": event.get("code", 1000)})
+
+            async def run_app():
+                try:
+                    await self.app(scope, receive, send)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("PhoneLink WebSocket ASGI bridge failed")
+                finally:
+                    websocket.closed = True
+                    websocket.accepted.set()
+                    if websocket.outgoing.full():
+                        with contextlib.suppress(asyncio.QueueEmpty):
+                            websocket.outgoing.get_nowait()
+                    with contextlib.suppress(asyncio.QueueFull):
+                        websocket.outgoing.put_nowait({"event": "close", "code": 1000})
+
+            websocket.task = asyncio.create_task(run_app(), name="kollab-phone-websocket")
+            try:
+                await asyncio.wait_for(websocket.accepted.wait(), timeout=15)
+            except TimeoutError:
+                await self._close_phone_websocket(key, websocket)
+                raise PhoneLinkError("The engine WebSocket did not open.") from None
+            return {"opened": True}
+        if websocket is None:
+            raise PhoneLinkError("This WebSocket stream has ended.")
+        if operation == "WS_CLOSE":
+            await self._close_phone_websocket(key, websocket)
+            return {"closed": True}
+        raw = request.get("data")
+        if raw is not None:
+            if not isinstance(raw, str):
+                raise PhoneLinkError("WebSocket message exceeds its limit.")
+            try:
+                message_size = len(raw.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise PhoneLinkError("WebSocket message exceeds its limit.") from None
+            if message_size > 256 * 1024:
+                raise PhoneLinkError("WebSocket message exceeds its limit.")
+            await websocket.incoming.put({"type": "websocket.receive", "text": raw})
+            return {"sent": True}
+        if websocket.closed and websocket.outgoing.empty():
+            return {"event": "close", "code": 1000}
+        try:
+            return await asyncio.wait_for(websocket.outgoing.get(), timeout=240)
+        except TimeoutError:
+            return {"event": "waiting"}
+
+    async def _close_phone_websocket(self, key: tuple[str, str], websocket: PhoneWebSocket) -> None:
+        if self.websockets.get(key) is websocket:
+            self.websockets.pop(key, None)
+        websocket.closed = True
+        task = websocket.task
+        if task and not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.QueueFull):
+            websocket.incoming.put_nowait({"type": "websocket.disconnect", "code": 1000})
+        websocket.task = None
+        if task and task is not asyncio.current_task():
+            await asyncio.gather(task, return_exceptions=True)
 
     def _touch(self, identifier: str, row: dict) -> None:
         """Remember when this phone last spoke; saved at most once a minute."""

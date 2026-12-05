@@ -128,6 +128,126 @@ const hex = (bytes: Uint8Array) => sodium.to_hex(bytes);
 const randomId = () => hex(sodium.randombytes_buf(16));
 const base64 = (bytes: Uint8Array) =>
   sodium.to_base64(bytes, sodium.base64_variants.ORIGINAL);
+
+class PhoneMuxWebSocket extends EventTarget {
+  static readonly CONNECTING = WebSocket.CONNECTING;
+  static readonly OPEN = WebSocket.OPEN;
+  static readonly CLOSING = WebSocket.CLOSING;
+  static readonly CLOSED = WebSocket.CLOSED;
+  readonly CONNECTING = WebSocket.CONNECTING;
+  readonly OPEN = WebSocket.OPEN;
+  readonly CLOSING = WebSocket.CLOSING;
+  readonly CLOSED = WebSocket.CLOSED;
+  readyState: number = WebSocket.CONNECTING;
+  bufferedAmount = 0;
+  extensions = "";
+  protocol = "";
+  binaryType: BinaryType = "blob";
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  private readonly id = randomId();
+  private closed = false;
+  private receiveController: AbortController | null = null;
+  private remoteCloseSent = false;
+  private opening: Promise<void>;
+  private sending: Promise<void> = Promise.resolve();
+  private readonly transport: PhoneTransport;
+
+  constructor(transport: PhoneTransport, url: string) {
+    super();
+    this.transport = transport;
+    const parsed = new URL(url, location.href);
+    const path = parsed.pathname.replace(/^\/engine(?=\/)/, "") + parsed.search;
+    this.opening = transport.phoneMuxPacket({ op: "WS_OPEN", id: this.id, path }).then(() => {
+      if (this.closed) return;
+      this.readyState = WebSocket.OPEN;
+      const event = new Event("open");
+      this.onopen?.(event);
+      this.dispatchEvent(event);
+    }).catch(() => {
+      if (!this.closed) this.fail();
+    });
+  }
+
+  send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+    if (this.readyState !== WebSocket.OPEN) throw new DOMException("WebSocket is not open", "InvalidStateError");
+    const raw = typeof data === "string" ? data : data instanceof Blob
+      ? ""
+      : data instanceof ArrayBuffer || ArrayBuffer.isView(data)
+        ? ""
+        : String(data);
+    try {
+      if ((JSON.parse(raw) as { type?: unknown }).type === "auth") return;
+    } catch { /* The engine validates non-JSON input. */ }
+    this.sending = this.sending.then(async () => {
+      await this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id, data: raw });
+      if (!this.closed) void this.receive();
+    }).catch(() => {
+      if (!this.closed) this.fail();
+    });
+  }
+
+  close(code = 1000, _reason = ""): void {
+    if (this.readyState >= WebSocket.CLOSING) return;
+    this.readyState = WebSocket.CLOSING;
+    this.receiveController?.abort();
+    void this.opening.then(() => this.sending).catch(() => undefined)
+      .then(() => this.closeRemote()).finally(() => this.finish(code));
+  }
+
+  private async receive(): Promise<void> {
+    if (this.receiveController) return;
+    const controller = new AbortController();
+    this.receiveController = controller;
+    while (!this.closed && this.readyState === WebSocket.OPEN) {
+      try {
+        const result = await this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id }, controller.signal, "stream", 270000);
+        if (result.event === "waiting") continue;
+        if (result.event === "close") {
+          void this.closeRemote();
+          this.finish(Number.isSafeInteger(result.code) ? result.code : 1000);
+          return;
+        }
+        if (result.event === "message") {
+          const event = new MessageEvent("message", { data: result.data });
+          this.onmessage?.(event);
+          this.dispatchEvent(event);
+        }
+      } catch {
+        if (!this.closed) this.fail();
+        return;
+      }
+    }
+    if (this.receiveController === controller) this.receiveController = null;
+  }
+
+  private fail(): void {
+    if (this.closed) return;
+    void this.closeRemote();
+    this.onerror?.(new Event("error"));
+    this.dispatchEvent(new Event("error"));
+    this.finish(1006);
+  }
+
+  private finish(code: number): void {
+    if (this.closed) return;
+    void this.closeRemote();
+    this.closed = true;
+    this.receiveController?.abort();
+    this.readyState = WebSocket.CLOSED;
+    const event = new CloseEvent("close", { code });
+    this.onclose?.(event);
+    this.dispatchEvent(event);
+  }
+
+  private closeRemote(): Promise<Json> {
+    if (this.remoteCloseSent) return Promise.resolve({ closed: true });
+    this.remoteCloseSent = true;
+    return this.transport.phoneMuxPacket({ op: "WS_CLOSE", id: this.id }).catch(() => ({ closed: false }));
+  }
+}
 const unbase64 = (value: string) =>
   sodium.from_base64(value, sodium.base64_variants.ORIGINAL);
 const sha256 = async (bytes: Uint8Array) =>
@@ -1314,6 +1434,10 @@ export class PhoneTransport {
     return (await this.packet(data, signal, "call", timeout)) as CallResult;
   }
 
+  phoneMuxPacket(data: Json, signal?: AbortSignal, lane: RequestLane = "stream", timeout = 30000): Promise<Json> {
+    return this.packet(data, signal, lane, timeout);
+  }
+
   async fetch(path: string, init: RequestInit = {}): Promise<Response> {
     await this.connect();
     const signal = init.signal ?? undefined;
@@ -1345,7 +1469,7 @@ export class PhoneTransport {
       signal?.addEventListener("abort", cancel, { once: true });
       // A read can wait on the computer for many seconds. Once this response is an
       // event stream, or a read had to wait, its reads use the stream lane (#2021).
-      let waits = false;
+      let waits = /^\/terminal\/links\/[^/]+\/poll(?:\?|$)/.test(path) && this.slots.limitFor("stream") > 0;
       const read = async () => {
         const stream = waits && this.slots.limitFor("stream") > 0;
         const event = await packet({ op: "read", id }, stream ? "stream" : "normal");
@@ -1448,6 +1572,7 @@ export class PhoneTransport {
   /** The assistant transport also uses fetch; intercept only this app's engine paths. */
   installFetch(): () => void {
     const original = window.fetch.bind(window);
+    const originalWebSocket = window.WebSocket;
     const replacement: typeof fetch = async (input, init) => {
       const request =
         input instanceof Request
@@ -1475,9 +1600,24 @@ export class PhoneTransport {
       }
       return original(request);
     };
+    const replacementWebSocket = Object.assign(new Proxy(originalWebSocket, {
+      construct: (target, args, newTarget) => {
+        const url = String(args[0]);
+        const parsed = new URL(url, location.href);
+        const sameHost = parsed.host === location.host &&
+          (parsed.protocol === location.protocol ||
+            (parsed.protocol === "wss:" && location.protocol === "https:") ||
+            (parsed.protocol === "ws:" && location.protocol === "http:"));
+        if (sameHost && parsed.pathname.startsWith("/engine/"))
+          return new PhoneMuxWebSocket(this, url) as unknown as WebSocket;
+        return Reflect.construct(target, args, newTarget);
+      },
+    }), { phoneMux: true });
     window.fetch = replacement;
+    window.WebSocket = replacementWebSocket;
     return () => {
       if (window.fetch === replacement) window.fetch = original;
+      if (window.WebSocket === replacementWebSocket) window.WebSocket = originalWebSocket;
     };
   }
 
