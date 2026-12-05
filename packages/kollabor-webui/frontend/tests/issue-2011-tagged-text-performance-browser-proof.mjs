@@ -89,6 +89,7 @@ try {
         inputChars: input.length,
         elapsedMs,
         partCount: parts.length,
+        partOrderMatches: parts[0]?.type === "text" && parts[1]?.type === "tag",
         textChars: textPart?.text.length ?? 0,
         textMatches: textPart?.text === "<x>".repeat(testCase.textOpeners),
         tagName: tagPart?.name ?? null,
@@ -100,7 +101,8 @@ try {
   }, 200_000);
 
   const passed = results.every((result) =>
-    result.partCount === 2 && result.textMatches && result.tagName === "x" && result.tagContentMatches && result.elapsedMs < 1500,
+    result.partCount === 2 && result.partOrderMatches && result.textMatches && result.tagName === "x" &&
+    result.tagContentMatches && result.elapsedMs < 1500,
   );
   await page.evaluate(({ rows, allPassed, warmupMs }) => {
     document.querySelector("#warmup").textContent = `Full-size warm-up: ${warmupMs.toFixed(1)} ms`;
@@ -125,6 +127,7 @@ try {
 
   for (const result of results) {
     assert.equal(result.partCount, 2, `${result.name}: expected one text part and one tag`);
+    assert.equal(result.partOrderMatches, true, `${result.name}: text and tag order changed`);
     assert.equal(result.textMatches, true, `${result.name}: unmatched opener output changed`);
     assert.equal(result.tagName, "x", `${result.name}: expected the x tag`);
     assert.equal(result.tagContentMatches, true, `${result.name}: matched tag content changed`);
