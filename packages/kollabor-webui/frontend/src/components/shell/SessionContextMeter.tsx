@@ -76,6 +76,7 @@ function ContextCard({
   const dragRef = useRef(false);
   const thresholdRef = useRef(threshold);
   const keyTimer = useRef<number | null>(null);
+  const savePending = useRef(false);
   const canEdit =
     context.window != null &&
     context.threshold_source != null &&
@@ -89,6 +90,7 @@ function ContextCard({
       context.threshold ?? Math.min(windowSize * 0.75, hardLimit),
       hardLimit,
     );
+    if (dragRef.current || keyTimer.current != null || savePending.current) return;
     setThreshold(next);
     thresholdRef.current = next;
   }, [context.threshold, windowSize, hardLimit]);
@@ -118,6 +120,7 @@ function ContextCard({
     selectedScope = scope,
   ) => {
     setResult("");
+    savePending.current = true;
     try {
       const next = await onSaveThreshold(tokens, selectedScope);
       const value = Math.min(
@@ -136,6 +139,8 @@ function ContextCard({
       setThreshold(rollback);
       setScope(scope);
       setResult(error instanceof Error ? error.message : String(error));
+    } finally {
+      savePending.current = false;
     }
   };
 
@@ -184,6 +189,7 @@ function ContextCard({
     setMoved(true);
     if (keyTimer.current != null) window.clearTimeout(keyTimer.current);
     keyTimer.current = window.setTimeout(() => {
+      keyTimer.current = null;
       void commitThreshold(next);
     }, 400);
   };
@@ -395,11 +401,13 @@ function ContextCard({
 export function SessionContextMeter({
   api,
   sessionId,
+  refreshSignal = 0,
   cardHost,
   cardSurface = "panel",
 }: {
   api: EngineApi;
   sessionId: string;
+  refreshSignal?: number;
   cardHost?: HTMLElement | null;
   cardSurface?: "panel" | "sheet" | "peek";
 }) {
@@ -413,16 +421,40 @@ export function SessionContextMeter({
     Promise.resolve(null as unknown as SessionContext),
   );
   const writeGeneration = useRef(0);
+  const requestGeneration = useRef(0);
+  const currentSessionId = useRef(sessionId);
+  currentSessionId.current = sessionId;
+  const previousRequest = useRef({ api, sessionId, refreshSignal });
+  const requestStarted = useRef(false);
 
   useEffect(() => {
-    let current = true;
-    setContext(null);
-    setReason(null);
-    setResult("");
-    setCompacted(false);
-    void api.getSessionContext(sessionId).then(
+    const previous = previousRequest.current;
+    const initialRequest = !requestStarted.current;
+    requestStarted.current = true;
+    const sessionChanged =
+      initialRequest || previous.api !== api || previous.sessionId !== sessionId;
+    const refreshChanged = previous.refreshSignal !== refreshSignal;
+    previousRequest.current = { api, sessionId, refreshSignal };
+
+    if (sessionChanged) {
+      setContext(null);
+      setReason(null);
+      setResult("");
+      setCompacted(false);
+    } else if (!refreshChanged) {
+      return;
+    }
+
+    const generation = ++requestGeneration.current;
+    const requestedSession = sessionId;
+    const clearCompactResult = refreshChanged && !sessionChanged;
+    void api.getSessionContext(requestedSession).then(
       (value) => {
-        if (!current) return;
+        if (
+          generation !== requestGeneration.current ||
+          currentSessionId.current !== requestedSession
+        )
+          return;
         setContext(value);
         if (
           value.status === "unavailable" ||
@@ -434,16 +466,23 @@ export function SessionContextMeter({
               ? "Context is unavailable"
               : "Context usage is unavailable",
           );
+        } else {
+          setReason(null);
+        }
+        if (clearCompactResult) {
+          setCompacted(false);
+          setResult("");
         }
       },
       (error: unknown) => {
-        if (current) setReason(unavailableReason(error));
+        if (
+          generation === requestGeneration.current &&
+          currentSessionId.current === requestedSession
+        )
+          setReason(unavailableReason(error));
       },
     );
-    return () => {
-      current = false;
-    };
-  }, [api, sessionId]);
+  }, [api, refreshSignal, sessionId]);
 
   const used = context?.used ?? null;
   const windowSize = context?.window ?? null;
@@ -465,6 +504,37 @@ export function SessionContextMeter({
       const response = await api.compactSession(sessionId);
       setResult(response.result);
       setCompacted(true);
+      const generation = ++requestGeneration.current;
+      void api.getSessionContext(sessionId).then(
+        (value) => {
+          if (
+            generation !== requestGeneration.current ||
+            currentSessionId.current !== sessionId
+          )
+            return;
+          setContext(value);
+          if (
+            value.status === "unavailable" ||
+            value.used == null ||
+            value.window == null
+          ) {
+            setReason(
+              value.status === "unavailable" && value.source === "daemon"
+                ? "Context is unavailable"
+                : "Context usage is unavailable",
+            );
+          } else {
+            setReason(null);
+          }
+        },
+        (error: unknown) => {
+          if (
+            generation === requestGeneration.current &&
+            currentSessionId.current === sessionId
+          )
+            setReason(unavailableReason(error));
+        },
+      );
     } catch (error) {
       setResult(error instanceof Error ? error.message : String(error));
     } finally {
