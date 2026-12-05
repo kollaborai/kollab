@@ -92,6 +92,7 @@ export function ModelPicker({
   const [active, setActive] = useState(0);
   const [rail, setRail] = useState(ALL_PROFILES);
   const [favorites, setFavorites] = useState(readFavorites);
+  const opening = useRef(false);
   // The page keeps one list per workspace (model-choices.ts): the engine folder's was asked for when the shell
   // loaded, so it is usually complete before this opens. Each opening asks again, quietly; the list held stays
   // up until the answer lands, and another folder's answer never lands in this one.
@@ -150,11 +151,27 @@ export function ModelPicker({
     return [...groups];
   }, [shown]);
 
+  useEffect(() => {
+    if (!open || !opening.current || loaded === null) return;
+    const currentIndex = shown.findIndex((choice) => sameChoice(choice, value));
+    setActive(currentIndex < 0 ? 0 : currentIndex);
+    opening.current = false;
+  }, [loaded, open, shown, value]);
+
   const toggle = (next: boolean) => {
     setOpen(next);
     setQuery("");
-    setActive(0);
-    if (next) setRail(ALL_PROFILES);
+    if (next) {
+      setRail(value.profile);
+      const currentIndex = choices
+        .filter((choice) => choice.profile === value.profile)
+        .findIndex((choice) => sameChoice(choice, value));
+      setActive(currentIndex < 0 ? 0 : currentIndex);
+      opening.current = true;
+    } else {
+      opening.current = false;
+      setActive(0);
+    }
   };
   const pick = (choice: ModelChoice | undefined) => {
     if (!choice) return;
