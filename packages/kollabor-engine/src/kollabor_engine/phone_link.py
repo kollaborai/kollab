@@ -1304,20 +1304,14 @@ class PhoneLink:
                 elif event["type"] == "websocket.send":
                     text = event.get("text")
                     binary = event.get("bytes")
-                    if websocket.outgoing.full():
-                        with contextlib.suppress(asyncio.QueueEmpty):
-                            websocket.outgoing.get_nowait()
-                    websocket.outgoing.put_nowait({
+                    await websocket.outgoing.put({
                         "event": "message",
                         "data": text if text is not None else base64.b64encode(binary or b"").decode(),
                         **({"binary": True} if binary is not None else {}),
                     })
                 elif event["type"] == "websocket.close":
                     websocket.closed = True
-                    if websocket.outgoing.full():
-                        with contextlib.suppress(asyncio.QueueEmpty):
-                            websocket.outgoing.get_nowait()
-                    websocket.outgoing.put_nowait({"event": "close", "code": event.get("code", 1000)})
+                    await websocket.outgoing.put({"event": "close", "code": event.get("code", 1000)})
 
             async def run_app():
                 try:
