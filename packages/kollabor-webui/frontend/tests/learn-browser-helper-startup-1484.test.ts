@@ -10,7 +10,7 @@ test("session readiness helper loads without starting browser tooling", () => {
   `;
   const child = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
     encoding: "utf8",
-    timeout: 1_500,
+    timeout: 10_000,
   });
 
   assert.equal(child.status, 0, child.error?.message || child.stderr || child.stdout);

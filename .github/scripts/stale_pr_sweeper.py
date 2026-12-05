@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Stale-PR sweeper: flag-only digest plus the `stale` label.
+"""Stale-PR sweeper: digest plus the `stale` label.
 
 Implements kollaborai/kollab#718. Every open PR with no new commit AND no
 review activity for 5+ days is listed in a single digest (drafts first) and
-labeled `status/stale`, unless the PR opts out with `status/no-stale`. The
-sweeper only flags: it never closes, never comments per
-PR, never removes labels, and never touches draft state.
+labeled `status/stale`, unless the PR opts out with `status/no-stale`. It
+removes that label when the activity clock is fresh again. It never closes,
+comments per PR, or touches draft state.
 
 Activity means commits and reviews only. Label edits, comments, and metadata
 churn do not reset the inactivity clock, so a PR cannot hide from the sweeper
@@ -101,6 +101,16 @@ def is_exempt(pr: dict) -> bool:
     """status/no-stale opts a PR out of sweeper flagging entirely."""
     names = {label.get("name") for label in (pr.get("labels") or [])}
     return EXEMPT_LABEL in names
+
+
+def stale_label_action(pr: dict, now: datetime, days: int = DEFAULT_DAYS) -> str:
+    """Classify the stale label update needed for an open PR."""
+    labels = {label.get("name") for label in (pr.get("labels") or [])}
+    if is_exempt(pr):
+        return "keep"
+    if STALE_LABEL in labels:
+        return "keep" if is_stale(pr, now, days) else "unflag"
+    return "flag" if is_stale(pr, now, days) else "none"
 
 
 def sweep_candidates(prs: list[dict], now: datetime, days: int) -> list[dict]:
@@ -214,6 +224,8 @@ def build_digest(
     dry_run: bool,
     exempted: int = 0,
     warnings: list[str] | None = None,
+    removed: list[int] | None = None,
+    pending_removals: list[int] | None = None,
 ) -> str:
     """Single markdown digest; drafts first, then most-inactive first."""
     ordered = sorted(
@@ -224,7 +236,7 @@ def build_digest(
         "# Stale PR sweep digest",
         "",
         f"Generated {now.strftime('%Y-%m-%d %H:%M UTC')} - threshold "
-        f"{days}d with no commit and no review activity - flag-only, "
+        f"{days}d with no commit and no review activity - "
         f"{'DRY RUN (no labels applied)' if dry_run else 'labels applied'}.",
         "",
         f"**{len(ordered)} stale PR(s)**. Drafts listed first. Old green CI "
@@ -260,8 +272,14 @@ def build_digest(
         "",
         "Method: inactivity = days since the latest commit or review "
         "(labels/comments/metadata do not count). The sweeper never closes, "
-        "comments per PR, or removes labels; humans and koordinator decide.",
+        "comments per PR, or touches draft state; humans and koordinator decide.",
     ]
+    if removed:
+        lines += ["", "## Stale labels removed", ""]
+        lines.extend(f"- #{number}: removed {STALE_LABEL} after recent activity." for number in removed)
+    if pending_removals:
+        lines += ["", "## Stale labels to remove (dry run)", ""]
+        lines.extend(f"- #{number}: would remove {STALE_LABEL} after recent activity." for number in pending_removals)
     if exempted:
         lines.append(f"{exempted} PR(s) skipped as exempt ({EXEMPT_LABEL}).")
     for warning in warnings or []:
@@ -390,6 +408,21 @@ def add_stale_label(pr_number: int, repo: str, dry_run: bool) -> str:
     return f"FAILED: {(result.stderr or '').strip()[:160]}"
 
 
+def remove_stale_label(pr_number: int, repo: str, dry_run: bool) -> str:
+    """Remove the stale label when the PR's activity clock is fresh again."""
+    if dry_run:
+        return "DRYRUN"
+    result = subprocess.run(
+        ["gh", "pr", "edit", str(pr_number), "-R", repo, "--remove-label", STALE_LABEL],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if result.returncode == 0:
+        return "UNLABELED"
+    return f"FAILED: {(result.stderr or '').strip()[:160]}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -410,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="report only; never apply the stale label",
+        help="report only; do not change labels",
     )
     args = parser.parse_args(argv)
 
@@ -422,6 +455,12 @@ def main(argv: list[str] | None = None) -> int:
     now = datetime.now(timezone.utc)
     prs = fetch_open_prs(repo)
     candidates = sweep_candidates(prs, now, args.days)
+    to_flag = [
+        pr for pr in candidates if stale_label_action(pr, now, args.days) == "flag"
+    ]
+    unflag = [
+        pr for pr in prs if stale_label_action(pr, now, args.days) == "unflag"
+    ]
     exempted = sum(1 for p in prs if is_stale(p, now, args.days) and is_exempt(p))
     compares: dict[int, dict] = {}
     for pr in candidates:
@@ -436,12 +475,15 @@ def main(argv: list[str] | None = None) -> int:
 
     # Label before building the digest so label-state warnings land in the
     # digest itself (step summary + artifact), not only on stderr.
-    if args.dry_run:
-        results = {r["number"]: "DRYRUN" for r in rows}
-    else:
-        results = {}
-        for r in rows:
-            results[r["number"]] = add_stale_label(r["number"], repo, args.dry_run)
+    results = {}
+    for pr in to_flag:
+        results[pr["number"]] = add_stale_label(pr["number"], repo, args.dry_run)
+    removed: list[int] = []
+    for pr in unflag:
+        result = remove_stale_label(pr["number"], repo, args.dry_run)
+        results[pr["number"]] = result
+        if result == "UNLABELED":
+            removed.append(pr["number"])
     label_missing = any(v == LABEL_MISSING for v in results.values())
     warnings: list[str] = []
     if label_missing:
@@ -452,7 +494,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     digest = build_digest(
-        rows, now, args.days, args.dry_run, exempted=exempted, warnings=warnings
+        rows,
+        now,
+        args.days,
+        args.dry_run,
+        exempted=exempted,
+        warnings=warnings,
+        removed=removed,
+        pending_removals=[pr["number"] for pr in unflag] if args.dry_run else [],
     )
     print(digest)
 
@@ -468,6 +517,7 @@ def main(argv: list[str] | None = None) -> int:
     missing = sum(1 for v in results.values() if v == LABEL_MISSING)
     print(
         f"\nflag summary: {len(rows)} stale, {labeled} labeled-ok, "
+        f"{len(removed)} stale labels removed, "
         f"{missing} label-missing (warned), "
         f"{sum(1 for v in results.values() if str(v).startswith('FAILED'))} failed"
     )
