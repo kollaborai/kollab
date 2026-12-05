@@ -1,7 +1,7 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfoCircleFilled, RefreshFilled, SearchNormal1Filled, Setting3Filled } from "@aliimam/icons";
-import type { EngineApi, SessionEvent } from "@/api";
+import type { EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -12,25 +12,6 @@ import { TrajectoryWaterfall } from "./TrajectoryWaterfall";
 
 function errorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
-}
-
-function waitForRetry(
-  signal: AbortSignal,
-  delayMs: number,
-  timerRef: { current: number | null },
-): Promise<void> {
-  return new Promise((resolve) => {
-    const finish = () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    timerRef.current = window.setTimeout(finish, delayMs);
-    signal.addEventListener("abort", finish, { once: true });
-  });
 }
 
 export function TrajectoryView({
@@ -105,52 +86,14 @@ export function TrajectoryView({
     }
   }, [canLoadEarlier, loadingEarlier, refreshHistory]);
 
+  // App's session event stream bumps refreshSignal on turn ends and errors; this view opens none of its own (#2054).
   useEffect(() => {
     mountedRef.current = true;
-    const controller = new AbortController();
-    const retryTimerRef = { current: null as number | null };
-
     void refreshHistory(true);
-
-    const followEvents = async () => {
-      while (mountedRef.current && !controller.signal.aborted) {
-        try {
-          await api.streamEvents(
-            sessionId,
-            controller.signal,
-            (event: SessionEvent) => {
-              if (event.type === "turn_complete" || event.type === "error") {
-                // History is a settled-view surface: token/tool events stay
-                // on the transport, while completed/error boundaries trigger
-                // one fresh projection.
-                void refreshHistory();
-              }
-            },
-          );
-        } catch (reason) {
-          if (controller.signal.aborted || !mountedRef.current) break;
-          setError(errorMessage(reason));
-          await waitForRetry(controller.signal, 1000, retryTimerRef);
-          continue;
-        }
-        if (!mountedRef.current || controller.signal.aborted) break;
-        // GET /events follows the session across turns and ends only after
-        // the engine's idle timeout or a daemon exit. Reconnect so a
-        // trajectory tab left open keeps observing.
-        await waitForRetry(controller.signal, 50, retryTimerRef);
-      }
-    };
-
-    void followEvents();
     return () => {
       mountedRef.current = false;
-      controller.abort();
-      if (retryTimerRef.current !== null) {
-        window.clearTimeout(retryTimerRef.current);
-        retryTimerRef.current = null;
-      }
     };
-  }, [api, refreshHistory, sessionId]);
+  }, [refreshHistory]);
 
   // The mount effect above already loads; reload only for a signal that arrives after it (#2054).
   const handledSignalRef = useRef(refreshSignal);
