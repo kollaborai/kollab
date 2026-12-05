@@ -18,16 +18,23 @@ try {
   const large = page.locator('[aria-label="Loading workspace"]');
   const small = page.locator('[aria-label="Loading files"]');
   await large.locator("canvas").waitFor();
-  assert.equal(await small.locator("svg").count(), 1, "16 px loader renders its SVG ring");
-  assert.equal(await small.locator("canvas").count(), 0, "16 px loader creates no canvas");
+  assert.equal(await small.locator("canvas").count(), 1, "16 px loader renders to canvas");
+  assert.equal(await small.locator("svg").count(), 0, "16 px loader renders the morphing goo");
+  const firstSmallFrame = await small.locator("canvas").evaluate((canvas) => {
+    const ctx = canvas.getContext("2d");
+    return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+  });
+  await page.waitForTimeout(400);
+  const secondSmallFrame = await small.locator("canvas").evaluate((canvas) => {
+    const ctx = canvas.getContext("2d");
+    return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+  });
+  assert.notDeepEqual(secondSmallFrame, firstSmallFrame, "16 px loader changes pixels over two frames");
   assert.equal(await large.evaluate((element) => getComputedStyle(element).flexShrink), "0");
   await page.screenshot({ path: path.join(output, "metaball-loader-1941.png"), fullPage: true });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  assert.equal(
-    await small.locator("svg").evaluate((element) => getComputedStyle(element).animationName),
-    "none",
-    "the SVG loader honors reduced motion",
-  );
+  assert.equal(await small.locator("canvas").count(), 1, "reduced motion keeps the canvas renderer");
+  assert.equal(await small.locator("svg").count(), 0, "reduced motion does not switch to SVG");
   await large.locator("canvas").evaluate((canvas) => {
     canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
   });
