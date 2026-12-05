@@ -195,6 +195,24 @@ describe("context threshold control (#2114)", () => {
     expect(slider?.getAttribute("aria-valuenow")).toBe("150000");
   });
 
+  it("returns to This Agent when the Loadout scope cannot be saved", async () => {
+    current = context({ threshold_source: "session" });
+    setContextThreshold.mockRejectedValueOnce(new Error("No active loadout"));
+    await mount();
+    const loadout = [...host.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Loadout"),
+    );
+    await act(async () => {
+      loadout?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const thisAgent = [...host.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("This Agent"),
+    );
+    expect(thisAgent?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("No active loadout");
+  });
+
   it("runs overlapping saves in order and leaves the last response visible", async () => {
     vi.useFakeTimers();
     let resolveFirst!: (value: SessionContext) => void;
