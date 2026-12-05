@@ -24,7 +24,8 @@ export function splitPluginTags(text: string, names: readonly string[]): TaggedT
   if (!openers.test(text)) {
     return [{ type: "text", text }];
   }
-  const masked = /[\\`\n]/.test(text) ? maskedRanges(text) : [];
+  const mayContainMarkdownMask = /[\\`\n>~\t]/.test(text) || text.startsWith(" ");
+  const masked = mayContainMarkdownMask ? maskedRanges(text) : [];
   if (masked.length > 0) {
     let maskedCursor = 0;
     let hasUnmaskedOpener = false;
