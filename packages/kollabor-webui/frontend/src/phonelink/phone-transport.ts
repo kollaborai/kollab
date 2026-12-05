@@ -144,13 +144,32 @@ const lost = () =>
  */
 // Separate quotas keep chat/event requests available during a three-packet
 // media window, with a fourth call slot reserved for close/control operations.
-type RequestLane = "normal" | "call";
+type RequestLane = "normal" | "call" | "stream";
 
 export type CallPacket = {
   op: "call_open" | "call_tick" | "call_close";
   id: string;
 } & Record<string, Json>;
 export type CallResult = Record<string, Json>;
+
+// The relay admits 20 messages at once from a connection and 10 a second after that,
+// and closes a connection that goes over (TOKEN_BUCKET_* in relay_service.py). The
+// phone keeps well inside that with the same rule: 12 at once, 8 a second. Messages
+// after a quiet spell go out at once; a long run is spaced 125 ms apart (#2029).
+const SEND_BURST = 12;
+const SEND_PER_SECOND = 8;
+export class SendPace {
+  private tokens = SEND_BURST;
+  private last = 0;
+
+  /** Takes the next message's turn; returns how many ms it has to wait first. */
+  next(now: number): number {
+    this.tokens = Math.min(SEND_BURST, this.tokens + ((now - this.last) / 1000) * SEND_PER_SECOND);
+    this.last = now;
+    this.tokens -= 1;
+    return this.tokens >= 0 ? 0 : Math.ceil((-this.tokens / SEND_PER_SECOND) * 1000);
+  }
+}
 
 // Hands out seq numbers in call order. Each job waits for the previous one, so
 // seq stays in step with the order packets reach the wire.
@@ -183,14 +202,39 @@ export class ReplySequenceWindow {
   }
 }
 
-// Six requests at most: two normal and four call operations. This matches the
-// host's per-peer dispatch budget. Waiters stay FIFO within each lane.
+// Six requests at most by default: two normal and four call operations. This
+// matches the per-peer dispatch budget of a computer that names no lanes. A
+// computer that does (#2021) widens the normal lane and adds one for reads that
+// wait on a stream, so an idle event stream never holds up another request.
+// Waiters stay FIFO within each lane.
 export class RequestSlots {
-  private active: Record<RequestLane, number> = { normal: 0, call: 0 };
+  private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0 };
+  private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0 };
   private waiters: Array<{ lane: RequestLane; wake: () => void }> = [];
 
+  /** Takes the lanes from a computer's session reply; anything else keeps the two shared slots. */
+  configure(lanes: unknown) {
+    const { normal, stream } = (lanes ?? {}) as { normal?: unknown; stream?: unknown };
+    const named =
+      Number.isSafeInteger(normal) && Number.isSafeInteger(stream) &&
+      (normal as number) >= 2 && (normal as number) <= 8 &&
+      (stream as number) >= 1 && (stream as number) <= 16;
+    this.limits = {
+      normal: named ? (normal as number) : 2,
+      call: 4,
+      stream: named ? (stream as number) : 0,
+    };
+    // Wider lanes admit requests that were already waiting.
+    this.waiters = this.waiters.filter((waiter) => {
+      if (this.active[waiter.lane] >= this.limits[waiter.lane]) return true;
+      this.active[waiter.lane] += 1;
+      waiter.wake();
+      return false;
+    });
+  }
+
   limitFor(lane: RequestLane) {
-    return lane === "call" ? 4 : 2;
+    return this.limits[lane];
   }
 
   get inUse() {
@@ -586,12 +630,13 @@ export class PhoneTransport {
   private frameCompression = false;
   private chunkSize = LEGACY_CHUNK;
   private zeroBodyAutorun = false;
+  private oneMessage = false;
   private wire = new WireSequence();
   private received = new ReplySequenceWindow();
   private slots = new RequestSlots();
   private httpExchanges = new HttpExchanges();
   private sending: Promise<void> = Promise.resolve();
-  private lastSend = 0;
+  private pace = new SendPace();
   private closed = false;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private reconnectCount = 0;
@@ -749,6 +794,7 @@ export class PhoneTransport {
     this.frameCompression = false;
     this.chunkSize = LEGACY_CHUNK;
     this.zeroBodyAutorun = false;
+    this.oneMessage = false;
     for (const request of this.pending.values()) request.reject(lost());
     this.pending.clear();
   }
@@ -985,6 +1031,7 @@ export class PhoneTransport {
 
             coalesce_reads: true,
             zero_body_autorun: true,
+            one_message: true,
           },
           undefined,
           this.identity.approved ? 15000 : 3000,
@@ -1011,6 +1058,8 @@ export class PhoneTransport {
         ? response.chunk_size
         : LEGACY_CHUNK;
     this.zeroBodyAutorun = response.zero_body_autorun === true;
+    this.oneMessage = response.one_message === true;
+    this.slots.configure(response.request_lanes);
     const shared = sodium.crypto_box_beforenm(
       sodium.from_hex(response.public_key),
       ephemeral.privateKey,
@@ -1141,7 +1190,7 @@ export class PhoneTransport {
     const job = this.sending
       .catch(() => undefined)
       .then(async () => {
-        const delay = Math.max(0, 130 - (performance.now() - this.lastSend));
+        const delay = this.pace.next(performance.now());
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
         if (socket !== this.socket || socket?.readyState !== WebSocket.OPEN)
           throw lost();
@@ -1154,7 +1203,6 @@ export class PhoneTransport {
         if (frame.length > PHONE_RELAY_MAX_FRAME_BYTES)
           throw new Error("PhoneLink relay frame exceeds its 512 KiB limit.");
         socket.send(frame);
-        this.lastSend = performance.now();
       });
     this.sending = job;
     return job;
@@ -1273,10 +1321,10 @@ export class PhoneTransport {
     const release = await this.httpExchanges.acquire(signal);
     let cancel = async () => { release(); };
     try {
-      const packet = (data: Json) => {
+      const packet = (data: Json, lane: RequestLane = "normal") => {
         if (signal?.aborted) throw signal.reason;
         if (this.closed || this.incoming !== session) throw lost();
-        return this.packet(data, signal);
+        return this.packet(data, signal, lane);
       };
       const request = new Request(new URL(path, location.origin), init);
       const body = new Uint8Array(await request.arrayBuffer());
@@ -1295,32 +1343,53 @@ export class PhoneTransport {
           }).finally(release);
       };
       signal?.addEventListener("abort", cancel, { once: true });
-      await packet(
-        {
-          op: "start",
-          id,
-          method: request.method,
-          path,
-          headers: Array.from(request.headers),
-          size: body.length,
-        },
-      );
-      for (let offset = 0; offset < body.length; offset += this.chunkSize)
-        await packet(
-          {
-            op: "write",
-            id,
-            offset,
-            data: base64(body.slice(offset, offset + this.chunkSize)),
-          },
-        );
-      if (body.length > 0 || !this.zeroBodyAutorun)
-        await packet({ op: "run", id });
+      // A read can wait on the computer for many seconds. Once this response is an
+      // event stream, or a read had to wait, its reads use the stream lane (#2021).
+      let waits = false;
+      const read = async () => {
+        const stream = waits && this.slots.limitFor("stream") > 0;
+        const event = await packet({ op: "read", id }, stream ? "stream" : "normal");
+        if (event.type === "waiting") waits = true;
+        return event;
+      };
+      const start = {
+        op: "start",
+        id,
+        method: request.method,
+        path,
+        headers: Array.from(request.headers),
+        size: body.length,
+      };
       let first: Json;
-      do {
-        first = await packet({ op: "read", id });
-      } while (first.type === "waiting");
+      // A small request is one message (#2033): start carries the whole body and its
+      // reply is the first response event. Half a chunk leaves room for the address
+      // and the headers in the same message.
+      if (this.oneMessage && body.length <= this.chunkSize / 2) {
+        first = await packet({ ...start, read: true, ...(body.length ? { data: base64(body) } : {}) });
+        if (first.type === "waiting") waits = true;
+      } else {
+        await packet(start);
+        for (let offset = 0; offset < body.length; offset += this.chunkSize)
+          await packet(
+            {
+              op: "write",
+              id,
+              offset,
+              data: base64(body.slice(offset, offset + this.chunkSize)),
+            },
+          );
+        if (body.length > 0 || !this.zeroBodyAutorun)
+          await packet({ op: "run", id });
+        first = await read();
+      }
+      while (first.type === "waiting") first = await read();
       if (first.type !== "headers") throw lost();
+      waits ||= Array.isArray(first.headers) && first.headers.some(
+        (header: unknown) =>
+          Array.isArray(header) &&
+          String(header[0]).toLowerCase() === "content-type" &&
+          String(header[1]).toLowerCase().startsWith("text/event-stream"),
+      );
       const cleanup = () => {
         signal?.removeEventListener("abort", cancel);
         release();
@@ -1338,7 +1407,7 @@ export class PhoneTransport {
           try {
             let event: Json;
             do {
-              event = await packet({ op: "read", id });
+              event = await read();
             } while (event.type === "waiting");
             if (event.type === "data") {
               controller.enqueue(unbase64(event.data));
