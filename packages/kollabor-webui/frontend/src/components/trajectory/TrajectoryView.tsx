@@ -152,8 +152,12 @@ export function TrajectoryView({
     };
   }, [api, refreshHistory, sessionId]);
 
+  // The mount effect above already loads; reload only for a signal that arrives after it (#2054).
+  const handledSignalRef = useRef(refreshSignal);
   useEffect(() => {
-    if (refreshSignal > 0) void refreshHistory();
+    if (refreshSignal === handledSignalRef.current) return;
+    handledSignalRef.current = refreshSignal;
+    void refreshHistory();
   }, [refreshHistory, refreshSignal]);
 
   useEffect(() => {
