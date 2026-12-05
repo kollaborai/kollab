@@ -153,9 +153,11 @@ class PhoneMuxWebSocket extends EventTarget {
   private remoteCloseSent = false;
   private opening: Promise<void>;
   private sending: Promise<void> = Promise.resolve();
+  private readonly transport: PhoneTransport;
 
-  constructor(private readonly transport: PhoneTransport, url: string) {
+  constructor(transport: PhoneTransport, url: string) {
     super();
+    this.transport = transport;
     const parsed = new URL(url, location.href);
     const path = parsed.pathname.replace(/^\/engine(?=\/)/, "") + parsed.search;
     this.opening = transport.phoneMuxPacket({ op: "WS_OPEN", id: this.id, path }).then(() => {
