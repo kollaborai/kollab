@@ -61,9 +61,13 @@ PHONE_PROTOCOL = "kollab-phonelink/1"
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
-# A relayed reply carries its chunk about 1.78 times over (base64, seal, base64 again). The relay
-# backplane refuses any message over 64 KiB, so 32 KiB keeps every download reply near 59 KB.
-CHUNK = 32 * 1024
+# A relayed reply is sealed twice (phone session, then device) and base64-encoded three times
+# in all; frame compression takes one base64 layer back. A relay passes a message between
+# its workers only when the sealed text is at most 48 KiB and drops a longer one without a
+# word (#1977), so each chunk size keeps data that does not compress under that: about
+# 44 KB sealed with frame compression, about 39 KB without.
+CHUNK = 24 * 1024
+UNCOMPRESSED_CHUNK = 16 * 1024
 APP_CHUNK = CHUNK
 PHONE_FRAME_MAX_BYTES = 256 * 1024
 _PHONE_FRAME_MAGIC = b"KLPZ1"
@@ -1053,7 +1057,7 @@ class PhoneLink:
             zero_body_autorun = payload.get("zero_body_autorun") is True
             requested_chunk = payload.get("max_chunk")
             if type(requested_chunk) is int and requested_chunk >= LEGACY_CHUNK:
-                chunk_size = min(requested_chunk, CHUNK)
+                chunk_size = min(requested_chunk, CHUNK if frame_compression else UNCOMPRESSED_CHUNK)
             else:
                 chunk_size = LEGACY_CHUNK
             self.sessions[identifier] = PhoneSession(
@@ -1354,11 +1358,12 @@ class PhoneLink:
                             except (TypeError, ValueError):
                                 expected_length = None
                             break
-                target = (
-                    min(exchange.chunk_size, expected_length)
-                    if expected_length is not None
-                    else exchange.chunk_size
-                )
+                # Headers in this reply take their written length out of the body's share, so
+                # the two together are no longer than a reply that is all body (#1977).
+                room = exchange.chunk_size
+                if event_type == "headers":
+                    room = max(0, room - len(json.dumps(event.get("headers", []))))
+                target = min(room, expected_length) if expected_length is not None else room
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + 0.02 if event_type == "headers" else loop.time()
                 ended = expected_length == 0
@@ -1383,7 +1388,7 @@ class PhoneLink:
                         exchange.pending = extra
                         break
                     chunk = base64.b64decode(extra["data"])
-                    if len(body) + len(chunk) > exchange.chunk_size:
+                    if len(body) + len(chunk) > room:
                         exchange.pending = extra
                         break
                     body.extend(chunk)
@@ -1457,15 +1462,15 @@ class PhoneLink:
 
         async def send(message):
             if message["type"] == "http.response.start":
-                allowed = {b"content-type", b"content-disposition"}
+                # The headers go to the phone in one reply, so their written length has a ceiling:
+                # one content-type and one content-disposition, each at most 1024 bytes (#1977).
+                headers = {}
+                for k, v in message.get("headers", []):
+                    name = k.lower()
+                    if name in (b"content-type", b"content-disposition") and name not in headers and len(v) <= 1024:
+                        headers[name] = [k.decode(), v.decode()]
                 await exchange.events.put(
-                    {
-                        "type": "headers",
-                        "status": message["status"],
-                        "headers": [
-                            [k.decode(), v.decode()] for k, v in message.get("headers", []) if k.lower() in allowed
-                        ],
-                    }
+                    {"type": "headers", "status": message["status"], "headers": list(headers.values())}
                 )
             elif message["type"] == "http.response.body":
                 body = message.get("body", b"")
