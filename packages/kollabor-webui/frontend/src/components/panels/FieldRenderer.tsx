@@ -225,7 +225,7 @@ export function FieldRenderer({
       <div className="flex min-w-0 flex-col gap-0.5 py-2.5">
         <p className="text-sm font-medium break-words">{field.label}</p>
         {readOnlyText(field) !== "—" ? (
-          <p className="text-muted-foreground font-mono text-xs break-words">
+          <p className={cn("text-muted-foreground text-xs break-words", /^[~/]|^--|\s--|\/[\w.-]+\//.test(readOnlyText(field)) && "font-mono")}>
             {readOnlyText(field)}
           </p>
         ) : null}
