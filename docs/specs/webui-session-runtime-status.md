@@ -548,8 +548,8 @@ Contract review tests and implementation must cover:
    excluded until a selected-daemon producer exists; session display name follows
    the TUI rule.
 2. Context policy: 1,000,000-token model window with 272,000-token policy
-   cap; unknown model window with known 100,000-token fallback; binding and
-   non-binding manual thresholds with correct automatic/fallback source;
+   cap; unknown model window with known 100,000-token fallback; session,
+   loadout and config thresholds with correct automatic/fallback source;
    last-request, current-history, and outgoing estimates remain distinct. After
    history swap, a stale `last_request_prompt_tokens` may coexist with a fresh
    history estimate, but gate and distance are unknown until the next
