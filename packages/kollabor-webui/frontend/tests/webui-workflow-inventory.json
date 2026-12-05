@@ -165,6 +165,25 @@
       "limitation": "The proof uses intercepted API responses; a real plugin service is not connected."
     },
     {
+      "name": "Plugin tag text parsing",
+      "controls": [
+        "assistant output tag renderer"
+      ],
+      "states": [
+        "200,000 unclosed <x> tags followed by </x>",
+        "final <x> tag with empty content",
+        "parser completes within 1,500 ms"
+      ],
+      "status": "partial",
+      "suites": [
+        "tagged-text-2010"
+      ],
+      "coverage": [
+        "tests/acceptance/issue-2010-tagged-text-performance.browser.mjs"
+      ],
+      "limitation": "The proof runs the production parser in a browser fixture; it does not mount a live chat or call a model provider."
+    },
+    {
       "name": "Media gallery and viewer",
       "controls": [
         "image thumbnails",
