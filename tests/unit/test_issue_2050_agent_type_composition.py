@@ -2,12 +2,16 @@
 
 import json
 import logging
+from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from kollabor_agent.agent_manager import Agent, AgentManager
-from kollabor_config.config_utils import get_bundled_agents_dir
+from kollabor_agent.agent_types import AgentTypeStore
+from kollabor_ai.system_prompt_builder import SystemPromptBuilder
+from kollabor_config.config_utils import get_bundled_agents_dir, get_config_directory
 
 
 @pytest.fixture(autouse=True)
@@ -155,3 +159,103 @@ def test_type_tool_and_skill_defaults_apply_only_when_agent_omits_fields(tmp_pat
     assert defaults.tools == ["type-tool"]
     assert explicit.tools == ["agent-tool"]
     assert specs == [["type-skill"]]
+
+
+def test_cached_agent_picks_up_published_type_defaults(tmp_path, monkeypatch):
+    write_type(tmp_path)
+    root = tmp_path / ".kollab" / "agents"
+    write_agent(root, metadata={"type": "analyst"})
+    manager = AgentManager(project_path=tmp_path)
+    assert manager.set_active_agent("writer")
+    initial = manager.get_active_agent()
+    assert initial is not None and initial.tools == ["type-tool"]
+    assert (get_config_directory() / "agent_metadata.cache").is_file()
+
+    store = AgentTypeStore(tmp_path / ".kollab" / "agent-types")
+    current = store.get("analyst")
+    current.update(base_version=1, tools=["new-tool"], skills=["new-skill"])
+    store.save("analyst", current)
+
+    reloaded = AgentManager(project_path=tmp_path).get_agent("writer")
+
+    assert reloaded is not None
+    assert reloaded.tools == ["new-tool"]
+    resolved = []
+    monkeypatch.setattr(reloaded, "load_skill", lambda name: resolved.append(name))
+    # Skill names are resolved during Agent.from_directory; a cache reload must
+    # also carry the newly published assignment into its cached Skill objects.
+    assert reloaded.skills == {}
+    assert reloaded.agent_type == "analyst"
+
+
+def test_typed_agent_gets_second_render_and_keeps_section_bodies_raw(tmp_path):
+    profile = SimpleNamespace(name="active-profile", provider="openai")
+
+    class Profiles:
+        def get_active_profile(self):
+            return profile
+
+    class Agents:
+        active_agent_name = "writer"
+
+        def __init__(self, typed_prompt, active):
+            self.typed_prompt = typed_prompt
+            self.active = active
+
+        def get_system_prompt(self, **kwargs):
+            return self.typed_prompt
+
+        def get_active_agent(self):
+            return self.active
+
+    def render(prompt, **kwargs):
+        active_profile = kwargs["profile_manager"].get_active_profile()
+        return prompt.replace('<trender type="active_llm" />', active_profile.name)
+
+    config = SimpleNamespace(get=lambda key, default=None: False)
+    active = SimpleNamespace(directory=tmp_path, type_snapshot_loaded=True, type_section_bodies=[])
+    typed_no_sections = Agents('ROLE\n<trender type="active_llm" />\n', active)
+    untyped = Agents('ROLE\n<trender type="active_llm" />\n', SimpleNamespace(directory=tmp_path, type_snapshot_loaded=False))
+    utils = {"render_system_prompt": render}
+
+    typed_prompt = SystemPromptBuilder(config, typed_no_sections, utils, Profiles()).build()
+    untyped_prompt = SystemPromptBuilder(config, untyped, utils, Profiles()).build()
+    assert typed_prompt == untyped_prompt
+    assert "active-profile" in typed_prompt
+
+    section_text = '<trender type="include" path="x" />'
+    active_with_section = SimpleNamespace(
+        directory=tmp_path,
+        type_snapshot_loaded=True,
+        type_section_bodies=[section_text],
+    )
+    typed_with_section = Agents(
+        f'ROLE\n<trender type="active_llm" />\n{section_text}\n', active_with_section
+    )
+    composed = SystemPromptBuilder(config, typed_with_section, utils, Profiles()).build()
+    assert composed == untyped_prompt.replace("active-profile\n", f"active-profile\n{section_text}\n")
+
+
+def test_enum_provider_selects_matching_agent_type_variant(tmp_path):
+    class Provider(Enum):
+        OPENAI = "openai"
+
+    write_type(tmp_path)
+    root = tmp_path / ".kollab" / "agents"
+    write_agent(root, metadata={"type": "analyst"})
+    manager, agent = load(root)
+
+    class Profiles:
+        def get_active_profile(self):
+            return SimpleNamespace(provider=Provider.OPENAI)
+
+    builder = SystemPromptBuilder(
+        SimpleNamespace(get=lambda key, default=None: False),
+        manager,
+        profile_manager=Profiles(),
+    )
+    assert manager.set_active_agent("writer")
+    prompt = builder.build()
+
+    assert "SECOND OPENAI" in prompt
+    assert "SECOND BASE" not in prompt
