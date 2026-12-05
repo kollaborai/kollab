@@ -159,7 +159,8 @@ def test_the_agent_exiting_ends_the_callers_connection():
         reader, writer = await asyncio.open_unix_connection(path)
         assert await reader.readline() == b"hello\n"
         await _settle(lambda: pair.agent_writers)
-        pair.agent_writers[0].close()
+        agent_writer = pair.agent_writers[0]
+        agent_writer.close()
         assert await asyncio.wait_for(reader.read(), 3.0) == b""
         await _settle(lambda: not pair.mac._channels and not pair.server._channels)
         await pair.stop()
