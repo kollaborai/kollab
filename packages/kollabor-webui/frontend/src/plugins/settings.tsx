@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { EngineApi } from "@/api";
 import { FieldRenderer, serializeDraft, type Draft } from "@/components/panels/FieldRenderer";
 import { Button } from "@/components/ui/button";
@@ -399,7 +399,6 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
 export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirtyChange?: (count: number) => void }) {
   const snapshot = usePlugins();
   const inventory = usePluginInventory();
-  const listId = useId();
   const [operation, setOperation] = useState<{ action: "install" | "update"; pluginId?: string } | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [selectedDraftCount, setSelectedDraftCount] = useState(0);
@@ -461,21 +460,17 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
               {group.title === "Installed" && !group.entries.length && snapshot.listed && !inventory.error && !snapshot.off ? (
                 <p className="text-muted-foreground mb-2 text-sm">No plugins yet.</p>
               ) : null}
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col overflow-hidden rounded-xl bg-white/[0.035] py-1">
                 {group.entries.map((entry) => {
                   const key = entryKey(entry);
                   const isSelected = selected !== undefined && entryKey(selected) === key;
-                  const descriptionId = `${listId}-${entry.kind}-${entry.id}`;
-                  const failure = failureOf(entry, records.get(entryKey(entry)));
-                  const status = pluginStatus(entry, records.get(entryKey(entry)));
                   return (
                     <Button
                       key={key}
                       type="button"
-                      variant={isSelected ? "secondary" : "ghost"}
-                      className="h-auto min-h-12 w-full min-w-0 justify-between gap-3 rounded-lg bg-muted/30 px-3 py-2 text-left whitespace-normal hover:bg-muted/50"
+                      variant="ghost"
+                      className={`mx-1 h-auto min-h-10 min-w-0 justify-between gap-3 rounded-lg px-2.5 py-2 text-left whitespace-normal ${isSelected ? "bg-white/[0.1] text-foreground hover:bg-white/[0.1]" : "text-foreground/90 hover:bg-white/[0.04]"}`}
                       aria-label={entry.name}
-                      aria-describedby={descriptionId}
                       aria-pressed={isSelected}
                       disabled={busyPluginKey !== null}
                       onClick={() => {
@@ -491,19 +486,8 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                         }
                       }}
                     >
-                      <span className="flex min-w-0 flex-1 flex-col items-start">
-                        <span className="max-w-full truncate font-medium">{entry.name}</span>
-                        <span id={descriptionId} className="text-muted-foreground flex max-w-full flex-col items-start text-xs">
-                          <span>{status}</span>
-                          {entry.services.map((service) => (
-                            <span key={service.name} className="max-w-full break-words">
-                              {entry.services.length > 1 ? <span>{service.name}: </span> : null}
-                              <span>{serviceStatus(service, now)}</span>
-                            </span>
-                          ))}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-sm font-medium">{entry.enabled ? "On" : "Off"}</span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.name}</span>
+                      <span className="text-muted-foreground shrink-0 text-xs">{entry.enabled ? "On" : "Off"}</span>
                     </Button>
                   );
                 })}

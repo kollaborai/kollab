@@ -238,14 +238,15 @@ export function CronJobsPanel({ api }: { api: EngineApi }) {
         </div>
         <Button
           type="button"
-          variant="outline"
-          size="sm"
+          variant="ghost"
+          size="icon-sm"
           onClick={() => void load(true)}
           disabled={busy}
-          aria-label="Refresh cron jobs"
+          aria-label="Refresh"
+          title="Refresh"
+          className="text-muted-foreground hover:text-foreground"
         >
           {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" aria-hidden="true" />}
-          Refresh
         </Button>
       </div>
       {error ? (

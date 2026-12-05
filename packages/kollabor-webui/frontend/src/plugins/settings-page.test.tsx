@@ -432,7 +432,7 @@ describe("plugin settings page", () => {
       error: "Plugin metadata could not be loaded",
     }]);
 
-    expect(markup.match(/Failed to Load/g)).toHaveLength(2);
+    expect(markup.match(/Failed to Load/g)).toHaveLength(1);
     expect(markup).not.toContain(">Failed</span>");
   });
 
@@ -443,7 +443,7 @@ describe("plugin settings page", () => {
       services: [{ name: "worker", state: "stop-failed", error: "signal failed" }],
     }]);
 
-    expect(markup.match(/>Failed to Stop</g)).toHaveLength(4);
+    expect(markup.match(/>Failed to Stop</g)).toHaveLength(2);
     expect(markup).toContain('class="text-xs font-medium text-destructive">Failed to Stop</span>');
   });
 
@@ -473,7 +473,7 @@ describe("plugin settings page", () => {
     }]);
 
     expect(markup).toContain("Version: 2.3.4");
-    expect(markup.match(/Shadowed by a Dev Folder/g)).toHaveLength(2);
+    expect(markup.match(/Shadowed by a Dev Folder/g)).toHaveLength(1);
   });
 
   it("does not offer an enable switch for an always-on development plugin", async () => {
