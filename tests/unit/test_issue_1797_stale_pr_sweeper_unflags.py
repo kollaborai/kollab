@@ -1,7 +1,8 @@
 """Regression coverage for stale-label removal (issue #1797)."""
 
 import importlib.util
-from datetime import timedelta
+import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -16,7 +17,7 @@ def _load():
 
 
 sweeper = _load()
-NOW = sweeper.datetime(2026, 11, 3, 12, 0, tzinfo=sweeper.timezone.utc)
+NOW = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)
 
 
 def _pr(number, *, last_commit, labels=None):
@@ -28,6 +29,13 @@ def _pr(number, *, last_commit, labels=None):
         ],
         "reviews": [],
         "labels": labels or [],
+        "title": f"PR {number}",
+        "isDraft": False,
+        "body": None,
+        "headRefOid": f"head-{number}",
+        "mergeStateStatus": "CLEAN",
+        "mergeable": "MERGEABLE",
+        "statusCheckRollup": [],
     }
 
 
@@ -59,3 +67,50 @@ def test_no_stale_exemption_keeps_even_a_fresh_stale_label_untouched():
     )
 
     assert sweeper.stale_label_action(pr, NOW, days=5) == "keep"
+
+
+
+def test_live_sweep_removes_recent_label_and_lists_removal(monkeypatch, tmp_path, capsys):
+    recent = _pr(
+        1450,
+        last_commit=NOW - timedelta(days=1),
+        labels=[{"name": "status/stale"}],
+    )
+    inactive = _pr(
+        1451,
+        last_commit=NOW - timedelta(days=6),
+        labels=[{"name": "status/stale"}],
+    )
+    exempt = _pr(
+        1452,
+        last_commit=NOW - timedelta(days=1),
+        labels=[{"name": "status/stale"}, {"name": "status/no-stale"}],
+    )
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(sweeper, "datetime", FrozenDateTime)
+    monkeypatch.setattr(sweeper, "fetch_open_prs", lambda repo: [recent, inactive, exempt])
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(sweeper.subprocess, "run", fake_run)
+    digest_path = tmp_path / "digest.md"
+
+    assert sweeper.main(["--repo", "owner/repo", "--digest", str(digest_path)]) == 0
+
+    assert len(calls) == 1
+    assert calls[0][0:3] == ["gh", "pr", "edit"]
+    assert "1450" in calls[0]
+    assert "--remove-label" in calls[0]
+    digest = digest_path.read_text(encoding="utf-8")
+    assert "## Stale labels removed" in digest
+    assert "#1450" in digest
+    assert "#1451" not in digest.split("## Stale labels removed", 1)[1]
+    assert "flag summary" in capsys.readouterr().out
