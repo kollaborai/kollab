@@ -63,6 +63,7 @@ export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: 
   const targetRef = useRef("");
   const generationRef = useRef(0);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingRef = useRef(0);
   const target = `${agent}\u0000${workspace}`;
 
   const read = useCallback(async (agentName: string, folder: string, generation: number) => {
@@ -120,12 +121,16 @@ export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: 
     const clickedAgent = agent;
     const clickedWorkspace = workspace;
     const generation = generationRef.current;
+    pendingRef.current += 1;
     const save = async () => {
       try {
         await api.updateAgentDefinition(clickedAgent, { skills: next, scope: "project", workspace: clickedWorkspace });
       } catch (reason) {
-        await read(clickedAgent, clickedWorkspace, generation);
+        // A later click is still saving the list on screen; re-read only when no save is left behind this one.
+        if (pendingRef.current === 1) await read(clickedAgent, clickedWorkspace, generation);
         if (targetRef.current === clickedTarget && generationRef.current === generation) setError(messageOf(reason));
+      } finally {
+        pendingRef.current -= 1;
       }
     };
     queueRef.current = queueRef.current.then(save, save);
