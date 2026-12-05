@@ -44,5 +44,7 @@ const app = path.join(phone, "app");
 mkdirSync(app, { recursive: true });
 const phoneApp = await bundle("phone-app");
 writeFileSync(path.join(app, "phone-app.js.gz"), gzipSync(phoneApp.js, { level: 9 }));
+// Older deployed loaders still verify and mount the uncompressed stylesheet.
 writeFileSync(path.join(app, "phone-app.css"), phoneApp.css ?? "");
+writeFileSync(path.join(app, "phone-app.css.gz"), gzipSync(phoneApp.css ?? "", { level: 9 }));
 rmSync(scratch, { recursive: true });
