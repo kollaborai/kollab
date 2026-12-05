@@ -616,6 +616,13 @@ export async function launchAcceptanceBrowser() {
   });
 }
 
+export async function pickModel(page, profile, model) {
+  const picker = page.getByRole("dialog");
+  await picker.getByRole("button", { name: profile, exact: true }).click();
+  await picker.getByRole("group", { name: profile, exact: true })
+    .getByRole("option", { name: model }).click();
+}
+
 async function main() {
   const captureCodeHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
   console.log(`Learn browser acceptance code head: ${captureCodeHead}`);
@@ -680,8 +687,7 @@ async function main() {
     await discoveryWarning.getByRole("button", { name: "Retry" }).click();
     await discoveryWarning.waitFor({ state: "hidden" });
     assert.equal(fixtures.refreshRequests(), 1);
-    await shell.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(shell.page, "review", /claude-haiku/);
     await shell.page.locator("#new-session-gem").click();
     await shell.page.getByRole("option", { name: /Local Coder/ }).click();
     const createWait = fixtures.createRequest;
