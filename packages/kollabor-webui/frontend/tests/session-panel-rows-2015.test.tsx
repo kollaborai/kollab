@@ -104,10 +104,10 @@ describe("right panel rows (#2015)", () => {
     expect(host.textContent).toContain("Confirm All");
     expect(host.textContent).toContain("Auto-Approve Edits");
     expect(host.textContent).toContain("Trust All");
-    expect(host.querySelector('[aria-label="Approval modes"] [aria-pressed="true"]')?.textContent).toContain("Default");
+    expect(host.querySelector('[aria-label="Approval mode"] [aria-pressed="true"]')?.textContent).toContain("Default");
     await act(async () => button("Trust All")!.click());
     expect(setApprovalMode).toHaveBeenCalledWith("s1", "trust_all");
-    expect(host.querySelector('[aria-label="Approval modes"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Approval mode"]')).toBeNull();
   });
 
   it("shows New Chat instead of Clear History and runs the existing clear-history action", async () => {

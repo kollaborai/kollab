@@ -106,7 +106,7 @@ describe("session panel context design (#2015)", () => {
   it("marks the current approval mode with a check and leaves other rows icon-free", async () => {
     await mount();
     await act(async () => button("Approval mode: Default")!.click());
-    const options = host.querySelector('[aria-label="Approval modes"]');
+    const options = host.querySelector('[aria-label="Approval mode"]');
     const current = options?.querySelector('[aria-pressed="true"]');
     const other = [...(options?.querySelectorAll('[aria-pressed="false"]') ?? [])];
     expect(current?.textContent).toContain("Default");
