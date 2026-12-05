@@ -41,6 +41,14 @@ it("loads the history once when it mounts with a refresh signal already set", as
   expect(host.textContent).not.toContain("Refreshing");
 });
 
+it("opens no event stream of its own; App's stream drives refreshSignal", async () => {
+  const api = makeApi();
+  await act(async () => {
+    root.render(<TrajectoryView api={api} sessionId="s1" refreshSignal={3} />);
+  });
+  expect(api.streamEvents).not.toHaveBeenCalled();
+});
+
 it("reloads once for each later refresh signal", async () => {
   const api = makeApi();
   await act(async () => {
