@@ -1,6 +1,6 @@
 {
   "id": "profiles",
-  "title": "Provider profiles",
+  "title": "Provider Profiles",
   "summary": "Select the provider connection, model and request settings for a session without changing the agent's instructions.",
   "workflows": [
     {
@@ -9,15 +9,15 @@
       "summary": "Browse and activate a configured loadout before starting work.",
       "entry": {
         "ui": [
-          "Session Options",
+          "Agent button",
           "Manage Profiles"
         ],
         "command": "/llm",
-        "prerequisite": "Open Session Options with the sliders button beside + in the sidebar."
+        "prerequisite": "Open the Agent button (the person icon) at the top of the sidebar."
       },
       "steps": [
         {
-          "action": "Open Session Options → Model and choose a configured model/profile before starting a session."
+          "action": "Open the Agent button → Model and choose a configured model/profile before starting a session."
         },
         {
           "action": "Use Manage Profiles to inspect its provider, endpoint, model and reasoning effort.",
@@ -67,7 +67,7 @@
       "summary": "Keep a connection’s stored configuration while giving the copy its own name.",
       "entry": {
         "ui": [
-          "Session Options",
+          "Agent button",
           "Manage Profiles"
         ]
       },

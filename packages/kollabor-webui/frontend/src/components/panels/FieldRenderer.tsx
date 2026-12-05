@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { ProviderMark } from "@/components/shell/CliBadge";
 import { optionLabel } from "./panel-model";
 
 /** Unsaved edits by field path. `null` on a secret field means "clear it". */
@@ -310,7 +311,10 @@ export function FieldRenderer({
           <SelectContent>
             {options.map((option) => (
               <SelectItem key={option} value={toItem(option)}>
-                {optionLabel(field, option) || "(default)"}
+                <span className="flex items-center gap-2">
+                  {/provider/i.test(`${field.path} ${field.label}`) ? <ProviderMark label={optionLabel(field, option) || option} on={option === current} /> : null}
+                  <span>{optionLabel(field, option) || "(default)"}</span>
+                </span>
               </SelectItem>
             ))}
           </SelectContent>

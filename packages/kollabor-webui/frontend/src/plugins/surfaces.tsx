@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
+import { MENU_COLORS, MenuHoverCard } from "@/components/shell/MenuHoverCard";
 import { PanelDialogSurface } from "@/components/panels/PanelDialogSurface";
 import { cn } from "@/lib/utils";
 import { openTarget, retryPlugin } from "./loader";
@@ -75,19 +76,22 @@ function PluginMenuRow({
   });
   const { text, hint } = rowCount(record, fetched.data);
   const Icon = pluginIcon(row.icon);
+  // A plugin row's card: its own label and icon, and the plugin it comes from; the count hint rides under it.
+  const card = { title: row.label, description: `Added by the ${record.name} plugin.`, icon: Icon, color: MENU_COLORS.tool };
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className={cn(className, "pointer-coarse:min-h-11")}
-      title={hint || undefined}
-      onClick={onClick}
-    >
-      <Icon className="size-3.5" />
-      <span className="min-w-0 truncate">{row.label}</span>
-      {text ? <span className="text-muted-foreground ml-auto shrink-0 tabular-nums">{text}</span> : null}
-    </Button>
+    <MenuHoverCard card={card} status={hint || undefined}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={cn(className, "pointer-coarse:min-h-11")}
+        onClick={onClick}
+      >
+        <Icon className="size-3.5" />
+        <span className="min-w-0 truncate">{row.label}</span>
+        {text ? <span className="text-muted-foreground ml-auto shrink-0 tabular-nums">{text}</span> : null}
+      </Button>
+    </MenuHoverCard>
   );
 }
 
