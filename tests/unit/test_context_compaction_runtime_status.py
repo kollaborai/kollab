@@ -156,13 +156,13 @@ def test_threshold_source_reports_an_explicit_override_bounded_by_window() -> No
         plugin.config.values["plugins.context_compaction.token_threshold_k"] = manual_k
         snapshot = plugin.get_runtime_status_snapshot()
         assert snapshot["automatic_compaction_threshold_tokens"] == expected_threshold
-        assert snapshot["threshold_source"] == "manual"
+        assert snapshot["threshold_source"] == "config"
 
     plugin = _plugin(context_window=None, input_tokens=60_000)
     plugin.config.values["plugins.context_compaction.token_threshold_k"] = 50
     snapshot = plugin.get_runtime_status_snapshot()
     assert snapshot["automatic_compaction_threshold_tokens"] == 50_000
-    assert snapshot["threshold_source"] == "manual"
+    assert snapshot["threshold_source"] == "config"
 
 
 def test_snapshot_reports_effective_session_compaction_enablement() -> None:
