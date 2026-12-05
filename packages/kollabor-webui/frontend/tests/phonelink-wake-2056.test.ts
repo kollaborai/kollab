@@ -49,6 +49,7 @@ describe("PhoneLink wake and replay behavior (#2056)", () => {
         { event: "wake_probe" },
         expect.any(AbortSignal),
         2000,
+        "wake",
       );
       expect(socket.close).toHaveBeenCalledTimes(1);
     } finally {

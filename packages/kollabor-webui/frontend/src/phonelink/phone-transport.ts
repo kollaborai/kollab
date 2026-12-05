@@ -145,7 +145,7 @@ const lost = () =>
  */
 // Separate quotas keep chat/event requests available during a three-packet
 // media window, with a fourth call slot reserved for close/control operations.
-type RequestLane = "normal" | "call" | "stream";
+type RequestLane = "normal" | "call" | "stream" | "wake";
 
 export type CallPacket = {
   op: "call_open" | "call_tick" | "call_close";
@@ -203,14 +203,14 @@ export class ReplySequenceWindow {
   }
 }
 
-// Six requests at most by default: two normal and four call operations. This
-// matches the per-peer dispatch budget of a computer that names no lanes. A
-// computer that does (#2021) widens the normal lane and adds one for reads that
-// wait on a stream, so an idle event stream never holds up another request.
+// Six user requests at most by default: two normal and four call operations.
+// A reserved wake slot stays available for a liveness probe. A computer that
+// names lanes (#2021) widens normal and adds stream reads, so an idle event
+// stream never holds up another request.
 // Waiters stay FIFO within each lane.
 export class RequestSlots {
-  private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0 };
-  private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0 };
+  private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0, wake: 0 };
+  private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0, wake: 1 };
   private waiters: Array<{
     lane: RequestLane;
     wake: () => void;
@@ -235,6 +235,7 @@ export class RequestSlots {
       normal: named ? (normal as number) : 2,
       call: 4,
       stream: named ? (stream as number) : 0,
+      wake: 1,
     };
     // Wider lanes admit requests that were already waiting.
     this.waiters = this.waiters.filter((waiter) => {
@@ -839,7 +840,13 @@ export class PhoneTransport {
       const probe = new AbortController();
       const probeTimeout = setTimeout(() => probe.abort(lost()), 2000);
       try {
-        await this.request("phone_diagnostic", { event: "wake_probe" }, probe.signal, 2000);
+        await this.request(
+          "phone_diagnostic",
+          { event: "wake_probe" },
+          probe.signal,
+          2000,
+          "wake",
+        );
         return;
       } catch {
         this.closeSocket(socket);
