@@ -3215,6 +3215,10 @@ class RelayAgentBridge:
                     self._cache[cache_key] = cached
                 rows.extend(cached[1])
             except (RelayError, TimeoutError) as exc:
+                if requested == peer_key:
+                    # A targeted lookup is incomplete when its peer cannot be
+                    # reached; do not report that as an authoritative absence.
+                    raise
                 # Cached reads never refresh, so a device that stopped answering
                 # would be listed for as long as the mesh remembers its key.
                 if cached and time.monotonic() - cached[0] > DIRECTORY_STALE_SECONDS:
