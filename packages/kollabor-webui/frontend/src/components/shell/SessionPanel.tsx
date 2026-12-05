@@ -714,16 +714,18 @@ export function SessionPanel({
               </TooltipIconButton>
               {views.map(([id, label, Icon]) => (
                 <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
-                  <TooltipIconButton
-                    tooltip={label}
-                    side="left"
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={label}
                     aria-pressed={view === id}
                     data-testid={`${id}-tab`}
                     className={cn("size-7 p-1.5", view === id ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
                     onClick={() => onViewChange(id)}
                   >
                     <Icon className="size-4" />
-                  </TooltipIconButton>
+                  </Button>
                 </MenuHoverCard>
               ))}
             </>
