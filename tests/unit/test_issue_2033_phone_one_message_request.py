@@ -27,7 +27,12 @@ async def phone_session(setup_link, **capabilities):
     reply = await phone.request(
         host.public_key,
         "phone_session",
-        {"public_key": private.public_key.encode().hex(), "coalesce_reads": True, "zero_body_autorun": True, **capabilities},
+        {
+            "public_key": private.public_key.encode().hex(),
+            "coalesce_reads": True,
+            "zero_body_autorun": True,
+            **capabilities,
+        },
     )
     shared = Box(private, PublicKey(bytes.fromhex(reply["public_key"]))).shared_key()
     outgoing, incoming = session_keys(shared, host._session_id, phone._session_id)
