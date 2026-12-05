@@ -97,6 +97,9 @@ def _private_prompt_compositions(monkeypatch, tmp_path_factory):
 @pytest.fixture
 def no_unclosed_resources():
     """Fail when a test leaves a ResourceWarning-producing resource unclosed."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResourceWarning)
+        gc.collect()  # what earlier tests on this worker left is not this test's leak
     yield
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
