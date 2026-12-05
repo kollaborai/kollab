@@ -3036,7 +3036,7 @@ class RelayAgentBridge:
                         raise RelayError("secure directory transport is unavailable")
                     try:
                         result = await self.secure_transport.request(
-                            peer_key, "directory", {"agent_type": True}, timeout=3
+                            peer_key, "directory", {"agent_type": True}, timeout=10
                         )
                     except RelayError as exc:
                         # Older peers reject the extended shape at their
@@ -3048,7 +3048,7 @@ class RelayAgentBridge:
                         ) != "peer_application":
                             raise
                         result = await self.secure_transport.request(
-                            peer_key, "directory", {}, timeout=3
+                            peer_key, "directory", {}, timeout=10
                         )
                     agents = result.get("agents")
                     if not isinstance(agents, list) or len(agents) > MAX_DIRECTORY:
