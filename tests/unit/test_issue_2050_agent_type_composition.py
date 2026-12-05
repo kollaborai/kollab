@@ -123,7 +123,7 @@ def test_section_text_is_not_rendered_as_template(tmp_path, monkeypatch):
 def test_missing_type_falls_back_to_untyped_and_warns_once(tmp_path, caplog):
     write_type(tmp_path)
     root = tmp_path / ".kollab" / "agents"
-    folder = write_agent(root, metadata={"type": "analyst"})
+    write_agent(root, metadata={"type": "analyst"})
     manager, agent = load(root)
     import shutil
 
