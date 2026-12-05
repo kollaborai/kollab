@@ -36,7 +36,8 @@ Routes are added to the engine agents router:
   `{name, system_prompt, description, tools, skills, layer}`. `workspace` is
   optional and defaults to the engine's folder. `system_prompt` is the raw
   UTF-8 text of `system_prompt.md`; absent metadata fields are `null` for
-  `description` and `[]` for `tools` and `skills`. `layer` is `project`,
+  `description` and `tools`, and `[]` for `skills`. A present `tools` value
+  must be a list of strings. `layer` is `project`,
   `global`, or `bundled`.
 - `PUT /agents/bundles/{name}/prompt` accepts
   `{text, scope, workspace?}` and returns the selected layer and saved prompt.
@@ -49,6 +50,9 @@ Routes are added to the engine agents router:
   across bundled, global, and project skill roots, with project taking
   precedence over global and global over bundled. Descriptions come from the
   `SKILL.md` frontmatter.
+- `GET /tools` returns `{tools: [{name, description, category}], count}` for
+  every registered built-in tool definition, sorted by canonical name. The
+  catalog does not vary by workspace or native-schema exposure settings.
 
 For both write routes, `scope` is `global` or `project`. Global writes target
 `~/.kollab/agents/<name>/`; project writes target

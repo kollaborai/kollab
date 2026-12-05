@@ -52,6 +52,7 @@ import { SessionSettings } from "./SessionSettings";
 import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentSkills } from "./AgentSkills";
+import { AgentTools } from "./AgentTools";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
 import { PanelDialogSurface } from "./PanelDialogSurface";
 import {
@@ -904,11 +905,14 @@ export function PanelHost({
 
   const scope = <ScopeToggle options={[{ id: "app", label: "App Settings" }, { id: "agent", label: "Agent Settings" }] as const} value={mode} onChange={(next) => onModeChange?.(next)} />;
   const hasSkillTarget = !!session.agent && !!session.workspace;
+  const hasToolTarget = !!session.agent && !!session.workspace;
   const agentAreas = appearance
-    ? AGENT_SETTINGS_TABS.filter((area) => area.id !== "skills" || hasSkillTarget)
-    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget));
+    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget))
+    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget));
   const shownAgentTab = agentTab === "appearance" && !appearance
     ? "session"
+    : agentTab === "tools" && !hasToolTarget
+      ? "session"
     : agentTab === "skills" && !hasSkillTarget
       ? "session"
       : agentTab;
@@ -917,7 +921,11 @@ export function PanelHost({
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
       caption={<DialogDescription className="truncate text-xs">For {displayName || session.identity || "Agent"}</DialogDescription>}>
-      {shownAgentTab === "skills" && hasSkillTarget ? (
+      {shownAgentTab === "tools" && hasToolTarget ? (
+        <div role="tabpanel" aria-label="Tools" className="flex min-h-0 flex-1 flex-col">
+          <AgentTools api={api} agent={session.agent!} workspace={session.workspace!} displayName={displayName || session.identity || "Agent"} />
+        </div>
+      ) : shownAgentTab === "skills" && hasSkillTarget ? (
         <div role="tabpanel" aria-label="Skills" className="flex min-h-0 flex-1 flex-col">
           <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
         </div>

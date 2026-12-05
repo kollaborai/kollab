@@ -559,11 +559,11 @@ async def get_agent_definition(
     metadata_path = _within(agent_dir / "agent.json", tier_root, "agent metadata")
     metadata = _read_agent_metadata(metadata_path)
     description = metadata.get("description")
-    tools = metadata.get("tools", [])
+    tools = metadata.get("tools")
     skills = metadata.get("skills", [])
     if description is not None and not isinstance(description, str):
         raise HTTPException(status_code=500, detail="Agent description must be a string")
-    if not isinstance(tools, list) or not all(isinstance(item, str) for item in tools):
+    if tools is not None and (not isinstance(tools, list) or not all(isinstance(item, str) for item in tools)):
         raise HTTPException(status_code=500, detail="Agent tools must be a list of strings")
     if not isinstance(skills, list) or not all(isinstance(item, str) for item in skills):
         raise HTTPException(status_code=500, detail="Agent skills must be a list of strings")
@@ -699,3 +699,15 @@ async def list_skills(
             }
     result = sorted(skills.values(), key=lambda item: item["name"])
     return {"skills": result, "count": len(result)}
+
+
+@skills_router.get("/tools")
+async def list_tools() -> Dict[str, Any]:
+    """List every built-in tool definition available to agent bundles."""
+    from kollabor_agent.tool_registry import get_registry
+
+    tools = [
+        {"name": tool.name, "description": tool.description, "category": tool.category}
+        for tool in get_registry().list()
+    ]
+    return {"tools": tools, "count": len(tools)}
