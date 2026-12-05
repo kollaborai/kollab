@@ -207,6 +207,7 @@ const mainConfig = defineConfig({
     // Vitest suites; Node's built-in test runner remains for older tests.
     maxWorkers: 4,
     include: [
+      "tests/sidebar-footer-2003.test.tsx",
       "tests/**/*.test.ts",
       "tests/**/*.test.tsx",
       "tests/**/*.test.mjs",
