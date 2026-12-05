@@ -93,7 +93,7 @@ describe("TrajectoryView history loading (#2054)", () => {
       before: "cursor-older",
     }));
     expect(host.textContent).toContain("2 of 2 records");
-    const rows = [...host.querySelectorAll('[role="row"]')].map((row) => row.textContent ?? "");
+    const rows = [...host.querySelectorAll("[data-record-id]")].map((row) => row.textContent ?? "");
     expect(rows.findIndex((text) => text.includes("older"))).toBeLessThan(
       rows.findIndex((text) => text.includes("newer")),
     );
