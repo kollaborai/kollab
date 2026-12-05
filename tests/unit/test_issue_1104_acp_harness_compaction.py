@@ -429,7 +429,7 @@ class TestExplicitThresholdWins(unittest.TestCase):
 
     def test_explicit_global_threshold_beats_the_272k_cap(self):
         plugin = self._native(1_000_000, {"plugins.context_compaction.token_threshold_k": 500})
-        self.assertEqual(plugin._get_token_threshold_details(), (500_000, "manual"))
+        self.assertEqual(plugin._get_token_threshold_details(), (500_000, "config"))
 
     def test_unset_threshold_is_automatic_and_capped_at_272k(self):
         plugin = self._native(1_000_000)
@@ -437,19 +437,19 @@ class TestExplicitThresholdWins(unittest.TestCase):
 
     def test_explicit_threshold_never_exceeds_the_real_window(self):
         plugin = self._native(300_000, {"plugins.context_compaction.token_threshold_k": 500})
-        self.assertEqual(plugin._get_token_threshold_details(), (300_000, "manual"))
+        self.assertEqual(plugin._get_token_threshold_details(), (300_000, "config"))
 
     def test_loadout_threshold_beats_global_and_the_cap(self):
         settings = {"plugins.context_compaction.token_threshold_k": 150, **_loadouts(500)}
         plugin = self._native(1_000_000, settings)
         plugin._profile_manager = _session_on("acp-claude")
-        self.assertEqual(plugin._get_token_threshold_details(), (500_000, "manual"))
+        self.assertEqual(plugin._get_token_threshold_details(), (500_000, "loadout"))
 
     def test_unset_loadout_threshold_falls_back_to_the_global_one(self):
         settings = {"plugins.context_compaction.token_threshold_k": 150, **_loadouts(None)}
         plugin = self._native(1_000_000, settings)
         plugin._profile_manager = _session_on("acp-claude")
-        self.assertEqual(plugin._get_token_threshold_details(), (150_000, "manual"))
+        self.assertEqual(plugin._get_token_threshold_details(), (150_000, "config"))
 
     def test_loadout_and_global_unset_is_automatic(self):
         plugin = self._native(1_000_000, _loadouts(None))
@@ -475,7 +475,7 @@ class TestSessionLoadoutThreshold(unittest.TestCase):
         plugin, _llm, _acp = _plugin(settings)
         plugin._get_context_window_tokens = lambda: 1_000_000
         plugin._profile_manager = _session_on("acp-claude-500k")
-        self.assertEqual(plugin._get_token_threshold_details(), (500_000, "manual"))
+        self.assertEqual(plugin._get_token_threshold_details(), (500_000, "loadout"))
 
     def test_a_loadout_threshold_does_not_follow_the_session_to_another_profile(self):
         settings = {
