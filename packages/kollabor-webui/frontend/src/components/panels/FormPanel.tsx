@@ -9,7 +9,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { FieldRenderer, type Draft } from "./FieldRenderer";
 import { confirmStep } from "./confirm";
-import { displayTitle, savePaths, titleCase } from "./panel-model";
+import { savePaths, titleCase } from "./panel-model";
 
 function matches(field: PanelField, q: string): boolean {
   return [field.label, field.help, field.path].some((text) =>
@@ -176,7 +176,7 @@ export function FormPanel({
                         section.fields.some((f) => f.path in errors) && "text-destructive",
                       )}
                     >
-                      <span className="min-w-0 flex-1 break-words">{displayTitle(section.title)}</span>
+                      <span className="min-w-0 flex-1 break-words">{section.title}</span>
                       <span className={cn("shrink-0 text-xs font-normal", changed ? "text-highlight" : "text-muted-foreground")}>
                         {changed ? `${changed} changed` : section.fields.length}
                       </span>
@@ -240,7 +240,7 @@ export function FormPanel({
               >
                 <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium select-none [&::-webkit-details-marker]:hidden">
                   <ArrowRight2Filled className="size-4 shrink-0 transition-transform group-open:rotate-90" />
-                  <span className="min-w-0 flex-1 break-words">{displayTitle(section.title)}</span>
+                  <span className="min-w-0 flex-1 break-words">{section.title}</span>
                   {changed ? (
                     <Badge variant="secondary">{changed} changed</Badge>
                   ) : null}

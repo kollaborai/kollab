@@ -141,20 +141,11 @@ export function panelCommandRequest(
   return null;
 }
 
-const MINOR_WORDS = /(?<=\s)(A|An|And|As|At|By|For|In|Of|On|Or|The|To|Via|With)(?=\s)/g;
-
-/** Title Case as people write it: minor words inside a label stay lowercase. */
-export function displayTitle(text: string): string {
-  return text.replace(MINOR_WORDS, (word) => word.toLowerCase());
-}
-
 export function titleCase(id: string): string {
-  return displayTitle(
-    id
-      .replace(/[-_]+/g, " ")
-      .trim()
-      .replace(/\b\w/g, (char) => char.toUpperCase()),
-  );
+  return id
+    .replace(/[-_]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 /** An agent bundle's name for people ("creative-writer" reads "Creative Writer"); none is the default one. The API keeps the id. */
