@@ -1,0 +1,146 @@
+# Agent Definition API
+
+Issue: #1677  
+Status: Approved  
+Owner: Engine
+
+## Problem
+
+The Web UI can list launchable agent bundles but cannot inspect or edit an
+individual agent's prompt, tools, or skills. The approved Agent Settings design
+needs one engine contract for those fields.
+
+## Goal and non-goals
+
+The engine reads the effective agent definition, edits its system prompt and
+editable metadata, and lists skills available to the selected workspace. The
+first edit of a bundled definition creates a user-owned copy; bundled files are
+never changed.
+
+This API does not implement Agent Types CRUD, per-agent MCP servers, plugins, or
+Web UI components.
+
+## What people see
+
+The Web UI can load an agent's raw `system_prompt.md`, description, tools,
+skills, and the tier supplying the definition. Edits select global scope or
+project scope. The response says whether `project`, `global`, or `bundled`
+answered a read. A running session keeps its current prompt until it rebuilds
+it through the existing `POST /sessions/{id}/system-prompt` route.
+
+## Contract
+
+Routes are added to the engine agents router:
+
+- `GET /agents/bundles/{name}?workspace=<absolute-folder>` returns
+  `{name, system_prompt, description, tools, skills, layer}`. `workspace` is
+  optional and defaults to the engine's folder. `system_prompt` is the raw
+  UTF-8 text of `system_prompt.md`; absent metadata fields are `null` for
+  `description` and `[]` for `tools` and `skills`. `layer` is `project`,
+  `global`, or `bundled`.
+- `PUT /agents/bundles/{name}/prompt` accepts
+  `{text, scope, workspace?}` and returns the selected layer and saved prompt.
+- `PUT /agents/bundles/{name}/definition` accepts
+  `{description?, tools?, skills?, scope, workspace?}` and returns the merged
+  definition and selected layer. Omitted editable properties remain unchanged;
+  unknown `agent.json` keys are preserved.
+- `GET /skills?workspace=<absolute-folder>` returns
+  `{skills: [{name, description, layer}], count}`. Skills are resolved by name
+  across bundled, global, and project skill roots, with project taking
+  precedence over global and global over bundled. Descriptions come from the
+  `SKILL.md` frontmatter.
+
+For both write routes, `scope` is `global` or `project`. Global writes target
+`~/.kollab/agents/<name>/`; project writes target
+`<workspace>/.kollab/agents/<name>/` and require a workspace. If the effective
+definition is bundled, the first write copies its agent directory into the
+chosen target before applying the edit. An existing target definition is used
+as the copy source when present; otherwise the effective resolved definition
+is copied. The agent directory contents are copied without following links
+outside their source root, and existing target files are preserved before the
+requested file is changed. Python package artifacts (`__init__.py` and
+`__pycache__/`) are not part of the copied agent definition. The bundled source
+is never a write target.
+
+When a copied prompt includes a missing relative `../_base/...` file, runtime
+include resolution checks the local, global, then bundled agent tier for that
+shared base file. A file already present at the prompt's direct tier-relative
+path wins, so an existing tier `_base` directory continues to replace matching
+base sections. Bundled fallback files remain in the installed bundle and
+receive updates with new releases; they are not copied into user agent folders.
+
+Names must be non-empty single path components and may not be `.` or `..`,
+contain `..`, `/`, `\\`, or NUL. Workspace paths pass the engine's
+`folder_or_400` validation. Every resolved target and source is checked to stay
+inside its expected root. Writes create parent directories as needed, acquire a
+`kollabor_config.file_lock` lock for the target, write a temporary sibling, and
+publish with atomic replace. Temporary files are removed on failure.
+
+Malformed payloads or names return HTTP 400; an invalid workspace returns the
+existing workspace validation error; unknown agents or skills return HTTP 404;
+filesystem or serialization failures return HTTP 500. The API does not expose
+arbitrary filesystem paths.
+
+## Scenarios
+
+- If an agent resolves from a project directory, then reads report `project`.
+- If no project or global copy exists, then a bundled read reports `bundled`.
+- If a bundled prompt is edited globally, then the bundle remains unchanged and
+  the global copy answers subsequent reads.
+- If a write selects project scope and a workspace, then the project copy
+  answers reads for that workspace and other workspaces remain unaffected.
+- If a definition update omits an unknown metadata key, then that key remains
+  in `agent.json`.
+- If a copied bundled prompt includes `../_base/base_prompt.md`, then the copy
+  renders the shared base prompt from the highest available agent tier without
+  freezing bundled files in the user folder.
+- If a tier already has the included `_base` file, then that file continues to
+  take precedence over lower tiers.
+- If a session already has a built prompt when a definition changes, then the
+  session keeps its prompt until it rebuilds through the existing session
+  system-prompt route.
+
+## Failure modes
+
+- Invalid agent names return HTTP 400 without touching the filesystem.
+- A workspace rejected by `folder_or_400` is not used for a read or write.
+- A path that resolves outside its root is rejected and never read or written.
+- An unknown agent returns HTTP 404.
+- An invalid JSON metadata file returns HTTP 500 without replacing it.
+- An invalid write payload returns HTTP 400 without publishing a partial file.
+- A failed temporary write or replace cleans up its temporary file when
+  possible and leaves the prior target intact.
+- An unknown or malformed skill is omitted from the catalog; failure to read a
+  skill does not hide other readable skills.
+
+## Decisions
+
+- **Bundled files are immutable.** The Agent Settings design allows editing
+  bundled agents, while shipped defaults must remain install-safe; edits use a
+  global or project copy.
+- **Writes are atomic and locked.** The engine may serve concurrent requests
+  and other Kollab processes; target updates use the config package's lock and
+  same-directory replacement.
+- **Reads use AgentManager resolution.** This preserves the local, global,
+  bundled precedence used by session creation.
+- **Running sessions are not silently rebuilt.** Existing session prompt
+  rebuild behavior remains the explicit boundary for applying changes.
+
+## Test plan
+
+Red-first engine route tests cover each read layer, bundled copy-on-write,
+global and project scopes, path traversal refusal, unknown metadata retention,
+and the merged skills catalog. Run the new test file 20 times, the engine
+package suite, Ruff on changed Python files, and `npx tsc --noEmit` in the
+Web UI frontend.
+
+## Docs and changelog fragment
+
+- This specification defines the API contract.
+- The engine route tests verify reads, writes, scopes, path containment, and
+  skills catalog behavior.
+- `changes/1677.added.md` records the shipped feature.
+
+## Open questions
+
+None.

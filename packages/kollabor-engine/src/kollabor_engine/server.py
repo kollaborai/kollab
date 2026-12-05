@@ -456,6 +456,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(setup_router)
 
     from .routes.agents import router as agents_router
+    from .routes.agents import skills_router
     from .routes.hub import router as hub_router
     from .routes.phonelink import router as phonelink_router
     from .routes.plugins import router as plugins_router
@@ -464,6 +465,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .routes.teams import router as teams_router
 
     app.include_router(agents_router)
+    app.include_router(skills_router)
     app.include_router(hub_router)
     app.include_router(phonelink_router)
     app.include_router(plugins_router)
