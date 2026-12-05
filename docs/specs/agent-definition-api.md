@@ -56,9 +56,9 @@ For both write routes, `scope` is `global` or `project`. Global writes target
 definition is bundled, the first write copies its agent directory into the
 chosen target before applying the edit. An existing target definition is used
 as the copy source when present; otherwise the effective resolved definition
-is copied. Only `system_prompt.md` is copied for prompt edits; `agent.json` is
-copied and merged for definition edits. The bundled source is never a write
-target.
+is copied. The agent directory contents are copied without following links
+outside their source root, and existing target files are preserved before the
+requested file is changed. The bundled source is never a write target.
 
 Names must be non-empty single path components and may not be `.` or `..`,
 contain `..`, `/`, `\\`, or NUL. Workspace paths pass the engine's

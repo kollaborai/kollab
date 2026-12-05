@@ -63,6 +63,8 @@ async def test_reads_project_global_and_bundled_layers(client):
     assert global_response.json()["system_prompt"] == "Global prompt"
     assert global_response.json()["layer"] == "global"
     assert global_response.json()["description"] == "global"
+    assert global_response.json()["tools"] == []
+    assert global_response.json()["skills"] == []
     assert project_response.status_code == 200
     assert project_response.json()["system_prompt"] == "Project prompt"
     assert project_response.json()["layer"] == "project"
@@ -145,6 +147,7 @@ async def test_definition_merge_keeps_unknown_agent_json_keys(client):
 
     assert response.status_code == 200
     stored = json.loads((target / "agent.json").read_text(encoding="utf-8"))
+    assert (target / "system_prompt.md").read_text(encoding="utf-8") == "Prompt"
     assert stored == {
         "description": "new",
         "tools": ["read"],
