@@ -609,18 +609,29 @@ export function SessionPanel({
             aria-label={`Approval mode: ${formatApprovalMode(mode)}`}
             aria-expanded={approvalOptionsOpen}
             aria-controls="approval-mode-options"
-            className={ROW}
+            className={cn(ROW, approvalOptionsOpen && "bg-accent text-accent-foreground")}
             onClick={() => setApprovalOptionsOpen((isOpen) => !isOpen)}
           >
             {mode === "trust_all" ? <ShieldSlashFilled className="size-3.5 text-amber-500" /> : <ShieldTickFilled className="size-3.5" />}
-            <span>{formatApprovalMode(mode)}</span>
+            <span className={mode === "trust_all" ? "text-amber-500" : undefined}>{formatApprovalMode(mode)}</span>
           </Button>
           {approvalOptionsOpen ? (
-            <div id="approval-mode-options" role="group" aria-label="Approval modes" className="bg-foreground/[0.04] flex flex-col gap-0.5 rounded-lg p-1">
+            <div id="approval-mode-options" role="group" aria-label="Approval mode" className="bg-foreground/[0.04] flex flex-col gap-0.5 rounded-lg p-1">
               {APPROVAL_MODE_OPTIONS.map(({ value, label }) => (
-                <Button key={value} type="button" variant="ghost" size="sm" aria-pressed={mode === value} className={cn(ROW, "justify-start", mode === value && "bg-accent text-accent-foreground font-medium")} onClick={() => { setApprovalOptionsOpen(false); void changeMode(value); }}>
-                  {mode === value ? <TickCircleFilled className="size-3.5 text-emerald-500" /> : <span aria-hidden="true" className="size-3.5" />}
+                <Button
+                  key={value}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={mode === value}
+                  className={cn(ROW, "pl-7", mode === value && "text-foreground font-medium")}
+                  onClick={() => {
+                    setApprovalOptionsOpen(false);
+                    if (value !== mode) void changeMode(value);
+                  }}
+                >
                   <span>{label}</span>
+                  {mode === value ? <span className="ml-auto"><TickCircleFilled className="text-highlight size-3.5" /></span> : null}
                 </Button>
               ))}
             </div>

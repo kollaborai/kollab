@@ -152,7 +152,10 @@ export function SessionContextMeter({ api, sessionId, cardHost }: { api: EngineA
         aria-expanded={expanded}
         aria-controls="session-context-card"
         aria-disabled={!available}
-        className="h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11"
+        className={cn(
+          "h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11",
+          expanded && "bg-accent text-accent-foreground",
+        )}
         onClick={() => { if (available) setExpanded((open) => !open); }}
       >
         <SpeedometerFilled className="size-3.5 shrink-0" />
