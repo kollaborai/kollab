@@ -24,18 +24,20 @@ export function splitPluginTags(text: string, names: readonly string[]): TaggedT
   if (!openers.test(text)) {
     return [{ type: "text", text }];
   }
-  const masked = maskedRanges(text);
-  let maskedCursor = 0;
-  let hasUnmaskedOpener = false;
-  for (const range of masked) {
-    if (openers.test(text.slice(maskedCursor, range.start))) {
-      hasUnmaskedOpener = true;
-      break;
+  const masked = /[\\`\n]/.test(text) ? maskedRanges(text) : [];
+  if (masked.length > 0) {
+    let maskedCursor = 0;
+    let hasUnmaskedOpener = false;
+    for (const range of masked) {
+      if (openers.test(text.slice(maskedCursor, range.start))) {
+        hasUnmaskedOpener = true;
+        break;
+      }
+      maskedCursor = range.end;
     }
-    maskedCursor = range.end;
+    if (!hasUnmaskedOpener) hasUnmaskedOpener = openers.test(text.slice(maskedCursor));
+    if (!hasUnmaskedOpener) return [{ type: "text", text }];
   }
-  if (!hasUnmaskedOpener) hasUnmaskedOpener = openers.test(text.slice(maskedCursor));
-  if (!hasUnmaskedOpener) return [{ type: "text", text }];
 
   const opens = pairTags(text, allowed, masked);
   const parts: TaggedTextPart[] = [];
@@ -53,7 +55,7 @@ export function splitPluginTags(text: string, names: readonly string[]): TaggedT
 /** Pair open tags with closes in one pass: a close takes the nearest pending open of its name. Tags inside a masked range are ignored. */
 function pairTags(text: string, allowed: ReadonlySet<string>, masked: readonly Mask[]): Map<number, Open> {
   const opens = new Map<number, Open>();
-  const pending = new Map<string, Open[]>();
+  const pending = new Map<string, number[]>();
   let mask = 0;
   for (const match of text.matchAll(TAG)) {
     const [, slash, name] = match;
@@ -63,16 +65,14 @@ function pairTags(text: string, allowed: ReadonlySet<string>, masked: readonly M
     if (mask < masked.length && masked[mask].start <= index) continue;
     if (slash) {
       const open = pending.get(name)?.pop();
-      if (open) open.close = index;
+      if (open !== undefined) opens.set(open, { name, close: index });
       continue;
     }
-    const open: Open = { name, close: -1 };
-    opens.set(index, open);
     const stack = pending.get(name);
-    if (stack) stack.push(open);
-    else pending.set(name, [open]);
+    if (stack) stack.push(index);
+    else pending.set(name, [index]);
   }
-  return opens;
+  return new Map([...opens].sort(([left], [right]) => left - right));
 }
 
 /** Ranges no tag may open or close in: code blocks, code spans and backslash escapes, in text order. */
