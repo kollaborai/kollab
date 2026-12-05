@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshFilled, SidebarLeftFilled, AddFilled, Code1Filled, CloseCircleFilled } from "@aliimam/icons";
 
@@ -90,7 +91,7 @@ function TerminalTab({
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 px-6 text-center">
           {status === "connecting" && (
             <>
-              <RefreshFilled className="h-4 w-4 animate-spin text-muted-foreground" />
+              <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
               <p className="text-xs text-muted-foreground" aria-live="polite">
                 {reconnecting ? "Reconnecting..." : "Connecting..."}
               </p>

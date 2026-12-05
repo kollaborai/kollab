@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, HubSchedule, HubScheduleFields } from "@/api";
@@ -379,7 +380,7 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
         </h2>
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={() => void load()} disabled={busy}>
-            <RefreshFilled className={busy ? "size-4 animate-spin" : "size-4"} aria-hidden="true" />
+            {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" aria-hidden="true" />}
             Refresh
           </Button>
           <Button

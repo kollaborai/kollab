@@ -1,5 +1,7 @@
 "use client";
 
+import { MetaballLoader } from "@/components/ui/metaball-loader";
+
 import {
   type PropsWithChildren,
   useEffect,
@@ -216,7 +218,7 @@ const AttachmentUI: FC<{ disabled?: boolean }> = ({ disabled = false }) => {
                   aria-hidden="true"
                   className="aui-attachment-tile-uploading bg-background/60 animate-in fade-in-0 absolute inset-0 flex items-center justify-center backdrop-blur-[2px] motion-reduce:animate-none"
                 >
-                  <RefreshFilled className="text-muted-foreground size-4 animate-spin" />
+                  <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
                 </div>
               )}
               {isError && (

@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { refreshesSessionData } from "./session-refresh-events";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -28,7 +29,7 @@ const TerminalView = lazy(() =>
 function ViewLoading() {
   return (
     <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-xs">
-      <RefreshFilled className="size-4 animate-spin" />
+      <MetaballLoader size={56} aria-hidden="true" />
       Loading
     </div>
   );
@@ -1862,7 +1863,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={() => void createSession()}
                     disabled={busy}
                   >
-                    {busy ? <RefreshFilled className="size-4 animate-spin" /> : <AddFilled className="size-4" />}
+                    {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <AddFilled className="size-4" />}
                     {busy ? "Starting…" : "Start Session"}
                   </Button>
                   <Button
