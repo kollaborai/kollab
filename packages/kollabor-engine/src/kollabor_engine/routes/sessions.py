@@ -1005,6 +1005,7 @@ async def get_session_context(session_id: str):
             "hard_cap": None,
             "threshold": None,
             "threshold_source": None,
+            "enabled": None,
             "estimated": False,
             "status": "available" if available else "unavailable",
             "source": "acp",
@@ -1032,6 +1033,11 @@ async def get_session_context(session_id: str):
         "hard_cap": snapshot.get("hard_cap_tokens"),
         "threshold": snapshot.get("automatic_compaction_threshold_tokens"),
         "threshold_source": snapshot.get("threshold_source"),
+        "enabled": (
+            snapshot.get("automatic_compaction_enabled")
+            if snapshot.get("available", True)
+            else None
+        ),
         "estimated": snapshot.get("current_prompt_tokens_estimated"),
         "status": (
             snapshot.get("compaction_status")
@@ -1040,6 +1046,61 @@ async def get_session_context(session_id: str):
         ),
         "source": "daemon",
     }
+
+
+@router.put("/{session_id}/context/threshold")
+async def set_session_context_threshold(session_id: str, body: Dict[str, Any]):
+    """Set a live session or active-loadout context compaction threshold."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.alive:
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    if getattr(getattr(session, "profile", None), "provider", "") == "acp":
+        raise HTTPException(status_code=409, detail="ACP sessions manage compaction themselves")
+
+    tokens = body.get("tokens")
+    scope = body.get("scope")
+    if scope not in {"session", "loadout"}:
+        raise HTTPException(status_code=400, detail="scope must be session or loadout")
+    if tokens is not None and (isinstance(tokens, bool) or not isinstance(tokens, int)):
+        raise HTTPException(status_code=400, detail="tokens must be an integer or null")
+
+    state = getattr(session, "state", None) or getattr(
+        getattr(session, "daemon", None), "state", None
+    )
+    try:
+        current = await state.get_context_compaction_snapshot()
+        to_dict = getattr(current, "to_dict", None)
+        if callable(to_dict):
+            current = to_dict()
+        if not isinstance(current, dict) or not current.get("available", True):
+            raise HTTPException(status_code=409, detail="Context status unavailable")
+        window = current.get("model_context_window_tokens")
+        if not isinstance(window, int) or window <= 0:
+            raise HTTPException(status_code=409, detail="Context window is unknown")
+        if current.get("automatic_compaction_enabled") is False:
+            raise HTTPException(status_code=409, detail="Automatic compaction is disabled")
+        hard_limit = current.get("hard_cap_tokens")
+        if not isinstance(hard_limit, int) or hard_limit <= 0:
+            hard_limit = min(window, 272_000)
+        floor = min(40_000, hard_limit)
+        if tokens is not None and not floor <= tokens <= hard_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"tokens must be between {floor} and {hard_limit}",
+            )
+        await state.set_context_threshold(tokens, scope)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Session %s threshold update failed: %s", session_id, exc)
+        raise HTTPException(status_code=502, detail="Context threshold update failed") from exc
+    return await get_session_context(session_id)
 
 
 @router.post("/{session_id}/compact")
