@@ -13111,6 +13111,18 @@ class HubPlugin(BasePlugin):
 
         for agent in agents:
             if agent.agent_id == my_id:
+                if message.scope == MessageScope.DIRECT.value and (
+                    message.metadata or {}
+                ).get("schedule_id"):
+                    # The schedule timer runs in the coordinator, so a fire for
+                    # this very agent is a message to ourselves: hand it to our
+                    # own receiver instead of dropping it (#2027).
+                    if await self._on_message_received(message) is False:
+                        rejections.append(
+                            (agent.identity, "the agent refused the scheduled message")
+                        )
+                    else:
+                        delivered_identities.add(agent.identity)
                 continue
             try:
                 delivered = await self._deliver_to_agent(agent, message)
