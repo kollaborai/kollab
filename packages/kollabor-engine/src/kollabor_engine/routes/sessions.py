@@ -250,7 +250,6 @@ def _resolve_agent(
     workspace: Optional[str] = None,
     *,
     provider_id: Optional[str] = None,
-    compose_prompt: bool = True,
 ) -> Optional[dict]:
     """Load agent definition by name: local, then global, then bundled (AgentManager's order).
 
@@ -280,10 +279,8 @@ def _resolve_agent(
         if not agent_obj:
             return None
 
-        system_prompt = (
-            agent_obj.get_full_system_prompt(agent_manager=am, provider_id=provider_id)
-            if compose_prompt
-            else ""
+        system_prompt = agent_obj.get_full_system_prompt(
+            agent_manager=am, provider_id=provider_id
         )
 
         # Read mcp_servers from agent.json directly (not parsed by Agent.from_directory)
@@ -308,6 +305,8 @@ def _resolve_agent(
             "mcp_servers": mcp_servers,
             "tools": list(getattr(agent_obj, "tools", []) or []),
             "hub": hub,
+            "_agent_object": agent_obj,
+            "_agent_manager": am,
         }
     except Exception as e:
         logger.warning(f"Failed to resolve agent '{name}': {e}")
@@ -333,7 +332,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # Resolve agent definition if requested
     agent_data = None
     if body.agent:
-        agent_data = _resolve_agent(body.agent, workspace, compose_prompt=False)
+        agent_data = _resolve_agent(body.agent, workspace)
         if agent_data is None:
             raise HTTPException(
                 status_code=404, detail=f"Agent '{body.agent}' not found"
@@ -476,15 +475,11 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
     # Provider variants use the canonical engine provider id from the resolved
     # profile, never a display label or the profile's user-facing name.
-    if body.agent:
-        resolved_agent = _resolve_agent(
-            body.agent,
-            workspace,
+    if body.agent and agent_data and agent_data.get("_agent_object"):
+        agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
+            agent_manager=agent_data["_agent_manager"],
             provider_id=str(getattr(profile, "provider", "") or "").lower(),
         )
-        if resolved_agent is None:
-            raise HTTPException(status_code=404, detail=f"Agent '{body.agent}' not found")
-        agent_data = resolved_agent
         safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
 
     # Match the normal CLI's memorable session IDs. Reserve both caller-supplied
