@@ -170,7 +170,9 @@ scripts/docker-runtime.sh smoke
 4. Let the publish workflow build and check the CLI binaries on all four
    existing platforms, unsigned Tauri desktop bundles for macOS arm64 and
    x86_64, and Linux x86_64 AppImage/Debian packages. Publish the packages, then
-   create the GitHub Release with every asset attached.
+   create the GitHub Release with every asset attached. Before exposing the
+   root `kollab` package, the workflow checks PyPI for the uploaded workspace
+   packages for up to five minutes, allowing its package index time to catch up.
    The Binaries workflow compiles one isolated `frontend-dist` artifact. Every
    CLI producer passes that same output through `--frontend-dist`; desktop
    stages those binaries, and PyPI publication supplies the downloaded output
