@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArchiveFilled, ClockFilled, Hierarchy2Filled, RefreshFilled, MinusFilled, AddFilled } from "@aliimam/icons";
@@ -421,7 +422,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <RefreshFilled className="h-4 w-4 animate-spin text-muted-foreground" />
+        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }

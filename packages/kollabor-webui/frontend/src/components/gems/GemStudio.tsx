@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type ReactNode } from "react";
 import { ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
@@ -635,7 +636,7 @@ function StudioBody({
           disabled={saving || !studio}
           className="bg-highlight text-highlight-foreground hover:bg-highlight/90"
         >
-          {saving ? <RefreshFilled className="size-4 animate-spin" /> : null}
+          {saving ? <MetaballLoader size={16} aria-hidden="true" /> : null}
           Save
         </Button>
       </DialogFooter>
