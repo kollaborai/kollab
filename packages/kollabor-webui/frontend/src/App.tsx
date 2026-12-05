@@ -684,6 +684,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [activeActivity, setActiveActivity] = useState<Activity | null>(null);
   // Folded from the open session's events, so a hub-driven turn still animates.
   const eventActivityRef = useRef(NO_LIVE_ACTIVITY);
+  const eventStreamOpenedRef = useRef(false);
   const [eventActivity, setEventActivity] = useState<Activity | null>(null);
 
   const [contextCompactionStatus, setContextCompactionStatus] =
@@ -857,9 +858,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setEventActivity(liveActivity(eventActivityRef.current));
             if (refreshesSessionData(type)) refreshAfterEvent();
           }, () => {
-            // A reconnect may have missed the last turn's end.
-            resetEventActivity();
-            refreshAfterEvent();
+            // A reconnect may have missed the last turn's end; the boot fetch covers this first open.
+            if (eventStreamOpenedRef.current) {
+              resetEventActivity();
+              refreshAfterEvent();
+            } else {
+              eventStreamOpenedRef.current = true;
+              resetEventActivity();
+            }
           });
         } catch {
           if (controller.signal.aborted) break;
