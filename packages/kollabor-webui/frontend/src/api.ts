@@ -167,6 +167,7 @@ export type HistoryPageOptions = {
   before?: string;
   after?: string;
   byteLimit?: number;
+  signal?: AbortSignal;
   /** Tool output over 4 KB pages as a preview ("preview", the default) or whole. */
   toolOutput?: "preview" | "full";
 };
@@ -1451,6 +1452,7 @@ export class EngineApi {
     const suffix = query.size > 0 ? `?${query.toString()}` : "";
     return this.json<HistoryPage>(
       `/sessions/${encodeURIComponent(sessionId)}/history${suffix}`,
+      options.signal ? { signal: options.signal } : undefined,
     );
   }
 
@@ -1565,7 +1567,7 @@ export class EngineApi {
   }
 
   /** Preserve the existing full/limited history consumer contract. */
-  async getHistory(sessionId: string, limit?: number) {
+  async getHistory(sessionId: string, limit?: number, signal?: AbortSignal) {
     const targetCount = limit && Number.isFinite(limit) && limit > 0
       ? Math.floor(limit)
       : Number.POSITIVE_INFINITY;
@@ -1576,6 +1578,7 @@ export class EngineApi {
     const first = await this.getHistoryPage(sessionId, {
       limit: firstLimit,
       toolOutput: "full",
+      signal,
     });
     let page = first;
     let history = [...page.history];
@@ -1597,6 +1600,7 @@ export class EngineApi {
         limit: nextLimit,
         before: page.older_cursor,
         toolOutput: "full",
+        signal,
       });
       history = [...page.history, ...history];
       startIndex = page.start_index;
