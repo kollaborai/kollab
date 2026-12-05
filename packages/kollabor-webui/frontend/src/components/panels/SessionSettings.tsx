@@ -128,14 +128,14 @@ export function SessionSettings({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto px-4 py-3 text-sm sm:px-6">
+      <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-4 pt-2 pb-4 text-sm sm:px-6">
         <p className="text-muted-foreground text-sm">
           Live settings for this session. They apply now and
           do not rewrite your saved profile.
         </p>
-        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 rounded-lg bg-muted/30 px-3 py-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-xl bg-white/[0.035] px-3.5 py-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <span className="text-muted-foreground">Session</span>
-          <span className="font-mono break-all">{sessionLabel}</span>
+          <span className="break-all">{sessionLabel}</span>
           <span className="text-muted-foreground">Agent</span>
           <span className="break-words">
             {session.identity ? agentName(session.identity, displayName) : "Unassigned"}
@@ -146,16 +146,23 @@ export function SessionSettings({
           <PathText path={workspace} />
         </div>
         {hub ? (
-          <div className="flex items-start justify-between gap-3 rounded-lg bg-muted/30 px-3 py-3">
+          <div className="flex items-start justify-between gap-3 rounded-xl bg-white/[0.035] px-3.5 py-3">
             <div className="flex min-w-0 flex-col gap-0.5">
               <label htmlFor="settings-hub" className="font-medium">Hub</label>
               <p className="text-muted-foreground text-xs">
-                {hub.on === null ? "This session has no running agent, so there is nothing to switch."
-                  : hubOn ? "On the hub: it can see and message your other agents."
+                {hub.on === null
+                  ? "This session has no running agent, so there is nothing to switch."
+                  : hubOn
+                    ? "On the hub: it can see and message your other agents."
                     : "Off the hub: your other agents can't see it or message it. Your chat with it keeps working."}
               </p>
             </div>
-            <Switch id="settings-hub" checked={hubOn} onCheckedChange={(next) => void switchHub(next)} disabled={hub.on === null || hubBusy} />
+            <Switch
+              id="settings-hub"
+              checked={hubOn}
+              onCheckedChange={(next) => void switchHub(next)}
+              disabled={hub.on === null || hubBusy}
+            />
           </div>
         ) : null}
         <div className="grid gap-2">
@@ -192,7 +199,7 @@ export function SessionSettings({
             id="settings-model"
             value={editModel}
             onChange={(event) => setEditModel(event.target.value)}
-            placeholder={session.model || "profile default"}
+            placeholder={session.model || "Profile Default"}
             disabled={applyBusy || selectedACP}
             className="font-mono text-xs"
           />
@@ -211,7 +218,7 @@ export function SessionSettings({
             className="text-[13px]"
           />
         </div>
-        <div className="bg-muted/30 rounded-md p-3 text-xs">
+        <div className="rounded-xl bg-white/[0.035] px-3.5 py-3 text-xs">
           {settingsBusy ? (
             <span className="text-muted-foreground">
               Refreshing…
@@ -227,7 +234,7 @@ export function SessionSettings({
                 {String(
                   settings.system?.daemon_pid || session.daemon_pid || "—",
                 )}{" "}
-                · {String(settings.system?.git_branch || "No git branch")}
+                · {String(settings.system?.git_branch || "No Git Branch")}
               </span>
               <span className="text-muted-foreground break-words">
                 Hub{" "}
@@ -251,7 +258,7 @@ export function SessionSettings({
         </div>
         <VersionsSection api={api} />
       </div>
-      <footer className="bg-muted/30 flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
+      <footer className="bg-white/[0.025] flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
         {message ? (
           <p
             role="status"
