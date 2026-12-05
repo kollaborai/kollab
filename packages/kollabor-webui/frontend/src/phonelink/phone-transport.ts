@@ -144,7 +144,7 @@ const lost = () =>
  */
 // Separate quotas keep chat/event requests available during a three-packet
 // media window, with a fourth call slot reserved for close/control operations.
-type RequestLane = "normal" | "call";
+type RequestLane = "normal" | "call" | "stream";
 
 export type CallPacket = {
   op: "call_open" | "call_tick" | "call_close";
@@ -183,14 +183,39 @@ export class ReplySequenceWindow {
   }
 }
 
-// Six requests at most: two normal and four call operations. This matches the
-// host's per-peer dispatch budget. Waiters stay FIFO within each lane.
+// Six requests at most by default: two normal and four call operations. This
+// matches the per-peer dispatch budget of a computer that names no lanes. A
+// computer that does (#2021) widens the normal lane and adds one for reads that
+// wait on a stream, so an idle event stream never holds up another request.
+// Waiters stay FIFO within each lane.
 export class RequestSlots {
-  private active: Record<RequestLane, number> = { normal: 0, call: 0 };
+  private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0 };
+  private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0 };
   private waiters: Array<{ lane: RequestLane; wake: () => void }> = [];
 
+  /** Takes the lanes from a computer's session reply; anything else keeps the two shared slots. */
+  configure(lanes: unknown) {
+    const { normal, stream } = (lanes ?? {}) as { normal?: unknown; stream?: unknown };
+    const named =
+      Number.isSafeInteger(normal) && Number.isSafeInteger(stream) &&
+      (normal as number) >= 2 && (normal as number) <= 8 &&
+      (stream as number) >= 1 && (stream as number) <= 16;
+    this.limits = {
+      normal: named ? (normal as number) : 2,
+      call: 4,
+      stream: named ? (stream as number) : 0,
+    };
+    // Wider lanes admit requests that were already waiting.
+    this.waiters = this.waiters.filter((waiter) => {
+      if (this.active[waiter.lane] >= this.limits[waiter.lane]) return true;
+      this.active[waiter.lane] += 1;
+      waiter.wake();
+      return false;
+    });
+  }
+
   limitFor(lane: RequestLane) {
-    return lane === "call" ? 4 : 2;
+    return this.limits[lane];
   }
 
   get inUse() {
@@ -1011,6 +1036,7 @@ export class PhoneTransport {
         ? response.chunk_size
         : LEGACY_CHUNK;
     this.zeroBodyAutorun = response.zero_body_autorun === true;
+    this.slots.configure(response.request_lanes);
     const shared = sodium.crypto_box_beforenm(
       sodium.from_hex(response.public_key),
       ephemeral.privateKey,
@@ -1273,10 +1299,10 @@ export class PhoneTransport {
     const release = await this.httpExchanges.acquire(signal);
     let cancel = async () => { release(); };
     try {
-      const packet = (data: Json) => {
+      const packet = (data: Json, lane: RequestLane = "normal") => {
         if (signal?.aborted) throw signal.reason;
         if (this.closed || this.incoming !== session) throw lost();
-        return this.packet(data, signal);
+        return this.packet(data, signal, lane);
       };
       const request = new Request(new URL(path, location.origin), init);
       const body = new Uint8Array(await request.arrayBuffer());
@@ -1316,11 +1342,26 @@ export class PhoneTransport {
         );
       if (body.length > 0 || !this.zeroBodyAutorun)
         await packet({ op: "run", id });
+      // A read can wait on the computer for many seconds. Once this response is an
+      // event stream, or a read had to wait, its reads use the stream lane (#2021).
+      let waits = false;
+      const read = async () => {
+        const stream = waits && this.slots.limitFor("stream") > 0;
+        const event = await packet({ op: "read", id }, stream ? "stream" : "normal");
+        if (event.type === "waiting") waits = true;
+        return event;
+      };
       let first: Json;
       do {
-        first = await packet({ op: "read", id });
+        first = await read();
       } while (first.type === "waiting");
       if (first.type !== "headers") throw lost();
+      waits ||= Array.isArray(first.headers) && first.headers.some(
+        (header: unknown) =>
+          Array.isArray(header) &&
+          String(header[0]).toLowerCase() === "content-type" &&
+          String(header[1]).toLowerCase().startsWith("text/event-stream"),
+      );
       const cleanup = () => {
         signal?.removeEventListener("abort", cancel);
         release();
@@ -1338,7 +1379,7 @@ export class PhoneTransport {
           try {
             let event: Json;
             do {
-              event = await packet({ op: "read", id });
+              event = await read();
             } while (event.type === "waiting");
             if (event.type === "data") {
               controller.enqueue(unbase64(event.data));
