@@ -836,8 +836,10 @@ export class PhoneTransport {
       const now = performance.now();
       if (now - this.lastWakeProbeAt < 1000) return;
       this.lastWakeProbeAt = now;
+      const probe = new AbortController();
+      const probeTimeout = setTimeout(() => probe.abort(lost()), 2000);
       try {
-        await this.request("phone_diagnostic", { event: "wake_probe" }, undefined, 2000);
+        await this.request("phone_diagnostic", { event: "wake_probe" }, probe.signal, 2000);
         return;
       } catch {
         this.closeSocket(socket);
@@ -846,6 +848,8 @@ export class PhoneTransport {
           clearTimeout(this.retry);
           this.retry = null;
         }
+      } finally {
+        clearTimeout(probeTimeout);
       }
     }
     if (!this.closed) await this.connect().catch(() => undefined);
