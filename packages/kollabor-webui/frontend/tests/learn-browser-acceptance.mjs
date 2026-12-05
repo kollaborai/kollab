@@ -359,7 +359,7 @@ async function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-export async function openVite() {
+export async function openVite({ optimizeDeps } = {}) {
   // Keep helper-only subprocesses light; browser suites load Vite on demand.
   const { createServer } = await import("vite");
   const server = await createServer({
@@ -372,6 +372,7 @@ export async function openVite() {
     // node_modules/.vite, which serializes cold starts and can trigger
     // outdated-optimize-dep reloads mid-suite (#1022).
     cacheDir: path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    ...(optimizeDeps ? { optimizeDeps } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
   await server.listen();

@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 /**
  * The contribution points kollab draws from the plugin registry: right-hand menu rows (SessionPanel), plugin
  * pages (App's main column), notices (above the chat, NoticeBar), plugin modals and the chat's plugin views.
@@ -172,7 +173,7 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
   else if (!snapshot.listed || record?.status === "loading")
     body = (
       <p role="status" className="text-muted-foreground flex items-center gap-2 px-4 py-6 sm:px-6">
-        <RefreshFilled className="size-4 animate-spin" aria-hidden="true" /> Loading…
+        <MetaballLoader size={16} aria-hidden="true" /> Loading…
       </p>
     );
   else if (!record) body = <PageMessage onExit={onExit}>{snapshot.listError ?? `${name} is off`}</PageMessage>;

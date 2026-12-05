@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfoCircleFilled, ArrowCircleLeftFilled, TickCircleFilled, ArrowRight2Filled, RefreshFilled, SearchNormal1Filled, CloseCircleFilled } from "@aliimam/icons";
 import type {
@@ -495,10 +496,7 @@ export function AppsDialog({
                         MCP Registry
                       </h3>
                       {registryBusy ? (
-                        <RefreshFilled
-                          className="text-muted-foreground size-4 animate-spin"
-                          aria-hidden="true"
-                        />
+                        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
                       ) : null}
                     </div>
                     {registry?.rows.length ? (
