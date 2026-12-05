@@ -15,6 +15,7 @@ import sys
 import tarfile
 import time
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -192,11 +193,18 @@ def pypi_plan(directory: Path, release_version: str, upload: Path) -> dict[str, 
     return {key + "_count": str(value) for key, value in counts.items()}
 
 
-def verify_pypi(directory: Path, release_version: str, *, workspace_only: bool = False) -> None:
+def verify_pypi(
+    directory: Path,
+    release_version: str,
+    *,
+    workspace_only: bool = False,
+    wait: Callable[[float], None] | None = None,
+) -> None:
     packages = package_files(directory, release_version)
     if workspace_only:
         packages.pop("kollab")
-    for attempt in range(12):
+    pause = wait or time.sleep
+    for attempt in range(60):
         incomplete = []
         for name, paths in packages.items():
             remote = pypi_files(name, release_version)
@@ -208,8 +216,8 @@ def verify_pypi(directory: Path, release_version: str, *, workspace_only: bool =
         if not incomplete:
             print(f"Verified PyPI digests for {len(packages)} packages")
             return
-        if attempt < 11:
-            time.sleep(5)
+        if attempt < 59:
+            pause(5)
     raise ValueError(f"PyPI publication incomplete: {', '.join(incomplete)}")
 
 
