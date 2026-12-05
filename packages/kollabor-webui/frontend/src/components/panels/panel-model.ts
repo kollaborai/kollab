@@ -1,3 +1,17 @@
+import type { ElementType } from "react";
+import {
+  CalendarFilled,
+  ComponentFilled,
+  CpuFilled,
+  DocumentTextFilled,
+  GlobalFilled,
+  KeyFilled,
+  LayerFilled,
+  Microphone2Filled,
+  MobileFilled,
+  PlayCircleFilled,
+  Setting2Filled,
+} from "@aliimam/icons";
 import type { PanelActionResult, PanelField, SlashCommand } from "@/api";
 
 export type SettingsTab =
@@ -26,44 +40,54 @@ export const SETTINGS_TABS: readonly {
   id: SettingsTab;
   label: string;
   scope: string;
+  icon: ElementType<{ className?: string }>;
 }[] = [
-  { id: "session", label: "Session", scope: "This session only, not saved" },
+  { id: "session", label: "Session", scope: "This session only, not saved", icon: PlayCircleFilled },
   {
     id: "configuration",
     label: "Configuration",
     scope: "Saved to the Project or Global config file",
+    icon: Setting2Filled,
   },
   {
     id: "loadouts",
     label: "Loadouts",
     scope: "Saved to the provider profile; applies to every session using it",
+    icon: LayerFilled,
   },
   {
     id: "model",
     label: "Model",
     scope:
       "Saved to the active provider profile; applies to every session using it",
+    icon: CpuFilled,
   },
   {
     id: "setup",
     label: "Setup",
     scope: "Adds a provider profile and makes it the active one",
+    icon: KeyFilled,
   },
-  { id: "network", label: "Network", scope: "This device's agent network" },
-  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone" },
-  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab" },
-  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer" },
+  { id: "network", label: "Network", scope: "This device's agent network", icon: GlobalFilled },
+  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: MobileFilled },
+  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: Microphone2Filled },
+  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: ComponentFilled },
   {
     id: "prompts",
     label: "Prompts",
     scope: "Shared libraries and each role's picks, saved in ~/.kollab",
+    icon: DocumentTextFilled,
   },
   {
     id: "cron",
     label: "Schedules",
     scope: "Scheduled prompts on every live agent",
+    icon: CalendarFilled,
   },
 ];
+
+/** Session controls are part of Agent Settings; app areas stay backed by real app content. */
+export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session");
 
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
@@ -119,11 +143,20 @@ export function panelCommandRequest(
   return null;
 }
 
+const MINOR_WORDS = /(?<=\s)(A|An|And|As|At|By|For|In|Of|On|Or|The|To|Via|With)(?=\s)/g;
+
+/** Title Case as people write it: minor words inside a label stay lowercase. */
+export function displayTitle(text: string): string {
+  return text.replace(MINOR_WORDS, (word) => word.toLowerCase());
+}
+
 export function titleCase(id: string): string {
-  return id
-    .replace(/[-_]+/g, " ")
-    .trim()
-    .replace(/\b\w/g, (char) => char.toUpperCase());
+  return displayTitle(
+    id
+      .replace(/[-_]+/g, " ")
+      .trim()
+      .replace(/\b\w/g, (char) => char.toUpperCase()),
+  );
 }
 
 /** An agent bundle's name for people ("creative-writer" reads "Creative Writer"); none is the default one. The API keeps the id. */

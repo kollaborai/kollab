@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/dialog";
 import { SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { SESSIONLESS_PANELS } from "@/api";
@@ -36,7 +35,7 @@ import { PluginsSettings } from "@/plugins/settings";
 import { SessionSettings } from "./SessionSettings";
 import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
-import { ScopeToggle, SettingsShell } from "./SettingsShell";
+import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
 import { PanelDialogSurface } from "./PanelDialogSurface";
 import {
   sessionlessPanelName,
@@ -47,6 +46,7 @@ import { CronJobsPanel } from "./CronJobsPanel";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
+  APP_SETTINGS_TABS,
   SETTINGS_TABS,
   parseExpiry,
   pickerControlNeedsApply,
@@ -712,9 +712,9 @@ export function PanelHost({
               Back
             </Button>
           ) : null}
-          <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {state.views.length > 1 || panel.title.trim().toLocaleLowerCase() !== activeTab.label.toLocaleLowerCase() ? <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">
             {networkPicker && networkRoot ? networkRoot.title : panel.title}
-          </h3>
+          </h3> : <span className="min-w-0 flex-1" />}
           {state.views.length === 1 || networkKnocksTab ? (
             <Button
               type="button"
@@ -886,103 +886,33 @@ export function PanelHost({
     </SettingsShell>
   );
 
+  const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id));
+  const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
+  const appContent = selectedAppArea === "prompts" ? (
+    sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
+  ) : selectedAppArea === "plugins" ? (
+    <section role="region" aria-label="Plugins" className="min-h-0 flex-1">
+      <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />
+    </section>
+  ) : selectedAppArea === "phonelink" ? (
+    open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
+  ) : selectedAppArea === "cron" ? (
+    open ? <CronJobsPanel api={api} /> : null
+  ) : (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {selectedAppArea === "loadouts" && onManageProfiles ? <div className="shrink-0 px-4 pt-1 sm:px-6"><Button type="button" variant="secondary" size="sm" onClick={onManageProfiles}>Manage Profiles</Button></div> : null}
+      {panelBody()}
+    </div>
+  );
   const body = mode === "agent" ? agentContent : (
-    <>
-      <div className="shrink-0 px-4 pt-4 pr-12 sm:px-6 sm:pt-5">
-        <DialogTitle className="text-lg leading-none font-semibold">
-          Settings
-        </DialogTitle>
-        <DialogDescription className="mt-1.5 break-words">
-          {top?.panel.scope_note || activeTab.scope}
-        </DialogDescription>
-        <div className="mt-3 max-w-sm">{scope}</div>
-        {tab === "loadouts" && onManageProfiles ? (
-          <Button type="button" variant="ghost" size="sm" className="mt-1 -ml-2.5" onClick={onManageProfiles}>
-            Manage Profiles
-          </Button>
-        ) : null}
+    <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)}
+      title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
+      scope={scope}
+      caption={<DialogDescription className="truncate text-xs">{top?.panel.scope_note || "Settings for this computer and every agent"}</DialogDescription>}>
+      <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? activeTab.label} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {appContent}
       </div>
-      <Tabs
-        value={tab}
-        onValueChange={changeTab}
-        className="mt-3 min-h-0 flex-1 gap-0"
-      >
-        <TabsList
-          aria-label="Settings sections"
-          className="mx-4 h-auto w-auto shrink-0 flex-wrap justify-start [scrollbar-width:none] sm:mx-6 [&::-webkit-scrollbar]:hidden"
-        >
-          {SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id)).map((item) => (
-            <TabsTrigger
-              key={item.id}
-              value={item.id}
-              className="h-9 flex-none px-2.5 sm:px-3 pointer-coarse:min-h-11"
-            >
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <div className="mt-3 flex min-h-0 flex-1 flex-col">
-          <div
-            role="tabpanel"
-            aria-label="Session"
-            className={cn(
-              "min-h-0 w-full flex-1 flex-col",
-              tab === "session" ? "flex" : "hidden",
-            )}
-          >
-            {sessionId ? (
-              <SessionSettings
-                api={api}
-                session={session}
-                displayName={displayName}
-                profiles={profiles}
-                onSessionUpdated={onSessionUpdated}
-                hub={hub}
-              />
-            ) : null}
-          </div>
-          <div
-            role="tabpanel"
-            aria-label="Prompts"
-            className={cn(
-              "min-h-0 flex-1 flex-col",
-              tab === "prompts" ? "flex" : "hidden",
-            )}
-          >
-            {sessionId ? <PromptsPage api={promptsApi} /> : null}
-          </div>
-          <div
-            role="tabpanel"
-            aria-label="Plugins"
-            className={cn(
-              "min-h-0 flex-1 flex-col",
-              tab === "plugins" ? "flex" : "hidden",
-            )}
-          >
-            <PluginsSettings api={api} onDirtyChange={setPluginDraftCount} />
-          </div>
-          {tab === "phonelink" && open ? (
-            <div role="tabpanel" aria-label="PhoneLink" className="flex min-h-0 w-full flex-1 flex-col">
-              <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} />
-            </div>
-          ) : null}
-          {tab === "cron" && open ? (
-            <div role="tabpanel" aria-label="Schedules" className="flex min-h-0 w-full flex-1 flex-col">
-              <CronJobsPanel api={api} />
-            </div>
-          ) : null}
-          {tab !== "session" && tab !== "prompts" && tab !== "phonelink" && tab !== "plugins" && tab !== "cron" ? (
-            <div
-              role="tabpanel"
-              aria-label={activeTab.label}
-              className="flex min-h-0 w-full flex-1 flex-col"
-            >
-              {panelBody()}
-            </div>
-          ) : null}
-        </div>
-      </Tabs>
-    </>
+    </SettingsShell>
   );
 
   return (
@@ -996,6 +926,7 @@ export function PanelHost({
         </SheetContent>
       ) : (
         <PanelDialogSurface>
+          <div aria-hidden="true" className="mesh-backdrop" />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {body}
           </div>

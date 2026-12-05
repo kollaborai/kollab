@@ -2,6 +2,7 @@ import { useEffect, useState, type ElementType, type ReactNode } from "react";
 import { ArrowLeft3Filled, ArrowRight2Filled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 
 export type SettingsArea<T extends string> = { id: T; label: string; icon?: ElementType<{ className?: string }> };
@@ -61,10 +62,10 @@ export function ScopeToggle<T extends string>({ options, value, onChange }: {
   value: T;
   onChange: (next: T) => void;
 }) {
-  return <div role="group" aria-label="Settings scope" className="grid w-full grid-flow-col auto-cols-fr rounded-xl bg-white/[0.035] p-1">
+  return <div role="group" aria-label="Settings scope" className={cn(segmentedTrack, "grid w-full self-stretch grid-flow-col auto-cols-fr")}>
     {options.map((option) => {
       const active = option.id === value;
-      return <button key={option.id} type="button" aria-pressed={active} onClick={() => onChange(option.id)} className={cn("min-w-0 rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground", active && "bg-background font-medium text-foreground shadow-sm")}>{option.label}</button>;
+      return <button key={option.id} type="button" aria-pressed={active} onClick={() => onChange(option.id)} className={segmentedItem(active, "px-2")}>{option.label}</button>;
     })}
   </div>;
 }

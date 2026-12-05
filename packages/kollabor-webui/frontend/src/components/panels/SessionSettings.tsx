@@ -5,13 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { PathText } from "@/components/ui/path-text";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { bundleName, titleCase } from "./panel-model";
 import { VersionsSection } from "./VersionsSection";
@@ -43,6 +38,7 @@ export function SessionSettings({
   );
   const [editModel, setEditModel] = useState(session.model || "");
   const [editEffort, setEditEffort] = useState(session.effort || "");
+  const [profileSearch, setProfileSearch] = useState("");
   const [applyBusy, setApplyBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null,
@@ -169,31 +165,18 @@ export function SessionSettings({
           >
             Profile
           </label>
-          <Select
-            value={editProfile}
-            onValueChange={setEditProfile}
-            disabled={applyBusy}
-          >
-            <SelectTrigger
-              id="settings-profile"
-              className="w-full min-w-0"
-              aria-label="Session profile"
-            >
-              <SelectValue placeholder="default" />
-            </SelectTrigger>
-            <SelectContent>
-              {profiles.length ? (
-                profiles.map((profile) => (
-                  <SelectItem key={profile.name} value={profile.name}>
-                    {profile.name}
-                    {profile.model ? ` · ${profile.model}` : ""}
-                  </SelectItem>
-                ))
-              ) : (
-                <SelectItem value={editProfile}>{editProfile}</SelectItem>
-              )}
-            </SelectContent>
-          </Select>
+          {profiles.length <= 12 ? (
+            <div className={segmentedTrack} role="group" aria-label="Session profile">
+              {(profiles.length ? profiles : [{ name: editProfile, model: "" } as Profile]).map((profile) => <Button key={profile.name} type="button" size="sm" variant="ghost" disabled={applyBusy} aria-pressed={editProfile === profile.name} onClick={() => setEditProfile(profile.name)} className={segmentedItem(editProfile === profile.name, "max-w-full whitespace-normal")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              <Input aria-label="Search profiles" value={profileSearch} onChange={(event) => setProfileSearch(event.target.value)} placeholder="Search profiles…" disabled={applyBusy} />
+              <div role="listbox" aria-label="Session profile" className="grid max-h-48 gap-px overflow-y-auto rounded-xl bg-white/[0.035] p-1">
+                {profiles.filter((profile) => `${profile.name} ${profile.model || ""}`.toLowerCase().includes(profileSearch.toLowerCase())).map((profile) => <Button key={profile.name} type="button" role="option" aria-selected={editProfile === profile.name} variant="ghost" size="sm" disabled={applyBusy} onClick={() => setEditProfile(profile.name)} className={cn("justify-start whitespace-normal text-left", editProfile === profile.name && "bg-background shadow-sm")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+              </div>
+            </div>
+          )}
           {selectedACP ? (
             <p className="text-muted-foreground text-xs">
               Model and effort are managed in this harness. Choose another profile to use Kollab model overrides.

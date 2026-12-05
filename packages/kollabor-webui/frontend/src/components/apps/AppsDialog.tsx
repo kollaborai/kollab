@@ -302,12 +302,13 @@ export function AppsDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="flex h-[min(46rem,90dvh)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
+        className="relative isolate flex h-[min(46rem,90dvh)] w-full flex-col gap-0 overflow-hidden border-0 p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           searchRef.current?.focus();
         }}
       >
+        <div aria-hidden="true" className="mesh-backdrop" />
         <header className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-4 sm:px-6 sm:pt-5">
           <div className="flex min-w-0 items-center gap-3">
             <DialogTitle className="shrink-0 text-lg leading-none font-semibold">
