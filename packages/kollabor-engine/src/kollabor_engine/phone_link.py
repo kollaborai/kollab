@@ -61,9 +61,13 @@ PHONE_PROTOCOL = "kollab-phonelink/1"
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
-# A relayed reply carries its chunk about 1.78 times over (base64, seal, base64 again). The relay
-# backplane refuses any message over 64 KiB, so 32 KiB keeps every download reply near 59 KB.
-CHUNK = 32 * 1024
+# A relayed reply is sealed twice (phone session, then device) and base64-encoded three times
+# in all; frame compression takes one base64 layer back. A relay passes a message between
+# its workers only when the sealed text is at most 48 KiB and drops a longer one without a
+# word (#1977), so each chunk size keeps data that does not compress under that: about
+# 44 KB sealed with frame compression, about 39 KB without.
+CHUNK = 24 * 1024
+UNCOMPRESSED_CHUNK = 16 * 1024
 APP_CHUNK = CHUNK
 PHONE_FRAME_MAX_BYTES = 256 * 1024
 _PHONE_FRAME_MAGIC = b"KLPZ1"
@@ -79,6 +83,11 @@ API_ROOTS = frozenset(
     }
 )
 APP_PROTOCOL = "kollab-phonelink-app/1"
+# How many requests one phone may have in flight, by kind: ordinary app requests, and reads
+# that wait on a response with nothing to send yet (an idle event stream waits 15 seconds per
+# read). Named to the phone so those waits never hold up its other requests (#2021). With the
+# four call packets they add up to relay_client.MAX_PEER_DISPATCH.
+PHONE_REQUEST_LANES = {"normal": 4, "stream": 12}
 APP_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 SEEN_SAVE_SECONDS = 60
 
@@ -282,6 +291,7 @@ class PhoneSession:
     chunk_size: int = LEGACY_CHUNK
     coalesce_reads: bool = False
     zero_body_autorun: bool = False
+    one_message: bool = False
 
     sent: int = 0
     used: float = field(default_factory=time.monotonic)
@@ -1051,9 +1061,10 @@ class PhoneLink:
             frame_compression = payload.get("frame_compression") is True
             coalesce_reads = payload.get("coalesce_reads") is True
             zero_body_autorun = payload.get("zero_body_autorun") is True
+            one_message = payload.get("one_message") is True
             requested_chunk = payload.get("max_chunk")
             if type(requested_chunk) is int and requested_chunk >= LEGACY_CHUNK:
-                chunk_size = min(requested_chunk, CHUNK)
+                chunk_size = min(requested_chunk, CHUNK if frame_compression else UNCOMPRESSED_CHUNK)
             else:
                 chunk_size = LEGACY_CHUNK
             self.sessions[identifier] = PhoneSession(
@@ -1065,6 +1076,7 @@ class PhoneLink:
                 chunk_size=chunk_size,
                 coalesce_reads=coalesce_reads,
                 zero_body_autorun=zero_body_autorun,
+                one_message=one_message,
             )
             self._event(
                 "connected",
@@ -1081,6 +1093,8 @@ class PhoneLink:
                 "chunk_size": chunk_size,
                 "coalesce_reads": coalesce_reads,
                 "zero_body_autorun": zero_body_autorun,
+                "one_message": one_message,
+                "request_lanes": dict(PHONE_REQUEST_LANES),
             }
         session = self.sessions.get(identifier)
         if method == "phone_diagnostic":
@@ -1141,6 +1155,7 @@ class PhoneLink:
                     chunk_size=session.chunk_size,
                     coalesce_headers=session.coalesce_reads,
                     zero_body_autorun=session.zero_body_autorun,
+                    one_message=session.one_message,
                 )
             except PhoneLinkError as exc:
                 result = {"error": str(exc)}
@@ -1231,6 +1246,7 @@ class PhoneLink:
         chunk_size: int = LEGACY_CHUNK,
         coalesce_headers: bool = False,
         zero_body_autorun: bool = False,
+        one_message: bool = False,
     ) -> dict:
         operation = request.get("op")
         identifier = request.get("id")
@@ -1295,11 +1311,25 @@ class PhoneLink:
                 except PhoneLinkError:
                     self.exchanges.pop(key, None)
                     raise
-            if size == 0 and zero_body_autorun:
+            # One message for a small request (#2033): start carries the whole body and its
+            # reply is the first response event, so the phone saves the write, run and read trips.
+            one_message = one_message and request.get("read") is True
+            if one_message and "data" in request:
+                try:
+                    chunk = base64.b64decode(request["data"], validate=True)
+                except (ValueError, TypeError):
+                    self.exchanges.pop(key, None)
+                    raise PhoneLinkError("Invalid upload chunk.") from None
+                if len(chunk) != size or len(chunk) > exchange.chunk_size:
+                    self.exchanges.pop(key, None)
+                    raise PhoneLinkError("Upload changed or exceeded its limit.")
+                exchange.body.extend(chunk)
+            if (size == 0 and zero_body_autorun) or (one_message and len(exchange.body) == size):
                 serve = self._serve_static if exchange.static else self._serve
                 exchange.task = asyncio.create_task(serve(exchange), name="kollab-phone-http")
-
-            return {"ok": True}
+            if not (one_message and exchange.task):
+                return {"ok": True}
+            operation = "read"
         if operation == "cancel":
             if exchange and exchange.task:
                 exchange.task.cancel()
@@ -1354,11 +1384,12 @@ class PhoneLink:
                             except (TypeError, ValueError):
                                 expected_length = None
                             break
-                target = (
-                    min(exchange.chunk_size, expected_length)
-                    if expected_length is not None
-                    else exchange.chunk_size
-                )
+                # Headers in this reply take their written length out of the body's share, so
+                # the two together are no longer than a reply that is all body (#1977).
+                room = exchange.chunk_size
+                if event_type == "headers":
+                    room = max(0, room - len(json.dumps(event.get("headers", []))))
+                target = min(room, expected_length) if expected_length is not None else room
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + 0.02 if event_type == "headers" else loop.time()
                 ended = expected_length == 0
@@ -1383,7 +1414,7 @@ class PhoneLink:
                         exchange.pending = extra
                         break
                     chunk = base64.b64decode(extra["data"])
-                    if len(body) + len(chunk) > exchange.chunk_size:
+                    if len(body) + len(chunk) > room:
                         exchange.pending = extra
                         break
                     body.extend(chunk)
@@ -1457,15 +1488,15 @@ class PhoneLink:
 
         async def send(message):
             if message["type"] == "http.response.start":
-                allowed = {b"content-type", b"content-disposition"}
+                # The headers go to the phone in one reply, so their written length has a ceiling:
+                # one content-type and one content-disposition, each at most 1024 bytes (#1977).
+                headers = {}
+                for k, v in message.get("headers", []):
+                    name = k.lower()
+                    if name in (b"content-type", b"content-disposition") and name not in headers and len(v) <= 1024:
+                        headers[name] = [k.decode(), v.decode()]
                 await exchange.events.put(
-                    {
-                        "type": "headers",
-                        "status": message["status"],
-                        "headers": [
-                            [k.decode(), v.decode()] for k, v in message.get("headers", []) if k.lower() in allowed
-                        ],
-                    }
+                    {"type": "headers", "status": message["status"], "headers": list(headers.values())}
                 )
             elif message["type"] == "http.response.body":
                 body = message.get("body", b"")

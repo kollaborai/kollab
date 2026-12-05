@@ -1,5 +1,7 @@
 "use client";
 
+import { MetaballLoader } from "@/components/ui/metaball-loader";
+
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CHAT_STREAM_TOOL_OUTPUT_CHUNK_SIZE,
@@ -322,7 +324,7 @@ export function ChatStreamContentPreview({
       ) : null}
       {loading ? (
         <p role="status" className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <RefreshFilled className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading complete content…
         </p>
       ) : null}

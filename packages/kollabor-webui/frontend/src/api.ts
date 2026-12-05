@@ -501,6 +501,23 @@ export type AgentBundleEntry = {
   skills?: string[];
 };
 
+export type AgentDefinition = {
+  name: string;
+  system_prompt: string;
+  description: string | null;
+  tools: string[];
+  skills: string[];
+  layer: "project" | "global" | "bundled";
+};
+
+export type AgentDefinitionScope = "project" | "global";
+
+export type AgentSkill = {
+  name: string;
+  description: string;
+  layer: "project" | "global" | "bundled";
+};
+
 
 /** A gem on another computer in the agent network (the relay directory). */
 export type NetworkAgent = {
@@ -771,6 +788,19 @@ export type SessionState = {
   hub?: Record<string, unknown> | null;
   processing?: Record<string, unknown> | null;
 };
+
+export type SessionContext = {
+  used: number | null;
+  window: number | null;
+  hard_cap: number | null;
+  threshold: number | null;
+  threshold_source: string | null;
+  estimated: boolean | null;
+  status: string | null;
+  source: "daemon" | "acp";
+};
+
+export type CompactSessionResponse = { result: string };
 
 export type EngineConfig = {
   engine_url?: string;
@@ -1261,6 +1291,19 @@ export class EngineApi {
   getSessionState(sessionId: string) {
     return this.json<SessionState>(
       `/sessions/${encodeURIComponent(sessionId)}/state`,
+    );
+  }
+
+  getSessionContext(sessionId: string) {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context`,
+    );
+  }
+
+  compactSession(sessionId: string) {
+    return this.json<CompactSessionResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/compact`,
+      { method: "POST" },
     );
   }
 
@@ -1887,6 +1930,50 @@ export class EngineApi {
     return this.json<{ bundles: AgentBundleEntry[]; count?: number }>(
       `/agents/bundles${query}`,
     );
+  }
+
+  getAgentDefinition(name: string, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<AgentDefinition>(
+      `/agents/bundles/${encodeURIComponent(name)}${query}`,
+    );
+  }
+
+  updateAgentPrompt(
+    name: string,
+    body: { text: string; scope: AgentDefinitionScope; workspace?: string },
+  ) {
+    return this.json<{ name: string; system_prompt: string; layer: AgentDefinitionScope }>(
+      `/agents/bundles/${encodeURIComponent(name)}/prompt`,
+      { method: "PUT", body: JSON.stringify(body) },
+    );
+  }
+
+  updateAgentDefinition(
+    name: string,
+    body: {
+      description?: string;
+      tools?: string[];
+      skills?: string[];
+      scope: AgentDefinitionScope;
+      workspace?: string;
+    },
+  ) {
+    return this.json<{
+      name: string;
+      description?: string;
+      tools?: string[];
+      skills?: string[];
+      layer: AgentDefinitionScope;
+    }>(
+      `/agents/bundles/${encodeURIComponent(name)}/definition`,
+      { method: "PUT", body: JSON.stringify(body) },
+    );
+  }
+
+  listSkills(workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<{ skills: AgentSkill[]; count: number }>(`/skills${query}`);
   }
 
 

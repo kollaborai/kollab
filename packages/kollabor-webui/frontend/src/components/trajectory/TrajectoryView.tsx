@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfoCircleFilled, RefreshFilled, SearchNormal1Filled, Setting3Filled } from "@aliimam/icons";
 import type { EngineApi, SessionEvent } from "@/api";
@@ -213,7 +214,7 @@ export function TrajectoryView({
             </p>
             {refreshing && (
               <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
-                <RefreshFilled className="size-3 animate-spin" />
+                <MetaballLoader size={12} aria-hidden="true" />
                 Refreshing
               </span>
             )}
@@ -271,7 +272,7 @@ export function TrajectoryView({
               aria-label="Refresh trajectory"
               className="rounded-lg shadow-none"
             >
-              <RefreshFilled className={cn("size-4", refreshing && "animate-spin")} />
+              {refreshing ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" />}
               <span className="hidden sm:inline">Refresh</span>
             </Button>
           </div>
