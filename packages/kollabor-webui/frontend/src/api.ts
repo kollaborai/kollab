@@ -505,7 +505,7 @@ export type AgentDefinition = {
   name: string;
   system_prompt: string;
   description: string | null;
-  tools: string[];
+  tools: string[] | null;
   skills: string[];
   layer: "project" | "global" | "bundled";
 };
@@ -516,6 +516,12 @@ export type AgentSkill = {
   name: string;
   description: string;
   layer: "project" | "global" | "bundled";
+};
+
+export type AgentTool = {
+  name: string;
+  description: string;
+  category: string;
 };
 
 
@@ -1982,6 +1988,10 @@ export class EngineApi {
   listSkills(workspace = "") {
     const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     return this.json<{ skills: AgentSkill[]; count: number }>(`/skills${query}`);
+  }
+
+  listTools() {
+    return this.json<{ tools: AgentTool[]; count: number }>("/tools");
   }
 
 
