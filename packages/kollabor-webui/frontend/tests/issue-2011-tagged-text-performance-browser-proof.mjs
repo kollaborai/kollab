@@ -109,7 +109,7 @@ try {
     document.querySelector("#results").innerHTML = rows.map((row) => `
       <tr>
         <td>${row.name}</td>
-        <td>${row.textMatches && row.tagContentMatches ? "Exact parser output" : "Output mismatch"}</td>
+        <td>${row.partOrderMatches && row.textMatches && row.tagContentMatches ? "Exact parser output" : "Output mismatch"}</td>
         <td>${row.elapsedMs.toFixed(1)} ms</td>
       </tr>`).join("");
     const status = document.querySelector("#status");
