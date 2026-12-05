@@ -184,7 +184,11 @@ export function ModelPicker({
       const key = keyOf(choice);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next]));
+      try {
+        localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next]));
+      } catch {
+        // Keep the in-memory favorite when browser storage is unavailable.
+      }
       return next;
     });
   };
