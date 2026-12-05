@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.4] - 2026-12-05
+
+### Added
+- Context meters now highlight usage near the compaction threshold and identify when staged compaction will apply before the next message (#2116).
+- Drag the context card marker to set a session or loadout compaction threshold (#2114).
+- Agent Settings now lets you choose which built-in tools an agent can use in a workspace (#2112).
+- Agent Settings lets you assign bundled skills for an agent in the selected workspace (#2109).
+- Added per-session context and Compact Now engine APIs for native and ACP sessions (#1681).
+- The Web UI engine API can read and edit agent prompts, tools and skills with global or project scope, while keeping bundled definitions unchanged (#1677).
+
+### Changed
+- Settings pages use the approved layouts for network, phone linking, schedules, prompts, plugins, and setup (#2038)
+- Plugin rows and Agent Cron Jobs use the approved Settings layouts (#2038)
+- The session panel now shows inline approval choices, MCP connection counts, New Chat, and live context details (#2015)
+- The sidebar header opens Session Options from one person button, and the footer no longer repeats Agents while Hidden Agents announces its count (#2003).
+- Unified web UI busy states on the metaball loader, with one shared WebGL context across sizes and an SVG fallback when WebGL is unavailable or lost (#1941).
+- Show the current provider, model and effort as one clickable row that opens the searchable model picker (#1678).
+- The web UI Settings dialog has a compact left menu with filled icons, a switch between App Settings and Agent Settings,
+  and on phones a menu that opens each page; setup providers and session profiles are direct choices (#1676).
+
+### Fixed
+- The context meter refreshes after turns and compaction, and approval mode changes no longer reload MCP state (#2106).
+- Records loads its history once when it opens, instead of twice with the first load thrown away (#2054).
+- An open terminal tab on the phone no longer holds one of the request slots the other pages share, so pages load while a terminal is open (#2053).
+- A turn no longer ends with "list index out of range" when a tool returns only blank text, such as the capture of an agent that has just started; a turn that fails for another reason now logs the line that raised (#2036).
+- **Taps on the phone cost one trip to your computer instead of two to four**: a request with a small body or none now travels as one message and its reply carries the response. Through a relay with two workers a simple read went from about 0.4 to 0.14 seconds and a small save from about 0.65 to 0.24 seconds (#2033).
+- Remote lookups now report connection failures instead of misidentifying an unreachable agent as offline (#2032).
+- Routed directory lookups keep signed peer requests valid across slower transit hops (#2031).
+- **The phone app sends a tap's requests at once**: the phone spaced every message 130 ms apart, even after a quiet minute, so opening a chat trickled out over seconds. It now sends up to 12 messages at once and paces itself only when it gets near the relay's limit; 16 requests at once went from 4.2 to 2.7 seconds through a relay with two workers (#2029).
+- A schedule aimed at the coordinator's own agent now reaches that agent and runs a turn; before, the fire was logged as delivered and then dropped (#2027).
+- **The phone app answers taps right away while agents are idle**: a live event stream with nothing to send held one of the phone's two request slots for 15 seconds at a time, and the app keeps three streams open, so a tap could wait 15 to 30 seconds. Waiting streams now have their own slots and ordinary requests have four. Measured through a relay with two workers: 15.4 seconds before, 0.33 seconds after, with two idle streams open (#2021).
+- Close the captured subprocess output pipe after reading a peer start token, preventing a `ResourceWarning` (#1998).
+- The network attach test now waits for the agent-side stream writer to finish closing (#1968).
+- Release publishing waits for PyPI's workspace package listings to catch up before exposing `kollab` (#1882).
+- Manual Binaries runs derive macOS desktop asset versions from the staged runtime when no version is supplied (#1873).
+- Linux and Windows desktop package checks now match the stable or nightly package identity (#1872).
+- Web UI helper startup checks now tolerate slower child process imports (#1855).
+- The stale PR sweeper removes `status/stale` after recent activity and lists removals in its digest (#1797).
+
 ## [0.26.3] - 2026-12-04
 
 ### Added

@@ -169,6 +169,8 @@ const join = (...parts: Uint8Array[]) => {
 };
 const hex = (bytes: Uint8Array) => sodium.to_hex(bytes);
 const randomId = () => hex(sodium.randombytes_buf(16));
+// The phone terminal's output poll (terminal-http-socket.ts), as the code routes address it.
+const TERMINAL_POLL = /\/code\/terminal\/links\/[^/?]+\/poll(?:\?|$)/;
 const base64 = (bytes: Uint8Array) =>
   sodium.to_base64(bytes, sodium.base64_variants.ORIGINAL);
 const unbase64 = (value: string) =>
@@ -2315,12 +2317,12 @@ export class PhoneTransport {
       };
       signal?.addEventListener("abort", cancel, { once: true });
       // A read can wait on the computer for many seconds. Once this response is an
-      // event stream, a terminal long-poll (#2053), or a read had to wait, its reads
-      // use the stream lane (#2021).
-      let waits = /\/terminal\/links\/[^/]+\/poll(?:$|\?)/.test(path);
+      // event stream, or a read had to wait, its reads use the stream lane (#2021).
+      // A terminal poll waits there for up to ten seconds by design, so it starts in that lane (#2053).
+      let waits = TERMINAL_POLL.test(path);
+      const lane = (): RequestLane => waits && this.slots.limitFor("stream") > 0 ? "stream" : "normal";
       const read = async () => {
-        const stream = waits && this.slots.limitFor("stream") > 0;
-        const event = await packet({ op: "read", id }, stream ? "stream" : "normal");
+        const event = await packet({ op: "read", id }, lane());
         if (event.type === "waiting") waits = true;
         return event;
       };
@@ -2337,7 +2339,7 @@ export class PhoneTransport {
       // reply is the first response event. Half a chunk leaves room for the address
       // and the headers in the same message.
       if (this.oneMessage && body.length <= this.chunkSize / 2) {
-        first = await packet({ ...start, read: true, ...(body.length ? { data: base64(body) } : {}) });
+        first = await packet({ ...start, read: true, ...(body.length ? { data: base64(body) } : {}) }, lane());
         if (first.type === "waiting") waits = true;
       } else {
         await packet(start);
