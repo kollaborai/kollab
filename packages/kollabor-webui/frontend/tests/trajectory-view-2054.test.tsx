@@ -92,7 +92,8 @@ describe("TrajectoryView history loading (#2054)", () => {
   it("loads earlier history by cursor and prepends it without duplicates", async () => {
     const getHistoryPage = vi.fn()
       .mockResolvedValueOnce(page([message("newer")], 1, "cursor-older"))
-      .mockResolvedValueOnce(page([message("older"), message("newer")], 0));
+      .mockResolvedValueOnce(page([message("older"), message("newer")], 0))
+      .mockResolvedValueOnce(page([message("newer"), message("latest")], 1, "cursor-older"));
     const api = makeApi(getHistoryPage);
     await act(async () => {
       root.render(<TrajectoryView api={api} sessionId="s1" />);
@@ -112,6 +113,11 @@ describe("TrajectoryView history loading (#2054)", () => {
     expect(rows.findIndex((text) => text.includes("older"))).toBeLessThan(
       rows.findIndex((text) => text.includes("newer")),
     );
+    await act(async () => {
+      root.render(<TrajectoryView api={api} sessionId="s1" refreshSignal={1} />);
+    });
+    expect(host.textContent).toContain("3 of 3 records");
+    expect(getHistoryPage).toHaveBeenCalledTimes(3);
   });
 
   it("keeps successful tool output out of the error count", () => {
