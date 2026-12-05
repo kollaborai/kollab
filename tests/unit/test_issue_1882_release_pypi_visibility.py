@@ -34,6 +34,22 @@ def test_verification_waits_for_visibility_after_several_minutes(tmp_path, monke
     assert waits == [5] * 36
 
 
+def test_verification_uses_injected_wait(tmp_path, monkeypatch):
+    _, expected = _package(tmp_path, monkeypatch)
+    responses = iter([{}, expected])
+    monkeypatch.setattr(release, "pypi_files", lambda *_: next(responses))
+    monkeypatch.setattr(
+        release.time,
+        "sleep",
+        lambda _: pytest.fail("verify_pypi ignored the injected wait"),
+    )
+    waits = []
+
+    release.verify_pypi(tmp_path, "1.0", wait=waits.append)
+
+    assert waits == [5]
+
+
 def test_verification_still_fails_for_a_missing_package(tmp_path, monkeypatch):
     _package(tmp_path, monkeypatch)
     requests = 0
