@@ -1,8 +1,8 @@
 {
-  "proof-desktop-light": false,
-  "proof-desktop-dark": false,
-  "proof-tablet-light": false,
-  "proof-tablet-dark": false,
-  "proof-phone-light": false,
-  "proof-phone-dark": false
+  "1440-light": {"viewport": 1440, "document": 1440, "horizontal": false},
+  "1440-dark": {"viewport": 1440, "document": 1440, "horizontal": false},
+  "820-light": {"viewport": 820, "document": 820, "horizontal": false},
+  "820-dark": {"viewport": 820, "document": 820, "horizontal": false},
+  "390-light": {"viewport": 390, "document": 390, "horizontal": false},
+  "390-dark": {"viewport": 390, "document": 390, "horizontal": false}
 }
