@@ -86,7 +86,7 @@ export class TerminalHttpSocket implements TerminalSocket {
       this.readyState = OPEN;
       this.onopen?.(new Event("open"));
       await this.flush();
-      if (!this.closed && !this.failed) void this.poll();
+      if (!this.closed && !this.failed && this.readyState < CLOSING) void this.poll();
     } catch {
       this.fail();
     }
@@ -113,7 +113,7 @@ export class TerminalHttpSocket implements TerminalSocket {
   private async poll(): Promise<void> {
     const controller = new AbortController();
     this.pollController = controller;
-    while (!this.closed && !this.failed && this.link) {
+    while (!this.closed && !this.failed && this.readyState < CLOSING && this.link) {
       try {
         const response = await readJson<PollResponse>(`/terminal/links/${encodeURIComponent(this.link)}/poll`, "POST", this.sessionId, { ack: this.ack }, controller.signal);
         if (typeof response.ack === "number" && Number.isSafeInteger(response.ack)) this.ack = response.ack;

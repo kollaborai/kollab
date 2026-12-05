@@ -152,6 +152,7 @@ class PhoneMuxWebSocket extends EventTarget {
   private receiveController: AbortController | null = null;
   private remoteCloseSent = false;
   private opening: Promise<void>;
+  private sending: Promise<void> = Promise.resolve();
 
   constructor(private readonly transport: PhoneTransport, url: string) {
     super();
@@ -178,16 +179,20 @@ class PhoneMuxWebSocket extends EventTarget {
     try {
       if ((JSON.parse(raw) as { type?: unknown }).type === "auth") return;
     } catch { /* The engine validates non-JSON input. */ }
-    void this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id, data: raw }).then(() => {
+    this.sending = this.sending.then(async () => {
+      await this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id, data: raw });
       if (!this.closed) void this.receive();
-    }).catch(() => this.fail());
+    }).catch(() => {
+      if (!this.closed) this.fail();
+    });
   }
 
   close(code = 1000, _reason = ""): void {
     if (this.readyState >= WebSocket.CLOSING) return;
     this.readyState = WebSocket.CLOSING;
     this.receiveController?.abort();
-    void this.opening.finally(() => this.closeRemote()).finally(() => this.finish(code));
+    void this.opening.then(() => this.sending).catch(() => undefined)
+      .then(() => this.closeRemote()).finally(() => this.finish(code));
   }
 
   private async receive(): Promise<void> {

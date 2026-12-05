@@ -88,9 +88,14 @@ describe("TerminalHttpSocket fallback (#2053)", () => {
     await opened;
     socket.send('{"type":"auth","token":"host-only"}');
     socket.send('{"type":"open","cols":80,"rows":24}');
-    await vi.waitFor(() => expect(ops.some((packet) => packet.op === "WS_MSG" && packet.data === '{"type":"open","cols":80,"rows":24}')).toBe(true));
+    socket.send('{"type":"resize","cols":90,"rows":30}');
+    await vi.waitFor(() => expect(ops.filter((packet) => packet.op === "WS_MSG" && packet.data).length).toBe(2));
     expect(ops[0]).toMatchObject({ op: "WS_OPEN", path: "/sessions/s/code/terminal" });
     expect(ops.some((packet) => String(packet.data).includes("host-only"))).toBe(false);
+    expect(ops.filter((packet) => packet.op === "WS_MSG" && packet.data).map((packet) => packet.data)).toEqual([
+      '{"type":"open","cols":80,"rows":24}',
+      '{"type":"resize","cols":90,"rows":30}',
+    ]);
     expect(lanes.every((lane) => lane === "stream")).toBe(true);
     socket.close();
   });
