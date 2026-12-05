@@ -152,6 +152,25 @@ export type CallPacket = {
 } & Record<string, Json>;
 export type CallResult = Record<string, Json>;
 
+// The relay admits 20 messages at once from a connection and 10 a second after that,
+// and closes a connection that goes over (TOKEN_BUCKET_* in relay_service.py). The
+// phone keeps well inside that with the same rule: 12 at once, 8 a second. Messages
+// after a quiet spell go out at once; a long run is spaced 125 ms apart (#2029).
+const SEND_BURST = 12;
+const SEND_PER_SECOND = 8;
+export class SendPace {
+  private tokens = SEND_BURST;
+  private last = 0;
+
+  /** Takes the next message's turn; returns how many ms it has to wait first. */
+  next(now: number): number {
+    this.tokens = Math.min(SEND_BURST, this.tokens + ((now - this.last) / 1000) * SEND_PER_SECOND);
+    this.last = now;
+    this.tokens -= 1;
+    return this.tokens >= 0 ? 0 : Math.ceil((-this.tokens / SEND_PER_SECOND) * 1000);
+  }
+}
+
 // Hands out seq numbers in call order. Each job waits for the previous one, so
 // seq stays in step with the order packets reach the wire.
 export class WireSequence {
@@ -616,7 +635,7 @@ export class PhoneTransport {
   private slots = new RequestSlots();
   private httpExchanges = new HttpExchanges();
   private sending: Promise<void> = Promise.resolve();
-  private lastSend = 0;
+  private pace = new SendPace();
   private closed = false;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private reconnectCount = 0;
@@ -1167,7 +1186,7 @@ export class PhoneTransport {
     const job = this.sending
       .catch(() => undefined)
       .then(async () => {
-        const delay = Math.max(0, 130 - (performance.now() - this.lastSend));
+        const delay = this.pace.next(performance.now());
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
         if (socket !== this.socket || socket?.readyState !== WebSocket.OPEN)
           throw lost();
@@ -1180,7 +1199,6 @@ export class PhoneTransport {
         if (frame.length > PHONE_RELAY_MAX_FRAME_BYTES)
           throw new Error("PhoneLink relay frame exceeds its 512 KiB limit.");
         socket.send(frame);
-        this.lastSend = performance.now();
       });
     this.sending = job;
     return job;
