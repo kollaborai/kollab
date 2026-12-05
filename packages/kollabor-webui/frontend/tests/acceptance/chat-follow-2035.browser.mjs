@@ -1,8 +1,11 @@
-// Run after `npm ci`: npm run test:e2e:chat-follow
+// Run after `npm ci`: npm run test:e2e:chat-follow [-- <screenshot folder>]
 // #2035: a reply that grows past the bottom of the chat keeps its newest line above the composer.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { openChatStoreHarness, publish, row } from "./chat-store-browser.mjs";
 
+const outputDir = process.argv[2] ? path.resolve(process.argv[2]) : null;
 const LAST_LINE = "Newest line of the growing reply.";
 const PARAGRAPHS = 60;
 const sizes = [
@@ -47,6 +50,10 @@ for (const size of sizes) {
         overflows: viewport.scrollHeight > viewport.clientHeight,
       };
     }, LAST_LINE);
+    if (outputDir) {
+      fs.mkdirSync(outputDir, { recursive: true });
+      await page.screenshot({ path: path.join(outputDir, `chat-follow-2035-${size.width}.png`), animations: "disabled" });
+    }
     console.log(`Chat follow ${size.width}x${size.height}: ${JSON.stringify(geometry)}`);
     assert.equal(geometry.overflows, true, `the reply fits the chat at ${size.width}px, so it proves nothing`);
     assert.ok(
