@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentType,
@@ -121,6 +122,114 @@ function storedOpen(): boolean {
   } catch {
     return true;
   }
+}
+
+/** Pointer distance from the rail edge that starts a peek. */
+const RAIL_PEEK_DISTANCE = 32;
+
+/** Collapsed rail that temporarily reveals the full controls without changing the chat column width. */
+export function FoldedRail({ rail, panel }: { rail: ReactNode; panel: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
+  const [peek, setPeek] = useState(false);
+  const peeking = useRef(false);
+  peeking.current = peek;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    if (peek) {
+      setMounted(true);
+      return;
+    }
+    const fold = window.setTimeout(() => setMounted(false), 300);
+    return () => window.clearTimeout(fold);
+  }, [peek]);
+
+  const [railHeight, setRailHeight] = useState(0);
+  const [panelHeight, setPanelHeight] = useState(0);
+  const observer = useRef<ResizeObserver | null>(null);
+  useLayoutEffect(() => {
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const height = (entry.target as HTMLElement).scrollHeight;
+        if (entry.target === railRef.current) setRailHeight(height);
+        else setPanelHeight(height);
+      }
+    });
+    observer.current = resizeObserver;
+    if (railRef.current) {
+      resizeObserver.observe(railRef.current);
+      setRailHeight(railRef.current.scrollHeight);
+    }
+    return () => resizeObserver.disconnect();
+  }, []);
+  const panelRef = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    observer.current?.observe(node);
+    setPanelHeight(node.scrollHeight);
+  }, []);
+
+  useEffect(() => {
+    let timer = 0;
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const edge = box.current?.getBoundingClientRect();
+      if (!edge) return;
+      const near =
+        (event.clientX >= edge.left - RAIL_PEEK_DISTANCE && event.clientX <= edge.right + RAIL_PEEK_DISTANCE &&
+          event.clientY >= edge.top - RAIL_PEEK_DISTANCE && event.clientY <= edge.bottom + RAIL_PEEK_DISTANCE) ||
+        (peeking.current && event.target instanceof Element &&
+          Boolean(event.target.closest("[data-radix-popper-content-wrapper]")));
+      if (near === peeking.current) {
+        window.clearTimeout(timer);
+        timer = 0;
+        return;
+      }
+      if (timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        setPeek(near);
+      }, near ? 60 : 250);
+    };
+    window.addEventListener("pointermove", onMove);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  const height = peek ? panelHeight || railHeight : railHeight;
+  return (
+    <div className="relative m-2 ml-0 w-10 shrink-0 self-start" style={{ height: railHeight || undefined }}>
+      <aside
+        ref={box}
+        aria-label="Session Controls"
+        data-peek={peek}
+        onFocus={() => setPeek(true)}
+        onBlur={(event) => {
+          if (!box.current?.contains(event.relatedTarget as Node | null)) setPeek(false);
+        }}
+        className="bg-sidebar text-sidebar-foreground absolute top-0 right-0 z-30 max-h-[calc(100svh-1rem)] overflow-x-hidden overflow-y-auto rounded-xl shadow-lg transition-[width,height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+        style={{ width: peek ? "15rem" : "2.5rem", height: height || undefined }}
+      >
+        <div
+          ref={railRef}
+          aria-hidden={peek || undefined}
+          className={cn("absolute top-0 right-0 flex w-10 flex-col items-center gap-1 py-2 transition-opacity duration-150", peek && "pointer-events-none opacity-0")}
+        >
+          {rail}
+        </div>
+        {mounted ? (
+          <div
+            ref={panelRef}
+            inert={!peek}
+            className={cn("absolute top-0 right-0 flex w-60 flex-col p-3 transition-opacity duration-200 starting:opacity-0", peek ? "opacity-100 delay-75" : "pointer-events-none opacity-0")}
+          >
+            {panel}
+          </div>
+        ) : null}
+      </aside>
+    </div>
+  );
 }
 
 function storeOpen(open: boolean) {
@@ -592,27 +701,34 @@ export function SessionPanel({
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (
-        <aside aria-label="Session Controls" className="bg-sidebar text-sidebar-foreground m-2 ml-0 flex max-h-[calc(100%-1rem)] w-10 shrink-0 flex-col items-center gap-1 self-start overflow-y-auto rounded-xl py-2 shadow-lg">
-          <TooltipIconButton tooltip="Show Session Panel" side="left" className="size-7 p-1.5" onClick={() => toggle(true)}>
-            {statusError ? <InfoCircleFilled className="text-destructive size-4" /> : <SidebarRightFilled className="size-4" />}
-          </TooltipIconButton>
-          {views.map(([id, label, Icon]) => (
-            <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={label}
-                aria-pressed={view === id}
-                data-testid={`${id}-tab`}
-                className={cn("size-7 p-1.5", view === id ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
-                onClick={() => onViewChange(id)}
-              >
-                <Icon className="size-4" />
-              </Button>
-            </MenuHoverCard>
-          ))}
-        </aside>
+        <FoldedRail
+          panel={body(
+            <TooltipIconButton tooltip="Keep Session Panel Open" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(true)}>
+              <SidebarRightFilled className="size-4" />
+            </TooltipIconButton>,
+          )}
+          rail={
+            <>
+              <TooltipIconButton tooltip="Show Session Panel" side="left" className="size-7 p-1.5" onClick={() => toggle(true)}>
+                {statusError ? <InfoCircleFilled className="text-destructive size-4" /> : <SidebarRightFilled className="size-4" />}
+              </TooltipIconButton>
+              {views.map(([id, label, Icon]) => (
+                <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
+                  <TooltipIconButton
+                    tooltip={label}
+                    side="left"
+                    aria-pressed={view === id}
+                    data-testid={`${id}-tab`}
+                    className={cn("size-7 p-1.5", view === id ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
+                    onClick={() => onViewChange(id)}
+                  >
+                    <Icon className="size-4" />
+                  </TooltipIconButton>
+                </MenuHoverCard>
+              ))}
+            </>
+          }
+        />
       )}
 
       {/* MCP servers */}

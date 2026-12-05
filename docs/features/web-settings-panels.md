@@ -21,6 +21,15 @@ Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-uni
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
 
+## Agent Settings
+
+The top of the Settings dialog switches between **App Settings** (the tabs above) and **Agent Settings**, the settings of one agent. Agent Settings also opens from an agent row's menu (on Session) and from a double-click on a live agent's gem (on Appearance). Edits go to the agent it was opened for, even while another chat is active.
+
+| Area | What it is | Where a change goes |
+| --- | --- | --- |
+| Appearance | The agent's gem look, the same editor as Gem Studio. Shown only while the agent is online; for an offline agent the dialog opens on Session. | Saved the same way as Gem Studio. |
+| Session | That agent's model and profile override, and its Hub switch. The switch shows the state the engine confirmed; if a change fails, it goes back and shows the error. | The override lasts as long as the session. The Hub switch joins or leaves the hub. |
+
 ## Version and build identity
 
 Settings → Session → Versions shows the engine, frontend bundle, and frontend build ID. The Web UI asks for a reload only when the engine release differs from the bundle or their known build IDs differ. A source build's short engine SHA is compared with the frontend build SHA; missing or malformed build IDs do not claim the builds match and do not trigger a reload by themselves. The notice includes the page release and build ID alongside the engine version.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfoCircleFilled, ArrowCircleLeftFilled, TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type {
+  AgentPoolEntry,
   EngineApi,
   PanelAction,
   PanelActionResult,
@@ -33,6 +34,9 @@ import { PromptsPage } from "@/components/prompts/PromptsPage";
 import { PromptsApi } from "@/prompts-api";
 import { PluginsSettings } from "@/plugins/settings";
 import { SessionSettings } from "./SessionSettings";
+import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
+import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
+import { ScopeToggle, SettingsShell } from "./SettingsShell";
 import { PanelDialogSurface } from "./PanelDialogSurface";
 import {
   sessionlessPanelName,
@@ -185,6 +189,12 @@ export function PanelHost({
   onChanged,
   onSessionUpdated,
   onManageProfiles,
+  mode = "app",
+  onModeChange,
+  agentTab = "session",
+  onAgentTabChange,
+  appearance,
+  hub,
 }: {
   api: EngineApi;
   session: Session;
@@ -201,6 +211,12 @@ export function PanelHost({
   onSessionUpdated: (session: Session) => void;
   /** Opens the profile editor, offered on the Loadouts tab. */
   onManageProfiles?: () => void;
+  mode?: "app" | "agent";
+  onModeChange?: (mode: "app" | "agent") => void;
+  agentTab?: AgentSettingsTab;
+  onAgentTabChange?: (tab: AgentSettingsTab) => void;
+  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus };
+  hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
   const sessionId = session.session_id;
@@ -852,7 +868,25 @@ export function PanelHost({
     );
   };
 
-  const body = (
+  const scope = <ScopeToggle options={[{ id: "app", label: "App Settings" }, { id: "agent", label: "Agent Settings" }] as const} value={mode} onChange={(next) => onModeChange?.(next)} />;
+  const agentAreas = appearance ? AGENT_SETTINGS_TABS : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance");
+  const shownAgentTab = agentTab === "appearance" && !appearance ? "session" : agentTab;
+  const agentContent = (
+    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
+      title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
+      scope={scope}
+      caption={<DialogDescription className="truncate text-xs">Agent Settings for {displayName || session.identity || "Agent"}</DialogDescription>}>
+      {shownAgentTab === "appearance" && appearance ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></div>
+      ) : (
+        <div role="tabpanel" aria-label="Session" className="flex min-h-0 flex-1 flex-col">
+          {sessionId ? <SessionSettings api={api} session={session} displayName={displayName} profiles={profiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
+        </div>
+      )}
+    </SettingsShell>
+  );
+
+  const body = mode === "agent" ? agentContent : (
     <>
       <div className="shrink-0 px-4 pt-4 pr-12 sm:px-6 sm:pt-5">
         <DialogTitle className="text-lg leading-none font-semibold">
@@ -861,6 +895,7 @@ export function PanelHost({
         <DialogDescription className="mt-1.5 break-words">
           {top?.panel.scope_note || activeTab.scope}
         </DialogDescription>
+        <div className="mt-3 max-w-sm">{scope}</div>
         {tab === "loadouts" && onManageProfiles ? (
           <Button type="button" variant="ghost" size="sm" className="mt-1 -ml-2.5" onClick={onManageProfiles}>
             Manage Profiles
@@ -902,6 +937,7 @@ export function PanelHost({
                 displayName={displayName}
                 profiles={profiles}
                 onSessionUpdated={onSessionUpdated}
+                hub={hub}
               />
             ) : null}
           </div>
