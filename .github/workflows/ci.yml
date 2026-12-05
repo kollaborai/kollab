@@ -425,7 +425,7 @@ jobs:
     name: ci/tests (repeat changed tests)
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v7

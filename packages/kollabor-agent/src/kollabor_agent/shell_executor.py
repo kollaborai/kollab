@@ -280,6 +280,7 @@ class ShellExecutor:
                 )
             except asyncio.TimeoutError:
                 await self._kill_process_group()
+                await self._drain_killed()
                 return ShellResult(
                     success=False,
                     stdout="",
@@ -303,6 +304,7 @@ class ShellExecutor:
                         # The cleanup itself may observe cancellation; the
                         # original cancellation still takes precedence.
                         pass
+                    await self._drain_killed()
                     raise
 
                 await self._kill_process_group()
@@ -377,6 +379,14 @@ class ShellExecutor:
                                 type(transport).__name__,
                                 exc,
                             )
+                # stdout and stderr are StreamReader objects; their pipe
+                # transports belong to the subprocess transport itself.
+                process_transport = getattr(self._current_process, "_transport", None)
+                if process_transport is not None:
+                    try:
+                        process_transport.close()
+                    except Exception as exc:
+                        logger.debug("Could not close subprocess transport: %s", exc)
                 self._current_process = None
             sandbox_env, self._sandbox_env = getattr(self, "_sandbox_env", None), None
             if sandbox_env is not None:
@@ -516,6 +526,19 @@ class ShellExecutor:
             env=env,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
+
+    async def _drain_killed(self) -> None:
+        """Let the interrupted communicate() finish after a kill, so the pipes and the transport close.
+
+        A process that left the group can still hold a pipe open; it is given one
+        second, never an unbounded wait: this runs on the timeout path.
+        """
+        if self._current_process is None:
+            return
+        try:
+            await asyncio.wait_for(self._current_process.communicate(), timeout=1.0)
+        except (asyncio.TimeoutError, OSError, ValueError) as exc:
+            logger.debug("Killed command's pipes did not close: %s", type(exc).__name__)
 
     async def _kill_process_group(self) -> None:
         """Kill process and all its children (platform-specific)."""

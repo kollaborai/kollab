@@ -318,6 +318,7 @@ def _msg(to, content, from_identity="koordinator", metadata=None):
 class TestReceiverMint:
     """The inbound mint block: tagged -> active card, untagged -> OPEN."""
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_real_untagged_handoff_mints_open_card(self, tmp_path):
         """The incident's core failure, end to end: koordinator's real
         'New task' handoff must now produce a durable ledger card."""
@@ -327,7 +328,7 @@ class TestReceiverMint:
             REAL_HANDOFFS["zircon_tool_schema"],
             metadata={"task_assignment": True},  # sender classified it
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         # Untagged -> OPEN, claimable, supervisor-visible.
@@ -341,6 +342,7 @@ class TestReceiverMint:
         # in the shared pool.
         assert card.directive.startswith("zircon:")
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_tagged_handoff_mints_active_card_with_task_id(self, tmp_path):
         plugin = _make_receiver(tmp_path, identity="zircon")
         message = _msg(
@@ -348,7 +350,7 @@ class TestReceiverMint:
             "please handle the restart-recovery suite",
             metadata={"task_assignment": True, "task_id": "548b2bd3"},
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         card = plugin._task_ledger.get("548b2bd3")
@@ -374,6 +376,7 @@ class TestReceiverMint:
         open_cards = plugin._task_ledger.get_open()
         assert open_cards == []  # no duplicate pool entry
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_cron_echo_never_mints(self, tmp_path):
         plugin = _make_receiver(tmp_path, identity="zircon")
         message = _msg(
@@ -381,11 +384,12 @@ class TestReceiverMint:
             "[task reminder] new task: finish the thing",
             from_identity="task-cron",
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         assert plugin._task_ledger.get_open() == []
 
+    @pytest.mark.usefixtures("no_unclosed_resources")
     def test_untagged_handoff_survives_receiver_restart(self, tmp_path):
         """Durability: the minted OPEN card is plain JSON on disk, so a
         hub restart (fresh TaskLedger over the same dir) keeps it — the
@@ -396,7 +400,7 @@ class TestReceiverMint:
             REAL_HANDOFFS["lapis_tauri"],
             metadata={"task_assignment": True},
         )
-        asyncio.new_event_loop().run_until_complete(
+        asyncio.run(
             plugin._on_message_received(message)
         )
         fresh = TaskLedger(tasks_dir=str(tmp_path / "tasks"))
