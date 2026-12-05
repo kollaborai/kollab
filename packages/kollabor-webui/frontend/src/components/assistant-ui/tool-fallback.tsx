@@ -1,5 +1,7 @@
 "use client";
 
+import { MetaballLoader } from "@/components/ui/metaball-loader";
+
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { InfoCircleFilled, TickCircleFilled, ArrowDownFilled, RefreshFilled, CloseCircleFilled } from "@aliimam/icons";
 import {
@@ -383,15 +385,23 @@ function ToolFallbackTrigger({
       )}
       {...props}
     >
-      <Icon
-        data-slot="tool-fallback-trigger-icon"
-        className={cn(
-          "aui-tool-fallback-trigger-icon size-4 shrink-0",
-          isCancelled && "text-muted-foreground",
-          isFailed && "text-destructive",
-          isRunning && "animate-spin [animation-duration:0.6s]",
-        )}
-      />
+      {isRunning ? (
+        <MetaballLoader
+          size={16}
+          data-slot="tool-fallback-trigger-icon"
+          className="shrink-0"
+          aria-hidden="true"
+        />
+      ) : (
+        <Icon
+          data-slot="tool-fallback-trigger-icon"
+          className={cn(
+            "aui-tool-fallback-trigger-icon size-4 shrink-0",
+            isCancelled && "text-muted-foreground",
+            isFailed && "text-destructive",
+          )}
+        />
+      )}
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
@@ -576,7 +586,7 @@ function HistoryOutputResult({
       </pre>
       {!loaded && loading ? (
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <RefreshFilled className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading full output…
         </p>
       ) : null}
@@ -672,7 +682,7 @@ function ChatStreamToolOutputResult({
       </pre>
       {!loaded && loading ? (
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <RefreshFilled className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading full output…
         </p>
       ) : null}
