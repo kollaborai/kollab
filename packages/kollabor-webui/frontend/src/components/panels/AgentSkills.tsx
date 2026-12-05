@@ -3,6 +3,7 @@ import { LampChargeFilled } from "@aliimam/icons";
 import type { AgentSkill, EngineApi } from "@/api";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { cn, onOffIcon } from "@/lib/utils";
+import { messageOf, useAgentDefinitionSaveQueue } from "./useAgentDefinitionSaveQueue";
 
 type ChoiceRow = {
   id: string;
@@ -45,15 +46,6 @@ function ChoiceList({ rows, selected, onToggle }: { rows: ChoiceRow[]; selected:
   );
 }
 
-function messageOf(error: unknown) {
-  if (error && typeof error === "object" && "body" in error) {
-    const body = (error as { body?: { detail?: unknown; error?: { detail?: unknown; message?: unknown } } }).body;
-    const detail = body?.detail ?? body?.error?.detail ?? body?.error?.message;
-    if (typeof detail === "string") return detail;
-  }
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: string; workspace: string }) {
   const [skills, setSkills] = useState<AgentSkill[]>([]);
   const [assigned, setAssigned] = useState<string[]>([]);
@@ -62,8 +54,6 @@ export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: 
   const assignedRef = useRef<string[]>([]);
   const targetRef = useRef("");
   const generationRef = useRef(0);
-  const queueRef = useRef<Promise<void>>(Promise.resolve());
-  const pendingRef = useRef(0);
   const target = `${agent}\u0000${workspace}`;
 
   const read = useCallback(async (agentName: string, folder: string, generation: number) => {
@@ -87,6 +77,8 @@ export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: 
       if (generationRef.current === generation) setLoading(false);
     }
   }, [api]);
+
+  const saveDefinition = useAgentDefinitionSaveQueue({ api, agent, workspace, target, targetRef, generationRef, read, setError });
 
   useEffect(() => {
     const generation = ++generationRef.current;
@@ -117,23 +109,7 @@ export function AgentSkills({ api, agent, workspace }: { api: EngineApi; agent: 
     assignedRef.current = next;
     setAssigned(next);
     setError(null);
-    const clickedTarget = target;
-    const clickedAgent = agent;
-    const clickedWorkspace = workspace;
-    const generation = generationRef.current;
-    pendingRef.current += 1;
-    const save = async () => {
-      try {
-        await api.updateAgentDefinition(clickedAgent, { skills: next, scope: "project", workspace: clickedWorkspace });
-      } catch (reason) {
-        // A later click is still saving the list on screen; re-read only when no save is left behind this one.
-        if (pendingRef.current === 1) await read(clickedAgent, clickedWorkspace, generation);
-        if (targetRef.current === clickedTarget && generationRef.current === generation) setError(messageOf(reason));
-      } finally {
-        pendingRef.current -= 1;
-      }
-    };
-    queueRef.current = queueRef.current.then(save, save);
+    saveDefinition("skills", next);
   };
 
   if (loading) return <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} aria-hidden="true" /></div>;
