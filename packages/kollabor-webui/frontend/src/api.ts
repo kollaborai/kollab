@@ -772,6 +772,19 @@ export type SessionState = {
   processing?: Record<string, unknown> | null;
 };
 
+export type SessionContext = {
+  used: number | null;
+  window: number | null;
+  hard_cap: number | null;
+  threshold: number | null;
+  threshold_source: string | null;
+  estimated: boolean | null;
+  status: string | null;
+  source: "daemon" | "acp";
+};
+
+export type CompactSessionResponse = { result: string };
+
 export type EngineConfig = {
   engine_url?: string;
   token?: string;
@@ -1261,6 +1274,19 @@ export class EngineApi {
   getSessionState(sessionId: string) {
     return this.json<SessionState>(
       `/sessions/${encodeURIComponent(sessionId)}/state`,
+    );
+  }
+
+  getSessionContext(sessionId: string) {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context`,
+    );
+  }
+
+  compactSession(sessionId: string) {
+    return this.json<CompactSessionResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/compact`,
+      { method: "POST" },
     );
   }
 
