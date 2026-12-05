@@ -26,6 +26,9 @@ def test_pair_closes_agent_writer_and_awaits_agent_server_shutdown(monkeypatch):
                 await self.server.wait_closed()
 
         async def start_server(handler, *args, **kwargs):
+            if kwargs.get("path") != pair.agent_path:
+                return await original_start_server(handler, *args, **kwargs)
+
             async def tracked_handler(reader, writer):
                 agent_writers.append(writer)
                 try:
@@ -42,6 +45,8 @@ def test_pair_closes_agent_writer_and_awaits_agent_server_shutdown(monkeypatch):
         await pair.start_agent()
         agent_server = agent_servers[0]
         caller_writer = None
+        agent_writer_closed = False
+        listener_waited = False
         clean_shutdown = False
         try:
             path = await pair.mac.open(SERVER, AGENT_ID, "lapis")
@@ -53,7 +58,8 @@ def test_pair_closes_agent_writer_and_awaits_agent_server_shutdown(monkeypatch):
 
             agent_writer_closed = agent_writers[0].is_closing()
             await pair.stop()
-            clean_shutdown = agent_writer_closed and agent_server.wait_closed_called
+            listener_waited = agent_server.wait_closed_called
+            clean_shutdown = agent_writer_closed and listener_waited
         finally:
             await pair.mac.close()
             await pair.server.close()
@@ -67,7 +73,9 @@ def test_pair_closes_agent_writer_and_awaits_agent_server_shutdown(monkeypatch):
             await agent_server.wait_closed()
 
         assert clean_shutdown, (
-            "pair shutdown must close the accepted agent writer and await the agent server"
+            "pair shutdown must close the accepted agent writer and await the agent server "
+            f"(writer_closed={agent_writer_closed}, "
+            f"listener_waited={listener_waited})"
         )
 
     asyncio.run(run())
