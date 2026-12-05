@@ -43,7 +43,10 @@ function Harness() {
         api={api}
         open={guideOpen}
         onOpenChange={setGuideOpen}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={(tab) => {
+          expect(tab).toBe("network");
+          setSettingsOpen(true);
+        }}
         onStartSession={() => undefined}
       />
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>

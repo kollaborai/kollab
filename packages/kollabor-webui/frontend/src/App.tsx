@@ -1602,7 +1602,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         <SetupGuide
           api={api}
           open={setupGuideOpen}
-          onOpenChange={setSetupGuideOpen}
+          onOpenChange={(next) => {
+            // Settings opens from a guide step without ending the walkthrough.
+            // Keep its controlled Dialog open if Radix reports an outside close
+            // while the Settings Dialog is mounting above it.
+            if (!next && settingsOpen) return;
+            setSetupGuideOpen(next);
+          }}
           onDismiss={() => setWelcomeGuideNotice(true)}
           onOpenSettings={(tab) => openSettings({ tab })}
           onStartSession={() => void createSession()}
