@@ -211,3 +211,65 @@ async def test_headers_and_first_body_bytes_cross_relay_workers_together(
     assert status == 200
     assert bytes(body) == payload
     assert all(_crosses_workers(ciphertext) for ciphertext in sealed), max(map(len, sealed))
+
+
+async def _response_through_the_phone(setup_link, monkeypatch, response_headers, **phone):
+    """Headers the phone receives and every sealed reply sent, for one small JSON response."""
+    manager, _, host, *_ = setup_link
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": response_headers})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    monkeypatch.setattr(manager, "app", app)
+    packet = await secure_phone(setup_link, max_chunk=PHONE_REQUESTED_CHUNK, **phone)
+    sealed = []
+    send_frame = host._send_frame
+
+    async def record(frame, *args, **kwargs):
+        if frame.get("type") == "send":
+            sealed.append(frame["ciphertext"])
+        return await send_frame(frame, *args, **kwargs)
+
+    monkeypatch.setattr(host, "_send_frame", record)
+    identifier = secrets.token_hex(16)
+    await packet(op="start", id=identifier, method="GET", path="/sessions/headers", headers=[], size=0)
+    await packet(op="run", id=identifier)
+    received = None
+    while True:
+        event = await packet(op="read", id=identifier)
+        if event["type"] == "headers":
+            received = event["headers"]
+        if event["type"] == "end" or event.get("end"):
+            break
+    return received, sealed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frame_compression", [True, False])
+@pytest.mark.parametrize("coalesce_reads", [True, False])
+async def test_many_short_headers_do_not_stretch_a_reply(
+    setup_link, monkeypatch, frame_compression, coalesce_reads
+):
+    # Each header also costs its name and punctuation, so thousands of one-byte values add up.
+    _, sealed = await _response_through_the_phone(
+        setup_link,
+        monkeypatch,
+        [(b"content-type", b"application/json")] + [(b"content-disposition", b"x")] * 2048,
+        frame_compression=frame_compression,
+        coalesce_reads=coalesce_reads,
+    )
+    assert all(_crosses_workers(ciphertext) for ciphertext in sealed), max(map(len, sealed))
+
+
+@pytest.mark.asyncio
+async def test_the_content_type_arrives_whatever_comes_before_it(setup_link, monkeypatch):
+    # The phone app and plugins pick JSON or text by the content type, so other headers
+    # must not use up its place.
+    received, _ = await _response_through_the_phone(
+        setup_link,
+        monkeypatch,
+        [(b"content-disposition", b"a" * 1024)] * 2 + [(b"Content-Type", b"application/json")],
+        coalesce_reads=True,
+    )
+    assert ["Content-Type", "application/json"] in received
