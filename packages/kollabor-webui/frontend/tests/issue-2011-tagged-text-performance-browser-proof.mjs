@@ -6,7 +6,7 @@
  *   --no-screenshot   run the browser proof and write result.json without capturing pixels
  *   CHROME_PATH       optional Chromium executable; defaults to Playwright's bundled Chromium
  *
- * Compiles the real tagged-text.ts source with Vite's esbuild transform (no Vite config or server),
+ * Compiles the real tagged-text.ts source with Vite's Oxc transform (no Vite config or server),
  * warms the parser, then runs the 200,000-opener single-close and multiple-close cases in Chromium,
  * recording exact output checks and elapsed times. The default run also captures tagged-text-performance.png.
  */
