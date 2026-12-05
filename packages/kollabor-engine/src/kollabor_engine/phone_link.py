@@ -1358,11 +1358,12 @@ class PhoneLink:
                             except (TypeError, ValueError):
                                 expected_length = None
                             break
-                target = (
-                    min(exchange.chunk_size, expected_length)
-                    if expected_length is not None
-                    else exchange.chunk_size
-                )
+                # Headers in this reply take their written length out of the body's share, so
+                # the two together are no longer than a reply that is all body (#1977).
+                room = exchange.chunk_size
+                if event_type == "headers":
+                    room = max(0, room - len(json.dumps(event.get("headers", []))))
+                target = min(room, expected_length) if expected_length is not None else room
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + 0.02 if event_type == "headers" else loop.time()
                 ended = expected_length == 0
@@ -1387,7 +1388,7 @@ class PhoneLink:
                         exchange.pending = extra
                         break
                     chunk = base64.b64decode(extra["data"])
-                    if len(body) + len(chunk) > exchange.chunk_size:
+                    if len(body) + len(chunk) > room:
                         exchange.pending = extra
                         break
                     body.extend(chunk)
@@ -1461,20 +1462,15 @@ class PhoneLink:
 
         async def send(message):
             if message["type"] == "http.response.start":
-                # A header rides in the same reply as the first body bytes, which is sized by
-                # its body alone: a very long one is left out so the reply still fits (#1977).
+                # The headers go to the phone in one reply, so a very long value, or one that
+                # takes them past 2048 bytes in all, is left out and the reply still fits (#1977).
                 allowed = {b"content-type", b"content-disposition"}
-                await exchange.events.put(
-                    {
-                        "type": "headers",
-                        "status": message["status"],
-                        "headers": [
-                            [k.decode(), v.decode()]
-                            for k, v in message.get("headers", [])
-                            if k.lower() in allowed and len(v) <= 1024
-                        ],
-                    }
-                )
+                headers, budget = [], 2048
+                for k, v in message.get("headers", []):
+                    if k.lower() in allowed and len(v) <= min(1024, budget):
+                        headers.append([k.decode(), v.decode()])
+                        budget -= len(v)
+                await exchange.events.put({"type": "headers", "status": message["status"], "headers": headers})
             elif message["type"] == "http.response.body":
                 body = message.get("body", b"")
                 for offset in range(0, len(body), exchange.chunk_size):
