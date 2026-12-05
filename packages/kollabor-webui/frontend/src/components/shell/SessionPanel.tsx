@@ -21,6 +21,7 @@ import {
   Setting2Filled,
   ShieldTickFilled,
   ShieldSlashFilled,
+  TickCircleFilled,
   GalleryFilled,
   Code1Filled,
   TrashFilled,
@@ -300,6 +301,7 @@ export function SessionPanel({
     normalizeApprovalMode(session.approval_mode),
   );
   const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
+  const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
   const [mcpDefinitions, setMcpDefinitions] = useState<
     Record<string, McpServerConfig>
@@ -614,10 +616,10 @@ export function SessionPanel({
             <span>{formatApprovalMode(mode)}</span>
           </Button>
           {approvalOptionsOpen ? (
-            <div id="approval-mode-options" role="group" aria-label="Approval modes" className="flex flex-col gap-0.5 pl-3">
+            <div id="approval-mode-options" role="group" aria-label="Approval modes" className="bg-foreground/[0.04] flex flex-col gap-0.5 rounded-lg p-1">
               {APPROVAL_MODE_OPTIONS.map(({ value, label }) => (
-                <Button key={value} type="button" variant="ghost" size="sm" aria-pressed={mode === value} className={cn(ROW, mode === value && "bg-accent text-accent-foreground font-medium")} onClick={() => { setApprovalOptionsOpen(false); void changeMode(value); }}>
-                  {value === "trust_all" ? <ShieldSlashFilled className="size-3.5 text-amber-500" /> : <ShieldTickFilled className="size-3.5" />}
+                <Button key={value} type="button" variant="ghost" size="sm" aria-pressed={mode === value} className={cn(ROW, "justify-start", mode === value && "bg-accent text-accent-foreground font-medium")} onClick={() => { setApprovalOptionsOpen(false); void changeMode(value); }}>
+                  {mode === value ? <TickCircleFilled className="size-3.5 text-emerald-500" /> : <span aria-hidden="true" className="size-3.5" />}
                   <span>{label}</span>
                 </Button>
               ))}
@@ -666,7 +668,7 @@ export function SessionPanel({
           </Button>
         </MenuHoverCard>
         <MenuHoverCard card={CONTEXT_MENU_CARD}>
-          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} /></div>
+          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} cardHost={contextCardHost} /></div>
         </MenuHoverCard>
       </div>
     </div>
@@ -698,6 +700,7 @@ export function SessionPanel({
               </TooltipIconButton>,
             )}
           </aside>
+          <div ref={setContextCardHost} />
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (
