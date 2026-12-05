@@ -155,6 +155,25 @@ async def test_threshold_route_returns_409_without_available_known_snapshot(clie
 
 
 @pytest.mark.asyncio
+async def test_threshold_route_returns_409_when_compaction_is_disabled(
+    client, register_session
+):
+    state = SimpleNamespace(
+        get_context_compaction_snapshot=AsyncMock(
+            return_value=snapshot(automatic_compaction_enabled=False)
+        ),
+        set_context_threshold=AsyncMock(return_value=snapshot()),
+    )
+    register_session(state=state)
+    response = await client.put(
+        "/sessions/threshold/context/threshold",
+        json={"tokens": 50_000, "scope": "session"},
+    )
+    assert response.status_code == 409
+    state.set_context_threshold.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_threshold_route_returns_409_without_active_loadout(client, register_session):
     state = SimpleNamespace(
         get_context_compaction_snapshot=AsyncMock(return_value=snapshot()),
