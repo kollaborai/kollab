@@ -53,7 +53,7 @@ async function run() {
           } else if (message.type === "input") {
             this.input += message.data;
             if (message.data.includes("\r")) {
-              const echoed = this.input.replace("\r", "\r\n");
+              const echoed = this.input.replace(/\r/g, "\r\n");
               this.input = "";
               queueMicrotask(() => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "output", data: `${echoed}${"terminal-mux-proof-2053"}\r\n$ ` }) })));
             }
