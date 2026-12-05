@@ -94,6 +94,26 @@ async def test_bundled_prompt_write_copies_to_global_without_editing_bundle(clie
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["global", "project"])
+async def test_definition_copy_keeps_bundled_base_prompt_renderable(client, scope):
+    from kollabor_agent.agent_manager import AgentManager
+
+    payload = {"description": "Updated research agent", "scope": scope}
+    if scope == "project":
+        payload["workspace"] = str(client.workspace)
+
+    response = await client.put("/agents/bundles/research/definition", json=payload)
+
+    assert response.status_code == 200
+    manager = AgentManager(project_path=client.workspace)
+    agent = manager.get_agent("research")
+    assert agent is not None
+    prompt = agent.get_full_system_prompt(agent_manager=manager)
+    assert "[trender error:" not in prompt
+    assert "mandatory: tool-first workflow" in prompt
+
+
+@pytest.mark.asyncio
 async def test_project_scope_writes_only_to_selected_workspace(client):
     response = await client.put(
         "/agents/bundles/coder/prompt",
