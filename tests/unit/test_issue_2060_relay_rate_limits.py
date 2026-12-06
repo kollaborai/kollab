@@ -170,3 +170,23 @@ async def test_repeated_rate_violations_close_after_the_strike_limit(
     assert (await ws.receive()).type == aiohttp.WSMsgType.CLOSE
 
     assert ws.closed
+
+
+@pytest.mark.asyncio
+async def test_send_frame_wait_remains_cancellable(tmp_path, monkeypatch):
+    client = relay_client.RelayClient(tmp_path / "workspace", state_dir=tmp_path / "state")
+    client._ws = SimpleNamespace(closed=False)
+    client._tokens = 0.0
+    waiting = asyncio.Event()
+
+    async def blocked_sleep(_delay):
+        waiting.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(relay_client.asyncio, "sleep", blocked_sleep)
+    task = asyncio.create_task(client._send_frame({"type": "ping"}))
+    await waiting.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
