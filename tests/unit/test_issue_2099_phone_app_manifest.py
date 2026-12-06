@@ -12,7 +12,7 @@ def test_signed_phone_app_manifest_includes_camel_case_chunks(tmp_path, monkeypa
     body = phone_link.signed_app_manifest(tmp_path, "a" * 64, lambda _message: "signature")
 
     assert [row["name"] for row in json.loads(body)["files"]] == [
-        "_virtual_kollab-changelog-A1b2.js",
         "CodeEditorView-A1b2.js",
+        "_virtual_kollab-changelog-A1b2.js",
         "phone-app.js.gz",
     ]
