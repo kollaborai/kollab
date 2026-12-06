@@ -175,3 +175,14 @@ async def test_restore_rejects_unpublished_version_above_current(client):
     )
 
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_new_type_without_tools_allows_all_tools(client):
+    body = type_body("Open")
+    body.pop("tools")
+
+    created = await client.post("/agent-types", json=body)
+
+    assert created.status_code == 201, created.text
+    assert created.json()["tools"] == ["*"]

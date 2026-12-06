@@ -268,3 +268,14 @@ def test_enum_provider_selects_matching_agent_type_variant(tmp_path):
 
     assert "SECOND OPENAI" in prompt
     assert "SECOND BASE" not in prompt
+
+
+def test_empty_type_tools_default_allows_no_tools(tmp_path):
+    write_type(tmp_path, tools=[])
+    root = tmp_path / ".kollab" / "agents"
+    write_agent(root, "defaults", {"type": "analyst"})
+
+    agent = Agent.from_directory(root / "defaults")
+
+    assert agent is not None
+    assert agent.tools == []
