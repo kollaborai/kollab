@@ -40,6 +40,69 @@ body:
     attributes:
       label: Acceptance criteria
       description: What would make this complete?
+  - type: dropdown
+    id: go_live
+    attributes:
+      label: Blocks go-live
+      description: A feature that blocks go-live ranks above every feature that does not.
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
+  - type: dropdown
+    id: value
+    attributes:
+      label: Value
+      description: Priority score = Value x Reach x Confidence / (Effort + Upkeep). Scales are in docs/specs/TEMPLATE.md under "Value and priority".
+      options:
+        - "1 - nice to have"
+        - "3 - removes a real pain"
+        - "5 - unlocks something people cannot do today"
+    validations:
+      required: true
+  - type: dropdown
+    id: reach
+    attributes:
+      label: Reach
+      options:
+        - "1 - rare or few people"
+        - "3 - weekly"
+        - "5 - every day for most people"
+    validations:
+      required: true
+  - type: dropdown
+    id: confidence
+    attributes:
+      label: Confidence
+      options:
+        - "1 - a guess"
+        - "2 - some evidence"
+        - "3 - measured, or asked for by people who use it"
+    validations:
+      required: true
+  - type: dropdown
+    id: effort
+    attributes:
+      label: Effort
+      options:
+        - "1 - under a day"
+        - "2 - a few days"
+        - "3 - a week"
+        - "5 - several weeks"
+        - "8 - a month or more"
+    validations:
+      required: true
+  - type: dropdown
+    id: upkeep
+    attributes:
+      label: Upkeep
+      options:
+        - "0 - none"
+        - "1 - some ongoing care"
+        - "2 - needs regular attention or on-call"
+    validations:
+      required: true
   - type: textarea
     id: spec
     attributes:
