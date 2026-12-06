@@ -139,12 +139,16 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setNewType(false); void loadList(); };
   const startNew = async () => {
-    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setLoading(true);
+    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setLoading(true);
     try {
-      const result = await api.listProfiles(workspace);
+      const [result, catalog, library] = await Promise.all([
+        api.listProfiles(workspace).catch(() => ({ profiles: [] })), api.listTools(), api.listSkills(workspace),
+      ]);
       setProfileProviders([...new Set(result.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
-    } catch {
-      setProfileProviders([]);
+      setTools(catalog.tools.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: BriefcaseFilled })));
+      setSkills(library.skills.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: LampChargeFilled })));
+    } catch (reason) {
+      setError(messageOf(reason));
     } finally {
       setDraft({ name: "New Agent Type", description: "", section_order: [], enabled_sections: [], tools: ["*"], skills: [], sections: [] });
       setLoading(false);
@@ -160,6 +164,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         const created = await api.createAgentType({ name: draft.name, description: draft.description, section_order: draft.section_order, enabled_sections: draft.enabled_sections, tools: draft.tools, skills: draft.skills, sections: draft.sections });
         setSelected(created); setDraft(editable(created)); setNewType(false);
         await loadList();
+        setVersions((await api.listAgentTypeVersions(created.slug)).versions);
         return;
       }
       if (!selected) return;
@@ -193,7 +198,14 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         <p className="text-muted-foreground text-sm">Reusable defaults for agents in any project</p>
         <Button type="button" size="sm" onClick={startNew}>New Agent Type</Button>
       </div>
-      {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
+      {error ? (
+        <div className="flex flex-col items-start gap-3">
+          <p role="alert" className="text-destructive text-sm break-words">{error}</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadList()}>
+            Try Again
+          </Button>
+        </div>
+      ) : null}
       {loading ? <div className="flex justify-center py-6"><MetaballLoader size={16} aria-hidden="true" /></div> : types.length ? types.map((item) => (
         <button key={item.slug} type="button" onClick={() => void loadType(item.slug)} className="bg-white/[0.035] hover:bg-white/[0.06] flex min-w-0 flex-col items-start gap-1 rounded-xl p-4 text-left">
           <span className="text-sm font-semibold">{item.name}</span>
@@ -215,7 +227,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
           <p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>
           {!newType ? <p className="text-muted-foreground mt-1 text-sm">Used By {agentCount(types.find((item) => item.slug === selected?.slug)?.agents ?? 0)}</p> : null}
         </div>
-        <AgentTypeFields draft={draft} onChange={update} providers={profileProviders} tools={tools} skills={skills} beforeSections={<div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+        <AgentTypeFields key={newType ? "new" : `${selected?.slug}@${selected?.version}`} draft={draft} onChange={update} providers={profileProviders} tools={tools} skills={skills} beforeSections={<div className="mt-1 flex flex-wrap items-center justify-between gap-3">
           {!newType ? <span className="text-muted-foreground text-xs">Version {selected?.version}</span> : <span />}
           <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save Agent Type"}</Button>
         </div>} />
