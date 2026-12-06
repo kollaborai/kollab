@@ -53,6 +53,7 @@ import { SessionSettings } from "./SessionSettings";
 import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentSkills } from "./AgentSkills";
+import { AgentTypeAssignment } from "./AgentTypeAssignment";
 import { AgentTools } from "./AgentTools";
 import { AgentTypes } from "./AgentTypes";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
@@ -914,15 +915,18 @@ export function PanelHost({
   const scope = <ScopeToggle options={[{ id: "app", label: "App Settings" }, { id: "agent", label: "Agent Settings" }] as const} value={mode} onChange={(next) => onModeChange?.(next)} />;
   const hasSkillTarget = !!session.agent && !!session.workspace;
   const hasToolTarget = !!session.agent && !!session.workspace;
+  const hasAgentTypeTarget = !!session.agent && !!session.workspace;
   const agentAreas = appearance
-    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget))
-    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget));
+    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget))
+    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget));
   const shownAgentTab = agentTab === "appearance" && !appearance
     ? "session"
     : agentTab === "tools" && !hasToolTarget
       ? "session"
     : agentTab === "skills" && !hasSkillTarget
       ? "session"
+      : agentTab === "agent-type" && !hasAgentTypeTarget
+        ? "session"
       : agentTab;
   const agentContent = (
     <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
@@ -936,6 +940,10 @@ export function PanelHost({
       ) : shownAgentTab === "skills" && hasSkillTarget ? (
         <div role="tabpanel" aria-label="Skills" className="flex min-h-0 flex-1 flex-col">
           <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
+        </div>
+      ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
+        <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
+          <AgentTypeAssignment api={api} agent={session.agent!} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></div>
