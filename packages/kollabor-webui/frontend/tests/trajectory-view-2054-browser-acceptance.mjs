@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,10 +41,18 @@ const fixture = {
   refreshed: historyPage(15, 65, "cursor-before-15"),
 };
 
-const { server, baseUrl } = await openVite();
+await mkdir(outputDir, { recursive: true });
+const viteCacheRoot = await mkdtemp(path.join(os.tmpdir(), "trajectory-view-2054-vite-"));
+let server;
 let browser;
 try {
-  await mkdir(outputDir, { recursive: true });
+  const vite = await openVite({
+    cacheDir: path.join(viteCacheRoot, "cache"),
+    configLoader: "runner",
+    optimizeDeps: { entries: ["tests/trajectory-view-2054-browser-fixture.tsx"] },
+  });
+  server = vite.server;
+  const { baseUrl } = vite;
   browser = await launchAcceptanceBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const pageErrors = [];
@@ -56,9 +64,9 @@ try {
     contentType: "text/html",
     body: '<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>Records browser proof</title></head><body><div id="root"></div><script type="module" src="/tests/trajectory-view-2054-browser-fixture.tsx"></script></body></html>',
   }));
-  await page.goto(`${baseUrl}/trajectory-view-2054-proof.html`);
-
-  await page.getByTestId("trajectory-view").waitFor();
+  // A cold Vite module graph can outlast Playwright's default navigation load timeout.
+  await page.goto(`${baseUrl}/trajectory-view-2054-proof.html`, { waitUntil: "commit" });
+  await page.getByTestId("trajectory-view").waitFor({ timeout: 90_000 });
   await page.getByText("50 of 50 records").waitFor();
   const loadEarlier = page.getByRole("button", { name: "Load Earlier" });
   await loadEarlier.click();
@@ -104,5 +112,6 @@ try {
   console.log(`trajectory-view-2054 browser proof: PASS; screenshot ${screenshotPath}`);
 } finally {
   if (browser) await browser.close();
-  await server.close();
+  if (server) await server.close();
+  await rm(viteCacheRoot, { recursive: true, force: true });
 }
