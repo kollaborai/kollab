@@ -84,6 +84,8 @@ When an initial row projection exceeds 256 KiB, text/reasoning fields and tool a
 
 Snapshots and transcript replacements keep a newest contiguous row suffix within a 3 MiB row budget. The complete snapshot event and each replay response must also fit the 4 MiB transport budget; if a replay would exceed it, the daemon sends a snapshot instead. When the snapshot's row projection still exceeds the event budget, the daemon reduces the row budget and rebuilds the snapshot while preserving its `older` cursor.
 
+The engine removes an SSE subscriber when setup is cancelled, when the response ends before its generator starts, or when a daemon replay fails after headers are sent. Token-sized `row.append` events pass through without deep-copying their payload; image materialization is limited to snapshots, replacements and row upserts.
+
 **Sending.** `POST /sessions/{id}/inputs {id, text, attachments}` answers `202 {id, state}`. The reply arrives on the stream, for the sender as for every other client. A retry with the same input id and same content returns its current state; changing any bound content is `409`. `POST /sessions/{id}/inputs/{input_id}/cancel` cancels a queued input. `/assistant`, the `synced` point and the `history_updated` refetch are removed at cutover.
 
 An input whose authored text is `/goal` or `/goals` is an ordered daemon command. The client creates a fresh private reply capability for each input as `goal-` followed by 128 cryptographically random bits in lowercase hexadecimal, and sends `goal_reply_id` with that input:
