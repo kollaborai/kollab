@@ -39,7 +39,7 @@ beforeEach(() => {
       updated_at: "2026-12-01T00:00:00Z", section_order: [], enabled_sections: [],
       tools: ["terminal"], skills: ["code-review"], sections: [],
     }),
-    listTools: vi.fn().mockResolvedValue({ tools: [{ name: "terminal", description: "Run commands" }], count: 1 }),
+    listTools: vi.fn().mockResolvedValue({ tools: [{ name: "terminal", description: "Run commands" }, { name: "file-read", description: "Read files" }], count: 2 }),
     listSkills: vi.fn().mockResolvedValue({ skills: [{ name: "code-review", description: "Review code" }], count: 1 }),
     listProfiles: vi.fn().mockResolvedValue({ profiles: [], providers: [] }),
   };
@@ -62,7 +62,7 @@ describe("new Agent Type defaults (#1676)", () => {
     expect(api.listTools).toHaveBeenCalledOnce();
     expect(api.listSkills).toHaveBeenCalledOnce();
 
-    await click("terminal");
+    await click("file-read");
     await click("code-review");
     await click("Save Agent Type");
 
