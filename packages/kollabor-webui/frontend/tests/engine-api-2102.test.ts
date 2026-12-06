@@ -50,7 +50,7 @@ test("malformed SSE data with a handler cancels its reader", async () => {
     return new Response(body, { status: 200 });
   });
 
-  await new EngineApi("http://engine").streamSse("/events", undefined, undefined, undefined, () => {});
+  await new EngineApi("http://engine").streamSse("/events", undefined, () => {}, undefined, () => {});
 
   assert.equal(canceled, true);
 });
