@@ -94,6 +94,9 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
     )
     metrics = {
         "phone_sessions": 0,
+        "phone_app_requests": 0,
+        "phone_app_completed": 0,
+        "phone_app_errors": [],
         "command_reads": 0,
         "voice_mic_frames": 0,
         "voice_mic_nonzero": False,
@@ -307,6 +310,19 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
         return []
 
     manager = PhoneLink(engine, scratch / "phones", open_phone_bridge=open_voice_bridge)
+    phone_app = manager._phone_app
+
+    def trace_phone_app(identifier, path, *, gzip_css=False):
+        metrics["phone_app_requests"] += 1
+        try:
+            response = phone_app(identifier, path, gzip_css=gzip_css)
+        except Exception as exc:
+            metrics["phone_app_errors"].append(f"{path}: {type(exc).__name__}: {exc}")
+            raise
+        metrics["phone_app_completed"] += 1
+        return response
+
+    manager._phone_app = trace_phone_app
     await manager.start()
 
     async def handle_phone_request(identifier, peer, method, payload):

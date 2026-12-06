@@ -168,6 +168,11 @@ try {
   await shot("phonelink-pairing-390");
 
   await control("POST", "/approve");
+  const appTransfer = await waitForMetrics((metrics) =>
+    metrics.phone_app_completed > 0 || metrics.phone_app_errors.length > 0,
+  );
+  assert.deepEqual(appTransfer.phone_app_errors, [],
+    `PhoneLink app transfer failed: ${JSON.stringify(appTransfer.phone_app_errors)}`);
   await page.locator("#root > *").first().waitFor({ timeout: Number(process.env.PHONE_E2E_TIMEOUT_MS ?? 60000) }).catch(async (error) => {
     console.error("APP BODY:", await page.locator("body").innerText());
     console.error("APP HTML:", (await page.locator("#root").innerHTML()).slice(0, 4_000));
