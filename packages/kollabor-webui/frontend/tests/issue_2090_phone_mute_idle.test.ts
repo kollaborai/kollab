@@ -1,10 +1,15 @@
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { createPhoneAudio, type PhoneCallTransport } from "../src/voice/phone-audio";
 
 const VS_ID = "0ec4d9a2-0000-4000-8000-000000000001";
+const ENGINE_AUDIO_MODULE = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../kollabor-engine/src/kollabor_engine/phone_audio.py",
+);
 const managerProgram = String.raw`
 import asyncio, base64, json, sys
 import importlib.util, os
@@ -63,7 +68,7 @@ function phoneAudioManagerTransport(sent: { n: number; mic: string }[]) {
   const child = spawn(process.env.PYTHON ?? "python", ["-u", "-c", managerProgram], {
     env: {
       ...process.env,
-      KOLLAB_PHONE_AUDIO_MODULE: resolve(process.cwd(), "../../kollabor-engine/src/kollabor_engine/phone_audio.py"),
+      KOLLAB_PHONE_AUDIO_MODULE: ENGINE_AUDIO_MODULE,
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
