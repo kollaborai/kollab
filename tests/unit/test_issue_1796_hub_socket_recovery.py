@@ -7,6 +7,7 @@ import socket
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,6 +49,60 @@ async def test_replaced_socket_is_rebound_without_unlinking_a_live_listener(
     writer.close()
     await writer.wait_closed()
     await owner.stop()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires Unix domain sockets")
+@pytest.mark.asyncio
+async def test_heartbeat_rebinds_a_replaced_socket(tmp_path, monkeypatch):
+    from plugins.hub import messenger
+    from plugins.hub.plugin import HubPlugin
+
+    socket_dir = Path(tempfile.mkdtemp(prefix="k1796-hb-", dir="/tmp"))
+    monkeypatch.setattr(messenger, "get_socket_dir", lambda: socket_dir)
+    server = _server(socket_dir, "lapis")
+    await server.start()
+
+    server.socket_path.unlink()
+    replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    replacement.bind(str(server.socket_path))
+    replacement.close()
+
+    plugin = HubPlugin()
+    plugin._identity = SimpleNamespace(
+        session_log="session",
+        is_coordinator=False,
+        identity="lapis",
+        socket_path=str(server.socket_path),
+    )
+    plugin._presence = SimpleNamespace(
+        heartbeat=lambda: None,
+        discover_agents_async=_no_agents,
+        get_roster_summary=lambda: {},
+    )
+    plugin._socket_server = server
+    plugin._refresh_presence_model = lambda: None
+    plugin._publish_state_snapshot = lambda: None
+
+    sleep_count = 0
+
+    async def one_heartbeat(_interval):
+        nonlocal sleep_count
+        sleep_count += 1
+        if sleep_count > 1:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", one_heartbeat)
+    try:
+        await plugin._heartbeat_loop(1)
+        reader, writer = await asyncio.open_unix_connection(str(server.socket_path))
+        writer.close()
+        await writer.wait_closed()
+    finally:
+        await server.stop()
+
+
+async def _no_agents():
+    return None
 
 
 @pytest.mark.skipif(os.name == "nt", reason="requires Unix domain sockets")
