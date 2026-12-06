@@ -26,7 +26,7 @@ def test_ipv6_interface_netmask_is_converted_to_prefixlen(monkeypatch, netmask):
 
 
 def test_non_contiguous_ipv6_interface_netmask_fails_closed(monkeypatch):
-    entry = SimpleNamespace(address="fd12:3456:789a::20", netmask="ffff:ffff:ffff:fffe::")
+    entry = SimpleNamespace(address="fd12:3456:789a::20", netmask="ffff:ffff:ffff:fffd::")
     monkeypatch.setattr(
         network_security.psutil, "net_if_addrs", lambda: {"en0": [entry]}
     )
