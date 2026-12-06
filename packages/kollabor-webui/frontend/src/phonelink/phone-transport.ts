@@ -940,45 +940,6 @@ export class PhoneTransport {
     (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ = enabled;
   }
 
-  /** Trigger immediate recovery on iOS foregrounding or network-online transitions (#2056). */
-  wake(): void {
-    if (this.closed || !this.identity.approved) return;
-    if (this.retry !== null) {
-      clearTimeout(this.retry);
-      this.retry = null;
-      const opening = this.opening;
-      void (async () => {
-        if (opening) await opening.catch(() => undefined);
-        if (!this.closed && this.identity.approved) {
-          await this.connect().catch(() => undefined);
-        }
-      })();
-      return;
-    }
-    const socket = this.socket;
-    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
-      if (!this.opening) void this.connect().catch(() => undefined);
-      return;
-    }
-    if (socket.readyState === WebSocket.OPEN && this.mux && this.muxPump) {
-      if (this.wakeProbeTimer !== null) return;
-      const tokenBytes = sodium.randombytes_buf(8);
-      this.wakeProbeToken = hex(tokenBytes);
-      this.wakeProbeTimer = setTimeout(() => {
-        this.wakeProbeTimer = null;
-        this.wakeProbeToken = null;
-        if (this.socket === socket && !this.closed) {
-          this.immediateReconnect = true;
-          this.closeSocket(socket);
-        }
-      }, 2500);
-      this.muxPump.enqueue(
-        { type: FRAME_PING, streamId: 0, payload: tokenBytes },
-        PRIORITY_HIGH,
-      );
-    }
-  }
-
   /** Queue fixed event codes and allowlisted transport metadata; never raw errors. */
   reportDiagnostic(
     event: string,
@@ -1127,7 +1088,18 @@ export class PhoneTransport {
 
   /** Recheck the relay promptly when the page returns to the foreground or network. */
   wake(): Promise<void> {
-    if (this.closed) return Promise.resolve();
+    if (this.closed || !this.identity.approved) return Promise.resolve();
+    if (this.retry !== null) {
+      clearTimeout(this.retry);
+      this.retry = null;
+      const opening = this.opening;
+      return (async () => {
+        if (opening) await opening.catch(() => undefined);
+        if (!this.closed && this.identity.approved) {
+          await this.connect().catch(() => undefined);
+        }
+      })();
+    }
     if (this.waking) return this.waking;
     this.waking = this.wakeNow().finally(() => {
       this.waking = null;
@@ -1136,42 +1108,60 @@ export class PhoneTransport {
   }
 
   private async wakeNow() {
-    if (this.retry) {
-      clearTimeout(this.retry);
-      this.retry = null;
-    }
     if (this.opening) await this.opening.catch(() => undefined);
-    if (this.closed) return;
-    if (this.retry) {
-      clearTimeout(this.retry);
+    if (this.closed || !this.identity.approved) return;
+    const pendingRetry = this.retry;
+    if (pendingRetry !== null) {
+      clearTimeout(pendingRetry);
       this.retry = null;
     }
     const socket = this.socket;
-    if (socket?.readyState === WebSocket.OPEN) {
-      const now = performance.now();
-      if (now - this.lastWakeProbeAt < 1000) return;
-      this.lastWakeProbeAt = now;
-      const probe = new AbortController();
-      const probeTimeout = setTimeout(() => probe.abort(lost()), 2000);
-      try {
-        await this.request(
-          "phone_diagnostic",
-          { event: "wake_probe" },
-          probe.signal,
-          2000,
-          "wake",
-        );
-        return;
-      } catch {
-        this.closeSocket(socket);
-        if (this.socket === socket) this.socket = null;
-        if (this.retry) {
-          clearTimeout(this.retry);
-          this.retry = null;
+    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      if (!this.opening) await this.connect().catch(() => undefined);
+      return;
+    }
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (this.mux && this.muxPump) {
+      if (this.wakeProbeTimer !== null) return;
+      const tokenBytes = sodium.randombytes_buf(8);
+      this.wakeProbeToken = hex(tokenBytes);
+      this.wakeProbeTimer = setTimeout(() => {
+        this.wakeProbeTimer = null;
+        this.wakeProbeToken = null;
+        if (this.socket === socket && !this.closed) {
+          this.immediateReconnect = true;
+          this.closeSocket(socket);
         }
-      } finally {
-        clearTimeout(probeTimeout);
+      }, 2500);
+      this.muxPump.enqueue(
+        { type: FRAME_PING, streamId: 0, payload: tokenBytes },
+        PRIORITY_HIGH,
+      );
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastWakeProbeAt < 1000) return;
+    this.lastWakeProbeAt = now;
+    const probe = new AbortController();
+    const probeTimeout = setTimeout(() => probe.abort(lost()), 2000);
+    try {
+      await this.request(
+        "phone_diagnostic",
+        { event: "wake_probe" },
+        probe.signal,
+        2000,
+        "wake",
+      );
+      return;
+    } catch {
+      this.closeSocket(socket);
+      if (this.socket === socket) this.socket = null;
+      if (this.retry) {
+        clearTimeout(this.retry);
+        this.retry = null;
       }
+    } finally {
+      clearTimeout(probeTimeout);
     }
     if (!this.closed) await this.connect().catch(() => undefined);
   }
