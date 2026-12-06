@@ -6,7 +6,7 @@ import json
 import pytest
 
 from plugins.hub import relay_backend
-from plugins.hub.relay_backend import RedisRelayBackend
+from plugins.hub.relay_backend import PeerRecord, RedisRelayBackend, RelayLimits
 from plugins.hub.relay_service import PeerConnection, _handle_send
 
 
@@ -28,16 +28,36 @@ def _route(ciphertext: str) -> dict[str, str]:
     }
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("size", [60 * 1024, 448 * 1024])
-def test_valid_send_ciphertext_fits_cross_worker_route(size):
-    backend = RedisRelayBackend.__new__(RedisRelayBackend)
-    backend._state = object()
-    route = _route("A" * size)
+async def test_valid_send_ciphertext_fits_cross_worker_route(size):
+    sender = RedisRelayBackend.__new__(RedisRelayBackend)
+    sender.node_id = "a" * 32
+    sender.limits = RelayLimits()
+    sender._pending_routes = {}
+    receiver = RedisRelayBackend.__new__(RedisRelayBackend)
+    receiver._state = object()
+    destination = PeerRecord("f" * 64, "1" * 32, "d" * 32, "e" * 32)
+    route = {
+        "room_hash": "b" * 64,
+        "from": "2" * 64,
+        "session": "3" * 32,
+        "id": "4" * 32,
+        "ciphertext": "A" * size,
+    }
 
-    encoded = relay_backend._bounded_json(route)
+    async def publish_to_receiver(_node_id, payload):
+        encoded = relay_backend._bounded_json(payload)
+        assert len(encoded.encode("utf-8")) <= relay_backend.MAX_BACKPLANE_MESSAGE_BYTES
+        assert receiver._parse_node_message(encoded) == ("route", payload)
+        sender._handle_control_message(
+            "ack", {"route_id": payload["route_id"], "ok": True}
+        )
+        return 1
 
-    assert len(encoded.encode("utf-8")) <= relay_backend.MAX_BACKPLANE_MESSAGE_BYTES
-    assert backend._parse_node_message(encoded) == ("route", route)
+    sender._publish_node = publish_to_receiver
+
+    assert await sender.forward(destination, route)
 
 
 @pytest.mark.asyncio
