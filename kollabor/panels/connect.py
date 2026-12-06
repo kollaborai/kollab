@@ -347,8 +347,11 @@ class ConnectJoinPanel:
         try:
             outcome = await ctx.hub_enroll_status(receipt)
         except Exception:  # noqa: BLE001 - a failed poll says nothing about the request
+            message = "Still waiting for approval on another device."
+            if payload.get("_kollab_input_source") != "webui":
+                message += " Check /connect status."
             return ok_result(
-                "Still waiting for approval on another device; check /connect status.",
+                message,
                 poll=make_poll("join_status", {"receipt_id": receipt, "domain": domain}, POLL_SECONDS),
             )
         return self._outcome(
