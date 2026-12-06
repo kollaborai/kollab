@@ -471,3 +471,81 @@ async def test_engine_fallback_rechecks_generation_after_wait_before_shutdown(
     signal.assert_not_awaited()
     session.shutdown.assert_not_awaited()
     session.initialize.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_engine_fallback_can_retry_after_replacement_spawn_fails(monkeypatch, tmp_path):
+    class Handle:
+        identity = "lapis"
+        project = str(tmp_path)
+        socket_path = str(tmp_path / "lapis.sock")
+        pid = 1234
+        process_started_at = 12.5
+        _daemon_image = "image-1"
+        stopped = False
+
+        @property
+        def alive(self):
+            return not self.stopped
+
+    handle = Handle()
+    presence = {
+        "identity": "lapis",
+        "agent_id": "image-1",
+        "pid": 1234,
+        "started_at": 12.5,
+    }
+    bridge = SimpleNamespace(
+        get_agent_by_identity=lambda identity, use_cache, project: presence
+    )
+    monkeypatch.setattr(engine_session, "HubBridge", lambda: bridge, raising=False)
+
+    from plugins.hub.messenger import AgentMessenger
+
+    monkeypatch.setattr(
+        AgentMessenger,
+        "request_status",
+        AsyncMock(return_value={"type": "status", "state": "idle"}),
+    )
+
+    async def stop_old_agent(*_args, **_kwargs):
+        handle.stopped = True
+        return True
+
+    monkeypatch.setattr(
+        AgentMessenger, "signal_shutdown", AsyncMock(side_effect=stop_old_agent)
+    )
+    session = EngineSession(
+        session_id="s1",
+        profile=SimpleNamespace(name="default", provider="custom"),
+        workspace=str(tmp_path),
+        identity="lapis",
+    )
+    session.conversation_id = "conversation-existing"
+    session.daemon = handle
+    session._borrowed_daemon = True
+
+    async def shutdown():
+        session.daemon = None
+
+    session.shutdown = AsyncMock(side_effect=shutdown)
+    replacement = Handle()
+
+    async def initialize(*, on_spawned, resume_conversation_id):
+        assert resume_conversation_id == "conversation-existing"
+        if initialize.await_count == 1:
+            raise RuntimeError("temporary spawn failure")
+        session.daemon = replacement
+        await on_spawned(session)
+
+    initialize = AsyncMock(side_effect=initialize)
+    session.initialize = initialize
+
+    with pytest.raises(ValueError, match="could not start it again"):
+        await session.restart_outdated_agent()
+
+    result = await session.restart_outdated_agent()
+
+    assert result == {"restarting": True, "waiting_for_turn": False}
+    assert session.daemon is replacement
+    assert initialize.await_count == 2
