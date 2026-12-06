@@ -24,6 +24,10 @@ describe("plugin tagged text", () => {
     const text = ">     <card>example</card>";
     expect(splitPluginTags(text, ["card"])).toEqual([{ type: "text", text }]);
   });
+  it("keeps single-line indented code on the Markdown masking path", () => {
+    const text = "    <card>example</card>";
+    expect(splitPluginTags(text, ["card"])).toEqual([{ type: "text", text }]);
+  });
   it("keeps inline-code protection across a lazy blockquote continuation", () => {
     const text = "> `<card>literal</card>\nlazy continuation\n> still inside code span`";
     expect(splitPluginTags(text, ["card"])).toEqual([{ type: "text", text }]);
@@ -122,6 +126,16 @@ describe("plugin tagged text", () => {
     expect(parts).toEqual([
       { type: "text", text: "<x>".repeat(199999) },
       { type: "tag", name: "x", content: "" },
+    ]);
+  });
+  it("keeps pairing cost bounded when a large unmatched run has multiple closes", () => {
+    const started = performance.now();
+    const parts = splitPluginTags("<x>".repeat(200000) + "</x></x>", ["x"]);
+
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(parts).toEqual([
+      { type: "text", text: "<x>".repeat(199998) },
+      { type: "tag", name: "x", content: "<x></x>" },
     ]);
   });
   it("does not let a close inside a code span, escape or fence end a real tag", () => {
