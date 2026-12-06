@@ -1231,56 +1231,54 @@ class PluginDispatcher:
         from kollabor_plugins.services import redact_log
 
         async with self._condition:
-            if self._closing:
-                raise HTTPException(status_code=503, detail="Plugin dispatcher is shutting down")
-            if plugin_id in self._changing:
-                raise HTTPException(status_code=409, detail="Plugin is being updated")
-            if "--no-plugins" in sys.argv[1:]:
-                raise HTTPException(status_code=404, detail="Plugins are disabled")
-            try:
-                context = _engine_context(plugin_id, self.hub)
-                context.token = self.tokens.mint(context)
-                registry = _read_registry(Path.home() / ".kollab" / "plugins.json")
-                if not plugin_id.endswith("@dev") and plugin_id in registry["dev"]:
-                    raise HTTPException(status_code=404, detail="Plugin is shadowed")
-                entrypoint = context.manifest.get("engine")
-                if entrypoint is None:
-                    raise HTTPException(status_code=404, detail="Plugin has no engine entry")
-                if plugin_id.endswith("@dev"):
-                    revision = files_sha256(context.root)
-                else:
-                    revision = registry["plugins"][plugin_id]["files_sha256"]
-            except HTTPException as exc:
-                await self._retire(plugin_id)
-                if exc.status_code in {403, 404}:
-                    self.errors.pop(plugin_id, None)
-                    raise HTTPException(status_code=404, detail="Plugin is unavailable") from exc
-                raise
-            except (OSError, ValueError, KeyError) as exc:
-                await self._retire(plugin_id)
-                raise HTTPException(status_code=409, detail="Plugin approval or files changed") from exc
-            loaded = self._loaded.get(plugin_id)
-            if loaded is not None and loaded.revision != revision:
-                await self._retire(plugin_id)
-                loaded = None
-            while self._retired.get(plugin_id):
-                await self._condition.wait()
+            while True:
                 if self._closing:
                     raise HTTPException(status_code=503, detail="Plugin dispatcher is shutting down")
                 if plugin_id in self._changing:
                     raise HTTPException(status_code=409, detail="Plugin is being updated")
-            if loaded is None:
+                if "--no-plugins" in sys.argv[1:]:
+                    raise HTTPException(status_code=404, detail="Plugins are disabled")
                 try:
-                    loaded = await self._load(context, revision, entrypoint)
-                except Exception as exc:
-                    message = redact_log(str(exc).strip())[:500] or type(exc).__name__
-                    self.errors[plugin_id] = message
-                    logger.warning("Plugin %s engine failed to load: %s", plugin_id, message)
-                    raise HTTPException(status_code=503, detail="Plugin engine failed to load") from exc
-                self._loaded[plugin_id] = loaded
-            self.errors.pop(plugin_id, None)
-            loaded.active += 1
-            return loaded
+                    context = _engine_context(plugin_id, self.hub)
+                    context.token = self.tokens.mint(context)
+                    registry = _read_registry(Path.home() / ".kollab" / "plugins.json")
+                    if not plugin_id.endswith("@dev") and plugin_id in registry["dev"]:
+                        raise HTTPException(status_code=404, detail="Plugin is shadowed")
+                    entrypoint = context.manifest.get("engine")
+                    if entrypoint is None:
+                        raise HTTPException(status_code=404, detail="Plugin has no engine entry")
+                    if plugin_id.endswith("@dev"):
+                        revision = files_sha256(context.root)
+                    else:
+                        revision = registry["plugins"][plugin_id]["files_sha256"]
+                except HTTPException as exc:
+                    await self._retire(plugin_id)
+                    if exc.status_code in {403, 404}:
+                        self.errors.pop(plugin_id, None)
+                        raise HTTPException(status_code=404, detail="Plugin is unavailable") from exc
+                    raise
+                except (OSError, ValueError, KeyError) as exc:
+                    await self._retire(plugin_id)
+                    raise HTTPException(status_code=409, detail="Plugin approval or files changed") from exc
+                loaded = self._loaded.get(plugin_id)
+                if loaded is not None and loaded.revision != revision:
+                    await self._retire(plugin_id)
+                    loaded = None
+                if self._retired.get(plugin_id):
+                    await self._condition.wait()
+                    continue
+                if loaded is None:
+                    try:
+                        loaded = await self._load(context, revision, entrypoint)
+                    except Exception as exc:
+                        message = redact_log(str(exc).strip())[:500] or type(exc).__name__
+                        self.errors[plugin_id] = message
+                        logger.warning("Plugin %s engine failed to load: %s", plugin_id, message)
+                        raise HTTPException(status_code=503, detail="Plugin engine failed to load") from exc
+                    self._loaded[plugin_id] = loaded
+                self.errors.pop(plugin_id, None)
+                loaded.active += 1
+                return loaded
 
     async def _release(self, plugin_id: str, loaded: _LoadedPlugin) -> None:
         async with self._condition:
@@ -1381,7 +1379,10 @@ class PluginDispatcher:
             else:
                 await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
             return
-        remote = any(k.lower() == b"x-kollab-plugin-remote" and v == b"1" for k, v in scope.get("headers", []))
+        remote = any(
+            k.lower() == b"x-kollab-plugin-remote" and v.strip() == b"1"
+            for k, v in scope.get("headers", [])
+        )
         token = _remote_plugin_request.set(scope["type"] if remote else None)
         try:
             await loaded.app(scope, receive, send)
