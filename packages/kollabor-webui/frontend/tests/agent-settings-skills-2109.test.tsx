@@ -65,7 +65,7 @@ afterEach(async () => {
 
 describe("Agent Settings Skills tab (#2109)", () => {
   it("lists Skills after Session and filters the tab without an agent or workspace, falling back to Session", async () => {
-    expect(AGENT_SETTINGS_TABS.map(({ id }) => id)).toEqual(["appearance", "session", "agent-type", "tools", "skills"]);
+    expect(AGENT_SETTINGS_TABS.map(({ id }) => id)).toEqual(["appearance", "session", "system-prompt", "agent-type", "tools", "skills"]);
     const hostSource = readFileSync(path.resolve(process.cwd(), "src/components/panels/PanelHost.tsx"), "utf8");
     expect(hostSource).toMatch(/const hasSkillTarget\s*=\s*!!session\.agent\s*&&\s*!!session\.workspace/);
     expect(hostSource).toMatch(/area\.id\s*!==\s*"skills"\s*\|\|\s*hasSkillTarget/);
