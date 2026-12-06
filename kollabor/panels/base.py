@@ -221,6 +221,7 @@ def make_field(
     secret: bool = False,
     action: Optional[str] = None,
     save_path: Optional[str] = None,
+    group: Optional[str] = None,
 ) -> dict[str, Any]:
     """One field in the wire format.
 
@@ -230,7 +231,8 @@ def make_field(
     maps an option to the text people read (the option stays what is saved, one
     with no label shows as itself). A picker control sets ``action``: the browser
     posts ``{path: value}`` to that action. ``save_path`` names the file a field
-    saves to when that is not the panel's own save target.
+    saves to when that is not the panel's own save target. ``group`` splits a
+    long section into named parts in the web UI.
     """
     field = {
         "path": path,
@@ -253,6 +255,8 @@ def make_field(
         field["action"] = action
     if save_path:
         field["save_path"] = save_path
+    if group:
+        field["group"] = group
     return field
 
 

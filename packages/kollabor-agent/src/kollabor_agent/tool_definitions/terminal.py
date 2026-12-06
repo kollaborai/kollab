@@ -85,9 +85,9 @@ terminal_tool = ToolDefinition(
         "foreground values may shorten but not exceed it; voice calls may use "
         "a stricter limit. Background sessions have no automatic timeout "
         "unless one is set. Use file-find for workspace filename discovery. "
-        "Agent terminal commands run in an OS sandbox with writes limited to "
-        "the run folder and network disabled by default. Session input is "
-        "accepted only for sandboxed agent sessions."
+        "When the owner turns the OS sandbox on, agent terminal commands run "
+        "with writes limited to the run folder and network disabled by default, "
+        "and session input is accepted only for sandboxed agent sessions."
     ),
     safety_features=[
         "background sessions run as subprocesses with auto-kill timeouts",

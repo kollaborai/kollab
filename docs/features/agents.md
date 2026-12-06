@@ -101,6 +101,14 @@ open in a read-only view because those files are not writable from the project
 editor. Use the Web UI's System Prompts page to edit their prompt sections, or
 create a project-local agent to change an agent's settings.
 
+The engine exposes the effective agent definition and skills catalog for Web UI
+Agent Settings through `GET /agents/bundles/{name}` and `GET /skills`. Prompt and
+metadata writes use `PUT /agents/bundles/{name}/prompt` and
+`PUT /agents/bundles/{name}/definition`; choose global scope or project scope
+with a workspace. Editing a bundled agent creates a copy in that scope, and
+running sessions use the edited prompt after rebuilding through
+`POST /sessions/{id}/system-prompt`.
+
 ### agent.json (Optional)
 
 ```json

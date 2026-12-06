@@ -1,6 +1,6 @@
 {
   "id": "system-prompts",
-  "title": "System prompts",
+  "title": "System Prompts",
   "summary": "Inspect the prompt used by an agent role, edit its startup instructions or compose role-specific reusable sections.",
   "workflows": [
     {

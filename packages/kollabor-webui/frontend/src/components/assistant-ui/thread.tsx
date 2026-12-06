@@ -36,6 +36,7 @@ import {
   ToolGroupTrigger,
 } from "@/components/assistant-ui/tool-group";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { MENU_CARDS, MenuHoverCard } from "@/components/shell/MenuHoverCard";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { resolveMediaSegment, splitMediaSegments } from "@/components/media/media-tokens";
 import {
@@ -114,16 +115,7 @@ import {
   useAuiState,
   TextMessagePartProvider,
 } from "@assistant-ui/react";
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CheckIcon,
-  CopyIcon,
-  DownloadIcon,
-  MicIcon,
-  MoreHorizontalIcon,
-  SquareIcon,
-} from "lucide-react";
+import { ArrowCircleDownFilled, ArrowUpFilled, TickCircleFilled, CopyFilled, ImportFilled, Microphone2Filled, MoreFilled, StopCircleFilled } from "@aliimam/icons";
 import {
   createContext,
   useContext,
@@ -383,7 +375,7 @@ const ThreadRoot: FC<{
 
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root bg-background @container flex h-full flex-col"
+      className="aui-root aui-thread-root bg-background dark:bg-transparent @container flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
@@ -461,7 +453,7 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer bg-background flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
+              "aui-thread-viewport-footer bg-background dark:bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
               isEmpty
                 ? "mb-auto"
                 : "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
@@ -544,7 +536,7 @@ const ThreadScrollToBottom: FC = () => {
         variant="outline"
         className="aui-thread-scroll-to-bottom z-10 self-center rounded-md p-4 disabled:invisible"
       >
-        <ArrowDownIcon />
+        <ArrowCircleDownFilled />
       </TooltipIconButton>
     </ThreadPrimitive.ScrollToBottom>
   );
@@ -1510,8 +1502,10 @@ const Composer: FC<{
               <ComposerPrimitive.Input
                 placeholder={lock || placeholder}
                 disabled={Boolean(lock)}
-                className="aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 outline-none pointer-fine:text-sm"
+                className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
                 rows={1}
+                // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
+                maxRows={composerText ? undefined : 1}
                 autoFocus
                 enterKeyHint="send"
                 aria-label="Message input"
@@ -1581,6 +1575,9 @@ export const composerSlotMode = (
 // data-mode names it; visibility flips at the end of the fade-out.
 const SLOT_BUTTON =
   "absolute inset-0 size-9 rounded-full p-1 scale-50 opacity-0 invisible transition-all duration-200 ease-out motion-reduce:transition-none";
+// The mic opens a feature, so it gets a hover card (MenuHoverCard) instead of a tooltip; this is the look
+// TooltipIconButton gives the other slot buttons.
+const MIC_BUTTON = "aui-button-icon size-6 p-1 active:scale-90";
 const SLOT_SHOWS_MIC =
   "group-data-[mode=mic]/composer:scale-100 group-data-[mode=mic]/composer:opacity-100 group-data-[mode=mic]/composer:visible";
 const SLOT_SHOWS_SEND =
@@ -1632,36 +1629,38 @@ const ComposerSlot: FC<{
   return (
     <div
       className={cn(
-        "aui-composer-slot relative h-9 shrink-0",
-        running || permissionStop ? "w-20" : "w-9",
+        "aui-composer-slot relative h-9 shrink-0 pointer-coarse:h-11",
+        running || permissionStop ? "w-20 pointer-coarse:w-24" : "w-9 pointer-coarse:w-11",
       )}
     >
       {voice && (
         <>
-          <TooltipIconButton
-            tooltip="Start Voice"
-            side="top"
-            type="button"
-            variant="default"
-            disabled={voice.pending}
-            onClick={voice.toggle}
-            className={cn(SLOT_BUTTON, SLOT_SHOWS_MIC)}
-            aria-label="Start voice mode"
-          >
-            <MicIcon className="size-5" />
-          </TooltipIconButton>
-          <TooltipIconButton
-            tooltip="Stop Listening"
-            side="top"
-            type="button"
-            variant="destructive"
-            disabled={voice.pending}
-            onClick={voice.toggle}
-            className={cn(SLOT_BUTTON, SLOT_SHOWS_LISTENING)}
-            aria-label="Stop listening"
-          >
-            <MicIcon className="size-5 animate-pulse" />
-          </TooltipIconButton>
+          <MenuHoverCard card={MENU_CARDS.voiceStart} side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="default"
+              disabled={voice.pending}
+              onClick={voice.toggle}
+              className={cn(MIC_BUTTON, SLOT_BUTTON, SLOT_SHOWS_MIC)}
+              aria-label="Start voice mode"
+            >
+              <Microphone2Filled className="size-5" />
+            </Button>
+          </MenuHoverCard>
+          <MenuHoverCard card={MENU_CARDS.voiceStop} side="top">
+            <Button
+              type="button"
+              size="icon"
+              variant="destructive"
+              disabled={voice.pending}
+              onClick={voice.toggle}
+              className={cn(MIC_BUTTON, SLOT_BUTTON, SLOT_SHOWS_LISTENING)}
+              aria-label="Stop listening"
+            >
+              <Microphone2Filled className="size-5 animate-pulse" />
+            </Button>
+          </MenuHoverCard>
         </>
       )}
       {running ? (
@@ -1674,7 +1673,7 @@ const ComposerSlot: FC<{
           aria-label="Send message while generating"
           onClick={onSteer}
         >
-          <ArrowUpIcon className="size-5" />
+          <ArrowUpFilled className="size-5" />
         </TooltipIconButton>
       ) : (
         <ComposerPrimitive.Send asChild onClick={onBeforeSend}>
@@ -1686,7 +1685,7 @@ const ComposerSlot: FC<{
             className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND)}
             aria-label="Send message"
           >
-            <ArrowUpIcon className="size-5" />
+            <ArrowUpFilled className="size-5" />
           </TooltipIconButton>
         </ComposerPrimitive.Send>
       )}
@@ -1705,7 +1704,7 @@ const ComposerSlot: FC<{
             onStop();
           }}
         >
-          <SquareIcon className="size-3.5 fill-current" />
+          <StopCircleFilled className="size-3.5 fill-current" />
         </TooltipIconButton>
       ) : permissionStop ? (
         <TooltipIconButton
@@ -1721,7 +1720,7 @@ const ComposerSlot: FC<{
           )}
           aria-label="Stop generating"
         >
-          <SquareIcon className="size-3.5 fill-current" />
+          <StopCircleFilled className="size-3.5 fill-current" />
         </TooltipIconButton>
       ) : null}
       {permissionStop?.error ? (
@@ -1939,10 +1938,10 @@ const AssistantActionBar: FC = () => {
         <ActionBarPrimitive.Copy asChild>
           <TooltipIconButton tooltip="Copy">
             <AuiIf condition={(s) => s.message.isCopied}>
-              <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
+              <TickCircleFilled className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
             </AuiIf>
             <AuiIf condition={(s) => !s.message.isCopied}>
-              <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
+              <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
             </AuiIf>
           </TooltipIconButton>
         </ActionBarPrimitive.Copy>
@@ -1954,7 +1953,7 @@ const AssistantActionBar: FC = () => {
             tooltip="More"
             className="data-[state=open]:bg-accent"
           >
-            <MoreHorizontalIcon />
+            <MoreFilled />
           </TooltipIconButton>
         </ActionBarMorePrimitive.Trigger>
         <ActionBarMorePrimitive.Content
@@ -1966,7 +1965,7 @@ const AssistantActionBar: FC = () => {
           {canUseCompleteTextActions ? (
             <ActionBarPrimitive.ExportMarkdown asChild>
               <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none">
-                <DownloadIcon className="size-4" />
+                <ImportFilled className="size-4" />
                 Export as Markdown
               </ActionBarMorePrimitive.Item>
             </ActionBarPrimitive.ExportMarkdown>
@@ -2227,10 +2226,10 @@ const UserActionBar: FC = () => {
         <ActionBarPrimitive.Copy asChild>
           <TooltipIconButton tooltip="Copy" className="aui-user-action-copy">
             <AuiIf condition={(s) => s.message.isCopied}>
-              <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
+              <TickCircleFilled className="animate-in zoom-in-50 fade-in duration-200 ease-out" />
             </AuiIf>
             <AuiIf condition={(s) => !s.message.isCopied}>
-              <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
+              <CopyFilled className="animate-in zoom-in-75 fade-in duration-150" />
             </AuiIf>
           </TooltipIconButton>
         </ActionBarPrimitive.Copy>

@@ -200,10 +200,24 @@ async def _computer_networks(session: EngineSession) -> list:
             continue
         label = "" if panel.get("read_only") else _network_label(panel)
         name = label.split("  via ", 1)[0].strip()
-        if name and label not in seen:
-            seen.add(label)
-            found.append((other, name, label))
+        if not name or label in seen:
+            continue
+        if not await _network_owner_counts(other):
+            continue
+        seen.add(label)
+        found.append((other, name, label))
     return found
+
+
+async def _network_owner_counts(session: EngineSession) -> bool:
+    """Whether this folder's live network owner can admit another member."""
+    try:
+        from plugins.hub.halt_context import HaltContext
+
+        snapshot = await HaltContext(os.path.realpath(_folder(session))).hub_halt_snapshot()
+    except Exception:
+        return False
+    return isinstance(snapshot, dict) and snapshot.get("counts") is True
 
 
 async def _with_computer_networks(

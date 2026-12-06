@@ -2,7 +2,7 @@
 title: "Release Process"
 doc_type: release-process
 created: 2026-05-04
-modified: 2026-11-03
+modified: 2026-12-03
 status: active
 ---
 # Release Process
@@ -57,7 +57,8 @@ integration checkout with `origin/main`.
      and include `bundles/data/models.json` in the release commit. The command
      is idempotent and reports "already matches the sources" when the directory
      is current; regeneration belongs to the release PR, never to a workflow
-     that pushes on its own.
+     that pushes on its own. This refresh captures the model directory as a
+     release-preparation snapshot. During review, reviewers do not rerun `--check` against the live catalogs, because source values can change while the PR is under review. Reviewers inspect the committed registry diff and run `python scripts/validate_models.py` against the committed snapshot. This means that subsequent source drift is for the next release.
    - run `python scripts/changelog.py build`, which folds every entry file in
      `changes/` into `[Unreleased]` of both changelogs and deletes the files;
    - move intended entries from `[Unreleased]` into
@@ -169,7 +170,9 @@ scripts/docker-runtime.sh smoke
 4. Let the publish workflow build and check the CLI binaries on all four
    existing platforms, unsigned Tauri desktop bundles for macOS arm64 and
    x86_64, and Linux x86_64 AppImage/Debian packages. Publish the packages, then
-   create the GitHub Release with every asset attached.
+   create the GitHub Release with every asset attached. Before exposing the
+   root `kollab` package, the workflow checks PyPI for the uploaded workspace
+   packages for up to five minutes, allowing its package index time to catch up.
    The Binaries workflow compiles one isolated `frontend-dist` artifact. Every
    CLI producer passes that same output through `--frontend-dist`; desktop
    stages those binaries, and PyPI publication supplies the downloaded output
@@ -301,6 +304,10 @@ Homebrew prefix for inspection.
       files, and the installed release binary reports X.Y.Z. The tag resolves to
       the recorded release merge; any later main SHA and source version are reported.
 - [ ] Create follow-up issues for deferred work.
+- [ ] The `README shots` workflow ran after `Publish release` finished. It captures the README
+      screenshots from the released code with scripted agents (`scripts/readme_shots/`) and pushes a
+      `docs/readme-shots-*` branch when an image changed. Look at every image, then open and merge
+      that branch's PR, or delete the branch if the images are not good.
 - [ ] Confirm installation instructions still work from a fresh environment.
 - [ ] Confirm the changelog entry is visible and human-readable.
 - [ ] Confirm support/security links point to public destinations.

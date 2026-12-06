@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Info } from "lucide-react";
+import { InfoCircleFilled } from "@aliimam/icons";
 import type { LiveAgent } from "@/api";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,7 @@ function VersionDetails({ detail, label = "Version details" }: { detail: string;
       {/* Collapsed, the disclosure is one icon inline with the actions; it never takes its own row. */}
       <details className="min-w-0" onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary aria-label={label} aria-expanded={expanded} aria-controls={contentId} title={detail} className="group/version relative inline-flex min-h-7 list-none cursor-pointer items-center justify-center px-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:size-11 [&::-webkit-details-marker]:hidden">
-          <Info aria-hidden="true" className="block size-3" />
+          <InfoCircleFilled aria-hidden="true" className="block size-3" />
         </summary>
       </details>
       {/* Expanded, the detail text is the strip's last row: full width, below the Dismiss. */}

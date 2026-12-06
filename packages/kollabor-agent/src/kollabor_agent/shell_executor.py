@@ -199,9 +199,9 @@ class ShellExecutor:
             return list(argv), env
         from .os_sandbox import sandbox_argv
 
-        return sandbox_argv(
-            argv, cwd, env, network_access=self.network_access
-        )
+        argv, env = sandbox_argv(argv, cwd, env, network_access=self.network_access)
+        self._sandbox_env = env  # its temp folder is removed when the command ends
+        return argv, env
 
     async def run(
         self,
@@ -280,6 +280,7 @@ class ShellExecutor:
                 )
             except asyncio.TimeoutError:
                 await self._kill_process_group()
+                await self._drain_killed()
                 return ShellResult(
                     success=False,
                     stdout="",
@@ -303,6 +304,7 @@ class ShellExecutor:
                         # The cleanup itself may observe cancellation; the
                         # original cancellation still takes precedence.
                         pass
+                    await self._drain_killed()
                     raise
 
                 await self._kill_process_group()
@@ -377,7 +379,20 @@ class ShellExecutor:
                                 type(transport).__name__,
                                 exc,
                             )
+                # stdout and stderr are StreamReader objects; their pipe
+                # transports belong to the subprocess transport itself.
+                process_transport = getattr(self._current_process, "_transport", None)
+                if process_transport is not None:
+                    try:
+                        process_transport.close()
+                    except Exception as exc:
+                        logger.debug("Could not close subprocess transport: %s", exc)
                 self._current_process = None
+            sandbox_env, self._sandbox_env = getattr(self, "_sandbox_env", None), None
+            if sandbox_env is not None:
+                from .os_sandbox import release_scratch
+
+                release_scratch(sandbox_env)
 
     async def run_argv(
         self,
@@ -512,6 +527,19 @@ class ShellExecutor:
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
 
+    async def _drain_killed(self) -> None:
+        """Let the interrupted communicate() finish after a kill, so the pipes and the transport close.
+
+        A process that left the group can still hold a pipe open; it is given one
+        second, never an unbounded wait: this runs on the timeout path.
+        """
+        if self._current_process is None:
+            return
+        try:
+            await asyncio.wait_for(self._current_process.communicate(), timeout=1.0)
+        except (asyncio.TimeoutError, OSError, ValueError) as exc:
+            logger.debug("Killed command's pipes did not close: %s", type(exc).__name__)
+
     async def _kill_process_group(self) -> None:
         """Kill process and all its children (platform-specific)."""
         if self._current_process is None:
@@ -529,13 +557,14 @@ class ShellExecutor:
 
     async def _kill_unix_process_group(self) -> None:
         """Kill Unix process group using POSIX signals."""
-        if self._current_process is None:
+        process = self._current_process
+        if process is None:
             return
 
         try:
             # The process starts a new session, so its PID is its process-group
             # ID even after the shell exits and cannot be queried with getpgid.
-            pgid = self._current_process.pid
+            pgid = process.pid
             os.killpg(pgid, signal.SIGTERM)
 
             # The shell can exit before its children. Wait for the whole group,
@@ -556,7 +585,7 @@ class ShellExecutor:
 
             # Reap the session leader when it has not already exited.
             try:
-                await self._current_process.wait()
+                await process.wait()
             except ProcessLookupError:
                 pass
         except (ProcessLookupError, PermissionError) as exc:
@@ -566,16 +595,17 @@ class ShellExecutor:
 
     async def _kill_windows_process_tree(self) -> None:
         """Kill Windows process tree using taskkill."""
-        if self._current_process is None:
+        process = self._current_process
+        if process is None:
             return
 
         try:
             # Try gentle termination first
-            self._current_process.terminate()
+            process.terminate()
 
             # Wait briefly
             try:
-                await asyncio.wait_for(self._current_process.wait(), timeout=2.0)
+                await asyncio.wait_for(process.wait(), timeout=2.0)
             except asyncio.TimeoutError:
                 # Force kill with taskkill /F /T
                 import subprocess
@@ -587,15 +617,15 @@ class ShellExecutor:
                             "/F",
                             "/T",
                             "/PID",
-                            str(self._current_process.pid),
+                            str(process.pid),
                         ],
                         capture_output=True,
                         timeout=5,
                     )
                 except Exception:
                     # Last resort: kill()
-                    self._current_process.kill()
-                    await self._current_process.wait()
+                    process.kill()
+                    await process.wait()
         except (ProcessLookupError, PermissionError) as exc:
             # Process already dead or inaccessible; debug keeps kill-path
             # noise down while the failure stays traceable.

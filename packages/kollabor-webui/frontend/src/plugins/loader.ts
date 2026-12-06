@@ -890,9 +890,10 @@ export function startPluginRuntime(api: EngineApi, where: Pick<Location, "pathna
     pluginRegistry.setOff();
     return () => {};
   }
+  const loadCode = !inPhoneApp(where.pathname);
   const loader = createPluginLoader(pluginRegistry, {
     list: () => api.json<PluginInventoryResponse>("/plugins", { cache: "no-store" }),
-    loadCode: !inPhoneApp(where.pathname),
+    loadCode,
     importModule: (url) => import(/* @vite-ignore */ url),
     async fetchText(url) {
       const response = await fetch(url);
@@ -914,6 +915,15 @@ export function startPluginRuntime(api: EngineApi, where: Pick<Location, "pathna
     },
   });
   runtime = loader;
+  // PhoneLink does not load plugin code modules, so holding a persistent
+  // /plugins/events SSE stream open only burns relay traffic and slots (#2055).
+  if (!loadCode) {
+    void loader.refresh();
+    return () => {
+      loader.stop();
+      if (runtime === loader) runtime = null;
+    };
+  }
   const controller = new AbortController();
   let listed = false;
   const refresh = () => {
