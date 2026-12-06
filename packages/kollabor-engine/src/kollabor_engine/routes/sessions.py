@@ -1638,6 +1638,11 @@ async def get_system_prompt(session_id: str):
 async def rebuild_system_prompt(session_id: str):
     """Rebuild system prompt by rendering <trender> tags.
 
+    A session started for an agent is composed again from the agent's current
+    files, as create_session built it: the role prompt rendered, an agent
+    type's current sections inserted raw (#2050). Other sessions re-render the
+    prompt they were created with.
+
     Security note: Only renders prompts that were set at session creation time
     (which have already been sanitized). User-provided trender tags are blocked.
     """
@@ -1645,6 +1650,19 @@ async def rebuild_system_prompt(session_id: str):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    # Rendering an agent session's stored text again would expand template tags
+    # inside type section text and never pick up a type change.
+    if getattr(session, "agent", None):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
+        agent_data = _resolve_agent(
+            session.agent,
+            session.workspace,
+            provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
+        )
+        if agent_data and agent_data.get("system_prompt"):
+            return await _install_rebuilt_prompt(session, session_id, agent_data["system_prompt"])
 
     # Get raw prompt - what the session was created with, falling back to
     # whatever the daemon currently has installed.
@@ -1692,6 +1710,10 @@ async def rebuild_system_prompt(session_id: str):
             "warning": f"Rendering failed: {type(e).__name__}",
         }
 
+    return await _install_rebuilt_prompt(session, session_id, rendered)
+
+
+async def _install_rebuilt_prompt(session, session_id: str, rendered: str) -> dict:
     # Install the rendered prompt on the daemon, which owns the conversation
     session.system_prompt = rendered
     try:
