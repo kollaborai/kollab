@@ -79,7 +79,11 @@ CONFIRMED_ACTIONS = frozenset({
 CONFIRM_REFUSAL = "A person has to confirm this first: use the Halt and Resume view, or kollab --hub halt."
 
 WEBUI_PANEL_REFUSALS = {
-    ONE_MACHINE_REFUSAL: "A second device on this network must confirm the resume. Add one before trying again here.",
+    ONE_MACHINE_REFUSAL: (
+        "A second device on this network must confirm the resume. To add one, open Settings → Network → Access "
+        "and select New Join Code. Use the code with Join With a Code on the other device, then select Accept "
+        "on its request here and try the resume again."
+    ),
     CONFIRM_REFUSAL: "Confirm this action in the page before continuing.",
 }
 
