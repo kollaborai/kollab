@@ -69,7 +69,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     finally { setLoading(false); }
   }, [api, workspace]);
 
-  const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setRetrySlug(null); setNewType(false); void loadList(); };
+  const back = () => { editRevision.current += 1; setSelected(null); setDraft(null); setConflict(false); setError(null); setRetrySlug(null); setNewType(false); void loadList(); };
   const startNew = async () => {
     setSelected(null); setDraft(null); setNewType(true); setError(null); setRetrySlug(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setSectionEdit(null); setProviderVariant("all"); setLoading(true);
     try {
