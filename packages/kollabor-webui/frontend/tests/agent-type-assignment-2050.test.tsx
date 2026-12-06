@@ -128,6 +128,19 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(host.textContent).toContain("Using Researcher For coder");
   });
 
+  it("puts Use For and Save Agent Type right after Description, as the design does", async () => {
+    api.getAgentDefinition.mockResolvedValueOnce(definition(null));
+    await render();
+    await click("Researcher");
+    const description = host.querySelector('textarea[aria-label="Description"]');
+    const sections = [...host.querySelectorAll("h2")].find((item) => item.textContent === "System Prompt Sections");
+    const order = [description, button("Use For coder"), button("Save Agent Type"), sections];
+    for (const node of order) expect(node).toBeTruthy();
+    for (let i = 1; i < order.length; i += 1) {
+      expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it("uses the designed shared editor and the create toast copy", async () => {
     await render();
     expect(host.textContent).toContain("Edit Agent Type");
