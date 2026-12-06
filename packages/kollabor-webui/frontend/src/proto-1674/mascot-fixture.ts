@@ -40,8 +40,10 @@ export const PROTO_PARTS: readonly ProtoPart[] = [
 ];
 
 export const GEM_CROWN = "gem.crown.v1";
-export const PROTO_INSTALLED = PROTO_MASCOTS.length + PROTO_PARTS.length;
-export const PROTO_MISSING = "Birthday Crown";
+export const PROTO_MISSING = "Space Cadet";
+
+/** Who a hat profile fits, for the line under the Hat tab's installed hats. */
+export const fitsLabel = (profile: string) => PROTO_MASCOTS.find((item) => item.headwear === profile)?.label ?? "gems";
 
 const param = (name: string) => new URLSearchParams(window.location.search).get(name) === "1";
 export const mascotProtoEnabled = () => param("mascotProto");

@@ -51,10 +51,10 @@ import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 import { HoverHelp } from "@/components/ui/hover-help";
 import {
   GEM_CROWN,
-  PROTO_INSTALLED,
   PROTO_MASCOTS,
   PROTO_MISSING,
   PROTO_PARTS,
+  fitsLabel,
   mascotMissingPickEnabled,
   mascotProtoEnabled,
   type ProtoMascot,
@@ -214,6 +214,9 @@ function StudioBody({
   const proto = mascotProtoEnabled();
   const [mascotId, setMascotId] = useState<string | null>(null);
   const [partId, setPartId] = useState<string | null>(null);
+  // A character has no activity row or Random Look: keep the stage the gem's height so the editor does not jump.
+  const stageRef = useRef<HTMLElement>(null);
+  const [stageHeight, setStageHeight] = useState<number>();
   const mascot = PROTO_MASCOTS.find((item) => item.id === mascotId) ?? null;
   const headwearProfile = mascot ? mascot.headwear : GEM_CROWN;
   const fitting = PROTO_PARTS.filter((part) => part.profile === headwearProfile);
@@ -301,7 +304,11 @@ function StudioBody({
             </nav>
           )}
 
-          <section className="flex min-h-[19rem] min-w-0 shrink-0 flex-col items-center justify-center gap-4 px-4 py-10 sm:px-6">
+          <section
+            ref={stageRef}
+            style={mascot ? { minHeight: stageHeight } : undefined}
+            className="flex min-h-[19rem] min-w-0 shrink-0 flex-col items-center justify-center gap-4 px-4 py-10 sm:px-6"
+          >
             {mascot ? (
               <img
                 src={(partId && mascot.wearing?.[partId]) || mascot.poster}
@@ -340,7 +347,7 @@ function StudioBody({
             <div className="text-center">
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">
-                {mascot ? `${mascot.label} · Installed` : titleCase(current?.caste || "")}
+                {mascot ? mascot.label : titleCase(current?.caste || "")}
               </p>
             </div>
             {!dressGem ? null : (
@@ -414,6 +421,7 @@ function StudioBody({
                       proto={proto}
                       mascot={mascot}
                       onMascot={(id) => {
+                        if (!mascot) setStageHeight(stageRef.current?.offsetHeight);
                         setMascotId(id);
                         setPartId(null);
                       }}
@@ -974,7 +982,7 @@ function InstalledHats({
   parts: readonly { id: string; label: string }[];
   picked: string | null;
   onPick: (id: string) => void;
-  misfits: readonly { label: string }[];
+  misfits: readonly { label: string; profile: string }[];
   owner: string;
 }) {
   return (
@@ -991,16 +999,11 @@ function InstalledHats({
       ) : (
         <p className="text-muted-foreground text-xs">No installed hat fits {owner} yet.</p>
       )}
-      {misfits.length ? (
-        <HoverHelp
-          className="text-muted-foreground text-[0.6875rem]"
-          text={`${misfits.map((part) => part.label).join(", ")}: made for a different body, so ${owner} can't wear ${misfits.length === 1 ? "it" : "them"}.`}
-        >
-          <span>
-            {misfits.length} installed {misfits.length === 1 ? "hat doesn't" : "hats don't"} fit {owner}
-          </span>
-        </HoverHelp>
-      ) : null}
+      {misfits.map((part) => (
+        <p key={part.label} className="text-muted-foreground text-[0.6875rem]">
+          {part.label} fits {fitsLabel(part.profile)} only.
+        </p>
+      ))}
     </div>
   );
 }
@@ -1028,7 +1031,6 @@ function AvatarPanel({
   onMascot?: (id: string | null) => void;
 }) {
   const [problem, setProblem] = useState("");
-  const [libraryNote, setLibraryNote] = useState("");
   const [emoji, setEmoji] = useState(picked?.kind === "emoji" ? picked.value : "");
   const picture = picked?.kind === "image" ? picked : roster?.kind === "image" ? roster : null;
   const tile = (avatar: AvatarSpec | null | undefined) =>
@@ -1068,10 +1070,10 @@ function AvatarPanel({
     <div className="flex flex-col gap-3">
       {proto && mascotMissingPickEnabled() && !mascot ? (
         <p role="status" className="flex items-start gap-1.5 text-xs">
-          <DangerFilled aria-hidden="true" className="text-destructive mt-0.5 size-3.5 shrink-0" />
+          <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
           <span>
             {PROTO_MISSING} isn't installed on this engine, so {agentName(agent.name, agent.display_name)} shows its roster look.
-            Pick another avatar or reinstall it from Apps.
+            Pick another avatar below, or use Get More to reinstall it.
           </span>
         </p>
       ) : null}
@@ -1113,7 +1115,12 @@ function AvatarPanel({
       {problem ? <p className="text-destructive text-[0.6875rem]">{problem}</p> : null}
       {proto ? (
         <div className="flex flex-col gap-1.5">
-          <p className="text-muted-foreground text-[0.6875rem] font-medium">Installed</p>
+          <HoverHelp
+            className="text-muted-foreground text-[0.6875rem] font-medium"
+            text="Characters installed on this engine. Every browser on this engine sees the same set."
+          >
+            <span>Installed</span>
+          </HoverHelp>
           <div className="grid grid-cols-3 gap-2">
             {PROTO_MASCOTS.map((item) => (
               <button
@@ -1123,41 +1130,31 @@ function AvatarPanel({
                 onClick={() => onMascot?.(item.id)}
                 className={tileClass(mascot?.id === item.id)}
               >
-                <span className="block size-11 overflow-hidden">
-                  <img
-                    src={item.poster}
-                    alt=""
-                    className="size-full object-contain"
-                    style={{ transform: `scale(${item.zoom})`, transformOrigin: "50% 22%" }}
-                  />
+                {/* Same box as a Picture avatar: a rounded tile a little inside the 44 px slot. */}
+                <span className="flex size-11 items-center justify-center">
+                  <span className="bg-muted size-[2.2rem] overflow-hidden rounded-[0.484rem]">
+                    <img
+                      src={item.poster}
+                      alt=""
+                      className="size-full object-contain"
+                      style={{ transform: `scale(${item.zoom})`, transformOrigin: "50% 22%" }}
+                    />
+                  </span>
                 </span>
                 <span className="mt-1.5">{item.label}</span>
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-x-0.5 text-xs">
-            <HoverHelp
-              className="text-muted-foreground mr-1"
-              text="Characters and hats installed on this engine, in ~/.kollab/mascots. Every browser on this engine sees the same set."
-            >
-              <span>{PROTO_INSTALLED} Installed</span>
-            </HoverHelp>
-            <Button type="button" variant="ghost" size="xs" onClick={() => setLibraryNote("Library refreshed: nothing new.")}>
-              Refresh
-            </Button>
-            <Button type="button" variant="ghost" size="xs" onClick={() => setLibraryNote("Opens Apps at Mascots.")}>
-              Get More
-            </Button>
-            <Button
+          <div className="text-muted-foreground flex items-center gap-2 text-xs">
+            <button
               type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => setLibraryNote("Starts a chat where an agent designs one with you.")}
+              onClick={() => window.dispatchEvent(new CustomEvent("kollab:open-apps"))}
+              className="bg-muted/60 text-foreground hover:bg-accent shrink-0 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors"
             >
-              Make Your Own
-            </Button>
+              Get More
+            </button>
+            Or ask {agentName(agent.name, agent.display_name)} to design one with you.
           </div>
-          {libraryNote ? <p className="text-muted-foreground text-[0.6875rem]">{libraryNote}</p> : null}
         </div>
       ) : null}
       <p className="text-muted-foreground text-[0.6875rem]">

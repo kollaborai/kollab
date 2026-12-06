@@ -705,6 +705,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const openedRef = useRef(false);
   const refreshSignalRef = useRef(0);
 
+  // Prototype (#1674): the Appearance editor's Get More opens Apps, where installed characters come from.
+  // Apps is a per-session panel, so it opens only while a chat is open.
+  useEffect(() => {
+    if (!activeSession) return;
+    const openApps = () => {
+      setSettingsOpen(false);
+      setAppsOpen(true);
+    };
+    window.addEventListener("kollab:open-apps", openApps);
+    return () => window.removeEventListener("kollab:open-apps", openApps);
+  }, [activeSession]);
+
   useEffect(() => {
     setContextCompactionStatus(null);
   }, [activeId]);
