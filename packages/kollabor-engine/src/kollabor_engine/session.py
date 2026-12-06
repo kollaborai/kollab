@@ -1502,6 +1502,12 @@ class EngineSession:
                     turn_id = event.get("turn_id")
                     if request_id is not None or turn_id is not None:
                         turn_key = (str(request_id or ""), str(turn_id or ""))
+                        if turn_key not in self._active_turns and turn_id is not None:
+                            # A batch turn can complete under another request id.
+                            turn_key = next(
+                                (key for key in self._active_turns if key[1] == str(turn_id)),
+                                turn_key,
+                            )
                         if turn_key in self._active_turns:
                             self._active_turns.discard(turn_key)
                         elif not self._active_turns and self._unidentified_active_turns:
