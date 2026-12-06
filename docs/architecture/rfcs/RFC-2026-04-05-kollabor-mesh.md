@@ -2,7 +2,7 @@
 title: "Kollabor Mesh: Runtime-Agnostic Agent Bridge"
 doc_type: architecture-rfc
 created: 2026-04-05
-modified: 2026-04-05
+modified: 2026-12-06
 status: draft
 depends_on:
   - ../records/audits/AUDIT-2026-04-05-hub-completion.md
@@ -13,7 +13,7 @@ depends_on:
 ## Problem Statement
 
 AI coding agents are fragmenting across runtimes. Claude Code, Codex,
-Gemini CLI, OpenCode, and Kollab each have their own agent systems
+Antigravity CLI, OpenCode, and Kollab each have their own agent systems
 with incompatible IPC, presence, and coordination mechanisms. A team
 using multiple runtimes has no way to make their agents collaborate.
 
@@ -25,7 +25,7 @@ using the one protocol every runtime already supports: MCP.
 ## Runtime Landscape
 
 ```
-                  claude code    codex          gemini cli     opencode       kollab
+                  claude code    codex          Antigravity CLI opencode      kollab
                   -----------    -----          ----------     --------       ------
 lang              typescript     rust           typescript     typescript     python
 ipc               filesystem     json-rpc/stdio A2A protocol   SSE/HTTP       unix sockets
@@ -145,11 +145,11 @@ state:
   database: state_5.sqlite in CODEX_HOME
   config: ~/.codex/config.toml
 
-### Gemini CLI
+### Antigravity CLI
 
 identity & coordination:
   subagents: exposed as tools to main agent
-  local subagents: spawn as gemini-cli --yolo instances
+  local subagents: launch separate `agy acp` instances
   remote subagents: A2A protocol (REST/JSON-RPC/gRPC)
   agent cards: markdown + YAML frontmatter
   max 30 turns per subagent, 10 min timeout
@@ -278,7 +278,7 @@ hooks make it automatic. the mesh server translates between
 MCP tool calls and the kollab hub's native socket protocol.
 
 ```
- claude code    codex cli     gemini cli    opencode     kollab
+ claude code    codex cli     Antigravity CLI opencode  kollab
  ----------     ---------     ----------    --------     ------
      |              |              |            |            |
      | mcp          | mcp          | mcp        | mcp        | native
@@ -542,7 +542,7 @@ note: codex's seccomp rules explicitly allow AF_UNIX sockets.
 MCP stdio transport is stdin/stdout, completely unaffected by
 sandbox. mesh server runs outside the sandbox.
 
-### Gemini CLI Adapter
+### Antigravity CLI Adapter
 
 install location: .gemini/settings.json or ~/.gemini/settings.json
 
@@ -851,7 +851,7 @@ the mesh exposes the kollab WorkSlot system to external agents:
 
 ### Scenario 2: Agent Joins Mid-Session
 
-  team is running. user opens gemini cli with mesh configured.
+  team is running. user opens Antigravity CLI with mesh configured.
 
   gemini SessionStart hook fires:
     mesh_announce(name="gemini-1", runtime="gemini",
@@ -959,9 +959,9 @@ completely unaffected by sandbox. the mesh server process runs
 outside the sandbox (it's the parent, not the child). no
 compatibility issues.
 
-### Gemini Hook Latency
+### Antigravity CLI Hook Latency
 
-gemini hooks are synchronous -- the CLI blocks until hooks
+Antigravity CLI hooks are synchronous -- the CLI blocks until hooks
 complete. mesh hook scripts must be fast. the session-start
 hook just writes a registration to a unix socket (<10ms).
 no blocking on mesh daemon response needed for announce.
@@ -1046,7 +1046,7 @@ deliverables:
   kollabor-mesh install --runtime <name>
 
 adapter scripts for:
-  claude code, codex, gemini cli, opencode
+  claude code, codex, Antigravity CLI, opencode
 
 test with:
   install on each runtime, verify auto-announce works
@@ -1128,7 +1128,7 @@ runtime's native coordination. it bridges them.
 kollab hub keeps working exactly as it does today.
 claude code teams keep working.
 codex parallel agents keep working.
-gemini subagents keep working.
+Antigravity CLI subagents keep working.
 opencode in-process agents keep working.
 
 the mesh is an overlay network. agents participate in BOTH
@@ -1156,7 +1156,7 @@ their native system AND the mesh simultaneously.
                 |  kollab agents         |
                 |  claude code agents    |
                 |  codex agents          |
-                |  gemini cli agents     |
+                |  Antigravity CLI agents |
                 |  opencode agents       |
                 |  [future runtimes]     |
                 |                        |
