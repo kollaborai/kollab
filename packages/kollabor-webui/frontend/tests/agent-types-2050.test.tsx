@@ -108,6 +108,7 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
   it("saves the whole edited type with the base version", async () => {
     await render();
     await click("Reviewer");
+    await click("Edit");
     await change("Edit Review Style", "Report only actionable findings.");
     await click("Save Section");
     await click("Save Agent Type");
@@ -123,7 +124,7 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
     await render();
     await click("Reviewer");
     await click("Selected Tools");
-    await click("terminal");
+    await click("file-read");
     await click("Save Agent Type");
     expect(api.updateAgentType.mock.lastCall?.[1].tools).toEqual(["terminal"]);
     await click("All Tools");
