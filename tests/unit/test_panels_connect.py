@@ -263,9 +263,7 @@ def test_join_failure_copy_uses_request_source_not_daemon_environment(monkeypatc
     assert JOIN._outcome(outcome, "relay")["message"] == cli_text["message"]
 
     web_text = JOIN._outcome(outcome, "relay", input_source="webui")
-    assert web_text["message"] == (
-        "This engine version is too old for this relay. Update the engine, then retry the join here."
-    )
+    assert web_text["message"] == connect_panel.WEBUI_JOIN_FAILURE_REASONS["update_required"]
     assert "kollab --" not in web_text["message"]
 
 
@@ -278,9 +276,7 @@ async def test_join_action_uses_webui_source_from_request_payload(monkeypatch):
         {"code": CODE, "_kollab_input_source": "webui"},
     )
 
-    assert result["message"] == (
-        "This engine version is too old for this relay. Update the engine, then retry the join here."
-    )
+    assert result["message"] == connect_panel.WEBUI_JOIN_FAILURE_REASONS["update_required"]
 
 
 @pytest.mark.asyncio
