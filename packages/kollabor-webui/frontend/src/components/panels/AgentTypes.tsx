@@ -93,18 +93,26 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const save = async () => {
     if (!draft) return;
+    const revisionAtStart = editRevision.current;
     setSaving(true); setError(null); setConflict(false);
     try {
       if (newType) {
         const created = await api.createAgentType({ name: draft.name, description: draft.description, section_order: draft.section_order, enabled_sections: draft.enabled_sections, tools: draft.tools, skills: draft.skills, sections: draft.sections });
-        setSelected(created); editRevision.current += 1; setDraft(editable(created)); setNewType(false);
+        setSelected(created); setNewType(false);
+        if (editRevision.current === revisionAtStart) {
+          editRevision.current += 1; setDraft(editable(created)); setSectionEdit(null);
+        }
         await loadList();
         setVersions((await api.listAgentTypeVersions(created.slug)).versions);
         return;
       }
       if (!selected) return;
       const saved = await api.updateAgentType(selected.slug, { ...draft, base_version: selected.version });
-      setSelected(saved); editRevision.current += 1; setDraft(editable(saved)); setVersions((current) => [{ version: saved.version, updated_at: saved.updated_at }, ...current]);
+      setSelected(saved);
+      if (editRevision.current === revisionAtStart) {
+        editRevision.current += 1; setDraft(editable(saved)); setSectionEdit(null);
+      }
+      setVersions((current) => [{ version: saved.version, updated_at: saved.updated_at }, ...current]);
       await loadList();
     } catch (reason) {
       if (isConflict(reason)) setConflict(true);
