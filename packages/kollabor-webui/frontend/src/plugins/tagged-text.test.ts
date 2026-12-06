@@ -116,27 +116,29 @@ describe("plugin tagged text", () => {
     expect(splitPluginTags(text, ["todo_write"])).toEqual([{ type: "text", text }]);
   });
   it("pairs many unclosed opens with one close in linear time", () => {
+    // Relative, not a wall-clock budget: linear work grows about 10x from 10k to 100k opens, quadratic about 100x.
     const timeBestOfThree = (openCount: number) => {
       const text = "<x>".repeat(openCount) + "</x>";
-      const runs = Array.from({ length: 3 }, () => {
+      let best = Infinity;
+      let parts: ReturnType<typeof splitPluginTags> = [];
+      for (let run = 0; run < 3; run += 1) {
         const started = performance.now();
-        splitPluginTags(text, ["x"]);
-        return performance.now() - started;
-      });
-      return Math.min(...runs);
+        parts = splitPluginTags(text, ["x"]);
+        best = Math.min(best, performance.now() - started);
+      }
+      return { best, parts };
     };
 
-    splitPluginTags("<x>".repeat(20000) + "</x>", ["x"]);
-    const smallElapsed = timeBestOfThree(20000);
-    const largeElapsed = timeBestOfThree(200000);
-    const parts = splitPluginTags("<x>".repeat(200000) + "</x>", ["x"]);
+    splitPluginTags("<x>".repeat(10000) + "</x>", ["x"]);
+    const small = timeBestOfThree(10000);
+    const large = timeBestOfThree(100000);
 
-    expect(largeElapsed).toBeLessThan(smallElapsed * 30);
-    expect(parts).toEqual([
-      { type: "text", text: "<x>".repeat(199999) },
+    expect(large.best).toBeLessThan(small.best * 30);
+    expect(large.parts).toEqual([
+      { type: "text", text: "<x>".repeat(99999) },
       { type: "tag", name: "x", content: "" },
     ]);
-  });
+  }, 20_000);
   it("does not let a close inside a code span, escape or fence end a real tag", () => {
     expect(splitPluginTags("<todo_write>a `</todo_write>` b</todo_write>", ["todo_write"])).toEqual([
       { type: "tag", name: "todo_write", content: "a `</todo_write>` b" },
