@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowCircleLeftFilled, BriefcaseFilled, LampChargeFilled, RotateLeftFilled } from "@aliimam/icons";
+import { ArrowCircleLeftFilled, ArrowDown1Filled, ArrowUp3Filled, BriefcaseFilled, Edit2Filled, LampChargeFilled, MagicStarFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { AgentType, AgentTypeEntry, AgentTypeSection, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
-import { cn } from "@/lib/utils";
+import { cn, onOffIcon } from "@/lib/utils";
 import { ChoiceList, type ChoiceRow } from "./ChoiceList";
 
 type Version = { version: number; updated_at: string };
 type Editable = Pick<AgentType, "name" | "description" | "section_order" | "enabled_sections" | "tools" | "skills" | "sections">;
+type SectionEdit = { id: string; title: string; text: string; provider: string | null };
 const isConflict = (reason: unknown) => !!reason && typeof reason === "object" && "status" in reason && (reason as { status?: number }).status === 409;
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const agentCount = (count: number) => `${count} Agent${count === 1 ? "" : "s"}`;
+const normalizeProvider = (provider: string) => provider.trim().toLowerCase();
 
 function editable(type: AgentType): Editable {
   return {
@@ -27,12 +31,13 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   const [versions, setVersions] = useState<Version[]>([]);
   const [tools, setTools] = useState<ChoiceRow[]>([]);
   const [skills, setSkills] = useState<ChoiceRow[]>([]);
+  const [profileProviders, setProfileProviders] = useState<string[]>([]);
   const [newType, setNewType] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
-  const [sectionEditing, setSectionEditing] = useState<string | null>(null);
+  const [sectionEdit, setSectionEdit] = useState<SectionEdit | null>(null);
   const [providerVariant, setProviderVariant] = useState("all");
 
   const loadList = useCallback(async () => {
@@ -46,8 +51,12 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   const loadType = useCallback(async (slug: string) => {
     setLoading(true); setError(null); setConflict(false);
     try {
-      const [loaded, history] = await Promise.all([api.getAgentType(slug, workspace), api.listAgentTypeVersions(slug)]);
-      setSelected(loaded); setDraft(editable(loaded)); setVersions(history.versions); setNewType(false); setSectionEditing(null);
+      const [loaded, history, profileResult] = await Promise.all([
+        api.getAgentType(slug, workspace), api.listAgentTypeVersions(slug),
+        api.listProfiles(workspace).catch(() => ({ profiles: [] })),
+      ]);
+      setSelected(loaded); setDraft(editable(loaded)); setVersions(history.versions); setNewType(false); setSectionEdit(null);
+      setProfileProviders([...new Set(profileResult.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
       const [catalog, library] = await Promise.all([api.listTools(), api.listSkills(workspace)]);
       setTools(catalog.tools.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: BriefcaseFilled })));
       setSkills(library.skills.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: LampChargeFilled })));
@@ -57,7 +66,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setNewType(false); void loadList(); };
   const startNew = () => {
-    setSelected(null); setNewType(true); setError(null); setConflict(false); setVersions([]);
+    setSelected(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setSectionEdit(null);
     setDraft({ name: "New Agent Type", description: "", section_order: [], enabled_sections: [], tools: ["*"], skills: [], sections: [] });
   };
   const update = (change: Partial<Editable>) => setDraft((current) => current ? { ...current, ...change } : current);
@@ -103,7 +112,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     while (draft.section_order.includes(id)) id = `section-${++suffix}`;
     const next: AgentTypeSection = { id, title: "New Section", text: "", provider_variants: [] };
     update({ sections: [...draft.sections, next], section_order: [...draft.section_order, id], enabled_sections: [...draft.enabled_sections, id] });
-    setSectionEditing(id);
+    setSectionEdit({ id, title: next.title, text: "", provider: providerVariant === "all" ? null : providerVariant });
   };
   const patchSection = (id: string, change: Partial<AgentTypeSection>) => update({ sections: draft!.sections.map((section) => section.id === id ? { ...section, ...change } : section) });
   const moveSection = (id: string, offset: number) => {
@@ -128,6 +137,25 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     else update({ tools: draft.tools.includes("*") ? tools.map(({ id }) => id) : draft.tools });
   };
 
+  const startSectionEdit = (section: AgentTypeSection) => {
+    const provider = providerVariant === "all" ? null : providerVariant;
+    const variant = provider ? section.provider_variants.find((item) => normalizeProvider(item.provider) === provider) : undefined;
+    setSectionEdit({ id: section.id, title: section.title, text: provider ? variant?.text ?? "" : section.text, provider });
+  };
+  const saveSectionEdit = () => {
+    if (!sectionEdit || !draft) return;
+    const section = draft.sections.find((item) => item.id === sectionEdit.id);
+    if (!section) { setSectionEdit(null); return; }
+    if (!sectionEdit.provider) {
+      patchSection(sectionEdit.id, { title: sectionEdit.title, text: sectionEdit.text });
+    } else {
+      const variants = section.provider_variants.filter((item) => normalizeProvider(item.provider) !== sectionEdit.provider);
+      if (sectionEdit.text.length) variants.push({ provider: sectionEdit.provider, text: sectionEdit.text });
+      patchSection(sectionEdit.id, { title: sectionEdit.title, provider_variants: variants });
+    }
+    setSectionEdit(null);
+  };
+
   if (loading && !draft) return <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} aria-hidden="true" /></div>;
   if (!draft) return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
@@ -140,7 +168,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         <button key={item.slug} type="button" onClick={() => void loadType(item.slug)} className="bg-white/[0.035] hover:bg-white/[0.06] flex min-w-0 flex-col items-start gap-1 rounded-xl p-4 text-left">
           <span className="text-sm font-semibold">{item.name}</span>
           <span className="text-muted-foreground text-sm leading-relaxed">{item.description}</span>
-          <span className="text-muted-foreground text-xs">{item.agents} Agents</span>
+          <span className="text-muted-foreground text-xs">{agentCount(item.agents)}</span>
         </button>
       )) : error ? null : <p className="text-muted-foreground py-5 text-sm">No Agent Types yet.</p>}
     </div>
@@ -148,6 +176,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const isAllTools = draft.tools.includes("*");
   const orderedSections = draft.section_order.map((id) => draft.sections.find((section) => section.id === id)).filter((section): section is AgentTypeSection => !!section);
+  const sectionProviders = [...new Set([...profileProviders, ...draft.sections.flatMap((section) => section.provider_variants.map((variant) => normalizeProvider(variant.provider)).filter(Boolean))])].sort();
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       <Button type="button" variant="ghost" size="sm" className="-ml-2 mb-3 w-fit" onClick={back}><ArrowCircleLeftFilled className="size-4" />All Agent Types</Button>
@@ -157,38 +186,42 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         <div>
           <h2 className="text-sm font-semibold">Edit Agent Type</h2>
           <p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>
-          {!newType ? <p className="text-muted-foreground mt-1 text-sm">Used By {types.find((item) => item.slug === selected?.slug)?.agents ?? 0} Agents</p> : null}
+          {!newType ? <p className="text-muted-foreground mt-1 text-sm">Used By {agentCount(types.find((item) => item.slug === selected?.slug)?.agents ?? 0)}</p> : null}
         </div>
-        <label className="grid gap-1.5 text-sm font-medium">Type Name<input aria-label="Type Name" value={draft.name} onChange={(event) => update({ name: event.target.value })} className="bg-muted/50 rounded-lg px-3 py-2 text-sm" /></label>
-        <label className="grid gap-1.5 text-sm font-medium">Description<textarea aria-label="Description" value={draft.description} onChange={(event) => update({ description: event.target.value })} rows={3} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg px-3 py-2 text-sm leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
+        <label className="grid gap-1.5 text-sm font-medium">Type Name<Input aria-label="Type Name" value={draft.name} onChange={(event) => update({ name: event.target.value })} /></label>
+        <label className="grid gap-1.5 text-sm font-medium">Description<textarea aria-label="Description" value={draft.description} onChange={(event) => update({ description: event.target.value })} rows={3} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg px-3 py-2 text-sm font-normal leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
         <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
           {!newType ? <span className="text-muted-foreground text-xs">Version {selected?.version}</span> : <span />}
-          <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving Agent Type" : "Save Agent Type"}</Button>
+          <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save Agent Type"}</Button>
         </div>
       </section>
       <section className="grid gap-3 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">System Prompt Sections</h2><p className="text-muted-foreground mt-1 text-xs">Shared sections included in this agent type.</p></div>
-          <div className={segmentedTrack} role="group" aria-label="Prompt provider variant">{["all", "ollama"].map((provider) => <Button key={provider} type="button" variant="ghost" size="sm" aria-pressed={providerVariant === provider} onClick={() => setProviderVariant(provider)} className={segmentedItem(providerVariant === provider)}>{provider === "all" ? "All Providers" : "Ollama"}</Button>)}</div>
+          <div className={segmentedTrack} role="group" aria-label="Prompt provider variant">{["all", ...sectionProviders].map((provider) => <Button key={provider} type="button" variant="ghost" size="sm" aria-pressed={providerVariant === provider} onClick={() => setProviderVariant(provider)} className={segmentedItem(providerVariant === provider)}>{provider === "all" ? "All Providers" : provider}</Button>)}</div>
         </div>
         <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
-          {orderedSections.map((section, index) => <div key={section.id} className="min-w-0 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]">
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" aria-pressed={draft.enabled_sections.includes(section.id)} aria-label={`${draft.enabled_sections.includes(section.id) ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className="grid size-9 place-items-center rounded-xl">{draft.enabled_sections.includes(section.id) ? "✓" : "+"}</button>
-              <input aria-label={`${section.id} title`} value={section.title} onChange={(event) => patchSection(section.id, { title: event.target.value })} className="bg-transparent min-w-0 flex-1 text-sm font-medium" />
-              <Button type="button" size="xs" variant="ghost" disabled={index === 0} onClick={() => moveSection(section.id, -1)}>Move Up</Button>
-              <Button type="button" size="xs" variant="ghost" disabled={index === orderedSections.length - 1} onClick={() => moveSection(section.id, 1)}>Move Down</Button>
-              <Button type="button" size="xs" variant="ghost" onClick={() => setSectionEditing(sectionEditing === section.id ? null : section.id)}>Edit</Button>
-            </div>
-            {sectionEditing === section.id ? <div className="mt-2 grid gap-2"><textarea aria-label={`Edit ${section.title}`} value={providerVariant === "all" ? section.text : section.provider_variants.find((variant) => variant.provider === providerVariant)?.text ?? ""} onChange={(event) => {
-              if (providerVariant === "all") patchSection(section.id, { text: event.target.value });
-              else {
-                const variants = [...section.provider_variants]; const position = variants.findIndex((item) => item.provider === providerVariant);
-                if (position < 0) variants.push({ provider: providerVariant, text: event.target.value }); else variants[position] = { ...variants[position], text: event.target.value };
-                patchSection(section.id, { provider_variants: variants });
-              }
-            }} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs leading-relaxed" /><Button type="button" size="xs" className="justify-self-end" onClick={() => setSectionEditing(null)}>Save Section</Button></div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{section.text}</p>}
-            <div className="mt-3 grid gap-2 border-t border-white/10 pt-2"><span className="text-xs font-medium">Provider Variants</span>{section.provider_variants.map((variant) => <div key={variant.provider} className="grid gap-1"><label className="text-xs">{variant.provider}<textarea aria-label={`${section.id} ${variant.provider} variant`} value={variant.text} onChange={(event) => patchSection(section.id, { provider_variants: section.provider_variants.map((item) => item.provider === variant.provider ? { ...item, text: event.target.value } : item) })} className="bg-muted/50 mt-1 min-h-16 w-full rounded-lg p-2" /></label></div>)}<Button type="button" size="xs" variant="secondary" className="w-fit" onClick={() => patchSection(section.id, { provider_variants: [...section.provider_variants, { provider: "ollama", text: "" }] })}>Add Provider Variant</Button></div>
-          </div>)}
+          {orderedSections.map((section, index) => {
+            const selectedSection = draft.enabled_sections.includes(section.id);
+            const editing = sectionEdit?.id === section.id;
+            const displayedText = providerVariant === "all" ? section.text : section.provider_variants.find((variant) => normalizeProvider(variant.provider) === providerVariant)?.text ?? "";
+            return <div key={section.id} className="flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]">
+              <button type="button" aria-pressed={selectedSection} aria-label={`${selectedSection ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl"><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(selectedSection))} /></button>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {editing ? <Input aria-label={`${section.id} title`} value={sectionEdit.title} onChange={(event) => setSectionEdit((current) => current ? { ...current, title: event.target.value } : current)} className="min-w-0 flex-1 text-sm font-medium" /> : <h3 className="text-sm font-medium">{section.title}</h3>}
+                  <div className="flex items-center gap-1">
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${section.title} up`} disabled={index === 0} onClick={() => moveSection(section.id, -1)} className="text-muted-foreground hover:text-foreground"><ArrowUp3Filled className="size-4" /></Button>
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${section.title} down`} disabled={index === orderedSections.length - 1} onClick={() => moveSection(section.id, 1)} className="text-muted-foreground hover:text-foreground"><ArrowDown1Filled className="size-4" /></Button>
+                    {!editing ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${section.title}`} title="Edit" onClick={() => startSectionEdit(section)} className="text-muted-foreground hover:text-foreground"><Edit2Filled className="size-4" /></Button> : null}
+                  </div>
+                </div>
+                {editing ? <div className="mt-2 grid gap-2">
+                  <textarea aria-label={`Edit ${section.title}`} value={sectionEdit.text} onChange={(event) => setSectionEdit((current) => current ? { ...current, text: event.target.value } : current)} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs font-normal leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                  <div className="flex justify-end gap-2"><Button type="button" variant="ghost" size="xs" onClick={() => setSectionEdit(null)}>Cancel</Button><Button type="button" size="xs" onClick={saveSectionEdit}>Save Section</Button></div>
+                </div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{displayedText}</p>}
+              </div>
+            </div>;
+          })}
         </div>
         <Button type="button" size="sm" variant="secondary" className="w-fit" onClick={addSection}>Add Section</Button>
       </section>
@@ -197,7 +230,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         <div className="grid min-w-0 gap-2"><h3 className="text-sm font-medium">Tools</h3><div className={cn(segmentedTrack, "w-fit")} role="group" aria-label="Tool Access">{(["All Tools", "Selected Tools"] as const).map((mode) => <Button key={mode} type="button" size="sm" variant="ghost" aria-pressed={(mode === "All Tools") === isAllTools} onClick={() => setToolMode(mode === "All Tools" ? "all" : "selected")} className={segmentedItem((mode === "All Tools") === isAllTools)}>{mode}</Button>)}</div>{!isAllTools ? <ChoiceList rows={tools} selected={new Set(draft.tools)} onToggle={(id) => toggleValue("tools", id)} /> : <div className="text-muted-foreground px-4 py-2 text-sm">All available tools are enabled for this agent.</div>}</div>
         <div className="grid min-w-0 gap-2"><h3 className="text-sm font-medium">Skills</h3><ChoiceList rows={skills} selected={new Set(draft.skills)} onToggle={(id) => toggleValue("skills", id)} /></div>
       </section>
-      {!newType ? <section className="pt-4"><div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Version History</h2><p className="text-muted-foreground mt-1 text-xs">Restore a saved version to this editor.</p></div><span className="text-muted-foreground text-xs">{versions.length} versions</span></div>
+      {!newType ? <section className="pt-4"><div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Version History</h2><p className="text-muted-foreground mt-1 text-xs">Restore a saved version to this editor.</p></div><span className="text-muted-foreground text-xs">{versions.length} version{versions.length === 1 ? "" : "s"}</span></div>
         {versions.map((item) => <div key={item.version} className="bg-background/70 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 last:mb-0"><span className="text-sm font-medium">Version {item.version}{item.version === selected?.version ? " · Current" : ""}</span>{item.version !== selected?.version ? <Button type="button" size="xs" variant="secondary" onClick={() => void restore(item.version)}><RotateLeftFilled className="size-3" /> Restore</Button> : null}</div>)}
       </section> : null}
     </div>
