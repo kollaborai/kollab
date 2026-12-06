@@ -49,7 +49,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   useEffect(() => { void loadList(); }, [loadList]);
 
   const loadType = useCallback(async (slug: string) => {
-    setLoading(true); setError(null); setConflict(false);
+    setLoading(true); setError(null); setConflict(false); setProviderVariant("all");
     try {
       const [loaded, history, profileResult] = await Promise.all([
         api.getAgentType(slug, workspace), api.listAgentTypeVersions(slug),
@@ -66,7 +66,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setNewType(false); void loadList(); };
   const startNew = async () => {
-    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setSectionEdit(null); setLoading(true);
+    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setSectionEdit(null); setProviderVariant("all"); setLoading(true);
     try {
       const [result, catalog, library] = await Promise.all([
         api.listProfiles(workspace).catch(() => ({ profiles: [] })), api.listTools(), api.listSkills(workspace),
