@@ -99,9 +99,10 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
   it("creates a type and opens its editor", async () => {
     await render();
     await click("New Agent Type");
-    expect(api.createAgentType).toHaveBeenCalledWith({ name: "New Agent Type", description: "" });
     expect(host.textContent).toContain("Edit Agent Type");
     expect(button("All Agent Types")).toBeTruthy();
+    await click("Save Agent Type");
+    expect(api.createAgentType).toHaveBeenCalledWith({ name: "New Agent Type", description: "" });
   });
 
   it("saves the whole edited type with the base version", async () => {
