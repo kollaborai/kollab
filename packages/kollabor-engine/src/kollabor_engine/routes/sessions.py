@@ -476,9 +476,11 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # Provider variants use the canonical engine provider id from the resolved
     # profile, never a display label or the profile's user-facing name.
     if body.agent and agent_data and agent_data.get("_agent_object"):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
         agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
             agent_manager=agent_data["_agent_manager"],
-            provider_id=str(getattr(profile, "provider", "") or "").lower(),
+            provider_id=canonical_provider_id(getattr(profile, "provider", None)),
         )
         safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
 

@@ -73,7 +73,7 @@ def _read_agent_type(slug: str) -> Optional[Dict[str, Any]]:
         return store.get(slug)
 
 # Cache settings
-CACHE_VERSION = 6  # Agent type assignments and the skills fingerprint
+CACHE_VERSION = 7  # Type snapshot versions invalidate resolved type defaults
 CACHE_TTL_SECONDS = 86400  # 24 hours
 AGENT_CACHE_NAME = "agent_metadata.cache"  # under get_config_directory(), read at use so HOME can change
 
@@ -544,7 +544,8 @@ def _save_cached_agents(
                 "vault_enabled": agent.vault_enabled,
                 "tools": list(agent.tools) if agent.tools is not None else None,
                 "agent_type": agent.agent_type,
-                "type_sections": agent.type_sections,
+                "type_sections": getattr(getattr(agent, "_agent_ref", None), "type_sections", None),
+                "type_version": getattr(agent, "type_version", None),
             }
 
         cache_data = {
@@ -609,6 +610,8 @@ class Agent:
     """Tool names from agent.json 'tools' field. Used for bundle scoping."""
     agent_type: Optional[str] = None
     type_sections: Optional[List[str]] = None
+    type_version: Optional[int] = None
+    type_section_bodies: List[str] = field(default_factory=list, repr=False)
     type_snapshot_loaded: bool = False
     _warned_missing_agent_type: bool = field(default=False, repr=False)
 
@@ -663,6 +666,7 @@ class Agent:
         tools: Optional[List[str]] = None
         agent_type: Optional[str] = None
         type_sections: Optional[List[str]] = None
+        type_version: Optional[int] = None
         config_file = agent_dir / "agent.json"
         if config_file.exists():
             try:
@@ -707,6 +711,7 @@ class Agent:
                 logger.warning("Failed to load agent type %s for %s: %s", agent_type, agent_dir.name, e)
                 type_data = None
             if type_data is not None:
+                type_version = type_data.get("version")
                 if "tools" not in config:
                     tools = type_data.get("tools") or None
                 if "skills" not in config:
@@ -736,6 +741,7 @@ class Agent:
             tools=tools,
             agent_type=agent_type,
             type_sections=type_sections,
+            type_version=type_version,
         )
 
     def get_full_system_prompt(
@@ -744,6 +750,7 @@ class Agent:
         event_bus=None,
         skip_volatile: bool = False,
         provider_id: Optional[str] = None,
+        type_section_placeholder_prefix: Optional[str] = None,
     ) -> str:
         """
         Get system prompt with active skills appended.
@@ -800,6 +807,7 @@ class Agent:
         # Type section bodies are trusted authored text and intentionally bypass
         # PromptRenderer so embedded <trender> directives remain literal.
         self.type_snapshot_loaded = False
+        self.type_section_bodies = []
         if self.agent_type:
             try:
                 type_data = _read_agent_type(self.agent_type)
@@ -832,7 +840,12 @@ class Agent:
                         for item in section.get("provider_variants", [])
                     }
                     body = variants.get(provider_id, section["text"]) if provider_id else section["text"]
-                    parts.append(body)
+                    self.type_section_bodies.append(body)
+                    if type_section_placeholder_prefix:
+                        index = len(self.type_section_bodies) - 1
+                        parts.append(f"{type_section_placeholder_prefix}{index}__")
+                    else:
+                        parts.append(body)
 
         # Condensed hub protocol: appended, never prepended, and only when
         # this process is actually on the hub. A hub-disabled or solo
@@ -1171,9 +1184,22 @@ class AgentManager:
             # Check cache
             if agent_name in cached_agents:
                 cache_key = _get_cache_key(agent_dir)
-                if cached_agents[agent_name].get("cache_key") == cache_key:
+                cached = cached_agents[agent_name]
+                current_type_version = None
+                if cached.get("agent_type"):
+                    try:
+                        current_type_version = (
+                            _read_agent_type(cached["agent_type"]) or {}
+                        ).get("version")
+                    except FileNotFoundError:
+                        current_type_version = None
+                    except Exception:
+                        current_type_version = "__unreadable__"
+                if (
+                    cached.get("cache_key") == cache_key
+                    and cached.get("type_version") == current_type_version
+                ):
                     # Cache hit - create minimal agent from cache
-                    cached = cached_agents[agent_name]
                     agent = Agent(
                         name=cached["name"],
                         directory=Path(cached["directory"]),
@@ -1191,6 +1217,7 @@ class AgentManager:
                         tools=cached.get("tools"),
                         agent_type=cached.get("agent_type"),
                         type_sections=cached.get("type_sections"),
+                        type_version=cached.get("type_version"),
                     )
 
                     # Reconstruct skills from cache (without full content)
@@ -1629,6 +1656,7 @@ class AgentManager:
         self,
         skip_volatile: bool = False,
         provider_id: Optional[str] = None,
+        type_section_placeholder_prefix: Optional[str] = None,
     ) -> Optional[str]:
         """
         Get the full system prompt for the active agent.
@@ -1649,6 +1677,7 @@ class AgentManager:
                 agent_manager=self, event_bus=self.event_bus,
                 skip_volatile=skip_volatile,
                 provider_id=provider_id,
+                type_section_placeholder_prefix=type_section_placeholder_prefix,
             )
         return None
 

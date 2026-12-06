@@ -284,6 +284,10 @@ class AgentRuntime:
     agent_type: Optional[str] = None
     """Shared prompt type assigned in the agent definition, when present."""
 
+    type_sections: Optional[List[str]] = None
+    type_version: Optional[int] = None
+    type_section_bodies: List[str] = field(default_factory=list)
+
     type_snapshot_loaded: bool = False
     """Whether the most recent prompt build resolved its assigned type."""
 
@@ -539,6 +543,9 @@ class AgentRuntime:
             self.type_snapshot_loaded = bool(
                 getattr(self._agent_ref, "type_snapshot_loaded", False)
             )
+            self.type_section_bodies = list(
+                getattr(self._agent_ref, "type_section_bodies", [])
+            )
             return prompt
         return self.system_prompt
 
@@ -696,6 +703,9 @@ class AgentRuntime:
             vault_enabled=agent.vault_enabled,
             tools=None if getattr(agent, "tools", None) is None else list(agent.tools),
             agent_type=getattr(agent, "agent_type", None),
+            type_sections=getattr(agent, "type_sections", None),
+            type_version=getattr(agent, "type_version", None),
+            type_section_bodies=list(getattr(agent, "type_section_bodies", [])),
             type_snapshot_loaded=getattr(agent, "type_snapshot_loaded", False),
             # hub -- agent.identity carries over
             identity=agent.identity,

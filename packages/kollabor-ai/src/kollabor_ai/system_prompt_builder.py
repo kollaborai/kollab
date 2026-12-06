@@ -14,6 +14,7 @@ either:
 
 import logging
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -212,33 +213,42 @@ class SystemPromptBuilder:
             provider_id = None
             if self.profile_manager is not None:
                 try:
+                    from kollabor_ai.prompt_renderer import canonical_provider_id
+
                     active_profile = self.profile_manager.get_active_profile()
-                    provider_id = str(getattr(active_profile, "provider", "") or "").lower()
+                    provider_id = canonical_provider_id(
+                        getattr(active_profile, "provider", None)
+                    )
                 except Exception:
                     provider_id = None
+            section_placeholder_prefix = f"__KOLLAB_TYPE_SECTION_{uuid.uuid4().hex}_"
             agent_prompt = self.agent_manager.get_system_prompt(
-                skip_volatile=stable, provider_id=provider_id
+                skip_volatile=stable,
+                provider_id=provider_id,
+                type_section_placeholder_prefix=section_placeholder_prefix,
             )
             if agent_prompt:
                 # Render <trender> tags in agent prompt
                 # Get agent's directory for correct section path resolution
                 active_agent = self.agent_manager.get_active_agent()
                 agent_path = active_agent.directory if active_agent else None
+                base_prompt = utils["render_system_prompt"](
+                    agent_prompt,
+                    timeout=5,
+                    base_path=agent_path,
+                    event_bus=event_bus,
+                    profile_manager=self.profile_manager,
+                    conversation_logger=self.conversation_logger,
+                    skip_volatile=stable,
+                    prompt_bundle=self.agent_manager.active_agent_name,
+                )
                 if active_agent and getattr(active_agent, "type_snapshot_loaded", False):
-                    # Agent.get_full_system_prompt already rendered the role
-                    # prompt and leaves type section bodies deliberately raw.
-                    base_prompt = agent_prompt
-                else:
-                    base_prompt = utils["render_system_prompt"](
-                        agent_prompt,
-                        timeout=5,
-                        base_path=agent_path,
-                        event_bus=event_bus,
-                        profile_manager=self.profile_manager,
-                        conversation_logger=self.conversation_logger,
-                        skip_volatile=stable,
-                        prompt_bundle=self.agent_manager.active_agent_name,
-                    )
+                    for index, body in enumerate(
+                        getattr(active_agent, "type_section_bodies", [])
+                    ):
+                        base_prompt = base_prompt.replace(
+                            f"{section_placeholder_prefix}{index}__", body
+                        )
                 logger.info(
                     f"System prompt build #{self._build_count} "
                     f"(rebuilds: {self._rebuild_count}, "
