@@ -33,6 +33,7 @@ import json
 import logging
 import math
 import os
+import random
 import re
 import signal
 import subprocess
@@ -286,6 +287,9 @@ class DaemonHandle:
 
         self._subscriber_contexts: Dict[asyncio.Queue, SessionReadContext] = {}
         self._closed = False
+        self._transport_closed = False
+        self._connected_at: Optional[float] = None
+        self._consecutive_short_sessions = 0
         self.startup_error: str = ""
         # The daemon replays its recent events on every attach. After a reattach
         # the ones already passed on are dropped by their seq, or the last turn's
@@ -315,49 +319,52 @@ class DaemonHandle:
         from kollabor_rpc import RpcClient, open_unix_connection_with_large_buffer
 
         self.socket_path = socket_path
-        if os.name == "nt":
-            # An endpoint file naming a loopback port; local_ipc checks it is ours
-            # and runs the handshake (#268).
-            from kollabor_config import local_ipc
-            from kollabor_rpc.transport import LARGE_BUFFER_LIMIT
+        try:
+            if os.name == "nt":
+                # An endpoint file naming a loopback port; local_ipc checks it is ours
+                # and runs the handshake (#268).
+                from kollabor_config import local_ipc
+                from kollabor_rpc.transport import LARGE_BUFFER_LIMIT
 
-            try:
-                self._reader, self._writer = await local_ipc.connect(
-                    socket_path, limit=LARGE_BUFFER_LIMIT
+                try:
+                    self._reader, self._writer = await local_ipc.connect(
+                        socket_path, limit=LARGE_BUFFER_LIMIT
+                    )
+                except (ConnectionError, TimeoutError, PermissionError) as exc:
+                    # The spawn loop retries while the endpoint is starting.
+                    raise ConnectionRefusedError(str(exc)) from exc
+            else:
+                self._reader, self._writer = await open_unix_connection_with_large_buffer(
+                    socket_path
                 )
-            except (ConnectionError, TimeoutError, PermissionError) as exc:
-                # Not listening yet, reset mid-handshake, or the endpoint file being
-                # replaced: the spawn loop retries ConnectionRefusedError until its
-                # deadline.
-                raise ConnectionRefusedError(str(exc)) from exc
-        else:
-            self._reader, self._writer = await open_unix_connection_with_large_buffer(
-                socket_path
-            )
 
-        request = (
-            json.dumps(
-                {
-                    "action": "attach",
-                    "mode": "interactive",
-                    # The daemon keys subscribers by this id: two engines
-                    # attached to one agent must not replace each other.
-                    "client_id": f"engine-{os.getpid()}-{self.session_id}",
-                }
+            assert self._writer is not None and self._reader is not None
+            request = (
+                json.dumps(
+                    {
+                        "action": "attach",
+                        "mode": "interactive",
+                        # The daemon keys subscribers by this id: two engines
+                        # attached to one agent must not replace each other.
+                        "client_id": f"engine-{os.getpid()}-{self.session_id}",
+                    }
+                )
+                + "\n"
             )
-            + "\n"
-        )
-        self._writer.write(request.encode())
-        await self._writer.drain()
+            self._writer.write(request.encode())
+            await self._writer.drain()
 
-        ack_line = await asyncio.wait_for(self._reader.readline(), timeout=10.0)
-        if not ack_line:
-            raise RuntimeError(f"daemon {self.identity} closed during attach")
-        ack = json.loads(ack_line.decode().strip())
-        if ack.get("type") != "attach_ack":
-            raise RuntimeError(
-                f"daemon {self.identity} refused attach: {ack.get('msg', ack)}"
-            )
+            ack_line = await asyncio.wait_for(self._reader.readline(), timeout=10.0)
+            if not ack_line:
+                raise RuntimeError(f"daemon {self.identity} closed during attach")
+            ack = json.loads(ack_line.decode().strip())
+            if ack.get("type") != "attach_ack":
+                raise RuntimeError(
+                    f"daemon {self.identity} refused attach: {ack.get('msg', ack)}"
+                )
+        except BaseException:
+            await self._close_writer()
+            raise
         image = ack.get("agent_id")
         if image != self._daemon_image:
             self._last_seq = None  # another image of this daemon: its seq starts over
@@ -370,6 +377,7 @@ class DaemonHandle:
         self._read_task = asyncio.create_task(
             self._read_loop(), name=f"daemon-read-{self.session_id}"
         )
+        self._connected_at = time.monotonic()
         logger.info(
             "engine session %s attached to daemon %s (pid %s)",
             self.session_id,
@@ -414,6 +422,12 @@ class DaemonHandle:
             logger.info("daemon %s stream closed: %s", self.identity, e)
         else:
             logger.info("daemon %s closed the stream", self.identity)
+        if self._connected_at is not None:
+            if time.monotonic() - self._connected_at >= 5.0:
+                self._consecutive_short_sessions = 0
+            else:
+                self._consecutive_short_sessions += 1
+            self._connected_at = None
         # A live local daemon that dropped us (its hub socket was re-created) takes
         # us back on the same path; without this every later call is a
         # BrokenPipeError until the engine restarts.
@@ -521,14 +535,12 @@ class DaemonHandle:
         """
         if self.rpc is not None:
             self.rpc.close()  # pending calls fail now instead of hanging
-        if self._writer is not None:
-            try:
-                self._writer.close()
-            except Exception:
-                pass
+        await self._close_writer()
         tries = 0
         while True:
-            await asyncio.sleep(delay if tries < attempts else slow_delay)
+            exponent = self._consecutive_short_sessions + tries
+            wait = min(delay * (2**exponent), slow_delay)
+            await asyncio.sleep(random.uniform(wait * 0.8, min(wait * 1.2, slow_delay)))
             tries += 1
             if self._closed or not self.alive:
                 return False
@@ -549,6 +561,22 @@ class DaemonHandle:
                 continue
             logger.info("engine session %s reattached to daemon %s", self.session_id, self.identity)
             return True
+
+    async def _close_writer(self) -> None:
+        """Close the current socket and wait for its transport to release."""
+        writer = self._writer
+        if writer is None:
+            return
+        try:
+            writer.close()
+        except Exception:
+            return
+        wait_closed = getattr(writer, "wait_closed", None)
+        if wait_closed is not None:
+            try:
+                await wait_closed()
+            except (ConnectionError, OSError, RuntimeError):
+                pass
 
     def _fan_out(self, event: Dict[str, Any]) -> None:
         event.setdefault("session_id", self.session_id)
@@ -648,43 +676,27 @@ class DaemonHandle:
         """
         process_handle: Optional[psutil.Process] = None
 
-        if self._closed:
-            return
-        self._closed = True
+        if not self._transport_closed:
+            self._closed = True
 
-        if self._read_task is not None:
-            self._read_task.cancel()
-            try:
-                await self._read_task
-            except (asyncio.CancelledError, Exception):
-                pass
+            if self._read_task is not None:
+                self._read_task.cancel()
+                try:
+                    await self._read_task
+                except (asyncio.CancelledError, Exception):
+                    pass
 
-        if self.rpc is not None:
-            self.rpc.close()
+            if self.rpc is not None:
+                self.rpc.close()
 
-        if self._writer is not None:
-            try:
-                self._writer.write((json.dumps({"type": "detach"}) + "\n").encode())
-                await self._writer.drain()
-            except (ConnectionError, OSError):
-                pass
-            try:
-                self._writer.close()
-            except Exception:
-                pass
-            else:
-                # StreamWriter.close() only schedules transport shutdown. Await
-                # wait_closed() so the socket transport is fully released before
-                # the handle returns; otherwise asyncio debug mode reports
-                # unclosed transports (and close races with a subsequent spawn).
-                wait_closed = getattr(self._writer, "wait_closed", None)
-                if wait_closed is not None:
-                    try:
-                        await wait_closed()
-                    except (ConnectionError, OSError, RuntimeError):
-                        # The peer/event loop may already have gone away. The
-                        # daemon is still stopped below, so this is best effort.
-                        pass
+            if self._writer is not None:
+                try:
+                    self._writer.write((json.dumps({"type": "detach"}) + "\n").encode())
+                    await self._writer.drain()
+                except (ConnectionError, OSError):
+                    pass
+                await self._close_writer()
+            self._transport_closed = True
 
         if not stop_process or not self.owned:
             logger.info("detached from %s (session %s)", self.identity, self.session_id)
@@ -1053,6 +1065,7 @@ class DaemonPool:
                         socket_path = await self._await_socket(handle)
                         try:
                             await handle.connect(socket_path)
+                            await self._reap_launcher(handle)
                             break
                         except (ConnectionRefusedError, FileNotFoundError):
                             # The socket file can predate the listener: a dead
@@ -1066,6 +1079,10 @@ class DaemonPool:
                         await handle.close()
                     except BaseException as cleanup_error:
                         logger.warning("failed daemon startup cleanup (%s)", type(cleanup_error).__name__)
+                    try:
+                        await self._reap_launcher(handle)
+                    except BaseException as cleanup_error:
+                        logger.warning("failed launcher reap (%s)", type(cleanup_error).__name__)
                     raise
 
                 self._daemons[session_id] = handle
@@ -1142,7 +1159,13 @@ class DaemonPool:
     async def _live_handle(self, session_id: str) -> Optional[DaemonHandle]:
         """The session's handle if its daemon is alive; a dead one is closed."""
         existing = self._daemons.get(session_id)
-        if existing is None or existing.alive:
+        if existing is None:
+            return existing
+        if (
+            not getattr(existing, "_closed", False)
+            and not getattr(existing, "_transport_closed", False)
+            and existing.alive
+        ):
             return existing
 
         # A daemon can die outside this pool (for example after a Hub stop or
@@ -1155,6 +1178,15 @@ class DaemonPool:
         except Exception as e:
             logger.debug("stale daemon handle cleanup failed for %s: %s", session_id, e)
         return None
+
+    async def _reap_launcher(self, handle: DaemonHandle) -> None:
+        """Wait for the detached launcher so its exited process is reaped."""
+        launcher = getattr(handle, "launcher", None)
+        wait = getattr(launcher, "wait", None)
+        if wait is None:
+            return
+        await asyncio.to_thread(wait)
+        handle.launcher = None
 
     async def _await_socket(self, handle: DaemonHandle) -> str:
         """Poll hub presence until the daemon publishes a live socket.
@@ -1207,7 +1239,6 @@ class DaemonPool:
             try:
                 await handle.close(stop_process=False)
             except BaseException:
-                handle._closed = False
                 raise
             if self._daemons.get(session_id) is handle:
                 self._daemons.pop(session_id)
@@ -1222,9 +1253,6 @@ class DaemonPool:
             try:
                 await handle.close()
             except BaseException:
-                # Keep the owner reachable for a later EOF/shutdown retry.
-                # close() reserves its closed flag before awaited cleanup.
-                handle._closed = False
                 raise
             if self._daemons.get(session_id) is handle:
                 self._daemons.pop(session_id)
