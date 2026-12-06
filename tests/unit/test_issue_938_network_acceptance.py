@@ -49,7 +49,14 @@ def valid_manifest():
                     "event": "receiver_rejection",
                     "receiver": "receiver",
                     "reason": "unauthorized_peer",
-                }
+                },
+                {
+                    "id": "unauthorized-no-effect-1",
+                    "event": "receiver_no_effect",
+                    "receiver": "receiver",
+                    "task_effect": False,
+                    "tool_effect": False,
+                },
             ],
         },
         "revoked_peer": {
@@ -61,7 +68,14 @@ def valid_manifest():
                     "event": "receiver_rejection",
                     "receiver": "receiver",
                     "reason": "revoked_peer",
-                }
+                },
+                {
+                    "id": "revoked-no-effect-1",
+                    "event": "receiver_no_effect",
+                    "receiver": "receiver",
+                    "task_effect": False,
+                    "tool_effect": False,
+                },
             ],
         },
         "wrong_workspace": {
@@ -73,7 +87,14 @@ def valid_manifest():
                     "event": "receiver_rejection",
                     "receiver": "receiver",
                     "reason": "workspace_mismatch",
-                }
+                },
+                {
+                    "id": "workspace-no-effect-1",
+                    "event": "receiver_no_effect",
+                    "receiver": "receiver",
+                    "task_effect": False,
+                    "tool_effect": False,
+                },
             ],
         },
         "transport_replay": {
