@@ -86,6 +86,20 @@ async def test_immediate_attach_drops_back_off_between_sessions(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_stable_connection_resets_consecutive_drop_backoff(monkeypatch):
+    handle = DaemonHandle("issue-2076", "stable", launcher=None)
+    handle._closed = True
+    handle._connected_at = 10.0
+    handle._consecutive_short_sessions = 4
+    handle._reader = SimpleNamespace(readuntil=AsyncMock(return_value=b""))
+    monkeypatch.setattr("kollabor_engine.daemon_pool.time.monotonic", lambda: 15.1)
+
+    await handle._read_loop()
+
+    assert handle._consecutive_short_sessions == 0
+
+
+@pytest.mark.asyncio
 async def test_stop_failure_does_not_make_closed_handle_live_again():
     pool = DaemonPool()
     handle = DaemonHandle("issue-2076", "closed", launcher=None)
