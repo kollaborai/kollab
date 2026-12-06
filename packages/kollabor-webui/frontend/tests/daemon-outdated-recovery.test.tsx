@@ -14,35 +14,37 @@ const engine = vi.hoisted(() => ({
 
 vi.mock("@/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api")>();
+  const MockEngineApi = class {
+    async request(url: string) {
+      engine.calls.push(url);
+      if (url.endsWith("/code/folders")) {
+        if (engine.deferFolders) {
+          return new Promise((_resolve, reject) => { engine.rejectFolders = reject; });
+        }
+        return new Response(JSON.stringify({
+          success: true,
+          data: { default: "/w", folders: [{ path: "/w", branch: "main" }] },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.includes("/code/fs/tree")) {
+        if (engine.deferTree) {
+          return new Promise((_resolve, reject) => { engine.rejectTree = reject; });
+        }
+        if (engine.succeedTree) {
+          return new Response(JSON.stringify({ success: true, data: { entries: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        const body = { success: false, error: { code: "daemon_outdated", message: "This agent runs older code. Restart it to use Code, Git and Terminal." } };
+        const error = new Error(body.error.message);
+        Object.assign(error, { status: 502, body });
+        throw error;
+      }
+      throw new Error(`Unexpected code request: ${url}`);
+    }
+  };
   return {
     ...actual,
-    EngineApi: class {
-      async request(url: string) {
-        engine.calls.push(url);
-        if (url.endsWith("/code/folders")) {
-          if (engine.deferFolders) {
-            return new Promise((_resolve, reject) => { engine.rejectFolders = reject; });
-          }
-          return new Response(JSON.stringify({
-            success: true,
-            data: { default: "/w", folders: [{ path: "/w", branch: "main" }] },
-          }), { status: 200, headers: { "Content-Type": "application/json" } });
-        }
-        if (url.includes("/code/fs/tree")) {
-          if (engine.deferTree) {
-            return new Promise((_resolve, reject) => { engine.rejectTree = reject; });
-          }
-          if (engine.succeedTree) {
-            return new Response(JSON.stringify({ success: true, data: { entries: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-          }
-          const body = { success: false, error: { code: "daemon_outdated", message: "This agent runs older code. Restart it to use Code, Git and Terminal." } };
-          const error = new Error(body.error.message);
-          Object.assign(error, { status: 502, body });
-          throw error;
-        }
-        throw new Error(`Unexpected code request: ${url}`);
-      }
-    },
+    EngineApi: MockEngineApi,
+    engineApi: new MockEngineApi(),
   };
 });
 
