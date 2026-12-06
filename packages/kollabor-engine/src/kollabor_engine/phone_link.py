@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import time
 import zlib
 from dataclasses import dataclass, field
@@ -30,6 +31,7 @@ from urllib.parse import unquote, urlencode, urlsplit
 import aiohttp
 import dns.asyncresolver
 import segno
+from nacl.bindings import crypto_scalarmult
 from nacl.public import Box, PrivateKey, PublicKey
 from nacl.secret import SecretBox
 
@@ -50,6 +52,50 @@ from .phone_audio import (
     PhoneAudioManager,
     PhoneCallError,
     wait_capped,
+)
+from .phone_mux import (
+    FRAME_CALL_REQ,
+    FRAME_CALL_RES,
+    FRAME_DIAG,
+    FRAME_HTTP_REQ,
+    FRAME_HTTP_REQ_BODY,
+    FRAME_HTTP_RES_DATA,
+    FRAME_HTTP_RES_HEAD,
+    FRAME_PING,
+    FRAME_PONG,
+    FRAME_STREAM_RESET,
+    FRAME_WINDOW_UPDATE,
+    FRAME_WS_CLOSE,
+    FRAME_WS_MSG,
+    FRAME_WS_OPEN,
+    FRAME_WS_OPENED,
+    MLKEM768_PK_BYTES,
+    MUX_INITIAL_WINDOW,
+    MUX_MAX_BATCH_BYTES,
+    MUX_MAX_CHUNK_BYTES,
+    MUX_MAX_STREAMS,
+    PQ_KEM,
+    PRIORITY_BULK,
+    PRIORITY_HIGH,
+    PRIORITY_NORMAL,
+    WS_MAX_MESSAGE_BYTES,
+    WS_MSG_BINARY,
+    WS_MSG_TEXT,
+    MuxFrame,
+    MuxOutboundPump,
+    ReplaySequenceWindow,
+    decode_data_payload,
+    decode_head_payload,
+    decode_window_update,
+    decode_ws_close_payload,
+    decode_ws_msg_payload,
+    encode_data_payload,
+    encode_head_payload,
+    encode_ws_close_payload,
+    encode_ws_msg_payload,
+    mlkem768_encapsulate,
+    open_mux_packet,
+    session_keys_pq,
 )
 from .phonelink_events import (
     PhoneLinkEventLog,
@@ -168,16 +214,26 @@ def _app_serial() -> int:
     return 10**10 + major * 10**6 + minor * 10**3 + patch
 
 
-def signed_app_manifest(directory: Path, host_key: str, sign) -> bytes:
+def _app_files(directory: Path, gzip_css: bool) -> list[Path]:
+    files = [
+        path for path in sorted(directory.iterdir())
+        if APP_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file()
+    ]
+    preferred = "phone-app.css.gz" if gzip_css else "phone-app.css"
+    alternate = "phone-app.css" if gzip_css else "phone-app.css.gz"
+    if any(path.name == preferred for path in files):
+        return [path for path in files if path.name != alternate]
+    return files
+
+
+def signed_app_manifest(directory: Path, host_key: str, sign, *, gzip_css: bool = False) -> bytes:
     """List the app files, then sign that list's hash with the host's device key.
 
     The phone recomputes the hash from `serial` and `files` and checks the
     signature against the host key from its QR before it runs any of the code.
     """
     files = []
-    for path in sorted(directory.iterdir()):
-        if path.is_symlink() or not path.is_file() or not APP_NAME.fullmatch(path.name):
-            continue
+    for path in _app_files(directory, gzip_css):
         data = path.read_bytes()
         files.append({"name": path.name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
     if not files:
@@ -259,18 +315,22 @@ def held_elsewhere_message(owner: dict | None) -> str:
     )
 
 
-def _save(path: Path, value: dict) -> None:
+def _save_raw(path: Path, payload_text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".phone-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(value, stream, separators=(",", ":"))
+            stream.write(payload_text)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def _save(path: Path, value: dict) -> None:
+    _save_raw(path, json.dumps(value, separators=(",", ":")))
 
 
 def session_keys(shared: bytes, host_session: str, phone_session: str) -> tuple[bytes, bytes]:
@@ -282,21 +342,61 @@ def session_keys(shared: bytes, host_session: str, phone_session: str) -> tuple[
 
 
 @dataclass
+class MuxHttpStream:
+    stream_id: int
+    method: str
+    path: str
+    headers: list[list[str]]
+    size: int
+    body: bytearray = field(default_factory=bytearray)
+    read_context: SessionReadContext | None = None
+    app_asset: bool = False
+    send_window: int = MUX_INITIAL_WINDOW
+    window_event: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task | None = None
+    closed: bool = False
+
+
+@dataclass
+class MuxWsStream:
+    stream_id: int
+    path: str
+    recv_queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=128))
+    expect_phone_auth: bool = True
+    accepted: bool = False
+    closed: bool = False
+    task: asyncio.Task | None = None
+    frag_kind: int | None = None
+    frag_buf: bytearray = field(default_factory=bytearray)
+
+
+@dataclass
 class PhoneSession:
     incoming: SecretBox
     outgoing: SecretBox
     host_session: str
     phone_session: str
-    received: int = -1
+    received_window: ReplaySequenceWindow = field(default_factory=ReplaySequenceWindow)
     frame_compression: bool = False
     chunk_size: int = LEGACY_CHUNK
     coalesce_reads: bool = False
     zero_body_autorun: bool = False
     one_message: bool = False
+    pq_kem: str | None = None
+    mux: bool = False
+    mux_max_batch: int = MUX_MAX_BATCH_BYTES
+    mux_pump: MuxOutboundPump | None = None
+    mux_http_streams: dict[int, MuxHttpStream] = field(default_factory=dict)
+    mux_ws_streams: dict[int, MuxWsStream] = field(default_factory=dict)
+    mux_tasks: set[asyncio.Task] = field(default_factory=set)
 
     sent: int = 0
     used: float = field(default_factory=time.monotonic)
     last_request_at: float | None = None
+
+    @property
+    def received(self) -> int:
+        return self.received_window.highest
 
 
 @dataclass
@@ -348,6 +448,32 @@ _PHONE_VOICE_ROUTES = (
 )
 
 
+# The only WebSocket route a phone may tunnel over phone_mux (#2053): the session terminal.
+_PHONE_WS_TERMINAL_PATH = re.compile(r"^/sessions/[^/]+/code/terminal$")
+
+
+def ws_route_allowed(path: str) -> str | None:
+    """Validate and return decoded path if allowed for phone WebSocket tunneling, else None."""
+    if not isinstance(path, str):
+        return None
+    try:
+        parsed = urlsplit(path)
+    except ValueError:
+        return None
+    if parsed.scheme or parsed.netloc or parsed.fragment or parsed.query:
+        return None
+    decoded = unquote(parsed.path)
+    if (
+        not decoded.startswith("/")
+        or "\\" in decoded
+        or "\x00" in decoded
+        or any(part in {".", ".."} for part in decoded.split("/"))
+        or not _PHONE_WS_TERMINAL_PATH.fullmatch(decoded)
+    ):
+        return None
+    return decoded
+
+
 def voice_route_allowed(method: str, path: str) -> bool:
     """True unless the path is a voice route a phone may not reach."""
     if "voice" not in path.split("/"):
@@ -388,7 +514,14 @@ class PhoneLink:
         self._loaded = False
         self._owner_fd: int | None = None
         self._network_cache: tuple[float, dict | None] = (0, None)
-        self._capabilities: dict[str, tuple[float, bool]] = {}
+        self._capabilities: dict[str, tuple[float, bool, float]] = {}
+        self._http_client: aiohttp.ClientSession | None = None
+        self._static_cache: dict[Path, tuple[int, int, int, bytes]] = {}
+        self._manifest_cache: dict[tuple[Path, str, bool], tuple[tuple, bytes]] = {}
+        self._save_lock = threading.Lock()
+        self._persist_gen = 0
+        self._written_gen = 0
+        self._touch_tasks: set[asyncio.Task] = set()
         self._closed = False
         self.event_log = PhoneLinkEventLog()
         self._pending_announced: set[tuple[str, str]] = set()
@@ -466,29 +599,38 @@ class PhoneLink:
         self._network_cache = (time.monotonic(), selected)
         return selected
 
+    def _get_http_client(self) -> aiohttp.ClientSession:
+        if self._http_client is None or self._http_client.closed:
+            connector = aiohttp.TCPConnector(
+                resolver=_PublicResolver(dns.asyncresolver.Resolver(), ()),
+                use_dns_cache=False,
+            )
+            self._http_client = aiohttp.ClientSession(
+                connector=connector,
+                trust_env=False,
+                timeout=aiohttp.ClientTimeout(total=10),
+            )
+        return self._http_client
+
     async def directory_ready(self, origin: str) -> bool:
         cached = self._capabilities.get(origin)
-        if cached and time.monotonic() - cached[0] < 30:
+        if cached and time.monotonic() - cached[0] < cached[2]:
             return cached[1]
         # Exactly the discovery + durable publisher pin used by /connect.
         result = await discover(origin)
         await asyncio.to_thread(DiscoveryStore(self.directory / "discovery").accept, result)
         if result.manifest.get("endpoints", {}).get("control") != origin + "/relay/v1":
+            self._capabilities[origin] = (time.monotonic(), False, 15.0)
             return False
-        connector = aiohttp.TCPConnector(
-            resolver=_PublicResolver(dns.asyncresolver.Resolver(), ()), use_dns_cache=False
-        )
-        async with aiohttp.ClientSession(
-            connector=connector, trust_env=False, timeout=aiohttp.ClientTimeout(total=10)
-        ) as http:
-            async with http.get(origin + "/relay/v1/phone/status", allow_redirects=False) as response:
-                if response.status != 200:
-                    ready = False
-                else:
-                    raw = await response.content.read(2049)
-                    data = strict_json(raw, limit=2048)
-                    ready = data.get("protocol") == PHONE_PROTOCOL and data.get("ready") is True
-        self._capabilities[origin] = (time.monotonic(), ready)
+        http = self._get_http_client()
+        async with http.get(origin + "/relay/v1/phone/status", allow_redirects=False) as response:
+            if response.status != 200:
+                ready = False
+            else:
+                raw = await response.content.read(2049)
+                data = strict_json(raw, limit=2048)
+                ready = data.get("protocol") == PHONE_PROTOCOL and data.get("ready") is True
+        self._capabilities[origin] = (time.monotonic(), ready, 30.0)
         return ready
 
     def _claim_owner(self) -> int:
@@ -610,8 +752,27 @@ class PhoneLink:
                 )
             self._task = asyncio.create_task(self._maintain(), name="kollab-phonelink")
 
+    def _persist_write(self, payload_text: str, generation: int) -> None:
+        with self._save_lock:
+            if generation < self._written_gen:
+                return
+            _save_raw(self.directory / "phones.json", payload_text)
+            self._written_gen = generation
+
+    def _persist_snapshot(self) -> tuple[str, int]:
+        self._persist_gen += 1
+        return (
+            json.dumps({"version": 1, "phones": self.records}, separators=(",", ":")),
+            self._persist_gen,
+        )
+
     def _persist(self) -> None:
-        _save(self.directory / "phones.json", {"version": 1, "phones": self.records})
+        payload_text, generation = self._persist_snapshot()
+        self._persist_write(payload_text, generation)
+
+    async def _persist_async(self) -> None:
+        payload_text, generation = self._persist_snapshot()
+        await asyncio.to_thread(self._persist_write, payload_text, generation)
 
     async def _client(self, identifier: str) -> RelayClient:
         if identifier in self.clients:
@@ -623,6 +784,13 @@ class PhoneLink:
             # crash after its save and before the transport's separate save.
             client.approve(row["key"])
         client.set_request_handler(lambda peer, method, payload: self._receive(identifier, peer, method, payload))
+        set_raw_handler = getattr(client, "set_raw_message_handler", None)
+        if set_raw_handler is not None:
+            set_raw_handler(
+                lambda peer, peer_session, host_session, raw: self._receive_mux(
+                    identifier, peer, peer_session, host_session, raw
+                )
+            )
         client.add_peer_session_listener(
             lambda event: self._invalidate(
                 identifier,
@@ -685,6 +853,24 @@ class PhoneLink:
         session = self.sessions.pop(identifier, None)
         self._idle_announced.discard(identifier)
         if session is not None:
+            if session.mux_pump is not None:
+                session.mux_pump.close()
+                session.mux_pump = None
+            for stream in tuple(session.mux_http_streams.values()):
+                stream.closed = True
+                stream.window_event.set()
+                if stream.task is not None:
+                    stream.task.cancel()
+            session.mux_http_streams.clear()
+            for ws_stream in tuple(session.mux_ws_streams.values()):
+                ws_stream.closed = True
+                self._enqueue_ws_disconnect(ws_stream, 1001)
+                if ws_stream.task is not None:
+                    ws_stream.task.cancel()
+            session.mux_ws_streams.clear()
+            for task in tuple(session.mux_tasks):
+                task.cancel()
+            session.mux_tasks.clear()
             row = self.records.get(identifier, {})
             self._event(
                 "disconnected",
@@ -800,6 +986,8 @@ class PhoneLink:
 
     async def status(self, *, refresh: bool = False, actor: dict | None = None) -> dict:
         await self.start()
+        if self._touch_tasks:
+            await asyncio.gather(*tuple(self._touch_tasks), return_exceptions=True)
         if refresh:
             self._network_cache = (0, None)
             self._capabilities.clear()
@@ -1072,22 +1260,70 @@ class PhoneLink:
         if method == "phone_session":
             if not isinstance(payload.get("public_key"), str) or not KEY.fullmatch(payload["public_key"]):
                 raise RelayError("invalid phone session key")
+            phone_x25519_bytes = bytes.fromhex(payload["public_key"])
             private = PrivateKey.generate()
-            shared = Box(private, PublicKey(bytes.fromhex(payload["public_key"]))).shared_key()
-            incoming, outgoing = session_keys(shared, host_session, phone_session)
+            host_x25519_bytes = private.public_key.encode()
+            pq_kem: str | None = None
+            pq_ciphertext_b64: str | None = None
+            if "pq_kem" in payload or "pq_public_key" in payload:
+                if payload.get("pq_kem") != PQ_KEM or not isinstance(payload.get("pq_public_key"), str):
+                    raise RelayError("invalid post-quantum session key")
+                try:
+                    pq_pk = base64.b64decode(payload["pq_public_key"], validate=True)
+                    if (
+                        len(pq_pk) != MLKEM768_PK_BYTES
+                        or base64.b64encode(pq_pk).decode() != payload["pq_public_key"]
+                    ):
+                        raise ValueError("invalid ML-KEM-768 public key encoding")
+                    pq_shared, pq_ct = mlkem768_encapsulate(pq_pk)
+                    incoming, outgoing = session_keys_pq(
+                        pq_shared,
+                        crypto_scalarmult(bytes(private), phone_x25519_bytes),
+                        host_session,
+                        phone_session,
+                        host_x25519_bytes,
+                        phone_x25519_bytes,
+                        pq_pk,
+                        pq_ct,
+                    )
+                except Exception:
+                    raise RelayError("invalid post-quantum session key") from None
+                pq_kem = PQ_KEM
+                pq_ciphertext_b64 = base64.b64encode(pq_ct).decode()
+            else:
+                shared = Box(private, PublicKey(phone_x25519_bytes)).shared_key()
+                incoming, outgoing = session_keys(shared, host_session, phone_session)
+
             self._invalidate(identifier, cause="session_replaced")
             frame_compression = payload.get("frame_compression") is True
             coalesce_reads = payload.get("coalesce_reads") is True
             zero_body_autorun = payload.get("zero_body_autorun") is True
             one_message = payload.get("one_message") is True
+            mux_enabled = False
+            if pq_kem is not None and payload.get("mux") is True:
+                set_raw_handler = getattr(client, "set_raw_message_handler", None)
+                if set_raw_handler is not None:
+                    set_raw_handler(
+                        lambda p, ps, hs, raw, _id=identifier: self._receive_mux(
+                            _id, p, ps, hs, raw
+                        )
+                    )
+                    mux_enabled = True
+            requested_batch = payload.get("mux_max_batch")
+            if type(requested_batch) is int and requested_batch >= 4096:
+                mux_max_batch = min(requested_batch, MUX_MAX_BATCH_BYTES)
+            else:
+                mux_max_batch = MUX_MAX_BATCH_BYTES
             requested_chunk = payload.get("max_chunk")
             if type(requested_chunk) is int and requested_chunk >= LEGACY_CHUNK:
                 chunk_size = min(requested_chunk, CHUNK if frame_compression else UNCOMPRESSED_CHUNK)
             else:
                 chunk_size = LEGACY_CHUNK
-            self.sessions[identifier] = PhoneSession(
-                SecretBox(incoming),
-                SecretBox(outgoing),
+            incoming_box = SecretBox(incoming)
+            outgoing_box = SecretBox(outgoing)
+            session_obj = PhoneSession(
+                incoming_box,
+                outgoing_box,
                 host_session,
                 phone_session,
                 frame_compression=frame_compression,
@@ -1095,7 +1331,43 @@ class PhoneLink:
                 coalesce_reads=coalesce_reads,
                 zero_body_autorun=zero_body_autorun,
                 one_message=one_message,
+                pq_kem=pq_kem,
+                mux=mux_enabled,
+                mux_max_batch=mux_max_batch,
             )
+            if mux_enabled:
+                async def _send_mux_packet(
+                    ciphertext: str,
+                    *,
+                    _client=client,
+                    _peer=peer,
+                    _host_session=host_session,
+                    _phone_session=phone_session,
+                ) -> None:
+                    await _client.send_raw_ciphertext(
+                        _peer,
+                        ciphertext,
+                        expected_local_session=_host_session,
+                        expected_peer_session=_phone_session,
+                    )
+
+                def _on_mux_error(
+                    _exc: Exception,
+                    *,
+                    _identifier=identifier,
+                    _session_obj=session_obj,
+                ) -> None:
+                    if self.sessions.get(_identifier) is _session_obj:
+                        self._invalidate(_identifier, cause="mux_send_failed")
+
+                session_obj.mux_pump = MuxOutboundPump(
+                    _send_mux_packet,
+                    outgoing_box,
+                    max_batch=mux_max_batch,
+                    compress=frame_compression,
+                    on_error=_on_mux_error,
+                )
+            self.sessions[identifier] = session_obj
             self._event(
                 "connected",
                 identifier=identifier,
@@ -1103,8 +1375,8 @@ class PhoneLink:
                 cause="phone_session",
                 record_state="linked",
             )
-            return {
-                "public_key": private.public_key.encode().hex(),
+            reply = {
+                "public_key": host_x25519_bytes.hex(),
                 "name": row["name"],
                 "protocol": PHONE_PROTOCOL,
                 "frame_compression": frame_compression,
@@ -1114,7 +1386,16 @@ class PhoneLink:
                 "one_message": one_message,
                 "request_lanes": dict(PHONE_REQUEST_LANES),
             }
+            if pq_kem is not None and pq_ciphertext_b64 is not None:
+                reply["pq_kem"] = pq_kem
+                reply["pq_ciphertext"] = pq_ciphertext_b64
+            if mux_enabled:
+                reply["mux"] = True
+                reply["mux_max_batch"] = mux_max_batch
+            return reply
         session = self.sessions.get(identifier)
+        if session is not None and session.mux:
+            raise RelayError("this phone session uses the push transport")
         if method == "phone_diagnostic":
             if (
                 not session
@@ -1153,15 +1434,14 @@ class PhoneLink:
                 raise ValueError("compressed frames were not negotiated")
             request = strict_json(decode_phone_frame(packet), limit=PHONE_FRAME_MAX_BYTES)
             sequence = request.pop("seq")
-            if type(sequence) is not int or sequence <= session.received:
+            if not session.received_window.accept(sequence):
                 raise ValueError()
-            session.received = sequence
         except Exception:
             raise RelayError("invalid phone session packet") from None
         session.used = time.monotonic()
         session.last_request_at = time.time()
         self._idle_announced.discard(identifier)
-        self._touch(identifier, row)
+        self._schedule_touch(identifier, row)
         if request.get("op") in CALL_OPS:
             result = await self._call(identifier, session, request)
         elif request.get("op") in WS_OPS:
@@ -1390,17 +1670,740 @@ class PhoneLink:
                     last_seen_at=now,
                 )
 
-    def _phone_app(self, identifier: str, path: str) -> tuple[str, bytes]:
+    def _schedule_touch(self, identifier: str, row: dict) -> None:
+        """Persist last-seen off-thread for hot mux frames without stalling dispatch."""
+        now = int(time.time())
+        if now - row["seen"] < SEEN_SAVE_SECONDS:
+            return
+        row["seen"] = now
+        peer = row["key"]
+
+        async def _flush() -> None:
+            try:
+                await self._persist_async()
+            except OSError:
+                pass
+            else:
+                self._event(
+                    "last_seen_updated",
+                    identifier=identifier,
+                    peer=peer,
+                    last_seen_at=now,
+                )
+
+        task = asyncio.create_task(_flush(), name="kollab-phone-touch")
+        self._touch_tasks.add(task)
+        task.add_done_callback(self._touch_tasks.discard)
+
+    def _phone_app(self, identifier: str, path: str, *, gzip_css: bool = False) -> tuple[str, bytes]:
         directory = app_directory()
         client = self.clients.get(identifier)
         if directory is None or client is None:
             raise PhoneLinkError("The phone app is not built on this computer.")
         name = unquote(urlsplit(path).path).removeprefix("/phone-app/")
         if name == "manifest.json":
-            return "application/json", signed_app_manifest(directory, client.public_key, client.sign)
-        if not APP_NAME.fullmatch(name) or not (directory / name).is_file() or (directory / name).is_symlink():
+            try:
+                sig_entries = []
+                for entry in _app_files(directory, gzip_css):
+                    st = entry.stat()
+                    sig_entries.append((entry.name, st.st_ino, st.st_mtime_ns, st.st_size))
+                signature = (_app_serial(), tuple(sig_entries))
+            except OSError:
+                signature = None
+            cache_key = (directory, client.public_key, gzip_css)
+            cached_manifest = self._manifest_cache.get(cache_key)
+            if signature is not None and cached_manifest is not None and cached_manifest[0] == signature:
+                return "application/json", cached_manifest[1]
+            manifest = signed_app_manifest(directory, client.public_key, client.sign, gzip_css=gzip_css)
+            if signature is not None:
+                if len(self._manifest_cache) >= 16:
+                    self._manifest_cache.clear()
+                self._manifest_cache[cache_key] = (signature, manifest)
+            return "application/json", manifest
+        target = directory / name
+        if not APP_NAME.fullmatch(name) or not target.is_file() or target.is_symlink():
             raise PhoneLinkError("That phone app file does not exist.")
-        return "application/octet-stream", (directory / name).read_bytes()
+        st = target.stat()
+        cached_file = self._static_cache.get(target)
+        if (
+            cached_file is not None
+            and cached_file[0] == st.st_ino
+            and cached_file[1] == st.st_mtime_ns
+            and cached_file[2] == st.st_size
+        ):
+            return "application/octet-stream", cached_file[3]
+        data = target.read_bytes()
+        if len(self._static_cache) >= 16:
+            self._static_cache.clear()
+        self._static_cache[target] = (st.st_ino, st.st_mtime_ns, st.st_size, data)
+        return "application/octet-stream", data
+
+    @staticmethod
+    def _validate_http_request(
+        method: object, path: object, headers: object, size: object
+    ) -> tuple[str, list[list[str]]]:
+        from .routes.plugins import remote_plugin_route_allowed
+
+        try:
+            parsed = urlsplit(path) if isinstance(path, str) else None
+        except ValueError:
+            raise PhoneLinkError("Invalid app address.") from None
+        decoded = unquote(parsed.path) if parsed else ""
+        if (
+            method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+            or not parsed
+            or parsed.scheme
+            or parsed.netloc
+            or not decoded.startswith("/")
+            or "\\" in decoded
+            or "\x00" in decoded
+            or any(part in {".", ".."} for part in decoded.split("/"))
+            or parsed.fragment
+            # Plugin routes use an additional, narrower remote policy below.
+            or (decoded.split("/")[1] not in API_ROOTS and decoded.split("/")[1] != "plugins")
+            or not voice_route_allowed(str(method), decoded)
+            or not remote_plugin_route_allowed(str(method), decoded)
+        ):
+            raise PhoneLinkError("This action is available only on the computer.")
+        if type(size) is not int or not 0 <= size <= MAX_BODY or not isinstance(headers, list):
+            raise PhoneLinkError("App request is too large.")
+        clean_headers: list[list[str]] = []
+        for entry in headers:
+            if (
+                not isinstance(entry, list)
+                or len(entry) != 2
+                or any(not isinstance(v, str) or len(v) > 2048 or "\r" in v or "\n" in v for v in entry)
+            ):
+                raise PhoneLinkError("Invalid app headers.")
+            if entry[0].lower() in {"content-type", "accept"}:
+                clean_headers.append(entry)
+        return decoded, clean_headers
+
+    @staticmethod
+    def _enqueue_ws_disconnect(ws_stream: MuxWsStream, code: int = 1000) -> None:
+        disconnect = {"type": "websocket.disconnect", "code": code}
+        try:
+            ws_stream.recv_queue.put_nowait(disconnect)
+        except asyncio.QueueFull:
+            while not ws_stream.recv_queue.empty():
+                try:
+                    ws_stream.recv_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            try:
+                ws_stream.recv_queue.put_nowait(disconnect)
+            except asyncio.QueueFull:
+                pass
+
+    def _track_mux_task(self, session: PhoneSession, task: asyncio.Task) -> None:
+        session.mux_tasks.add(task)
+
+        def _done(finished: asyncio.Task) -> None:
+            session.mux_tasks.discard(finished)
+            if not finished.cancelled():
+                exc = finished.exception()
+                if exc is not None:
+                    logger.debug("PhoneLink mux task finished with %s", type(exc).__name__)
+
+        task.add_done_callback(_done)
+
+    def _receive_mux(
+        self,
+        identifier: str,
+        peer: str,
+        phone_session: str,
+        host_session: str,
+        raw: bytes,
+    ) -> None:
+        """Decrypt and dispatch one single-encrypted KMX1 multiplexed packet."""
+        row = self.records.get(identifier)
+        session = self.sessions.get(identifier)
+        read_context = self._read_contexts.get(identifier)
+        if (
+            not row
+            or row["key"] != peer
+            or session is None
+            or not session.mux
+            or session.mux_pump is None
+            or (session.host_session, session.phone_session) != (host_session, phone_session)
+            or read_context is None
+            or read_context.revoked
+        ):
+            raise RelayError("phone mux session is unavailable")
+        seq, frames = open_mux_packet(session.incoming, raw)
+        if not session.received_window.accept(seq):
+            raise RelayError("replayed or expired phone mux packet")
+        session.used = time.monotonic()
+        session.last_request_at = time.time()
+        self._idle_announced.discard(identifier)
+        self._schedule_touch(identifier, row)
+        for frame in frames:
+            self._handle_mux_frame(identifier, peer, session, read_context, frame)
+
+    def _mux_send_reset(self, session: PhoneSession, stream_id: int, error: str = "") -> None:
+        pump = session.mux_pump
+        if pump is None:
+            return
+        pump.discard_stream(stream_id)
+        payload = json.dumps({"err": error} if error else {}, separators=(",", ":")).encode("utf-8")
+        pump.enqueue(MuxFrame(FRAME_STREAM_RESET, stream_id, payload), PRIORITY_HIGH)
+
+    def _handle_mux_frame(
+        self,
+        identifier: str,
+        peer: str,
+        session: PhoneSession,
+        read_context: SessionReadContext,
+        frame: MuxFrame,
+    ) -> None:
+        pump = session.mux_pump
+        if pump is None:
+            return
+        ftype = frame.type
+        sid = frame.stream_id
+
+        if ftype == FRAME_PING:
+            if len(frame.payload) <= 64:
+                pump.enqueue(MuxFrame(FRAME_PONG, sid, frame.payload), PRIORITY_HIGH)
+            return
+
+        if ftype == FRAME_PONG:
+            return
+
+        if ftype == FRAME_DIAG:
+            try:
+                diag_payload = strict_json(frame.payload, limit=1024)
+            except (ValueError, TypeError):
+                return
+            diagnostic = normalize_phone_diagnostic(diag_payload)
+            if diagnostic is not None:
+                self._event(
+                    "phone_diagnostic",
+                    identifier=identifier,
+                    peer=peer,
+                    phone_event=diagnostic["event"],
+                    close_code=diagnostic.get("close_code"),
+                    close_reason=diagnostic.get("close_reason"),
+                    retry_count=diagnostic.get("retry_count"),
+                )
+            return
+
+        if ftype == FRAME_WINDOW_UPDATE:
+            stream = session.mux_http_streams.get(sid)
+            if stream is not None and not stream.closed:
+                try:
+                    credit = decode_window_update(frame.payload)
+                except ValueError:
+                    return
+                stream.send_window = min(stream.send_window + credit, MUX_INITIAL_WINDOW)
+                stream.window_event.set()
+            return
+
+        if ftype == FRAME_STREAM_RESET:
+            pump.discard_stream(sid)
+            http_stream = session.mux_http_streams.pop(sid, None)
+            if http_stream is not None:
+                http_stream.closed = True
+                http_stream.window_event.set()
+                if http_stream.task is not None:
+                    http_stream.task.cancel()
+            ws_stream = session.mux_ws_streams.pop(sid, None)
+            if ws_stream is not None:
+                ws_stream.closed = True
+                self._enqueue_ws_disconnect(ws_stream, 1000)
+                if ws_stream.task is not None:
+                    ws_stream.task.cancel()
+            return
+
+        if ftype == FRAME_HTTP_REQ:
+            if sid == 0 or sid in session.mux_http_streams or sid in session.mux_ws_streams:
+                self._mux_send_reset(session, sid, "Invalid app request.")
+                return
+            if len(session.mux_http_streams) + len(session.mux_ws_streams) >= MUX_MAX_STREAMS:
+                self._mux_send_reset(session, sid, "Too many app requests. Try again shortly.")
+                return
+            try:
+                meta, inline_body = decode_head_payload(frame.payload)
+                method = meta.get("m")
+                path = meta.get("p")
+                headers = meta.get("h", [])
+                size = meta.get("s", 0)
+                end = meta.get("e") is True
+                decoded, clean_headers = self._validate_http_request(method, path, headers, size)
+            except (ValueError, TypeError, PhoneLinkError) as exc:
+                message = str(exc) if isinstance(exc, PhoneLinkError) else "Invalid app request."
+                self._mux_send_reset(session, sid, message)
+                return
+            if len(inline_body) > size or (end and len(inline_body) != size):
+                self._mux_send_reset(session, sid, "Upload changed or exceeded its limit.")
+                return
+            if size + sum(stream.size for stream in session.mux_http_streams.values()) > 2 * MAX_BODY:
+                self._mux_send_reset(session, sid, "Too many concurrent uploads. Try again shortly.")
+                return
+            app_asset = decoded.split("/")[1] == "phone-app"
+            if app_asset and (method != "GET" or size):
+                self._mux_send_reset(session, sid, "The phone app can only be read.")
+                return
+            stream = MuxHttpStream(
+                stream_id=sid,
+                method=str(method),
+                path=str(path),
+                headers=clean_headers,
+                size=size,
+                body=bytearray(inline_body),
+                read_context=read_context,
+                app_asset=app_asset,
+            )
+            session.mux_http_streams[sid] = stream
+            if end or size == 0:
+                task = asyncio.create_task(
+                    self._serve_mux_http(identifier, session, stream),
+                    name=f"kollab-phone-mux-http-{sid}",
+                )
+                stream.task = task
+                self._track_mux_task(session, task)
+            return
+
+        if ftype == FRAME_HTTP_REQ_BODY:
+            stream = session.mux_http_streams.get(sid)
+            if stream is None or stream.closed or stream.task is not None:
+                return
+            try:
+                chunk, end = decode_data_payload(frame.payload)
+            except ValueError:
+                session.mux_http_streams.pop(sid, None)
+                stream.closed = True
+                self._mux_send_reset(session, sid, "Invalid upload chunk.")
+                return
+            if len(stream.body) + len(chunk) > stream.size:
+                session.mux_http_streams.pop(sid, None)
+                stream.closed = True
+                self._mux_send_reset(session, sid, "Upload changed or exceeded its limit.")
+                return
+            stream.body.extend(chunk)
+            if end:
+                if len(stream.body) != stream.size:
+                    session.mux_http_streams.pop(sid, None)
+                    stream.closed = True
+                    self._mux_send_reset(session, sid, "Upload is incomplete.")
+                    return
+                task = asyncio.create_task(
+                    self._serve_mux_http(identifier, session, stream),
+                    name=f"kollab-phone-mux-http-{sid}",
+                )
+                stream.task = task
+                self._track_mux_task(session, task)
+            return
+
+        if ftype == FRAME_WS_OPEN:
+            if sid == 0 or sid in session.mux_ws_streams or sid in session.mux_http_streams:
+                pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, sid, encode_ws_close_payload(1008, "Invalid stream")),
+                    PRIORITY_HIGH,
+                )
+                return
+            if len(session.mux_http_streams) + len(session.mux_ws_streams) >= MUX_MAX_STREAMS:
+                pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, sid, encode_ws_close_payload(1013, "Too many streams")),
+                    PRIORITY_HIGH,
+                )
+                return
+            try:
+                meta = strict_json(frame.payload, limit=2048)
+                decoded = ws_route_allowed(meta.get("p", ""))
+            except (ValueError, TypeError):
+                decoded = None
+            if decoded is None:
+                pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, sid, encode_ws_close_payload(1008, "Route not permitted")),
+                    PRIORITY_HIGH,
+                )
+                return
+            ws_stream = MuxWsStream(stream_id=sid, path=decoded)
+            session.mux_ws_streams[sid] = ws_stream
+            task = asyncio.create_task(
+                self._serve_mux_ws(identifier, session, ws_stream, read_context),
+                name=f"kollab-phone-mux-ws-{sid}",
+            )
+            ws_stream.task = task
+            self._track_mux_task(session, task)
+            return
+
+        if ftype == FRAME_WS_MSG:
+            ws_stream = session.mux_ws_streams.get(sid)
+            if ws_stream is None or ws_stream.closed:
+                return
+            self._handle_mux_ws_msg(session, ws_stream, frame.payload)
+            return
+
+        if ftype == FRAME_WS_CLOSE:
+            ws_stream = session.mux_ws_streams.pop(sid, None)
+            if ws_stream is not None:
+                code, _reason = decode_ws_close_payload(frame.payload)
+                ws_stream.closed = True
+                self._enqueue_ws_disconnect(ws_stream, code)
+            return
+
+        if ftype == FRAME_CALL_REQ:
+            if len(session.mux_tasks) >= MUX_MAX_STREAMS + 8:
+                return
+            try:
+                call_req = strict_json(frame.payload, limit=MAX_CALL_MESSAGE_BYTES)
+            except (ValueError, TypeError):
+                err = json.dumps({"error": "call_invalid"}, separators=(",", ":")).encode("utf-8")
+                pump.enqueue(MuxFrame(FRAME_CALL_RES, sid, err), PRIORITY_HIGH)
+                return
+
+            async def _run_call() -> None:
+                result = await self._call(identifier, session, call_req)
+                if self.sessions.get(identifier) is session and session.mux_pump is not None:
+                    encoded = json.dumps(result, separators=(",", ":")).encode("utf-8")
+                    session.mux_pump.enqueue(MuxFrame(FRAME_CALL_RES, sid, encoded), PRIORITY_HIGH)
+
+            task = asyncio.create_task(_run_call(), name=f"kollab-phone-mux-call-{sid}")
+            self._track_mux_task(session, task)
+
+    def _handle_mux_ws_msg(self, session: PhoneSession, ws_stream: MuxWsStream, payload: bytes) -> None:
+        try:
+            kind, fin, chunk = decode_ws_msg_payload(payload)
+        except ValueError:
+            return
+        if ws_stream.frag_kind is not None and ws_stream.frag_kind != kind:
+            ws_stream.frag_kind = None
+            ws_stream.frag_buf.clear()
+            return
+        if len(ws_stream.frag_buf) + len(chunk) > WS_MAX_MESSAGE_BYTES:
+            ws_stream.closed = True
+            session.mux_ws_streams.pop(ws_stream.stream_id, None)
+            self._enqueue_ws_disconnect(ws_stream, 1009)
+            if session.mux_pump is not None:
+                session.mux_pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, ws_stream.stream_id, encode_ws_close_payload(1009, "Message too big")),
+                    PRIORITY_HIGH,
+                )
+            return
+        if not fin:
+            ws_stream.frag_kind = kind
+            ws_stream.frag_buf.extend(chunk)
+            return
+        if ws_stream.frag_kind is not None:
+            ws_stream.frag_buf.extend(chunk)
+            data = bytes(ws_stream.frag_buf)
+            ws_stream.frag_buf.clear()
+            ws_stream.frag_kind = None
+        else:
+            data = chunk
+        if kind == WS_MSG_TEXT:
+            text = data.decode("utf-8", errors="replace")
+            if ws_stream.expect_phone_auth:
+                ws_stream.expect_phone_auth = False
+                try:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict) and parsed.get("type") == "auth":
+                        return  # Host already injected loopback bearer auth on connect.
+                except ValueError:
+                    pass
+            event = {"type": "websocket.receive", "text": text}
+        else:
+            ws_stream.expect_phone_auth = False
+            event = {"type": "websocket.receive", "bytes": data}
+        try:
+            ws_stream.recv_queue.put_nowait(event)
+        except asyncio.QueueFull:
+            ws_stream.closed = True
+            session.mux_ws_streams.pop(ws_stream.stream_id, None)
+            self._enqueue_ws_disconnect(ws_stream, 1008)
+            if session.mux_pump is not None:
+                session.mux_pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, ws_stream.stream_id, encode_ws_close_payload(1008, "Receive queue full")),
+                    PRIORITY_HIGH,
+                )
+
+    async def _mux_push_http_chunks(
+        self,
+        identifier: str,
+        session: PhoneSession,
+        stream: MuxHttpStream,
+        data: bytes,
+        *,
+        end: bool,
+        priority: int,
+    ) -> None:
+        pump = session.mux_pump
+        if pump is None or stream.closed or self.sessions.get(identifier) is not session:
+            return
+        if not data:
+            if end:
+                pump.enqueue(
+                    MuxFrame(FRAME_HTTP_RES_DATA, stream.stream_id, encode_data_payload(b"", end=True)),
+                    priority,
+                )
+            return
+        max_chunk = min(MUX_MAX_CHUNK_BYTES, session.mux_max_batch - 16)
+        offset = 0
+        total = len(data)
+        while offset < total:
+            while stream.send_window <= 0 and not stream.closed and self.sessions.get(identifier) is session:
+                stream.window_event.clear()
+                await stream.window_event.wait()
+            if stream.closed or self.sessions.get(identifier) is not session or session.mux_pump is None:
+                return
+            take = min(max_chunk, stream.send_window, total - offset)
+            chunk = data[offset : offset + take]
+            offset += take
+            stream.send_window -= take
+            is_final = end and offset >= total
+            session.mux_pump.enqueue(
+                MuxFrame(FRAME_HTTP_RES_DATA, stream.stream_id, encode_data_payload(chunk, end=is_final)),
+                priority,
+            )
+
+    async def _serve_mux_http(
+        self, identifier: str, session: PhoneSession, stream: MuxHttpStream
+    ) -> None:
+        pump = session.mux_pump
+        if pump is None:
+            session.mux_http_streams.pop(stream.stream_id, None)
+            return
+        try:
+            if stream.app_asset:
+                try:
+                    content_type, body = await asyncio.to_thread(
+                        self._phone_app, identifier, stream.path, gzip_css=True
+                    )
+                except (OSError, PhoneLinkError):
+                    self._mux_send_reset(session, stream.stream_id, "The computer could not send the app.")
+                    return
+                if stream.closed or self.sessions.get(identifier) is not session:
+                    return
+                headers = [["content-type", content_type], ["content-length", str(len(body))]]
+                meta_end = {"st": 200, "h": headers, "e": True}
+                head_with_body = encode_head_payload(meta_end, body)
+                if 9 + len(head_with_body) <= session.mux_max_batch and len(body) <= stream.send_window:
+                    stream.send_window -= len(body)
+                    pump.enqueue(MuxFrame(FRAME_HTTP_RES_HEAD, stream.stream_id, head_with_body), PRIORITY_NORMAL)
+                else:
+                    head_only = encode_head_payload({"st": 200, "h": headers, "e": False})
+                    pump.enqueue(MuxFrame(FRAME_HTTP_RES_HEAD, stream.stream_id, head_only), PRIORITY_NORMAL)
+                    await self._mux_push_http_chunks(
+                        identifier, session, stream, body, end=True, priority=PRIORITY_BULK
+                    )
+                return
+
+            parsed = urlsplit(stream.path)
+            headers = [(k.lower().encode(), v.encode()) for k, v in stream.headers]
+            headers += [
+                (b"authorization", ("Bearer " + (get_token() or read_token_from_disk())).encode()),
+                (b"host", b"127.0.0.1"),
+                (b"x-kollab-plugin-remote", b"1"),
+            ]
+            scope = {
+                "type": "http",
+                "asgi": {"version": "3.0", "spec_version": "2.4"},
+                "http_version": "1.1",
+                "method": stream.method,
+                "scheme": "http",
+                "path": unquote(parsed.path),
+                "raw_path": parsed.path.encode(),
+                "query_string": parsed.query.encode(),
+                "root_path": "",
+                "headers": headers,
+                "client": ("127.0.0.1", 0),
+                "server": ("127.0.0.1", 0),
+                "state": (
+                    {SESSION_READ_CONTEXT_SCOPE_KEY: stream.read_context}
+                    if stream.read_context is not None
+                    else {}
+                ),
+            }
+            received = False
+
+            async def receive():
+                nonlocal received
+                if received:
+                    await asyncio.Future()  # cancellation is the disconnect signal
+                received = True
+                body_bytes = bytes(stream.body)
+                stream.body.clear()
+                return {"type": "http.request", "body": body_bytes, "more_body": False}
+
+            pending_head: tuple[int, list[list[str]]] | None = None
+            is_sse = False
+            chunks_sent = 0
+
+            async def send(message):
+                nonlocal pending_head, is_sse, chunks_sent
+                if stream.closed or self.sessions.get(identifier) is not session or session.mux_pump is None:
+                    raise asyncio.CancelledError()
+                if message["type"] == "http.response.start":
+                    clean: dict[bytes, list[str]] = {}
+                    for k, v in message.get("headers", []):
+                        name = k.lower()
+                        if name in (b"content-type", b"content-disposition") and name not in clean and len(v) <= 1024:
+                            clean[name] = [k.decode(), v.decode()]
+                    clean_list = list(clean.values())
+                    ct = clean.get(b"content-type", ["", ""])[1].lower()
+                    is_sse = ct.startswith("text/event-stream")
+                    if is_sse:
+                        head_payload = encode_head_payload({"st": message["status"], "h": clean_list, "e": False})
+                        session.mux_pump.enqueue(
+                            MuxFrame(FRAME_HTTP_RES_HEAD, stream.stream_id, head_payload),
+                            PRIORITY_NORMAL,
+                        )
+                    else:
+                        pending_head = (message["status"], clean_list)
+                elif message["type"] == "http.response.body":
+                    body_bytes = message.get("body", b"")
+                    more = bool(message.get("more_body", False))
+                    if pending_head is not None:
+                        status_code, clean_list = pending_head
+                        pending_head = None
+                        if not more:
+                            inline_payload = encode_head_payload(
+                                {"st": status_code, "h": clean_list, "e": True},
+                                body_bytes,
+                            )
+                            if (
+                                9 + len(inline_payload) <= session.mux_max_batch
+                                and len(body_bytes) <= stream.send_window
+                            ):
+                                stream.send_window -= len(body_bytes)
+                                session.mux_pump.enqueue(
+                                    MuxFrame(FRAME_HTTP_RES_HEAD, stream.stream_id, inline_payload),
+                                    PRIORITY_NORMAL,
+                                )
+                                return
+                        head_payload = encode_head_payload({"st": status_code, "h": clean_list, "e": False})
+                        session.mux_pump.enqueue(
+                            MuxFrame(FRAME_HTTP_RES_HEAD, stream.stream_id, head_payload),
+                            PRIORITY_NORMAL,
+                        )
+                    priority = PRIORITY_NORMAL if (is_sse or chunks_sent == 0) else PRIORITY_BULK
+                    chunks_sent += 1
+                    await self._mux_push_http_chunks(
+                        identifier,
+                        session,
+                        stream,
+                        body_bytes,
+                        end=not more,
+                        priority=priority,
+                    )
+
+            await self.app(scope, receive, send)
+            if (
+                pending_head is not None and not stream.closed
+                and self.sessions.get(identifier) is session and session.mux_pump is not None
+            ):
+                status_code, clean_list = pending_head
+                head_payload = encode_head_payload({"st": status_code, "h": clean_list, "e": True})
+                session.mux_pump.enqueue(
+                    MuxFrame(FRAME_HTTP_RES_HEAD, stream.stream_id, head_payload),
+                    PRIORITY_NORMAL,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if not stream.closed and self.sessions.get(identifier) is session:
+                self._mux_send_reset(session, stream.stream_id, "The app request failed on the computer.")
+        finally:
+            stream.closed = True
+            stream.window_event.set()
+            session.mux_http_streams.pop(stream.stream_id, None)
+
+    async def _serve_mux_ws(
+        self,
+        identifier: str,
+        session: PhoneSession,
+        ws_stream: MuxWsStream,
+        read_context: SessionReadContext,
+    ) -> None:
+        ws_scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "scheme": "ws",
+            "path": ws_stream.path,
+            "raw_path": ws_stream.path.encode("utf-8"),
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(b"host", b"127.0.0.1")],
+            "client": ("127.0.0.1", 0),
+            "server": ("127.0.0.1", 0),
+            "subprotocols": [],
+            "state": {SESSION_READ_CONTEXT_SCOPE_KEY: read_context},
+        }
+        # Pre-seed connect + host loopback bearer auth so code_terminal_ws authenticates
+        # internally without ever exposing the engine token to the phone.
+        host_token = get_token() or read_token_from_disk()
+        ws_stream.recv_queue.put_nowait({"type": "websocket.connect"})
+        ws_stream.recv_queue.put_nowait(
+            {"type": "websocket.receive", "text": json.dumps({"type": "auth", "token": host_token})}
+        )
+
+        async def ws_receive():
+            return await ws_stream.recv_queue.get()
+
+        async def ws_send(message):
+            if ws_stream.closed or self.sessions.get(identifier) is not session or session.mux_pump is None:
+                raise RuntimeError("phone mux websocket closed")
+            mtype = message["type"]
+            if mtype == "websocket.accept":
+                ws_stream.accepted = True
+                session.mux_pump.enqueue(
+                    MuxFrame(FRAME_WS_OPENED, ws_stream.stream_id, b"{}"),
+                    PRIORITY_HIGH,
+                )
+            elif mtype == "websocket.send":
+                if message.get("text") is not None:
+                    kind = WS_MSG_TEXT
+                    raw_bytes = message["text"].encode("utf-8")
+                else:
+                    kind = WS_MSG_BINARY
+                    raw_bytes = bytes(message.get("bytes") or b"")
+                max_part = min(MUX_MAX_CHUNK_BYTES, session.mux_max_batch - 16) - 1
+                if not raw_bytes:
+                    session.mux_pump.enqueue(
+                        MuxFrame(FRAME_WS_MSG, ws_stream.stream_id, encode_ws_msg_payload(kind, b"", fin=True)),
+                        PRIORITY_HIGH,
+                    )
+                else:
+                    for offset in range(0, len(raw_bytes), max_part):
+                        part = raw_bytes[offset : offset + max_part]
+                        fin = offset + len(part) >= len(raw_bytes)
+                        session.mux_pump.enqueue(
+                            MuxFrame(FRAME_WS_MSG, ws_stream.stream_id, encode_ws_msg_payload(kind, part, fin=fin)),
+                            PRIORITY_HIGH,
+                        )
+            elif mtype == "websocket.close":
+                code = message.get("code", 1000)
+                reason = message.get("reason", "")
+                # FastAPI validation can supply structured error details here.
+                # Keep those details on the engine and always terminate the phone stream.
+                reason = reason if isinstance(reason, str) else ""
+                session.mux_pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, ws_stream.stream_id, encode_ws_close_payload(code, reason)),
+                    PRIORITY_HIGH,
+                )
+                ws_stream.closed = True
+
+        try:
+            await self.app(ws_scope, ws_receive, ws_send)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if not ws_stream.closed and self.sessions.get(identifier) is session and session.mux_pump is not None:
+                session.mux_pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, ws_stream.stream_id, encode_ws_close_payload(1011, "Internal error")),
+                    PRIORITY_HIGH,
+                )
+        finally:
+            if not ws_stream.closed and self.sessions.get(identifier) is session and session.mux_pump is not None:
+                session.mux_pump.enqueue(
+                    MuxFrame(FRAME_WS_CLOSE, ws_stream.stream_id, encode_ws_close_payload(1000)),
+                    PRIORITY_HIGH,
+                )
+            ws_stream.closed = True
+            session.mux_ws_streams.pop(ws_stream.stream_id, None)
 
     async def _http(
         self,
@@ -1420,44 +2423,10 @@ class PhoneLink:
         key = (phone, identifier)
         exchange = self.exchanges.get(key)
         if operation == "start":
-            from .routes.plugins import remote_plugin_route_allowed
-
             if exchange or sum(k[0] == phone for k in self.exchanges) >= 16:
                 raise PhoneLinkError("Too many app requests. Try again shortly.")
             method, path, headers, size = (request.get(n) for n in ("method", "path", "headers", "size"))
-            try:
-                parsed = urlsplit(path) if isinstance(path, str) else None
-            except ValueError:
-                raise PhoneLinkError("Invalid app address.") from None
-            decoded = unquote(parsed.path) if parsed else ""
-            if (
-                method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
-                or not parsed
-                or parsed.scheme
-                or parsed.netloc
-                or not decoded.startswith("/")
-                or "\\" in decoded
-                or "\x00" in decoded
-                or any(part in {".", ".."} for part in decoded.split("/"))
-                or parsed.fragment
-                # Plugin routes use an additional, narrower remote policy below.
-                or (decoded.split("/")[1] not in API_ROOTS and decoded.split("/")[1] != "plugins")
-                or not voice_route_allowed(method, decoded)
-                or not remote_plugin_route_allowed(method, decoded)
-            ):
-                raise PhoneLinkError("This action is available only on the computer.")
-            if type(size) is not int or not 0 <= size <= MAX_BODY or not isinstance(headers, list):
-                raise PhoneLinkError("App request is too large.")
-            clean_headers = []
-            for entry in headers:
-                if (
-                    not isinstance(entry, list)
-                    or len(entry) != 2
-                    or any(not isinstance(v, str) or len(v) > 2048 or "\r" in v or "\n" in v for v in entry)
-                ):
-                    raise PhoneLinkError("Invalid app headers.")
-                if entry[0].lower() in {"content-type", "accept"}:
-                    clean_headers.append(entry)
+            decoded, clean_headers = self._validate_http_request(method, path, headers, size)
             exchange = self.exchanges[key] = HttpExchange(
                 method,
                 path,
@@ -1472,10 +2441,13 @@ class PhoneLink:
                     self.exchanges.pop(key, None)
                     raise PhoneLinkError("The phone app can only be read.")
                 try:
-                    exchange.static = self._phone_app(phone, path)
-                except PhoneLinkError:
-                    self.exchanges.pop(key, None)
+                    exchange.static = await asyncio.to_thread(self._phone_app, phone, path)
+                except (OSError, PhoneLinkError, asyncio.CancelledError):
+                    if self.exchanges.get(key) is exchange:
+                        self.exchanges.pop(key, None)
                     raise
+                if self.exchanges.get(key) is not exchange:
+                    raise PhoneLinkError("The app request closed before it could start.")
             # One message for a small request (#2033): start carries the whole body and its
             # reply is the first response event, so the phone saves the write, run and read trips.
             one_message = one_message and request.get("read") is True
@@ -1606,6 +2578,7 @@ class PhoneLink:
 
     async def _serve_static(self, exchange: HttpExchange) -> None:
         content_type, body = exchange.static
+        exchange.static = None
         await exchange.events.put({"type": "headers", "status": 200, "headers": [["content-type", content_type]]})
         for offset in range(0, len(body), exchange.chunk_size):
             await exchange.events.put(
@@ -1692,11 +2665,18 @@ class PhoneLink:
                 # before close returns, or a phone call's voice bridge outlives the app.
                 # Capped, so a stuck child cannot hang the app's exit.
                 await wait_capped(tuple(self._call_stops))
+                if self._touch_tasks:
+                    await wait_capped(tuple(self._touch_tasks))
                 await self.audio.shutdown()
                 await asyncio.gather(*(client.close() for client in self.clients.values()), return_exceptions=True)
+                if self._http_client is not None and not self._http_client.closed:
+                    await self._http_client.close()
+                self._http_client = None
             finally:
                 self.clients.clear()
                 self.records.clear()
+                self._static_cache.clear()
+                self._manifest_cache.clear()
                 self._task = None
                 self._loaded = False
                 if self._owner_fd is not None:

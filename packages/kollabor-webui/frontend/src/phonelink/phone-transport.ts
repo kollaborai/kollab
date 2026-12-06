@@ -10,6 +10,49 @@ import {
   PHONE_RELAY_MAX_CIPHERTEXT_CHARS,
   supportsPhoneFrameCompression,
 } from "./phone-frame.ts";
+import {
+  FRAME_CALL_REQ,
+  FRAME_CALL_RES,
+  FRAME_DIAG,
+  FRAME_HTTP_REQ,
+  FRAME_HTTP_REQ_BODY,
+  FRAME_HTTP_RES_DATA,
+  FRAME_HTTP_RES_HEAD,
+  FRAME_PING,
+  FRAME_PONG,
+  FRAME_STREAM_RESET,
+  FRAME_WINDOW_UPDATE,
+  FRAME_WS_CLOSE,
+  FRAME_WS_MSG,
+  FRAME_WS_OPEN,
+  FRAME_WS_OPENED,
+  MLKEM768_CT_BYTES,
+  MUX_MAX_BATCH_BYTES,
+  MUX_MAX_CHUNK_BYTES,
+  MUX_WINDOW_REFILL,
+  MuxOutboundPump,
+  PQ_KEM,
+  PRIORITY_HIGH,
+  PRIORITY_NORMAL,
+  SlidingReplayWindow,
+  WS_MAX_MESSAGE_BYTES,
+  WS_MSG_BINARY,
+  WS_MSG_TEXT,
+  decodeDataPayload,
+  decodeHeadPayload,
+  decodeWsClosePayload,
+  decodeWsMsgPayload,
+  encodeDataPayload,
+  encodeHeadPayload,
+  encodeWindowUpdate,
+  encodeWsClosePayload,
+  encodeWsMsgPayload,
+  isKmxPacket,
+  mlkem768Decapsulate,
+  mlkem768Keygen,
+  openMuxPacket,
+  sessionKeysPQ,
+} from "./phone-mux.ts";
 
 
 const PROTOCOL = "kollab-relay/1";
@@ -306,21 +349,13 @@ export class WireSequence {
   }
 }
 
-// Decompression and concurrent requests can complete out of order. Keep a
-// bounded replay window rather than treating every reordered reply as a replay.
+// Decompression and concurrent requests can complete out of order. Keep an
+// O(1) bounded replay window rather than scanning every entry per frame (#2056).
 export class ReplySequenceWindow {
-  private highest = -1;
-  private seen = new Set<number>();
+  private window = new SlidingReplayWindow(512);
 
   accept(sequence: unknown): boolean {
-    if (typeof sequence !== "number" || !Number.isSafeInteger(sequence) ||
-        sequence < 0 || sequence <= this.highest - 512 || this.seen.has(sequence))
-      return false;
-    this.highest = Math.max(this.highest, sequence);
-    this.seen.add(sequence);
-    for (const value of this.seen)
-      if (value <= this.highest - 512) this.seen.delete(value);
-    return true;
+    return this.window.accept(sequence);
   }
 }
 
@@ -332,7 +367,11 @@ export class ReplySequenceWindow {
 export class RequestSlots {
   private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0 };
   private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0 };
-  private waiters: Array<{ lane: RequestLane; wake: () => void }> = [];
+  private waiters: Array<{
+    lane: RequestLane;
+    wake: () => void;
+    cleanup: () => void;
+  }> = [];
 
   /** Takes the lanes from a computer's session reply; anything else keeps the two shared slots. */
   configure(lanes: unknown) {
@@ -350,6 +389,7 @@ export class RequestSlots {
     this.waiters = this.waiters.filter((waiter) => {
       if (this.active[waiter.lane] >= this.limits[waiter.lane]) return true;
       this.active[waiter.lane] += 1;
+      waiter.cleanup();
       waiter.wake();
       return false;
     });
@@ -363,7 +403,10 @@ export class RequestSlots {
     return this.active.normal + this.active.call;
   }
 
-  async acquire(lane: RequestLane) {
+  async acquire(lane: RequestLane, signal?: AbortSignal) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
     if (
       this.active[lane] < this.limitFor(lane) &&
       !this.waiters.some((waiter) => waiter.lane === lane)
@@ -371,7 +414,21 @@ export class RequestSlots {
       this.active[lane] += 1;
       return;
     }
-    await new Promise<void>((wake) => this.waiters.push({ lane, wake }));
+    await new Promise<void>((wake, reject) => {
+      const onAbort = () => {
+        const index = this.waiters.indexOf(entry);
+        if (index >= 0) this.waiters.splice(index, 1);
+        entry.cleanup();
+        reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+      };
+      const entry = {
+        lane,
+        wake,
+        cleanup: () => signal?.removeEventListener("abort", onAbort),
+      };
+      this.waiters.push(entry);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
   }
 
   release(lane: RequestLane) {
@@ -382,6 +439,7 @@ export class RequestSlots {
     if (index < 0) return;
     const [waiter] = this.waiters.splice(index, 1);
     this.active[lane] += 1;
+    waiter.cleanup();
     waiter.wake();
   }
 }
@@ -732,7 +790,195 @@ export async function phoneIdentity(): Promise<PhoneIdentity> {
   return ready;
 }
 
-/** Browser implementation of the existing session-bound NaCl relay envelopes. */
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+type MuxHttpEntry = {
+  streamId: number;
+  headResolved: boolean;
+  resolveHead: (response: Response) => void;
+  rejectHead: (error: Error) => void;
+  chunks: Uint8Array[];
+  ended: boolean;
+  error: Error | null;
+  controller: ReadableStreamDefaultController<Uint8Array> | null;
+  consumedSinceUpdate: number;
+  aborted: boolean;
+  cleanupAbort: () => void;
+  pump: () => void;
+};
+
+type MuxCallEntry = {
+  resolve: (value: CallResult) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  cleanupAbort: () => void;
+};
+
+type MuxWsEntry = {
+  streamId: number;
+  socket: MuxWebSocket;
+  openTimer: ReturnType<typeof setTimeout>;
+  fragKind: number | null;
+  fragChunks: Uint8Array[];
+  fragBytes: number;
+};
+
+function makeCloseEvent(code: number, reason: string): CloseEvent {
+  if (typeof CloseEvent !== "undefined") {
+    return new CloseEvent("close", { code, reason, wasClean: code === 1000 });
+  }
+  const event = new Event("close") as CloseEvent & { code: number; reason: string; wasClean: boolean };
+  Object.defineProperties(event, {
+    code: { value: code },
+    reason: { value: reason },
+    wasClean: { value: code === 1000 },
+  });
+  return event;
+}
+
+/** Same-origin WebSocket shim tunneled over PhoneLink's KMX1 mux channel (#2053). */
+export class MuxWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+
+  readonly CONNECTING = 0;
+  readonly OPEN = 1;
+  readonly CLOSING = 2;
+  readonly CLOSED = 3;
+
+  readonly url: string;
+  readonly protocol = "";
+  readonly extensions = "";
+  binaryType: BinaryType = "blob";
+  bufferedAmount = 0;
+  readyState = 0;
+
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+
+  private listeners = new Map<string, Set<EventListener>>();
+  private sendFn: ((data: string | Uint8Array) => void) | null = null;
+  private closeFn: ((code: number, reason: string) => void) | null = null;
+
+  constructor(url: string, attach: (ws: MuxWebSocket) => void) {
+    this.url = url;
+    attach(this);
+  }
+
+  /** @internal */
+  _bind(
+    sendFn: (data: string | Uint8Array) => void,
+    closeFn: (code: number, reason: string) => void,
+  ): void {
+    this.sendFn = sendFn;
+    this.closeFn = closeFn;
+  }
+
+  /** @internal */
+  _handleOpen(): void {
+    if (this.readyState !== 0) return;
+    this.readyState = 1;
+    this.dispatch("open", new Event("open"));
+  }
+
+  /** @internal */
+  _handleMessage(data: string | Uint8Array): void {
+    if (this.readyState !== 1) return;
+    const payload =
+      typeof data === "string"
+        ? data
+        : this.binaryType === "arraybuffer"
+          ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+          : new Blob([new Uint8Array(data)]);
+    this.dispatch("message", new MessageEvent("message", { data: payload }));
+  }
+
+  /** @internal */
+  _handleError(): void {
+    if (this.readyState === 3) return;
+    this.dispatch("error", new Event("error"));
+  }
+
+  /** @internal */
+  _handleClose(code = 1000, reason = ""): void {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.sendFn = null;
+    this.closeFn = null;
+    this.dispatch("close", makeCloseEvent(code, reason));
+  }
+
+  send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+    if (this.readyState !== 1 || !this.sendFn) {
+      throw new DOMException("WebSocket is not open.", "InvalidStateError");
+    }
+    if (typeof data === "string") {
+      this.sendFn(data);
+    } else if (ArrayBuffer.isView(data)) {
+      this.sendFn(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    } else if (data instanceof ArrayBuffer) {
+      this.sendFn(new Uint8Array(data));
+    } else if (typeof Blob !== "undefined" && data instanceof Blob) {
+      void data.arrayBuffer().then((buf) => {
+        if (this.readyState === 1 && this.sendFn) this.sendFn(new Uint8Array(buf));
+      });
+    } else {
+      this.sendFn(String(data));
+    }
+  }
+
+  close(code = 1000, reason = ""): void {
+    if (this.readyState >= 2) return;
+    this.readyState = 2;
+    const closer = this.closeFn;
+    this.closeFn = null;
+    this.sendFn = null;
+    closer?.(code, reason);
+    this._handleClose(code, reason);
+  }
+
+  addEventListener(type: string, listener: EventListener | EventListenerObject | null): void {
+    if (!listener) return;
+    const fn: EventListener =
+      typeof listener === "function" ? listener : (event) => listener.handleEvent(event);
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(fn);
+  }
+
+  removeEventListener(type: string, listener: EventListener | EventListenerObject | null): void {
+    if (!listener || typeof listener !== "function") return;
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  private dispatch(type: string, event: Event): void {
+    const handler =
+      type === "open"
+        ? this.onopen
+        : type === "message"
+          ? this.onmessage
+          : type === "close"
+            ? this.onclose
+            : type === "error"
+              ? this.onerror
+              : null;
+    if (handler) (handler as (ev: Event) => void)(event);
+    const set = this.listeners.get(type);
+    if (set) {
+      for (const listener of Array.from(set)) listener(event);
+    }
+  }
+}
+
+/** Browser implementation of the existing session-bound NaCl + PQ mux relay transport. */
 export class PhoneTransport {
   private socket: WebSocket | null = null;
   private session = "";
@@ -753,6 +999,19 @@ export class PhoneTransport {
   private chunkSize = LEGACY_CHUNK;
   private zeroBodyAutorun = false;
   private oneMessage = false;
+  private pqKem: string | null = null;
+  private mux = false;
+  private muxMaxBatch = MUX_MAX_BATCH_BYTES;
+  private muxPump: MuxOutboundPump | null = null;
+  private muxRecvChain: Promise<void> = Promise.resolve();
+  private nextMuxStreamId = 1;
+  private muxHttpStreams = new Map<number, MuxHttpEntry>();
+  private muxCallPending = new Map<number, MuxCallEntry>();
+  private muxWsStreams = new Map<number, MuxWsEntry>();
+  private wakeProbeToken: string | null = null;
+  private wakeProbeTimer: ReturnType<typeof setTimeout> | null = null;
+  private immediateReconnect = false;
+  private wsShimInstalled = false;
   private wire = new WireSequence();
   private received = new ReplySequenceWindow();
   private slots = new RequestSlots();
@@ -779,6 +1038,59 @@ export class PhoneTransport {
 
   get pairingCode() {
     return pairingCode(this.key);
+  }
+
+  get negotiatedPqKem(): string | null {
+    return this.pqKem;
+  }
+
+  get muxEnabled(): boolean {
+    return this.mux;
+  }
+
+  private syncPhoneWsFlag(enabled: boolean): void {
+    if (!this.wsShimInstalled || typeof window === "undefined") return;
+    // The legacy stream fallback can open the terminal before the PQ mux is ready.
+    (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ = enabled || this.wsShimInstalled;
+  }
+
+  /** Trigger immediate recovery on iOS foregrounding or network-online transitions (#2056). */
+  wake(): void {
+    if (this.closed || !this.identity.approved) return;
+    if (this.retry !== null) {
+      clearTimeout(this.retry);
+      this.retry = null;
+      const opening = this.opening;
+      void (async () => {
+        if (opening) await opening.catch(() => undefined);
+        if (!this.closed && this.identity.approved) {
+          await this.connect().catch(() => undefined);
+        }
+      })();
+      return;
+    }
+    const socket = this.socket;
+    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      if (!this.opening) void this.connect().catch(() => undefined);
+      return;
+    }
+    if (socket.readyState === WebSocket.OPEN && this.mux && this.muxPump) {
+      if (this.wakeProbeTimer !== null) return;
+      const tokenBytes = sodium.randombytes_buf(8);
+      this.wakeProbeToken = hex(tokenBytes);
+      this.wakeProbeTimer = setTimeout(() => {
+        this.wakeProbeTimer = null;
+        this.wakeProbeToken = null;
+        if (this.socket === socket && !this.closed) {
+          this.immediateReconnect = true;
+          this.closeSocket(socket);
+        }
+      }, 2500);
+      this.muxPump.enqueue(
+        { type: FRAME_PING, streamId: 0, payload: tokenBytes },
+        PRIORITY_HIGH,
+      );
+    }
   }
 
   /** Queue fixed event codes and allowlisted transport metadata; never raw errors. */
@@ -836,6 +1148,25 @@ export class PhoneTransport {
       this.diagnosticQueue.length === 0
     )
       return Promise.resolve();
+    if (this.mux && this.muxPump) {
+      while (this.diagnosticQueue.length > 0) {
+        const payload = this.diagnosticQueue.shift()!;
+        try {
+          this.muxPump.enqueue(
+            {
+              type: FRAME_DIAG,
+              streamId: 0,
+              payload: textEncoder.encode(JSON.stringify(payload)),
+            },
+            PRIORITY_HIGH,
+          );
+        } catch {
+          this.diagnosticQueue.unshift(payload);
+          break;
+        }
+      }
+      return Promise.resolve();
+    }
     let failed = false;
     const flush = async () => {
       try {
@@ -908,8 +1239,51 @@ export class PhoneTransport {
     return this.opening;
   }
 
+  private clearWakeProbe() {
+    if (this.wakeProbeTimer !== null) {
+      clearTimeout(this.wakeProbeTimer);
+      this.wakeProbeTimer = null;
+    }
+    this.wakeProbeToken = null;
+  }
+
   private resetPacketSession() {
+    this.clearWakeProbe();
     this.httpExchanges.reset();
+    this.seen.clear();
+    if (this.muxPump) {
+      this.muxPump.close();
+      this.muxPump = null;
+    }
+    this.mux = false;
+    this.syncPhoneWsFlag(false);
+    this.muxRecvChain = Promise.resolve();
+    this.pqKem = null;
+    this.muxMaxBatch = MUX_MAX_BATCH_BYTES;
+    const error = lost();
+    for (const entry of this.muxHttpStreams.values()) {
+      entry.cleanupAbort();
+      if (!entry.headResolved) {
+        entry.headResolved = true;
+        entry.rejectHead(error);
+      } else if (!entry.ended && !entry.error) {
+        entry.error = error;
+        entry.pump();
+      }
+    }
+    this.muxHttpStreams.clear();
+    for (const call of this.muxCallPending.values()) {
+      clearTimeout(call.timer);
+      call.cleanupAbort();
+      call.reject(error);
+    }
+    this.muxCallPending.clear();
+    for (const ws of this.muxWsStreams.values()) {
+      clearTimeout(ws.openTimer);
+      ws.socket._handleError();
+      ws.socket._handleClose(1006, "Connection lost");
+    }
+    this.muxWsStreams.clear();
     for (const key of [this.incoming, this.outgoing])
       if (key) sodium.memzero(key);
     this.incoming = this.outgoing = null;
@@ -917,7 +1291,7 @@ export class PhoneTransport {
     this.chunkSize = LEGACY_CHUNK;
     this.zeroBodyAutorun = false;
     this.oneMessage = false;
-    for (const request of this.pending.values()) request.reject(lost());
+    for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
   }
 
@@ -1114,6 +1488,8 @@ export class PhoneTransport {
             this.reportDiagnostic("relay_reconnecting", {
               retry_count: this.reconnectCount,
             });
+            const delayMs = this.immediateReconnect ? 0 : 3000;
+            this.immediateReconnect = false;
             this.retry = setTimeout(() => {
               this.retry = null;
               // A closed handshake can still be waiting on WebCrypto. Let it
@@ -1125,7 +1501,7 @@ export class PhoneTransport {
                 if (!this.closed && this.identity.approved)
                   await this.connect().catch(() => undefined);
               })();
-            }, 3000);
+            }, delayMs);
           }
         }
       };
@@ -1133,43 +1509,104 @@ export class PhoneTransport {
     const hostSession = this.hostSession;
     const phoneSession = this.session;
     const ephemeral = sodium.crypto_box_keypair();
+    const pq = mlkem768Keygen();
+    const pqPublicKeyB64 = base64(pq.publicKey);
     let response: Json;
-    for (;;) {
-      if (!this.identity.approved && this.identity.expires < Date.now() / 1000)
-        throw new Error(
-          "This QR code expired before approval. Create a new one on your computer.",
+    let outgoing: Uint8Array;
+    let incoming: Uint8Array;
+    let negotiatedPq: string | null = null;
+    try {
+      for (;;) {
+        if (!this.identity.approved && this.identity.expires < Date.now() / 1000)
+          throw new Error(
+            "This QR code expired before approval. Create a new one on your computer.",
+          );
+        this.onState(
+          this.identity.approved ? "connecting" : "approval",
+          this.pairingCode,
         );
-      this.onState(
-        this.identity.approved ? "connecting" : "approval",
-        this.pairingCode,
-      );
-      try {
-        response = await this.request(
-          "phone_session",
-          {
-            public_key: hex(ephemeral.publicKey),
-            frame_compression: supportsPhoneFrameCompression(),
-            max_chunk: PHONE_FRAME_CHUNK_BYTES,
+        try {
+          response = await this.request(
+            "phone_session",
+            {
+              public_key: hex(ephemeral.publicKey),
+              pq_kem: PQ_KEM,
+              pq_public_key: pqPublicKeyB64,
+              mux: true,
+              mux_max_batch: MUX_MAX_BATCH_BYTES,
+              frame_compression: supportsPhoneFrameCompression(),
+              max_chunk: PHONE_FRAME_CHUNK_BYTES,
 
-            coalesce_reads: true,
-            zero_body_autorun: true,
-            one_message: true,
-          },
-          undefined,
-          this.identity.approved ? 15000 : 3000,
-        );
-        break;
-      } catch (error) {
-        if (
-          this.identity.approved ||
-          socket.readyState !== WebSocket.OPEN ||
-          this.closed
-        )
-          throw error;
+              coalesce_reads: true,
+              zero_body_autorun: true,
+              one_message: true,
+            },
+            undefined,
+            this.identity.approved ? 15000 : 3000,
+          );
+          break;
+        } catch (error) {
+          if (
+            this.identity.approved ||
+            socket.readyState !== WebSocket.OPEN ||
+            this.closed
+          )
+            throw error;
+        }
       }
+      if (response.protocol !== PHONE_PROTOCOL || !KEY.test(response.public_key))
+        throw lost();
+
+      const hostX25519Pk = sodium.from_hex(response.public_key);
+      const offersPq = "pq_kem" in response || "pq_ciphertext" in response;
+      const shared = offersPq
+        ? sodium.crypto_scalarmult(ephemeral.privateKey, hostX25519Pk)
+        : sodium.crypto_box_beforenm(hostX25519Pk, ephemeral.privateKey);
+      try {
+        if (offersPq) {
+          if (response.pq_kem !== PQ_KEM || typeof response.pq_ciphertext !== "string") {
+            throw lost();
+          }
+          const pqCt = unbase64(response.pq_ciphertext);
+          if (
+            pqCt.byteLength !== MLKEM768_CT_BYTES ||
+            base64(pqCt) !== response.pq_ciphertext
+          ) {
+            throw lost();
+          }
+          const pqShared = mlkem768Decapsulate(pqCt, pq.secretKey);
+          try {
+            const derived = await sessionKeysPQ(
+              pqShared,
+              shared,
+              hostSession,
+              phoneSession,
+              hostX25519Pk,
+              ephemeral.publicKey,
+              pq.publicKey,
+              pqCt,
+            );
+            outgoing = derived.outgoing;
+            incoming = derived.incoming;
+            negotiatedPq = PQ_KEM;
+          } finally {
+            pqShared.fill(0);
+          }
+        } else {
+          const binding = join(
+            sodium.from_string(PHONE_PROTOCOL),
+            sodium.from_hex(hostSession + phoneSession),
+          );
+          outgoing = await sha256(join(shared, binding, sodium.from_string("phone-to-host")));
+          incoming = await sha256(join(shared, binding, sodium.from_string("host-to-phone")));
+        }
+      } finally {
+        sodium.memzero(shared);
+      }
+    } finally {
+      sodium.memzero(ephemeral.privateKey);
+      pq.secretKey.fill(0);
     }
-    if (response.protocol !== PHONE_PROTOCOL || !KEY.test(response.public_key))
-      throw lost();
 
     this.frameCompression =
       supportsPhoneFrameCompression() && response.frame_compression === true;
@@ -1182,23 +1619,6 @@ export class PhoneTransport {
     this.zeroBodyAutorun = response.zero_body_autorun === true;
     this.oneMessage = response.one_message === true;
     this.slots.configure(response.request_lanes);
-    const shared = sodium.crypto_box_beforenm(
-      sodium.from_hex(response.public_key),
-      ephemeral.privateKey,
-    );
-    const binding = join(
-      sodium.from_string(PHONE_PROTOCOL),
-      sodium.from_hex(hostSession + phoneSession),
-    );
-    let outgoing: Uint8Array;
-    let incoming: Uint8Array;
-    try {
-      outgoing = await sha256(join(shared, binding, sodium.from_string("phone-to-host")));
-      incoming = await sha256(join(shared, binding, sodium.from_string("host-to-phone")));
-    } finally {
-      sodium.memzero(shared);
-      sodium.memzero(ephemeral.privateKey);
-    }
     if (this.closed || this.socket !== socket || socket.readyState !== WebSocket.OPEN ||
         this.hostSession !== hostSession || this.session !== phoneSession) {
       sodium.memzero(outgoing);
@@ -1207,8 +1627,47 @@ export class PhoneTransport {
     }
     this.outgoing = outgoing;
     this.incoming = incoming;
+    this.pqKem = negotiatedPq;
     this.wire = new WireSequence();
     this.received = new ReplySequenceWindow();
+    if (response.mux === true && negotiatedPq === PQ_KEM) {
+      const batch =
+        Number.isSafeInteger(response.mux_max_batch) && response.mux_max_batch >= 4096
+          ? Math.min(response.mux_max_batch, MUX_MAX_BATCH_BYTES)
+          : MUX_MAX_BATCH_BYTES;
+      this.mux = true;
+      this.muxMaxBatch = batch;
+      this.muxPump = new MuxOutboundPump({
+        key: outgoing,
+        maxBatch: batch,
+        pace: this.pace,
+        isOpen: () =>
+          !this.closed &&
+          this.socket === socket &&
+          socket.readyState === WebSocket.OPEN &&
+          this.outgoing === outgoing,
+        sendCiphertext: (ciphertext) => {
+          const frame = JSON.stringify({
+            type: "send",
+            to: this.identity.host,
+            id: randomId(),
+            ciphertext,
+          });
+          if (frame.length > PHONE_RELAY_MAX_FRAME_BYTES) {
+            throw new Error("PhoneLink relay frame exceeds its 512 KiB limit.");
+          }
+          socket.send(frame);
+        },
+        onError: () => {
+          if (this.socket === socket) this.closeSocket(socket);
+        },
+      });
+      this.syncPhoneWsFlag(true);
+    } else {
+      this.mux = false;
+      this.muxPump = null;
+      this.syncPhoneWsFlag(false);
+    }
     this.identity.approved = true;
     this.reconnectCount = 0;
     this.reportDiagnostic("relay_socket_opened");
@@ -1233,6 +1692,15 @@ export class PhoneTransport {
     )
       throw lost();
     const encrypted = unbase64(frame.ciphertext);
+    if (isKmxPacket(encrypted)) {
+      const incoming = this.incoming;
+      const received = this.received;
+      if (!this.mux || !incoming) return;
+      this.muxRecvChain = this.muxRecvChain
+        .then(() => this.receiveMuxPacket(encrypted, incoming, received))
+        .catch(() => undefined);
+      return;
+    }
     const plaintext = sodium.crypto_box_open_easy_afternm(
       encrypted.slice(24),
       encrypted.slice(0, 24),
@@ -1256,8 +1724,16 @@ export class PhoneTransport {
       body.expires_at > body.sent_at + 60
     )
       throw lost();
-    for (const [id, expiry] of this.seen)
+    // Amortized O(1) expiry pruning: Map preserves insertion order, so oldest
+    // entries sit at the front; only sweep everything if near capacity (#2056).
+    for (const [id, expiry] of this.seen) {
       if (expiry < now) this.seen.delete(id);
+      else break;
+    }
+    if (this.seen.size >= 4096) {
+      for (const [id, expiry] of this.seen)
+        if (expiry < now) this.seen.delete(id);
+    }
     if (this.seen.has(body.id) || this.seen.size >= 4096) throw lost();
     this.seen.set(body.id, body.expires_at);
     const payload = body.payload;
@@ -1312,6 +1788,8 @@ export class PhoneTransport {
     const job = this.sending
       .catch(() => undefined)
       .then(async () => {
+        if (socket !== this.socket || socket?.readyState !== WebSocket.OPEN)
+          throw lost();
         const delay = this.pace.next(performance.now());
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
         if (socket !== this.socket || socket?.readyState !== WebSocket.OPEN)
@@ -1337,7 +1815,7 @@ export class PhoneTransport {
     timeout = 30000,
     lane: RequestLane = "normal",
   ): Promise<Json> {
-    await this.slots.acquire(lane);
+    await this.slots.acquire(lane, signal);
     const id = randomId();
     let timer: ReturnType<typeof setTimeout>;
     let abort: () => void = () => {};
@@ -1427,12 +1905,285 @@ export class PhoneTransport {
     return result as Json;
   }
 
-  // One call op (open, tick or close) over the encrypted packet, in the reserved
-  // lane. A failure rejects with the broker's stable code (call_busy, ...).
+  private async receiveMuxPacket(
+    raw: Uint8Array,
+    incoming: Uint8Array,
+    received: ReplySequenceWindow,
+  ): Promise<void> {
+    if (this.closed || !this.mux || this.incoming !== incoming) return;
+    const { seq, frames } = await openMuxPacket(incoming, raw);
+    if (this.closed || this.incoming !== incoming || this.received !== received) return;
+    if (!received.accept(seq)) return;
+    for (const frame of frames) {
+      this.handleMuxFrame(frame);
+    }
+  }
+
+  private handleMuxFrame(frame: { type: number; streamId: number; payload: Uint8Array }): void {
+    const sid = frame.streamId;
+    if (frame.type === FRAME_PONG) {
+      if (this.wakeProbeToken !== null && hex(frame.payload) === this.wakeProbeToken) {
+        this.clearWakeProbe();
+      }
+      return;
+    }
+    if (frame.type === FRAME_PING) {
+      if (this.muxPump && frame.payload.byteLength <= 64) {
+        this.muxPump.enqueue(
+          { type: FRAME_PONG, streamId: sid, payload: new Uint8Array(frame.payload) },
+          PRIORITY_HIGH,
+        );
+      }
+      return;
+    }
+    if (frame.type === FRAME_CALL_RES) {
+      const pending = this.muxCallPending.get(sid);
+      if (!pending) return;
+      this.muxCallPending.delete(sid);
+      clearTimeout(pending.timer);
+      pending.cleanupAbort();
+      try {
+        const result = JSON.parse(textDecoder.decode(frame.payload)) as CallResult;
+        if (result && typeof result === "object" && typeof result.error === "string" && result.error) {
+          pending.reject(new Error(result.error));
+        } else {
+          pending.resolve(result);
+        }
+      } catch {
+        pending.reject(lost());
+      }
+      return;
+    }
+    if (frame.type === FRAME_HTTP_RES_HEAD) {
+      const entry = this.muxHttpStreams.get(sid);
+      if (!entry || entry.headResolved || entry.aborted) return;
+      let status: number;
+      let headers: [string, string][];
+      let end: boolean;
+      let body: Uint8Array;
+      try {
+        const decoded = decodeHeadPayload(frame.payload);
+        status = Number(decoded.meta.st);
+        headers = Array.isArray(decoded.meta.h) ? (decoded.meta.h as [string, string][]) : [];
+        end = decoded.meta.e === true;
+        body = decoded.body.byteLength ? new Uint8Array(decoded.body) : new Uint8Array(0);
+      } catch {
+        this.muxHttpStreams.delete(sid);
+        entry.cleanupAbort();
+        entry.headResolved = true;
+        entry.rejectHead(lost());
+        return;
+      }
+      entry.headResolved = true;
+      if (body.byteLength > 0) entry.chunks.push(body);
+      if (end) {
+        entry.ended = true;
+        this.muxHttpStreams.delete(sid);
+      }
+      if ([204, 205, 304].includes(status)) {
+        entry.cleanupAbort();
+        this.muxHttpStreams.delete(sid);
+        if (!end && this.muxPump) {
+          this.muxPump.enqueue(
+            { type: FRAME_STREAM_RESET, streamId: sid, payload: textEncoder.encode("{}") },
+            PRIORITY_HIGH,
+          );
+        }
+        entry.resolveHead(new Response(null, { status, headers }));
+        return;
+      }
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          entry.controller = controller;
+          entry.pump();
+        },
+        pull: () => {
+          entry.pump();
+        },
+        cancel: () => {
+          if (entry.aborted) return;
+          entry.aborted = true;
+          entry.cleanupAbort();
+          const stillOpen = this.muxHttpStreams.delete(sid);
+          if (stillOpen && !entry.ended && this.muxPump) {
+            this.muxPump.enqueue(
+              { type: FRAME_STREAM_RESET, streamId: sid, payload: textEncoder.encode("{}") },
+              PRIORITY_HIGH,
+            );
+          }
+        },
+      });
+      entry.resolveHead(new Response(stream, { status, headers }));
+      return;
+    }
+    if (frame.type === FRAME_HTTP_RES_DATA) {
+      const entry = this.muxHttpStreams.get(sid);
+      if (!entry || entry.aborted) return;
+      try {
+        const { data, end } = decodeDataPayload(frame.payload);
+        if (data.byteLength > 0) entry.chunks.push(new Uint8Array(data));
+        if (end) {
+          entry.ended = true;
+          this.muxHttpStreams.delete(sid);
+        }
+        entry.pump();
+      } catch {
+        this.muxHttpStreams.delete(sid);
+        entry.cleanupAbort();
+        entry.error = lost();
+        entry.pump();
+      }
+      return;
+    }
+    if (frame.type === FRAME_STREAM_RESET) {
+      const httpEntry = this.muxHttpStreams.get(sid);
+      if (httpEntry) {
+        this.muxHttpStreams.delete(sid);
+        httpEntry.cleanupAbort();
+        let message = "The app request failed.";
+        try {
+          const parsed = JSON.parse(textDecoder.decode(frame.payload)) as { err?: unknown };
+          if (typeof parsed.err === "string" && parsed.err) message = parsed.err;
+        } catch {
+          // Use generic message.
+        }
+        const err = new Error(message);
+        if (!httpEntry.headResolved) {
+          httpEntry.headResolved = true;
+          httpEntry.rejectHead(err);
+        } else if (!httpEntry.ended) {
+          httpEntry.error = err;
+          httpEntry.pump();
+        }
+      }
+      const wsEntry = this.muxWsStreams.get(sid);
+      if (wsEntry) {
+        this.muxWsStreams.delete(sid);
+        clearTimeout(wsEntry.openTimer);
+        wsEntry.socket._handleError();
+        wsEntry.socket._handleClose(1006, "Stream reset");
+      }
+      return;
+    }
+    if (frame.type === FRAME_WS_OPENED) {
+      const wsEntry = this.muxWsStreams.get(sid);
+      if (wsEntry) {
+        clearTimeout(wsEntry.openTimer);
+        wsEntry.socket._handleOpen();
+      }
+      return;
+    }
+    if (frame.type === FRAME_WS_MSG) {
+      const wsEntry = this.muxWsStreams.get(sid);
+      if (!wsEntry) return;
+      try {
+        const { kind, fin, data } = decodeWsMsgPayload(frame.payload);
+        if (wsEntry.fragKind !== null && wsEntry.fragKind !== kind) {
+          wsEntry.fragKind = null;
+          wsEntry.fragChunks.length = 0;
+          wsEntry.fragBytes = 0;
+          return;
+        }
+        if (wsEntry.fragBytes + data.byteLength > WS_MAX_MESSAGE_BYTES) {
+          this.muxWsStreams.delete(sid);
+          wsEntry.socket._handleError();
+          wsEntry.socket._handleClose(1009, "Message too big");
+          if (this.muxPump) {
+            this.muxPump.enqueue(
+              { type: FRAME_WS_CLOSE, streamId: sid, payload: encodeWsClosePayload(1009, "Message too big") },
+              PRIORITY_HIGH,
+            );
+          }
+          return;
+        }
+        if (!fin) {
+          wsEntry.fragKind = kind;
+          wsEntry.fragChunks.push(new Uint8Array(data));
+          wsEntry.fragBytes += data.byteLength;
+          return;
+        }
+        let full: Uint8Array;
+        if (wsEntry.fragKind !== null) {
+          wsEntry.fragChunks.push(new Uint8Array(data));
+          full = join(...wsEntry.fragChunks);
+          wsEntry.fragKind = null;
+          wsEntry.fragChunks.length = 0;
+          wsEntry.fragBytes = 0;
+        } else {
+          full = new Uint8Array(data);
+        }
+        if (kind === WS_MSG_TEXT) {
+          wsEntry.socket._handleMessage(textDecoder.decode(full));
+        } else {
+          wsEntry.socket._handleMessage(full);
+        }
+      } catch {
+        // Drop malformed frame.
+      }
+      return;
+    }
+    if (frame.type === FRAME_WS_CLOSE) {
+      const wsEntry = this.muxWsStreams.get(sid);
+      if (!wsEntry) return;
+      this.muxWsStreams.delete(sid);
+      clearTimeout(wsEntry.openTimer);
+      const { code, reason } = decodeWsClosePayload(frame.payload);
+      wsEntry.socket._handleClose(code, reason);
+    }
+  }
+
+  // One call op (open, tick or close) over the encrypted session, at high priority.
+  // A failure rejects with the broker's stable code (call_busy, ...).
   async callPacket(data: CallPacket, signal?: AbortSignal): Promise<CallResult> {
     // Bridge readiness can take ten seconds; teardown is capped at five.
     // Leave relay headroom for those operations without extending media stalls.
     const timeout = data.op === "call_open" ? 15_000 : data.op === "call_close" ? 8_000 : 3_000;
+    if (this.mux && this.muxPump) {
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      const streamId = this.nextMuxStreamId++;
+      const pump = this.muxPump;
+      return await new Promise<CallResult>((resolve, reject) => {
+        const onAbort = () => {
+          const entry = this.muxCallPending.get(streamId);
+          if (!entry) return;
+          this.muxCallPending.delete(streamId);
+          clearTimeout(entry.timer);
+          pump.discardStream(streamId);
+          reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+        };
+        const timer = setTimeout(() => {
+          const entry = this.muxCallPending.get(streamId);
+          if (!entry) return;
+          this.muxCallPending.delete(streamId);
+          entry.cleanupAbort();
+          pump.discardStream(streamId);
+          reject(lost());
+        }, timeout);
+        const entry: MuxCallEntry = {
+          resolve,
+          reject,
+          timer,
+          cleanupAbort: () => signal?.removeEventListener("abort", onAbort),
+        };
+        this.muxCallPending.set(streamId, entry);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          pump.enqueue(
+            {
+              type: FRAME_CALL_REQ,
+              streamId,
+              payload: textEncoder.encode(JSON.stringify(data)),
+            },
+            PRIORITY_HIGH,
+          );
+        } catch (error) {
+          this.muxCallPending.delete(streamId);
+          clearTimeout(timer);
+          entry.cleanupAbort();
+          reject(error instanceof Error ? error : lost());
+        }
+      });
+    }
     return (await this.packet(data, signal, "call", timeout)) as CallResult;
   }
 
@@ -1440,8 +2191,229 @@ export class PhoneTransport {
     return this.packet(data, signal, lane, timeout);
   }
 
+  private async fetchMux(path: string, init: RequestInit): Promise<Response> {
+    const signal = init.signal ?? undefined;
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    const pump = this.muxPump;
+    const session = this.incoming;
+    if (!this.mux || !pump || !session) throw lost();
+    const request = new Request(new URL(path, location.origin), init);
+    const body = new Uint8Array(await request.arrayBuffer());
+    if (body.byteLength > MAX_BODY) {
+      throw new Error("PhoneLink uploads are limited to 8 MB.");
+    }
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    if (this.closed || !this.mux || this.incoming !== session || this.muxPump !== pump) {
+      throw lost();
+    }
+    const streamId = this.nextMuxStreamId++;
+    const headers = Array.from(request.headers);
+    return await new Promise<Response>((resolveHead, rejectHead) => {
+      const headTimer = setTimeout(() => cancel(lost()), 60_000);
+      const entry: MuxHttpEntry = {
+        streamId,
+        headResolved: false,
+        resolveHead: (response) => {
+          clearTimeout(headTimer);
+          resolveHead(response);
+        },
+        rejectHead,
+        chunks: [],
+        ended: false,
+        error: null,
+        controller: null,
+        consumedSinceUpdate: 0,
+        aborted: false,
+        cleanupAbort: () => {
+          clearTimeout(headTimer);
+          signal?.removeEventListener("abort", onAbort);
+        },
+        pump: () => {
+          const controller = entry.controller;
+          if (!controller || entry.aborted) return;
+          while (entry.chunks.length > 0 && (controller.desiredSize ?? 1) > 0) {
+            const chunk = entry.chunks.shift()!;
+            controller.enqueue(chunk);
+            entry.consumedSinceUpdate += chunk.byteLength;
+            if (
+              !entry.ended &&
+              entry.consumedSinceUpdate >= MUX_WINDOW_REFILL &&
+              this.muxPump === pump
+            ) {
+              const credit = entry.consumedSinceUpdate;
+              entry.consumedSinceUpdate = 0;
+              pump.enqueue(
+                { type: FRAME_WINDOW_UPDATE, streamId, payload: encodeWindowUpdate(credit) },
+                PRIORITY_HIGH,
+              );
+            }
+          }
+          if (entry.chunks.length === 0) {
+            if (entry.error) {
+              entry.cleanupAbort();
+              controller.error(entry.error);
+              entry.controller = null;
+            } else if (entry.ended) {
+              entry.cleanupAbort();
+              controller.close();
+              entry.controller = null;
+            }
+          }
+        },
+      };
+      const cancel = (err: Error) => {
+        if (entry.aborted) return;
+        entry.aborted = true;
+        entry.cleanupAbort();
+        const stillOpen = this.muxHttpStreams.delete(streamId);
+        if (stillOpen && !entry.ended && this.muxPump === pump) {
+          pump.discardStream(streamId);
+          pump.enqueue(
+            { type: FRAME_STREAM_RESET, streamId, payload: textEncoder.encode("{}") },
+            PRIORITY_HIGH,
+          );
+        }
+        if (!entry.headResolved) {
+          entry.headResolved = true;
+          rejectHead(err);
+        } else if (entry.controller) {
+          entry.controller.error(err);
+          entry.controller = null;
+        }
+      };
+      const onAbort = () => {
+        const reason = signal?.reason ?? new DOMException("Aborted", "AbortError");
+        cancel(reason instanceof Error ? reason : new Error(String(reason)));
+      };
+      this.muxHttpStreams.set(streamId, entry);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        const inlineHead = encodeHeadPayload(
+          { m: request.method, p: path, h: headers, s: body.byteLength, e: true },
+          body,
+        );
+        if (9 + inlineHead.byteLength <= this.muxMaxBatch) {
+          pump.enqueue(
+            { type: FRAME_HTTP_REQ, streamId, payload: inlineHead },
+            PRIORITY_NORMAL,
+          );
+        } else {
+          const headOnly = encodeHeadPayload({
+            m: request.method,
+            p: path,
+            h: headers,
+            s: body.byteLength,
+            e: false,
+          });
+          pump.enqueue(
+            { type: FRAME_HTTP_REQ, streamId, payload: headOnly },
+            PRIORITY_NORMAL,
+          );
+          const maxChunk = Math.min(MUX_MAX_CHUNK_BYTES, this.muxMaxBatch - 16);
+          for (let offset = 0; offset < body.byteLength; offset += maxChunk) {
+            const slice = body.subarray(offset, offset + maxChunk);
+            const end = offset + slice.byteLength >= body.byteLength;
+            pump.enqueue(
+              { type: FRAME_HTTP_REQ_BODY, streamId, payload: encodeDataPayload(slice, end) },
+              PRIORITY_NORMAL,
+            );
+          }
+        }
+      } catch (error) {
+        cancel(error instanceof Error ? error : lost());
+      }
+    });
+  }
+
+  openWebSocket(url: string, enginePath: string): MuxWebSocket {
+    return new MuxWebSocket(url, (ws) => {
+      void (async () => {
+        try {
+          await this.connect();
+        } catch {
+          ws._handleError();
+          ws._handleClose(1006, "Connection failed");
+          return;
+        }
+        if (ws.readyState >= 2) return;
+        const pump = this.muxPump;
+        if (!this.mux || !pump) {
+          this.syncPhoneWsFlag(false);
+          ws._handleError();
+          ws._handleClose(1006, "WebSocket mux unavailable");
+          return;
+        }
+        const streamId = this.nextMuxStreamId++;
+        const openTimer = setTimeout(() => {
+          ws._handleError();
+          ws.close(1006, "Terminal connection timed out");
+        }, 15_000);
+        const entry: MuxWsEntry = {
+          streamId,
+          socket: ws,
+          openTimer,
+          fragKind: null,
+          fragChunks: [],
+          fragBytes: 0,
+        };
+        this.muxWsStreams.set(streamId, entry);
+        ws._bind(
+          (data) => {
+            if (this.muxPump !== pump || !this.muxWsStreams.has(streamId)) return;
+            const kind = typeof data === "string" ? WS_MSG_TEXT : WS_MSG_BINARY;
+            const bytes = typeof data === "string" ? textEncoder.encode(data) : data;
+            const maxPart = Math.min(MUX_MAX_CHUNK_BYTES, this.muxMaxBatch - 16) - 1;
+            if (bytes.byteLength === 0) {
+              pump.enqueue(
+                { type: FRAME_WS_MSG, streamId, payload: encodeWsMsgPayload(kind, bytes, true) },
+                PRIORITY_HIGH,
+              );
+              return;
+            }
+            for (let offset = 0; offset < bytes.byteLength; offset += maxPart) {
+              const part = bytes.subarray(offset, offset + maxPart);
+              const fin = offset + part.byteLength >= bytes.byteLength;
+              pump.enqueue(
+                { type: FRAME_WS_MSG, streamId, payload: encodeWsMsgPayload(kind, part, fin) },
+                PRIORITY_HIGH,
+              );
+            }
+          },
+          (code, reason) => {
+            clearTimeout(openTimer);
+            const removed = this.muxWsStreams.delete(streamId);
+            if (removed && this.muxPump === pump) {
+              pump.enqueue(
+                { type: FRAME_WS_CLOSE, streamId, payload: encodeWsClosePayload(code, reason) },
+                PRIORITY_HIGH,
+              );
+            }
+          },
+        );
+        try {
+          pump.enqueue(
+            {
+              type: FRAME_WS_OPEN,
+              streamId,
+              payload: textEncoder.encode(JSON.stringify({ p: enginePath })),
+            },
+            PRIORITY_HIGH,
+          );
+        } catch {
+          this.muxWsStreams.delete(streamId);
+          clearTimeout(openTimer);
+          ws._handleError();
+          ws._handleClose(1006, "Failed to open stream");
+        }
+      })();
+    });
+  }
+
   async fetch(path: string, init: RequestInit = {}): Promise<Response> {
     await this.connect();
+    if (this.mux && this.muxPump) {
+      return this.fetchMux(path, init);
+    }
     const signal = init.signal ?? undefined;
     const session = this.incoming;
     const release = await this.httpExchanges.acquire(signal);
@@ -1572,11 +2544,10 @@ export class PhoneTransport {
     }
   }
 
-  /** The assistant transport also uses fetch; intercept only this app's engine paths. */
+  /** Intercept only this app's engine fetch and WebSocket paths. */
   installFetch(): () => void {
-    const original = window.fetch.bind(window);
-    const originalWebSocket = window.WebSocket;
-    const replacement: typeof fetch = async (input, init) => {
+    const originalFetch = window.fetch.bind(window);
+    const replacementFetch: typeof fetch = async (input, init) => {
       const request =
         input instanceof Request
           ? new Request(input, init)
@@ -1601,9 +2572,10 @@ export class PhoneTransport {
           signal: request.signal,
         });
       }
-      return original(request);
+      return originalFetch(request);
     };
-    const replacementWebSocket = Object.assign(new Proxy(originalWebSocket, {
+    const NativeWebSocket = window.WebSocket;
+    const replacementWebSocket = Object.assign(new Proxy(NativeWebSocket, {
       construct: (target, args, newTarget) => {
         const url = String(args[0]);
         const parsed = new URL(url, location.href);
@@ -1611,16 +2583,25 @@ export class PhoneTransport {
           (parsed.protocol === location.protocol ||
             (parsed.protocol === "wss:" && location.protocol === "https:") ||
             (parsed.protocol === "ws:" && location.protocol === "http:"));
-        if (sameHost && parsed.pathname.startsWith("/engine/"))
-          return new PhoneMuxWebSocket(this, url) as unknown as WebSocket;
+        if (sameHost && /^\/engine\/sessions\/[^/]+\/code\/terminal$/.test(parsed.pathname)) {
+          return this.mux
+            ? this.openWebSocket(parsed.toString(), parsed.pathname.slice(7) + parsed.search)
+            : new PhoneMuxWebSocket(this, url);
+        }
         return Reflect.construct(target, args, newTarget);
       },
     }), { phoneMux: true });
-    window.fetch = replacement;
+    window.fetch = replacementFetch;
     window.WebSocket = replacementWebSocket;
+    this.wsShimInstalled = true;
+    this.syncPhoneWsFlag(true);
     return () => {
-      if (window.fetch === replacement) window.fetch = original;
-      if (window.WebSocket === replacementWebSocket) window.WebSocket = originalWebSocket;
+      if (window.fetch === replacementFetch) window.fetch = originalFetch;
+      if (window.WebSocket === replacementWebSocket) window.WebSocket = NativeWebSocket;
+      if (this.wsShimInstalled) {
+        this.wsShimInstalled = false;
+        delete (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__;
+      }
     };
   }
 
@@ -1628,7 +2609,12 @@ export class PhoneTransport {
     this.httpExchanges.reset();
     this.closed = true;
     this.diagnosticQueue = [];
-    if (this.retry) clearTimeout(this.retry);
+    this.seen.clear();
+    if (this.retry) {
+      clearTimeout(this.retry);
+      this.retry = null;
+    }
+    this.clearWakeProbe();
     this.clearHostMissingTimer();
     this.hostMissingSince = 0;
     this.closeSocket();

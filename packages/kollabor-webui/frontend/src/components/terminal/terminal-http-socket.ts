@@ -173,16 +173,13 @@ export class TerminalHttpSocket implements TerminalSocket {
 }
 
 /**
- * The engine's own address takes a WebSocket. Anything that reaches the engine through the web UI's
- * `/engine` path (the phone app, or a web UI served on a private address) carries plain requests only.
+ * Use the negotiated PhoneLink tunnel for same-origin engine sockets. The
+ * ordinary Web UI proxy and earlier PhoneLink loaders use the HTTP link.
  */
 export function createTerminalSocket(url: string, sessionId: string): TerminalSocket {
-  const websocketUrl = /^wss?:\/\//i.test(url);
-  const parsed = new URL(url, typeof location === "undefined" ? "http://localhost" : location.href);
-  const engineProxy = parsed.pathname.startsWith("/engine/");
+  const direct = /^wss?:\/\//i.test(url) && !new URL(url).pathname.startsWith("/engine/");
+  const tunneled = typeof window !== "undefined" &&
+    (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ === true;
   const socketConstructor = typeof window !== "undefined" ? window.WebSocket : WebSocket;
-  const phoneMux = (socketConstructor as typeof WebSocket & { phoneMux?: boolean }).phoneMux === true;
-  return (websocketUrl && !engineProxy) || (engineProxy && phoneMux)
-    ? new socketConstructor(url)
-    : new TerminalHttpSocket(sessionId);
+  return direct || tunneled ? new socketConstructor(url) : new TerminalHttpSocket(sessionId);
 }
