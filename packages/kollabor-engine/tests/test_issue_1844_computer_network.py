@@ -65,8 +65,12 @@ def no_waiting(monkeypatch):
 
 
 @pytest.fixture
-def folder():
+def folder(monkeypatch):
     from kollabor_engine.server import get_session_registry  # type: ignore[import-not-found]
+
+    from plugins.hub.halt_context import HaltContext
+
+    monkeypatch.setattr(HaltContext, "hub_halt_snapshot", AsyncMock(return_value={"counts": True}))
 
     registry = get_session_registry()
     added = []

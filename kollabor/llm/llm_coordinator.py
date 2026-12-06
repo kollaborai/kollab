@@ -3232,6 +3232,10 @@ class LLMService:
         """Build system prompt from file or agent."""
         return cast(str, self._prompt_builder.build())
 
+    def set_system_prompt_content(self, content: str | None) -> None:
+        """Install or clear a rendered base prompt for this conversation."""
+        self._prompt_builder.set_installed_prompt(content)
+
     def rebuild_system_prompt(self) -> bool:
         """Rebuild the system prompt and update conversation history."""
         return cast(bool, self._prompt_builder.rebuild(self.conversation_history))
