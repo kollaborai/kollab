@@ -480,9 +480,9 @@
       ]
     },
     {
-      "name": "What’s New dialog",
+      "name": "What\u2019s New dialog",
       "controls": [
-        "open What’s New",
+        "open What\u2019s New",
         "release links",
         "close"
       ],
@@ -939,10 +939,10 @@
       "src/components/agents/AgentPicker.tsx:96:13:Fragment",
       "src/components/agents/Avatar.tsx:60:10:AvatarImageContext.Provider",
       "src/components/agents/Avatar.tsx:94:7:Avatar",
-      "src/components/agents/Avatar.tsx:108:34:GemAvatar",
-      "src/components/agents/Avatar.tsx:110:5:FlatAvatar",
-      "src/components/agents/Avatar.tsx:148:5:span",
-      "src/components/agents/Avatar.tsx:158:11:img",
+      "src/components/agents/Avatar.tsx:112:34:GemAvatar",
+      "src/components/agents/Avatar.tsx:114:5:FlatAvatar",
+      "src/components/agents/Avatar.tsx:152:5:span",
+      "src/components/agents/Avatar.tsx:162:11:img",
       "src/components/agents/TeamLaunchSheet.tsx:101:9:Button",
       "src/components/agents/TeamLaunchSheet.tsx:102:11:ArrowCircleLeftFilled",
       "src/components/agents/TeamLaunchSheet.tsx:107:7:DialogHeader",
