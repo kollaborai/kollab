@@ -56,10 +56,11 @@ Routes are added to the engine agents router:
   `enabled_sections`; an array, including `[]`, stores an exact override.
   Validate the assigned type and every selected section before writing. An
   unknown type or section returns `400` without a partial write. After saving,
-  live local chats using that agent and resolving the edited tier reload its
-  definition. Project writes target chats in that workspace; global writes
-  target chats not shadowed by a project agent. Reload failures are reported
-  with `reload_warning`; a new chat always reads the saved definition.
+  matching local chats reload their definition and recompose their prompt.
+  Project writes target chats in that workspace; global writes target chats
+  not shadowed by a project agent. Matching chats with `session.device` set are
+  skipped and counted in `reload_skipped`. Reload failures are reported with
+  `reload_warning`; a new chat always reads the saved definition.
 - `GET /skills?workspace=<absolute-folder>` returns
   `{skills: [{name, description, layer}], count}`. Skills are resolved by name
   across bundled, global, and project skill roots, with project taking
@@ -150,8 +151,15 @@ missing type renders as untyped and logs one warning per session start.
 - **Reads use AgentManager resolution.** This preserves the local, global,
   bundled precedence used by session creation.
 - **Definition saves update matching running chats.** The engine uses the
-  session daemon's agent reload path so its skill list and next-turn prompt
-  reflect the saved definition while preserving active skills that remain.
+  session daemon's agent reload path so its skill list reflects the saved
+  definition while preserving active skills that remain.
+
+Definition saves through `PUT /agents/bundles/{name}/definition` recompose
+matching local running chats from their next turn, using the same agent
+resolution and prompt composition as
+`POST /sessions/{id}/system-prompt/rebuild`. Matching chats with
+`session.device` set are skipped and counted in `reload_skipped`. Other prompt
+changes keep the explicit rebuild/restart boundary.
 
 ## Test plan
 
