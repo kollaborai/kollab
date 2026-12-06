@@ -37,6 +37,7 @@ async function mount(element: ReactElement): Promise<void> {
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
   engine.actions = [];
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -61,5 +62,39 @@ describe("Git background polling", () => {
     await mount(<GitPanel {...props} />);
 
     expect(engine.actions).toEqual([]);
+  });
+
+  it("does not request Git data while the browser document is hidden", async () => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    const props = {
+      sessionId: "s1",
+      workspace: "/w",
+      daemonNotice,
+      onOpenFile: () => {},
+      onOpenDiff: () => {},
+      active: true,
+    };
+    await mount(<GitPanel {...props} />);
+
+    expect(engine.actions).toEqual([]);
+  });
+
+  it("loads git log only after the Log tab is selected", async () => {
+    const props = {
+      sessionId: "s1",
+      workspace: "/w",
+      daemonNotice,
+      onOpenFile: () => {},
+      onOpenDiff: () => {},
+      active: true,
+    };
+    await mount(<GitPanel {...props} />);
+    expect(engine.actions).not.toContain("log");
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[title="Log"]')?.click();
+      await Promise.resolve();
+    });
+    expect(engine.actions).toContain("log");
   });
 });
