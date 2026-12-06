@@ -11,13 +11,15 @@ import { launchAcceptanceBrowser, openVite, until } from "./learn-browser-accept
 const outputFolder = path.resolve(
   process.argv[2] ?? process.env.KOLLAB_BROWSER_ARTIFACT_DIR ?? path.join(os.tmpdir(), "kollab-issue-2053-proof"),
 );
-const sessionId = "terminal-mux-proof-session";
+const sessionId = "terminal-browser-proof-session";
 const command = "echo terminal-mux-proof-2053";
 const marker = "terminal-mux-proof-2053";
 
 async function run() {
   await mkdir(outputFolder, { recursive: true });
-  const { server, baseUrl } = await openVite();
+  const { server, baseUrl } = await openVite({
+    optimizeDeps: { entries: ["tests/issue-2053-terminal-mux.fixture.html"] },
+  });
   let browser;
   let page;
   const requests = [];
@@ -32,6 +34,7 @@ async function run() {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
     await page.addInitScript(() => {
+      window.__KOLLAB_PHONE_WS__ = true;
       class StagedPhoneMuxWebSocket {
         static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
         static phoneMux = true;
@@ -78,7 +81,7 @@ async function run() {
         : { count: 0, shell: "/bin/sh", hidden: { secret: [], kollab: [], denied: [] } };
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data }) });
     });
-    await page.goto(`${baseUrl}/tests/terminal-request-transport-1896.fixture.html`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${baseUrl}/tests/issue-2053-terminal-mux.fixture.html`, { waitUntil: "domcontentloaded" });
     try {
       await until(async () => (await page.locator("[data-terminal-view]").getAttribute("data-status")) === "attached", "TerminalView did not attach to the staged mux socket", 20_000);
     } catch (error) {
