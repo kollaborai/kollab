@@ -22,6 +22,39 @@ from kollabor.code_service.settings import CodeSettings
 pytestmark = pytest.mark.asyncio
 
 
+async def test_link_output_is_published_as_a_push_frame_without_polling(monkeypatch):
+    class Session:
+        first_seq = 0
+        next_seq = 1
+        exited = False
+        closed = False
+        exit_code = None
+
+        @staticmethod
+        def chunks_from(cursor):
+            return iter([(0, "hello", 5)] if cursor == 0 else [])
+
+    session = Session()
+    link = terminal._Link()
+    link.session = session
+    frames = []
+    monkeypatch.setitem(terminal._LINKS, "push-link", link)
+    monkeypatch.setattr(terminal, "_EVENT_PUBLISHER", frames.append)
+
+    terminal._publish_link_frames(session)
+
+    assert frames == [{
+        "type": "terminal_output", "link": "push-link", "messages": [
+            {"type": "output", "data": "hello", "seq": 0},
+        ], "ack": 1,
+    }]
+    terminal._publish_link_frames(session)
+    assert len(frames) == 1
+    session.exited = True
+    terminal._publish_link_frames(session)
+    assert frames[-1] == {"type": "terminal_exit", "link": "push-link", "code": None}
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def _shells(tmp_path):
     """HOME is tmp_path (conftest); an empty rc skips zsh's first-run wizard. Every shell ends with the test."""

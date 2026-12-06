@@ -9,7 +9,6 @@ from kollabor_engine.routes import code
 
 
 def test_abandoned_link_detaches_after_idle_deadline(monkeypatch):
-    clock_values = iter((100.0, 100.0, 161.0))
     calls = []
     detached = Event()
 
@@ -24,8 +23,7 @@ def test_abandoned_link_detaches_after_idle_deadline(monkeypatch):
     daemon = Daemon()
     session = SimpleNamespace(session_id=session_id, alive=True, state=daemon)
     monkeypatch.setattr(code, "get_session_registry", lambda: {session_id: session})
-    monkeypatch.setattr(code, "_terminal_links", {})
-    monkeypatch.setattr(code, "_terminal_clock", lambda: next(clock_values, 161.0))
+    monkeypatch.setattr(code, "TERMINAL_LINK_IDLE_SECONDS", 0.01)
     app = FastAPI()
     app.include_router(code.router)
 
@@ -35,5 +33,5 @@ def test_abandoned_link_detaches_after_idle_deadline(monkeypatch):
         link = response.json()["data"]["link"]
         assert detached.wait(timeout=10), "an abandoned terminal link was not detached"
 
-    assert link not in code._terminal_links
+    assert link not in app.state.terminal_link_manager.links
     assert calls == [("terminal.detach", {"link": link})]

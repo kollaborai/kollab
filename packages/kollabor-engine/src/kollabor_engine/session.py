@@ -648,6 +648,15 @@ class EngineSession:
         if self.daemon is not None:
             self.daemon.unsubscribe(queue)
 
+    def subscribe_terminal(self, link: str) -> asyncio.Queue:
+        if self.daemon is None:
+            raise RuntimeError(f"session {self.session_id} has no live daemon")
+        return self.daemon.subscribe_terminal(link)
+
+    def unsubscribe_terminal(self, link: str, queue: asyncio.Queue) -> None:
+        if self.daemon is not None:
+            self.daemon.unsubscribe_terminal(link, queue)
+
     # === conversation ===
 
     async def _apply_mcp_servers(

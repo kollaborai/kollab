@@ -27,6 +27,7 @@ class Daemon:
         self.answers: dict[str, dict] = {}
         self.fail: Exception | None = None
         self.output: list[dict] = []
+        self.events: asyncio.Queue = asyncio.Queue()
 
     async def code_call(self, op: str, params: dict) -> dict:
         self.calls.append((op, params))
@@ -49,7 +50,12 @@ class Daemon:
         else:
             reply = []
             if message["type"] == "input":
-                self.output.append({"type": "output", "data": message["data"].upper()})
+                output = {"type": "output", "data": message["data"].upper()}
+                self.output.append(output)
+                self.events.put_nowait({
+                    "type": "terminal_output", "link": params["link"], "ack": 7,
+                    "messages": [output],
+                })
         return {"status": 200, "body": {"success": True, "data": {"messages": reply}}}
 
     async def _poll(self, params: dict) -> dict:
@@ -67,6 +73,8 @@ def daemon(monkeypatch):
     session = SimpleNamespace(session_id=SID, alive=True, state=daemon)
     registry = {SID: session}
     monkeypatch.setattr(code, "get_session_registry", lambda: registry)
+    session.subscribe_terminal = lambda _link: daemon.events
+    session.unsubscribe_terminal = lambda _link, _queue: None
     daemon.session = session
     daemon.registry = registry
     return daemon
@@ -280,11 +288,11 @@ def test_the_socket_carries_open_input_and_output_between_the_browser_and_the_da
         assert ws.receive_json() == {"type": "output", "data": "LS\n"}
 
     ops = [op for op, _ in daemon.calls]
-    assert "terminal.message" in ops and "terminal.poll" in ops  # the poll may start before the first message
+    assert "terminal.message" in ops and "terminal.poll" not in ops
     assert ops[-1] == "terminal.detach"  # closing the socket lets the daemon drop its link
 
 
-def test_every_socket_gets_its_own_link_and_the_poll_acknowledges_what_it_received(client, daemon):
+def test_every_socket_gets_its_own_link_and_receives_pushed_output(client, daemon):
     for _ in range(2):
         with client.websocket_connect(_url("terminal")) as ws:
             _auth(ws)
@@ -294,10 +302,8 @@ def test_every_socket_gets_its_own_link_and_the_poll_acknowledges_what_it_receiv
             ws.receive_json()
 
     links = {params["link"] for op, params in daemon.calls if op == "terminal.message"}
-    polls = [params for op, params in daemon.calls if op == "terminal.poll"]
     assert len(links) == 2 and all(8 <= len(link) <= 64 for link in links)
-    assert polls[0].get("ack") is None  # the first poll has nothing to acknowledge
-    assert any(poll.get("ack") == 7 for poll in polls)  # later polls acknowledge the sequence the daemon gave
+    assert not any(op == "terminal.poll" for op, _ in daemon.calls)
 
 
 def test_a_daemon_that_stops_answering_ends_the_socket_with_an_error_and_1011(client, daemon):
@@ -326,7 +332,6 @@ def test_a_terminal_a_setting_turned_off_says_which_setting_not_that_the_daemon_
         },
     }
     daemon.answers["terminal.message"] = refusal
-    daemon.answers["terminal.poll"] = refusal
 
     async def refuse(op, params):
         daemon.calls.append((op, params))

@@ -18,6 +18,7 @@ class Daemon:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
         self.answers: list[dict] = []
+        self.events: asyncio.Queue = asyncio.Queue()
         self.fail: Exception | None = None
 
     async def code_call(self, op: str, params: dict) -> dict:
@@ -40,8 +41,9 @@ def daemon(monkeypatch):
     session = SimpleNamespace(session_id=SID, alive=True, state=daemon)
     registry = {SID: session}
     monkeypatch.setattr(code, "get_session_registry", lambda: registry)
-    monkeypatch.setattr(code, "_terminal_links", {}, raising=False)
     daemon.session = session
+    session.subscribe_terminal = lambda _link: daemon.events
+    session.unsubscribe_terminal = lambda _link, _queue: None
     daemon.registry = registry
     return daemon
 
@@ -94,11 +96,14 @@ def test_messages_preserve_order_and_coalesce_adjacent_input(client, daemon):
 
 def test_poll_returns_output_and_ack_and_uses_short_daemon_polls(client, daemon):
     link = open_link(client)
-    daemon.answers.append({"type": "output", "data": "hello"})
+    daemon.events.put_nowait({
+        "type": "terminal_output", "link": link, "ack": 7,
+        "messages": [{"type": "output", "data": "hello"}],
+    })
     response = client.post(url(f"/{link}/poll"), json={"ack": None})
     assert response.json() == {"ack": 7, "messages": [{"type": "output", "data": "hello"}]}
     params = [params for op, params in daemon.calls if op == "terminal.poll"]
-    assert params and all(params["wait"] <= 0.1 for params in params)
+    assert params == []
 
 
 def test_unknown_link_is_a_404_error_envelope(client):
@@ -140,9 +145,9 @@ def test_idle_reaper_detaches_after_sixty_seconds(client, daemon, monkeypatch):
     link = open_link(client)
     now = 100.0
     monkeypatch.setattr(code, "_terminal_clock", lambda: now, raising=False)
-    code._terminal_links[link] = (SID, now - 61)
-    asyncio.run(code._reap_terminal_links(now))
-    assert link not in code._terminal_links
+    client.app.state.terminal_link_manager.links[link] = (SID, now - 61)
+    asyncio.run(code._reap_terminal_links(SimpleNamespace(app=client.app), now))
+    assert link not in client.app.state.terminal_link_manager.links
     assert daemon.calls[-1] == ("terminal.detach", {"link": link})
 
 
@@ -151,6 +156,7 @@ def test_daemon_lost_becomes_error_message_with_outdated_code(client, daemon):
     class RpcMethodNotFound(Exception):
         pass
     daemon.fail = RpcMethodNotFound("missing")
+    daemon.events.put_nowait({"type": "daemon_closed", "outdated": True})
     response = client.post(url(f"/{link}/poll"), json={"ack": None})
     assert response.status_code == 200
     assert response.json()["messages"][0]["code"] == "daemon_outdated"
@@ -166,8 +172,11 @@ def test_delete_detaches_the_link(client, daemon):
 def test_an_idle_poll_ends_quietly_at_its_deadline(client, daemon, monkeypatch):
     """A long poll that sees no output answers with no messages: silence is not a lost daemon."""
     now = [1000.0]
-    # The clock is swapped before the link opens: a link stamped by the real clock looks idle (or not) by the machine's uptime.
-    monkeypatch.setattr(code, "_terminal_clock", lambda: now[0], raising=False)
+    # Each loop check advances the fake deadline without a wall-clock sleep.
+    def clock():
+        now[0] += 0.5
+        return now[0]
+    monkeypatch.setattr(code, "_terminal_clock", clock, raising=False)
     monkeypatch.setattr(code, "TERMINAL_HTTP_POLL_SECONDS", 1.0, raising=False)
     link = open_link(client)
     answer = daemon.code_call
@@ -181,20 +190,34 @@ def test_an_idle_poll_ends_quietly_at_its_deadline(client, daemon, monkeypatch):
     response = client.post(url(f"/{link}/poll"), json={"ack": 7})
     polls = [params for op, params in daemon.calls if op == "terminal.poll"]
     assert response.json() == {"ack": 7, "messages": []}
-    assert 1 <= len(polls) <= 10
+    assert polls == []
 
 
 def test_a_lost_daemon_marks_the_answer_closed_and_drops_the_link(client, daemon):
     link = open_link(client)
-    daemon.fail = RuntimeError("gone")
+    daemon.events.put_nowait({"type": "daemon_closed"})
     polled = client.post(url(f"/{link}/poll"), json={"ack": None}).json()
     assert polled["closed"] is True and polled["messages"][0]["type"] == "error"
-    assert link not in code._terminal_links
+    assert link not in client.app.state.terminal_link_manager.links
 
     link = open_link(client)
+    daemon.fail = RuntimeError("gone")
     sent = client.post(url(f"/{link}/messages"), json={"messages": ['{"type":"input","data":"x"}']}).json()
     assert sent["closed"] is True and sent["messages"][-1]["type"] == "error"
-    assert link not in code._terminal_links
+    assert link not in client.app.state.terminal_link_manager.links
+
+
+def test_link_registries_are_app_scoped_and_shutdown_cancels_expiry(client, daemon):
+    link = open_link(client)
+    task = client.app.state.terminal_link_manager.expiry_tasks[link]
+    second_app = FastAPI()
+    second_app.include_router(code.router)
+    assert not hasattr(second_app.state, "terminal_link_manager")
+
+    client.portal.call(code.shutdown_terminal_links, client.app)
+
+    assert task.cancelled() or task.done()
+    assert client.app.state.terminal_link_manager.links == {}
 
 
 def test_a_healthy_answer_is_not_marked_closed(client, daemon):

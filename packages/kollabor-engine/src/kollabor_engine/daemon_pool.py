@@ -283,6 +283,7 @@ class DaemonHandle:
         self._writer: Optional[asyncio.StreamWriter] = None
         self._read_task: Optional[asyncio.Task] = None
         self._subscribers: Set[asyncio.Queue] = set()
+        self._terminal_subscribers: Dict[str, Set[asyncio.Queue]] = {}
 
         self._subscriber_contexts: Dict[asyncio.Queue, SessionReadContext] = {}
         self._closed = False
@@ -403,12 +404,18 @@ class DaemonHandle:
 
                 if message.get("type") in _TERMINAL_ONLY_EVENT_TYPES:
                     continue
+                if message.get("type") in {"terminal_output", "terminal_exit"}:
+                    link = message.get("link")
+                    if isinstance(link, str):
+                        self._fan_out_terminal(link, message)
+                    continue
 
                 if message.get("type") == "error" and message.get("phase") == "startup":
                     self.startup_error = str(message.get("message") or "ACP startup failed")
                 self._fan_out(_normalize_event(message))
         except asyncio.CancelledError:
             self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+            self._fan_out_terminal_all({"type": "daemon_closed", "session_id": self.session_id})
             raise
         except Exception as e:  # any read failure takes the reattach path below
             logger.info("daemon %s stream closed: %s", self.identity, e)
@@ -422,6 +429,7 @@ class DaemonHandle:
                 return
         # Wake every SSE consumer so requests don't hang on a dead daemon.
         self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+        self._fan_out_terminal_all({"type": "daemon_closed", "session_id": self.session_id})
 
     async def _read_line(self) -> bytes:
         """The next line from the daemon; ``b""`` once the stream ends.
@@ -589,6 +597,30 @@ class DaemonHandle:
         if context is not None:
             self._subscriber_contexts[queue] = context
         return queue
+
+    def subscribe_terminal(self, link: str) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
+        self._terminal_subscribers.setdefault(link, set()).add(queue)
+        return queue
+
+    def unsubscribe_terminal(self, link: str, queue: asyncio.Queue) -> None:
+        subscribers = self._terminal_subscribers.get(link)
+        if subscribers is None:
+            return
+        subscribers.discard(queue)
+        if not subscribers:
+            self._terminal_subscribers.pop(link, None)
+
+    def _fan_out_terminal(self, link: str, event: Dict[str, Any]) -> None:
+        for queue in tuple(self._terminal_subscribers.get(link, ())):
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                logger.warning("dropping terminal event for slow subscriber on session %s", self.session_id)
+
+    def _fan_out_terminal_all(self, event: Dict[str, Any]) -> None:
+        for link in tuple(self._terminal_subscribers):
+            self._fan_out_terminal(link, event)
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._subscribers.discard(queue)

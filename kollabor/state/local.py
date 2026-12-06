@@ -1768,6 +1768,16 @@ class LocalStateService(StateService):
         """Files, git and the terminal of this daemon's folder (``kollabor.code_service``)."""
         from kollabor import code_service
 
+        if self._event_bus is not None:
+            try:
+                from kollabor.code_service import terminal
+                from kollabor_tui.display_tap import resolve_tap
+
+                tap = resolve_tap(self._event_bus)
+                terminal.set_event_publisher(tap.publish if tap is not None else None)
+            except Exception:
+                logger.debug("could not connect terminal output to the attach stream", exc_info=True)
+
         answer = await code_service.call(op, params, settings=self._code_settings())
         if op == "folders" and answer.get("status") == 200:
             # Only an unambiguous delivered assignment to this identity may pick a worktree.

@@ -1,11 +1,12 @@
 """A login shell on a PTY, hosted by the daemon of the session being used.
 
-The engine's ``/code/terminal`` WebSocket is a bridge: every client message goes to ``message`` and the output comes
-back through ``poll`` (a long poll), so a terminal on another computer reaches the same code over the device channel.
+The engine's ``/code/terminal`` WebSocket is a bridge: every client message goes to ``message`` and output is pushed
+over the daemon's persistent attached stream, so a terminal on another computer reaches the same code over the
+device channel.
 A shell outlives its link. Its output is kept in a ring of ``RING_BYTES``; a link that attaches again with the
-``sessionId`` gets the ring replayed, and a shell nobody is attached to is ended after ``REAP_AFTER_SECONDS``. A link
-the engine stopped polling (it died, or the channel dropped) is detached after ``LINK_IDLE_SECONDS``. Input, output
-and tokens are never logged.
+``sessionId`` gets the ring replayed, and a shell nobody is attached to is ended after ``REAP_AFTER_SECONDS``. A
+link the engine stopped sending messages (it died, or the channel dropped) is detached after ``LINK_IDLE_SECONDS``.
+Input, output and tokens are never logged.
 """
 
 import asyncio
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import threading
 from collections import deque
+from collections.abc import Callable
 from itertools import islice
 from typing import Any
 
@@ -75,6 +77,29 @@ _OWN_PREFIXES = ("KOLLAB_", "KOLLABOR_")
 _SESSIONS: dict[str, _Session] = {}
 _TEARDOWNS: set[asyncio.Task[None]] = set()
 _SCAN_SLOTS = threading.BoundedSemaphore(MAX_SESSIONS)
+_EVENT_PUBLISHER: Callable[[dict[str, Any]], None] | None = None
+
+
+def set_event_publisher(publisher: Callable[[dict[str, Any]], None] | None) -> None:
+    """Set the daemon attach-stream publisher used for live terminal frames."""
+    global _EVENT_PUBLISHER
+    _EVENT_PUBLISHER = publisher
+
+
+def _publish_link_frames(session: "_Session") -> None:
+    publisher = _EVENT_PUBLISHER
+    if publisher is None:
+        return
+    for link_id, link in tuple(_LINKS.items()):
+        if link.session is not session:
+            continue
+        messages, ack = link.push_pending()
+        if messages:
+            publisher({"type": "terminal_output", "link": link_id, "messages": messages, "ack": ack})
+        if (session.exited or session.closed) and not any(
+            message.get("type") == "exit" for message in messages
+        ):
+            publisher({"type": "terminal_exit", "link": link_id, "code": session.exit_code})
 
 
 class _Session:
@@ -208,10 +233,13 @@ class _Session:
             _, _, dropped = self._chunks.popleft()
             self._ring_bytes -= dropped
         self._wake()
+        _publish_link_frames(self)
 
     def _wake(self) -> None:
         for waiter in list(self._waiters):
             waiter.set()
+        if self.exited or self.closed:
+            _publish_link_frames(self)
 
     def _ensure_watch(self) -> None:
         if self._watch_task is None or self._watch_task.done():
@@ -487,6 +515,7 @@ class _Link:
         self.seq = 0
         self.touched = asyncio.get_running_loop().time()
         self._kicked = asyncio.Event()
+        self._push_seq = 0
 
     def kick(self) -> None:
         """Wake the poll in flight: a message changed what this link has to say."""
@@ -496,6 +525,7 @@ class _Link:
         self.detach()
         self.session = session
         self.seq = min(cursor, session.next_seq) if cursor is not None else session.first_seq
+        self._push_seq = self.seq
         session.attached += 1
         session.cancel_reap()
 
@@ -546,6 +576,19 @@ class _Link:
         if nxt == start and start == session.next_seq and (session.exited or session.closed):
             messages.append({"type": "exit", "code": session.exit_code})
         return messages, nxt
+
+    def push_pending(self) -> tuple[list[dict[str, Any]], int]:
+        """Return each newly captured PTY frame once on the attached daemon stream."""
+        session = self.session
+        if session is None:
+            return [], self._push_seq
+        messages: list[dict[str, Any]] = []
+        if self._push_seq < session.first_seq:
+            messages.append({"type": "gap", "nextSeq": session.first_seq})
+        for seq, text, _ in session.chunks_from(self._push_seq):
+            messages.append({"type": "output", "data": text, "seq": seq})
+        self._push_seq = session.next_seq
+        return messages, self._push_seq
 
 
 def _error(message: str) -> dict[str, Any]:
@@ -714,6 +757,7 @@ def _open_session(
         if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
             cursor = None
         link.attach(session, cursor)
+        _publish_link_frames(session)
         return [{"type": "ready", "sessionId": session.sid}]
     if not settings.terminal_enabled:
         return [_error("Terminals are turned off for this agent. Setting: kollabor.code.terminal.enabled")]
@@ -740,6 +784,7 @@ def _open_session(
         return [_error("The shell could not start.")]
     _SESSIONS[session.sid] = session
     link.attach(session)
+    _publish_link_frames(session)
     if settings.start_command and not settings.read_only:  # a read-only agent's shell takes no input, this included
         session.write_input((settings.start_command + "\n").encode("utf-8", errors="replace"))
     return [{"type": "ready", "sessionId": session.sid}]
@@ -849,7 +894,7 @@ async def serve(op: str, cwd: str, params: dict[str, Any], settings: CodeSetting
     ``env_report`` (the variable names a new shell would not get)."""
     if op == "env_report":
         return Reply({"success": True, "data": env_report(settings)})
-    link = _link(params.get("link"), create=op != "detach")
+    link = _link(params.get("link"), create=op not in ("detach", "poll"))
     if op == "detach":
         if link is not None:
             link.detach()
