@@ -1,4 +1,4 @@
-import type { FaceFrame, HatStyle } from "../gem-face";
+import type { FaceFrame, HatStyle } from "../gem-face.ts";
 
 export type HatFit = {
   x: number;

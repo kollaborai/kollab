@@ -1,5 +1,5 @@
-import { TAU, WHITE, hue, mix, rgba, star, type FaceFrame } from "../gem-face";
-import type { HatFit, HatDefinition } from "./types";
+import { TAU, WHITE, hue, mix, rgba, star, type FaceFrame } from "../gem-face.ts";
+import type { HatFit, HatDefinition } from "./types.ts";
 
 /** Cap: fit and paint travel together so catalogs cannot drift from the host adapter. */
 export const capHat: HatDefinition<"cap"> = {

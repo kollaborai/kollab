@@ -1,4 +1,4 @@
-import { TAU, WHITE, mix, rgba, type Aura, type Rgb } from "./gem-face";
+import { TAU, WHITE, mix, rgba, type Aura, type Rgb } from "./gem-face.ts";
 
 /**
  * Auras around a gem, drawn in its 2D pass (gem-engine.ts paint2d) in one

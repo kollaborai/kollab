@@ -1,24 +1,24 @@
-import type { CoatDefinition } from "./types";
-import { hairShort } from "./hair-short";
-import { hairLong } from "./hair-long";
-import { hairSpiky } from "./hair-spiky";
-import { hairMohawk } from "./hair-mohawk";
-import { hairBuzz } from "./hair-buzz";
-import { hairCrop } from "./hair-crop";
-import { hairFringe } from "./hair-fringe";
-import { hairBob } from "./hair-bob";
-import { hairPage } from "./hair-page";
-import { hairMane } from "./hair-mane";
-import { hairPlume } from "./hair-plume";
-import { hairCrest } from "./hair-crest";
-import { hairQuiff } from "./hair-quiff";
-import { hairHalo } from "./hair-halo";
-import { furShort } from "./fur-short";
-import { furShaggy } from "./fur-shaggy";
-import { furVelvet } from "./fur-velvet";
-import { furPlush } from "./fur-plush";
-import { furLong } from "./fur-long";
-import { furFlowing } from "./fur-flowing";
+import type { CoatDefinition } from "./types.ts";
+import { hairShort } from "./hair-short.ts";
+import { hairLong } from "./hair-long.ts";
+import { hairSpiky } from "./hair-spiky.ts";
+import { hairMohawk } from "./hair-mohawk.ts";
+import { hairBuzz } from "./hair-buzz.ts";
+import { hairCrop } from "./hair-crop.ts";
+import { hairFringe } from "./hair-fringe.ts";
+import { hairBob } from "./hair-bob.ts";
+import { hairPage } from "./hair-page.ts";
+import { hairMane } from "./hair-mane.ts";
+import { hairPlume } from "./hair-plume.ts";
+import { hairCrest } from "./hair-crest.ts";
+import { hairQuiff } from "./hair-quiff.ts";
+import { hairHalo } from "./hair-halo.ts";
+import { furShort } from "./fur-short.ts";
+import { furShaggy } from "./fur-shaggy.ts";
+import { furVelvet } from "./fur-velvet.ts";
+import { furPlush } from "./fur-plush.ts";
+import { furLong } from "./fur-long.ts";
+import { furFlowing } from "./fur-flowing.ts";
 
 /** Shipped coat catalog: each recipe stays joined to its fit and shared painter. */
 export const GEM_COATS = {
@@ -44,4 +44,4 @@ export const GEM_COATS = {
   "fur.flowing": furFlowing,
 } satisfies Record<string, CoatDefinition>;
 
-export type { CoatDefinition, CoatGeometry, CoatPainter, CoatStyle } from "./types";
+export type { CoatDefinition, CoatGeometry, CoatPainter, CoatStyle } from "./types.ts";

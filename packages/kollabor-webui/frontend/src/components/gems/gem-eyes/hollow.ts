@@ -1,4 +1,4 @@
-import type { EyeVariant } from "./types";
+import type { EyeVariant } from "./types.ts";
 
 export const hollow: EyeVariant = {
   id: "hollow",

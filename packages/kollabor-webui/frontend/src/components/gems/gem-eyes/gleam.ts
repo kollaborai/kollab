@@ -1,4 +1,4 @@
-import type { EyeVariant } from "./types";
+import type { EyeVariant } from "./types.ts";
 
 export const gleam: EyeVariant = {
   id: "gleam",

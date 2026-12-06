@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { isAppearanceConflictError, type EngineApi, type GemAppearance, type GemLook, type LookColor } from "@/api";
-import { AURAS, COAT_KNOBS, EYE_STYLES, FUR_STYLES, HAIR_COLORS, HAIR_STYLES, HAT_STYLES, SEASONS, SPARKLES, type EyeStyle } from "./gem-face";
+import { AURAS, COAT_KNOBS, EYE_STYLES, FUR_STYLES, HAIR_COLORS, HAIR_STYLES, HAT_STYLES, SEASONS, SPARKLES, type EyeStyle } from "./gem-face.ts";
 import { GEM_CUTS } from "./gem-specs";
 import {
   BORN_FUR_SHARE,

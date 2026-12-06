@@ -7,13 +7,13 @@
  * column of light.
  */
 
-import { TAU, WHITE, hue, mix, rgba, star, workPhase, type FaceFrame, type HatStyle } from "./gem-face";
+import { TAU, WHITE, hue, mix, rgba, star, workPhase, type FaceFrame, type HatStyle } from "./gem-face.ts";
 
 /** Built-in gem hats are independently authored, fitted and painted variants. */
-export { HAT_SIZES } from "./gem-hats/index";
-import { drawBuiltInHat } from "./gem-hats/index";
-import type { HatFit } from "./gem-hats/types";
-export type { HatFit } from "./gem-hats/types";
+export { HAT_SIZES } from "./gem-hats/index.ts";
+import { drawBuiltInHat } from "./gem-hats/index.ts";
+import type { HatFit } from "./gem-hats/types.ts";
+export type { HatFit } from "./gem-hats/types.ts";
 
 export function drawHat(f: FaceFrame, fit: HatFit) {
   drawBuiltInHat(f, fit);

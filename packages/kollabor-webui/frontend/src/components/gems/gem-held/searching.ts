@@ -1,5 +1,5 @@
-import { BLACK, TAU, WHITE, drawFace, eyeGap, mix, rgba, type FaceFrame } from "../gem-face";
-import { facePoint, handAt, summonIn } from "./shared";
+import { BLACK, TAU, WHITE, drawFace, eyeGap, mix, rgba, type FaceFrame } from "../gem-face.ts";
+import { facePoint, handAt, summonIn } from "./shared.ts";
 
 /** Magnifier: held visual metadata and its activity-driven painter. */
 export const heldMagnifier = {

@@ -1,5 +1,5 @@
 import { isChatStreamToolOutputPreviewMarker, type ChatRow, type InputInfo } from "../../chat-stream.ts";
-import type { Activity } from "./gem-face";
+import type { Activity } from "./gem-face.ts";
 
 const TOOL_ACTIVITY: Record<string, Activity> = {
   file_read: "reading",

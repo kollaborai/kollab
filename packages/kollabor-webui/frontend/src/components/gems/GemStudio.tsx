@@ -44,7 +44,7 @@ import {
   type Activity,
   type CoatKnobs,
   type EyeStyle,
-} from "./gem-face";
+} from "./gem-face.ts";
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
 import { resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";

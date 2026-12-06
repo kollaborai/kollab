@@ -1,5 +1,5 @@
-import type { GemCut } from "../gem-specs";
-import type { Shape } from "../gem-blob";
+import type { GemCut } from "../gem-specs.ts";
+import type { Shape } from "../gem-blob.ts";
 
 export type GemCutVariant = {
   id: GemCut;

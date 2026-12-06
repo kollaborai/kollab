@@ -1,5 +1,5 @@
-import { BLACK, mix, rgba, type FaceFrame } from "../gem-face";
-import { facePoint, handAt, summonIn } from "./shared";
+import { BLACK, mix, rgba, type FaceFrame } from "../gem-face.ts";
+import { facePoint, handAt, summonIn } from "./shared.ts";
 
 /** Checklist: held visual metadata and its activity-driven painter. */
 export const heldClipboard = {

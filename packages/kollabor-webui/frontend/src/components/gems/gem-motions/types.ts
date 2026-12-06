@@ -1,4 +1,4 @@
-import type { Activity } from "../gem-face";
+import type { Activity } from "../gem-face.ts";
 
 export type MotionFrame = {
   activity: Activity;

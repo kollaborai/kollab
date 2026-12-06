@@ -1,27 +1,27 @@
-import { pill } from "./pill";
-import { gleam } from "./gleam";
-import { bean } from "./bean";
-import { smile } from "./smile";
-import { drowsy } from "./drowsy";
-import { dot } from "./dot";
-import { disney } from "./disney";
-import { kawaii } from "./kawaii";
-import { diamond } from "./diamond";
-import { heart } from "./heart";
-import { triclops } from "./triclops";
-import { shades } from "./shades";
-import { visor } from "./visor";
-import { googly } from "./googly";
-import { pixel } from "./pixel";
-import { lantern } from "./lantern";
-import { hollow } from "./hollow";
-import { buttons } from "./buttons";
-import { spider } from "./spider";
-import { coal } from "./coal";
-import { sparkle } from "./sparkle";
+import { pill } from "./pill.ts";
+import { gleam } from "./gleam.ts";
+import { bean } from "./bean.ts";
+import { smile } from "./smile.ts";
+import { drowsy } from "./drowsy.ts";
+import { dot } from "./dot.ts";
+import { disney } from "./disney.ts";
+import { kawaii } from "./kawaii.ts";
+import { diamond } from "./diamond.ts";
+import { heart } from "./heart.ts";
+import { triclops } from "./triclops.ts";
+import { shades } from "./shades.ts";
+import { visor } from "./visor.ts";
+import { googly } from "./googly.ts";
+import { pixel } from "./pixel.ts";
+import { lantern } from "./lantern.ts";
+import { hollow } from "./hollow.ts";
+import { buttons } from "./buttons.ts";
+import { spider } from "./spider.ts";
+import { coal } from "./coal.ts";
+import { sparkle } from "./sparkle.ts";
 
-import type { EyeStyle } from "../gem-face";
-import type { EyeVariant } from "./types";
+import type { EyeStyle } from "../gem-face.ts";
+import type { EyeVariant } from "./types.ts";
 
 export const GEM_EYES: Readonly<Record<EyeStyle, EyeVariant>> = {
   pill,

@@ -1,5 +1,5 @@
-import { WHITE, mix, rgba, type FaceFrame } from "../gem-face";
-import type { HatDefinition, HatFit } from "./types";
+import { WHITE, mix, rgba, type FaceFrame } from "../gem-face.ts";
+import type { HatDefinition, HatFit } from "./types.ts";
 
 /** Headphones keep their explicit ear anchors instead of using a crown overlay. */
 export const headphonesHat: HatDefinition<"headphones"> = {

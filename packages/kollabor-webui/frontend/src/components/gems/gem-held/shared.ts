@@ -1,4 +1,4 @@
-import { TAU, type FaceFrame } from "../gem-face";
+import { TAU, type FaceFrame } from "../gem-face.ts";
 
 export function handAt(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string, angle = 0) {
   ctx.fillStyle = color;

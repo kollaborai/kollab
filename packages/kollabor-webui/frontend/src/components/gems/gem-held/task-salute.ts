@@ -1,5 +1,5 @@
-import { BLACK, WHITE, mix, rgba, type FaceFrame } from "../gem-face";
-import { facePoint, handAt } from "./shared";
+import { BLACK, WHITE, mix, rgba, type FaceFrame } from "../gem-face.ts";
+import { facePoint, handAt } from "./shared.ts";
 
 /** Task Salute: held visual metadata and its activity-driven painter. */
 export const heldSalute = {

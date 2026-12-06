@@ -9,8 +9,8 @@ import {
   ShaderMaterial,
   Vector3,
 } from "three";
-import { COAT_GLSL, SURFACE_GLSL, bodyGeometry, setShapeWeights, surfaceUniforms } from "./gem-blob";
-import type { FurStyle, HairStyle } from "./gem-face";
+import { COAT_GLSL, SURFACE_GLSL, bodyGeometry, setShapeWeights, surfaceUniforms } from "./gem-blob.ts";
+import type { FurStyle, HairStyle } from "./gem-face.ts";
 
 /**
  * Coats of strands grown from the gem's body, after the swaying-grass look:
@@ -159,13 +159,13 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-export type { CoatStyle } from "./gem-coats";
+export type { CoatStyle } from "./gem-coats/index.ts";
 
 /**
  * How each style grows. Read every frame, so the dev tuning page
  * (coat-tuner.html) can change them live.
  */
-import { GEM_COATS, type CoatStyle } from "./gem-coats/index";
+import { GEM_COATS, type CoatStyle } from "./gem-coats/index.ts";
 
 export const HAIR_COATS: Record<HairStyle, CoatStyle> = {
   short: GEM_COATS["hair.short"].style,

@@ -9,9 +9,9 @@ import {
   paintBody,
   setShapeWeights,
   type Shape,
-} from "./gem-blob";
-import { SPARKS_PER_SECOND, drawAuraBehind, drawAuraFront, drawSparks, type AuraPaint, type Spark } from "./gem-aura";
-import { HAT_SIZES, drawActivityEffects, drawEffects, drawHat, drawSeasonBody, type HatFit } from "./gem-dress";
+} from "./gem-blob.ts";
+import { SPARKS_PER_SECOND, drawAuraBehind, drawAuraFront, drawSparks, type AuraPaint, type Spark } from "./gem-aura.ts";
+import { HAT_SIZES, drawActivityEffects, drawEffects, drawHat, drawSeasonBody, type HatFit } from "./gem-dress.ts";
 import {
   autoHat,
   drawFace,
@@ -34,12 +34,12 @@ import {
   type Rgb,
   type Season,
   type Sparkle,
-} from "./gem-face";
-import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur";
-import { drawn } from "./gem-look";
-import { HOLDS, drawHeld, drawProps } from "./gem-props";
-import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
-import { drawGemOverlayPart, resolveGemCoatPart, validateGemOverlayPart, type GemCoatPart, type GemOverlayPart } from "./gem-parts";
+} from "./gem-face.ts";
+import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur.ts";
+import { drawn } from "./gem-look.ts";
+import { HOLDS, drawHeld, drawProps } from "./gem-props.ts";
+import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs.ts";
+import { drawGemOverlayPart, resolveGemCoatPart, validateGemOverlayPart, type GemCoatPart, type GemOverlayPart } from "./gem-parts.ts";
 import { GEM_MOTION_MODULES } from "./gem-motions/index.ts";
 import {
   BLINK,
@@ -56,7 +56,7 @@ import {
   peer,
   ponder,
   Spring,
-} from "./gem-animation";
+} from "./gem-animation.ts";
 
 /**
  * One WebGL context renders every gem avatar on the page.

@@ -1,4 +1,4 @@
-import type { GemMotionVariant } from "./types";
+import type { GemMotionVariant } from "./types.ts";
 
 export const mood: GemMotionVariant = {
   id: "mood",

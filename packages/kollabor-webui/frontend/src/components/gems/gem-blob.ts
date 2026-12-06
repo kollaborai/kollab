@@ -13,7 +13,7 @@ import {
   type BufferGeometry,
 } from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import type { GemCut, GemMaterial } from "./gem-specs";
+import type { GemCut, GemMaterial } from "./gem-specs.ts";
 import { GEM_CUT_MODULES } from "./gem-cuts/index.ts";
 
 /**

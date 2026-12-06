@@ -15,7 +15,7 @@ import { octahedron } from "./octahedron.ts";
 import { cloud } from "./cloud.ts";
 import { person } from "./person.ts";
 
-import type { GemCut } from "../gem-specs";
+import type { GemCut } from "../gem-specs.ts";
 import type { GemCutVariant } from "./types.ts";
 
 export const GEM_CUT_MODULES: Readonly<Record<GemCut, GemCutVariant>> = {

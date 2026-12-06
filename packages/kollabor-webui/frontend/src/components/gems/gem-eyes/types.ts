@@ -1,4 +1,4 @@
-import type { EyeStyle } from "../gem-face";
+import type { EyeStyle } from "../gem-face.ts";
 
 export type EyeVariant = {
   id: EyeStyle;

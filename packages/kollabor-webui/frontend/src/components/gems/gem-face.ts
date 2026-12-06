@@ -6,7 +6,7 @@
  * the hero gem.
  */
 
-import { GEM_EYES } from "./gem-eyes/index";
+import { GEM_EYES } from "./gem-eyes/index.ts";
 
 export type EyeStyle =
   | "pill"

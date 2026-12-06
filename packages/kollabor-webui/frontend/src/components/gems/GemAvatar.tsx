@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import { useGemAppearance, useGemLook, useLookKey } from "./gem-appearance";
 import { GEM_PAD, gemEngine, type GemProps } from "./gem-engine";
 import { captureHeadshot, headshotKey } from "./gem-headshot";
-import { seasonFor, type Aura, type EyeStyle, type FurStyle, type HairStyle, type HatStyle, type Season, type Sparkle } from "./gem-face";
+import { seasonFor, type Aura, type EyeStyle, type FurStyle, type HairStyle, type HatStyle, type Season, type Sparkle } from "./gem-face.ts";
 import { gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
 export type GemAvatarProps = Omit<GemProps, "size" | "lookKey"> & {

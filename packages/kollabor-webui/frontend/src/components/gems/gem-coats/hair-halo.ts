@@ -1,4 +1,4 @@
-import type { CoatDefinition } from "./types";
+import type { CoatDefinition } from "./types.ts";
 
 const style = { mode: 1, length: 0.25, lie: 0, sway: 0.14, clump: 0, fall: 0, bangs: 1, gloss: 0.2, dark: 0.6, tip: 0.1, hairline: 0.35, back: 0.45, strip: 0 } as const;
 

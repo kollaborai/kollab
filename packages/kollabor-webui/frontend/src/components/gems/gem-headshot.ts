@@ -1,6 +1,6 @@
 import type { EngineApi } from "@/api";
-import { GEM_PAD, type GemProps } from "./gem-engine";
-import { seasonFor } from "./gem-face";
+import { GEM_PAD, type GemProps } from "./gem-engine.ts";
+import { seasonFor } from "./gem-face.ts";
 
 // Activity, size and live state do not define a look. A change to them must not
 // overwrite the portrait or cause uploads every time an agent changes state.

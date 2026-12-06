@@ -1,4 +1,4 @@
-import type { EyeVariant } from "./types";
+import type { EyeVariant } from "./types.ts";
 
 export const pill: EyeVariant = {
   id: "pill",

@@ -1,7 +1,7 @@
-import type { Activity, FaceFrame } from "./gem-face";
-import { COAT_KNOBS, type CoatKnobs } from "./gem-face";
-import { coatCrown, coatPress } from "./gem-fur";
-import { GEM_COATS, type CoatStyle } from "./gem-coats/index";
+import type { Activity, FaceFrame } from "./gem-face.ts";
+import { COAT_KNOBS, type CoatKnobs } from "./gem-face.ts";
+import { coatCrown, coatPress } from "./gem-fur.ts";
+import { GEM_COATS, type CoatStyle } from "./gem-coats/index.ts";
 
 export type OverlayPrimitive =
   | { shape: "ellipse"; cx: number; cy: number; rx: number; ry: number; fill: string }

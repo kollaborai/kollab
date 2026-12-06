@@ -5,10 +5,10 @@
  * Tools are summoned out of the gem the way the Gems summon their weapons.
  */
 
-import { frenzy } from "./gem-animation";
-import { BLACK, TAU, WHITE, mix, rgba, type FaceFrame } from "./gem-face";
-import { HELD_VISUALS } from "./gem-held/index";
-import { handAt } from "./gem-held/shared";
+import { frenzy } from "./gem-animation.ts";
+import { BLACK, TAU, WHITE, mix, rgba, type FaceFrame } from "./gem-face.ts";
+import { HELD_VISUALS } from "./gem-held/index.ts";
+import { handAt } from "./gem-held/shared.ts";
 
 const GLYPHS = ["{", "}", ";", "</>", "=>", "()", "0", "1", "[]", "&&"];
 const CODE_COLORS = ["#7ee787", "#79c0ff", "#d2a8ff", "#ffa657"];

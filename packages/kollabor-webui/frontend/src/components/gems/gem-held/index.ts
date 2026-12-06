@@ -1,7 +1,7 @@
-import { heldMagnifier } from "./searching";
-import { heldCommunicator } from "./messaging";
-import { heldSalute } from "./task-salute";
-import { heldClipboard } from "./task-clipboard";
+import { heldMagnifier } from "./searching.ts";
+import { heldCommunicator } from "./messaging.ts";
+import { heldSalute } from "./task-salute.ts";
+import { heldClipboard } from "./task-clipboard.ts";
 
 /** The four activity-held visuals, each joined to its activity and painter. */
 export const HELD_VISUALS = {
