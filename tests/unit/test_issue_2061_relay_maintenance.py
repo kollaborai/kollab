@@ -6,10 +6,12 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 
 from plugins.hub import relay_service
 from plugins.hub.relay_backend import PeerRecord
 from plugins.hub.relay_service import PeerConnection, RelayState
+from tests.unit.test_relay_links import Device, NODE_ID, ORIGIN, link
 
 
 class _Socket:
@@ -112,6 +114,28 @@ async def test_backend_health_keeps_its_ten_second_cadence(monkeypatch):
     assert checks == 2
     assert len(delays) == 2
     assert delays[0] == pytest.approx(10, abs=1e-3)
+
+
+@pytest.mark.asyncio
+async def test_disconnect_refreshes_a_linked_peer_snapshot(monkeypatch):
+    monkeypatch.setattr(relay_service, "ENROLLMENT_RATE_LIMIT", 1000)
+    config = relay_service.RelayConfig(ORIGIN, NODE_ID, dev_in_memory=True)
+    client = TestClient(TestServer(relay_service.create_app(config)))
+    await client.start_server()
+    devices: list[Device] = []
+    try:
+        ana = await Device(client).connect()
+        devices.append(ana)
+        marco = await Device(client).connect()
+        devices.append(marco)
+        await link(ana, marco)
+
+        await marco.disconnect()
+        await ana.until(lambda: not ana.sees(marco))
+    finally:
+        for device in devices:
+            await device.disconnect()
+        await client.close()
 
 
 async def _empty_links(_key: str, _room_keys: frozenset[str]):
