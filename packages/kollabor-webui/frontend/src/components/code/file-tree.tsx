@@ -207,6 +207,7 @@ export function FileTree({
   const [gitStatusError, setGitStatusError] = useState("");
   const gitStatusSeq = useRef(0);
   const treeRequestSeq = useRef(0);
+  const fullTreeLoaded = useRef(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -220,11 +221,13 @@ export function FileTree({
       const raw: unknown = await response.json();
       if (!response.ok) throw new Error(envelopeError(raw, "Could not load this folder."));
       const page = unwrapCodeData<FilePage>(raw);
-      const children = fileNodes(page.entries);
-      setTree((old) => path === workspace
-        ? cursor ? [...old, ...children] : children
-        : replaceChildren(old, path, children, cursor !== null));
-      setNextByPath((old) => new Map(old).set(path, page.next));
+      if (!fullTreeLoaded.current) {
+        const children = fileNodes(page.entries);
+        setTree((old) => path === workspace
+          ? cursor ? [...old, ...children] : children
+          : replaceChildren(old, path, children, cursor !== null));
+        setNextByPath((old) => new Map(old).set(path, page.next));
+      }
       return page;
     } finally {
       setLoadingPaths((old) => {
@@ -266,6 +269,7 @@ export function FileTree({
   const fetchTree = useCallback(async (rootFirst = false) => {
     const requestSeq = ++treeRequestSeq.current;
     const requestGeneration = getCodeSessionGeneration(sessionId);
+    fullTreeLoaded.current = false;
     setLoading(true);
     setError("");
     setLargeTree(false);
@@ -351,6 +355,7 @@ export function FileTree({
         return;
       }
       const data = unwrapCodeData<{ tree?: FileNode[] }>(raw);
+      fullTreeLoaded.current = true;
       setTree(data.tree || []);
       setLargeTree(false);
       setNextByPath(new Map());
