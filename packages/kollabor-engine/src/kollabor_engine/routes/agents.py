@@ -229,14 +229,14 @@ async def _reload_definition_in_running_sessions(
             getattr(session, "workspace", None) or ""
         ) != target_folder:
             continue
-        if getattr(session, "device", ""):
-            skipped += 1
-            continue
         try:
             if scope == "global":
                 active = await session.state.get_active_agent()
                 if getattr(active, "source", "") == "local":
                     continue
+            if getattr(session, "device", ""):
+                skipped += 1
+                continue
             await session.state.reload_agent(name)
             from .sessions import _rebuild_agent_session_prompt
 
