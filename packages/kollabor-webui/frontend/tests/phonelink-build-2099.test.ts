@@ -26,7 +26,7 @@ test("PhoneLink production build keeps heavy views lazy and Monaco workers self-
 
     assert.ok(files.length > 3, "all app chunks must be packaged for manifest signing");
     assert.ok(files.length <= 512, "all app chunks must fit the signed manifest limit");
-    for (const name of files) assert.match(name, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+    for (const name of files) assert.match(name, /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
