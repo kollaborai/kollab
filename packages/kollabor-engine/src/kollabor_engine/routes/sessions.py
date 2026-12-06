@@ -559,6 +559,13 @@ async def create_session(body: CreateSessionRequest, request: Request):
         _release_session_id(session_id)
 
 
+def _replacing_agent(session: Any) -> bool:
+    """An old agent's Restart Agent is starting its replacement, or waits for Try Again."""
+    task = getattr(session, "_restart_task", None)
+    in_flight = task is not None and not task.done()
+    return in_flight or getattr(session, "_outdated_restart_pending", False) is True
+
+
 async def _reap_dead_sessions(handover_store: Any = None) -> None:
     """Drop sessions whose daemon is gone.
 
@@ -568,7 +575,9 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
     whose daemon is dead is not a session — stop reporting it as one.
     """
     registry = get_session_registry()
-    for session_id in [sid for sid, s in registry.items() if not s.alive]:
+    for session_id in [
+        sid for sid, s in registry.items() if not s.alive and not _replacing_agent(s)
+    ]:
         session = registry.pop(session_id, None)
         if session is None:
             continue
