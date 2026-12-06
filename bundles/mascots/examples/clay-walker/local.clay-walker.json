@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "kind": "character",
+  "id": "local.clay-walker",
+  "label": "Clay Walker",
+  "poster": "poster.png",
+  "visual": {
+    "format": "gltf",
+    "model": "body.glb",
+    "frame": { "center": [0, 0.85, 0.36], "size": [3.2, 2.6, 1.8] },
+    "activities": {
+      "idle": { "clip": "Stroll", "loop": true },
+      "thinking": { "clip": "Think", "loop": true },
+      "speaking": { "clip": "Talk", "loop": true },
+      "working": { "clip": "Work", "loop": true },
+      "error": { "clip": "Startled", "loop": false },
+      "offline": { "clip": "Rest", "loop": false }
+    }
+  },
+  "slots": {
+    "headwear": { "profile": "clay-walker.head.v1", "format": "mesh3d", "anchor": "Headwear" }
+  }
+}

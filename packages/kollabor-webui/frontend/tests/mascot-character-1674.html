@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Mascot Host Contract Fixture</title>
+    <style>
+      body { margin: 0; padding: 24px; color: #24232a; background: #f6f4f0; font: 15px/1.4 system-ui, sans-serif; }
+      main { display: flex; gap: 24px; flex-wrap: wrap; }
+      figure { margin: 0; text-align: center; }
+      canvas { display: block; width: 240px; height: 240px; background: #fff; border-radius: 12px; }
+      figcaption { margin-top: 8px; }
+      [data-status] { margin: 0 0 20px; }
+    </style>
+  </head>
+  <body>
+    <p data-status>Loading original mascot assets…</p>
+    <main>
+      <figure><canvas id="stroll" width="240" height="240"></canvas><figcaption>Walking with moving headwear anchor</figcaption></figure>
+      <figure><canvas id="startled" width="240" height="240"></canvas><figcaption>Distinct startled expression</figcaption></figure>
+      <figure><canvas id="puddle" width="200" height="200"></canvas><figcaption>Animated data-only 2D character</figcaption></figure>
+      <figure><canvas id="still" width="180" height="180"></canvas><figcaption>Reduced-motion poster fallback</figcaption></figure>
+      <figure><canvas id="injected" width="180" height="180"></canvas><figcaption>Injected renderer callback</figcaption></figure>
+    </main>
+    <script type="module" src="./mascot-character-1674.fixture.ts"></script>
+  </body>
+</html>
