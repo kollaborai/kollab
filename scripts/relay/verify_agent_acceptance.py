@@ -242,7 +242,12 @@ def verify_manifest(manifest: Any) -> list[str]:
     errors: list[str] = []
     if not _is_object(manifest):
         return ["manifest: expected an object"]
-    if manifest.get("schema_version") != 1:
+    schema_version = manifest.get("schema_version")
+    if (
+        not isinstance(schema_version, int)
+        or isinstance(schema_version, bool)
+        or schema_version != 1
+    ):
         errors.append("manifest: schema_version must be 1")
     if not isinstance(manifest.get("run_id"), str) or not manifest["run_id"].strip():
         errors.append("manifest: run_id is required")
