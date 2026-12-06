@@ -64,7 +64,7 @@ async def test_old_session_invalidation_does_not_kill_replacement_call(monkeypat
     )
     await old_started.wait()
     old_invalidation = asyncio.create_task(
-        manager.invalidate(PHONE, cause="session_replaced")
+        manager.invalidate(PHONE, cause="session_replaced", session=old_session)
     )
     await asyncio.sleep(0)
 
@@ -100,7 +100,9 @@ async def test_failed_open_waiter_is_settled_before_hung_bridge_close(monkeypatc
     session = object()
     opening = asyncio.create_task(manager.open(PHONE, session, OLD_CALL, VOICE, 0))
     await opener_started.wait()
-    invalidation = asyncio.create_task(manager.invalidate(PHONE, cause="session_replaced"))
+    invalidation = asyncio.create_task(
+        manager.invalidate(PHONE, cause="session_replaced", session=session)
+    )
     await asyncio.sleep(0)
     await opener_cancelled.wait()
     await invalidation
