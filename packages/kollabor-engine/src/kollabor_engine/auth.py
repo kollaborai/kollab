@@ -11,6 +11,8 @@ from kollabor_config.config_utils import get_config_directory
 logger = logging.getLogger(__name__)
 
 _current_token: str = ""
+_disk_token_cache_key: tuple[Path, int, int] | None = None
+_disk_token_cache_value = ""
 
 
 def _token_file() -> Path:
@@ -30,14 +32,32 @@ def _token_file() -> Path:
 
 def generate_token() -> str:
     """Generate a new auth token, write to disk, return it."""
-    global _current_token
-    _current_token = secrets.token_urlsafe(32)
+    global _current_token, _disk_token_cache_key
+    token = secrets.token_urlsafe(32)
     token_file = _token_file()
     token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(_current_token)
-    token_file.chmod(0o600)
+    temporary_file = token_file.with_name(
+        f".{token_file.name}.{secrets.token_hex(16)}.tmp"
+    )
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(temporary_file, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(token)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_file, token_file)
+    except BaseException:
+        try:
+            temporary_file.unlink()
+        except OSError:
+            pass
+        raise
+    _current_token = token
+    _disk_token_cache_key = None
     logger.info(f"Engine auth token written to {token_file}")
-    return _current_token
+    return token
 
 
 def get_token() -> str:
@@ -45,24 +65,42 @@ def get_token() -> str:
 
 
 def validate_token(token: str) -> bool:
+    if not token or not token.isascii():
+        return False
     # Bypass auth for tests if env var is set
     if os.environ.get("KOLLAB_ENGINE_BYPASS_AUTH") == "1" and "pytest" in sys.modules:
         return True
     # Check in-memory token first
     if _current_token and secrets.compare_digest(token, _current_token):
         return True
-    # Fallback to reading from disk (handles multi-process scenarios)
+    # Fallback to cached disk token (handles multi-process scenarios).
+    disk_token = _read_disk_token()
+    return bool(disk_token) and secrets.compare_digest(token, disk_token)
+
+
+def _read_disk_token() -> str:
+    """Read and cache the disk token without an exists/read TOCTOU window."""
+    global _disk_token_cache_key, _disk_token_cache_value
     token_file = _token_file()
-    if token_file.exists():
-        disk_token = token_file.read_text().strip()
-        if secrets.compare_digest(token, disk_token):
-            return True
-    return False
+    try:
+        metadata = token_file.stat()
+    except OSError:
+        return ""
+
+    cache_key = (token_file, metadata.st_mtime_ns, metadata.st_size)
+    if cache_key == _disk_token_cache_key:
+        return _disk_token_cache_value
+
+    try:
+        disk_token = token_file.read_bytes().decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+    _disk_token_cache_key = cache_key
+    _disk_token_cache_value = disk_token
+    return disk_token
 
 
 def read_token_from_disk() -> str:
     """Read token from disk (for clients)."""
-    token_file = _token_file()
-    if token_file.exists():
-        return token_file.read_text().strip()
-    return ""
+    return _read_disk_token()
