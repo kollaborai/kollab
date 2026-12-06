@@ -9,6 +9,9 @@ as an explicit manual gap until maintainers verify it and map it to a workflow.
 The inventory test compares candidate file locations with the scanner output, so
 adding, removing or moving a static control requires reviewing that audit. This
 does not discover controls created only at runtime.
+After changing a `.tsx` file, run `npm run inventory:workflow` from
+`packages/kollabor-webui/frontend` to rewrite the candidate list, and review its
+diff as that audit.
 
 ## Running the current browser suites
 
