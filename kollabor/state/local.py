@@ -1018,6 +1018,41 @@ class LocalStateService(StateService):
                 error="Context compaction status unavailable",
             )
 
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        """Update the daemon-owned session override or active loadout value."""
+        plugin = self._event_bus.get_service("context_compaction_plugin") if self._event_bus else None
+        if plugin is None:
+            raise ValueError("Context compaction status unavailable")
+        snapshot = await self.get_context_compaction_snapshot()
+        if not snapshot.available:
+            raise ValueError("Context compaction status unavailable")
+        window = snapshot.model_context_window_tokens
+        if not window:
+            raise ValueError("Context window is unknown")
+        if scope == "session":
+            plugin._context_threshold_override_tokens = tokens
+            return await self.get_context_compaction_snapshot()
+        if scope != "loadout":
+            raise ValueError("scope must be session or loadout")
+
+        name = getattr(self._profile_manager, "active_loadout_name", None)
+        active_profile = getattr(self._profile_manager, "active_profile_name", None)
+        if not isinstance(name, str) or not name:
+            raise ValueError("No active loadout")
+        from kollabor_ai.loadout_manager import LoadoutManager
+
+        manager = LoadoutManager(self._profile_manager, config=plugin.config)
+        loadout = manager._explicit_loadouts().get(name)
+        if loadout is None or loadout.provider_profile != active_profile:
+            raise ValueError("No active loadout")
+        value_k = 0 if tokens is None else round(tokens / 1000)
+        if not manager.update(name, compaction_threshold_k=value_k):
+            raise RuntimeError("Loadout threshold save failed")
+        plugin._context_threshold_override_tokens = None
+        return await self.get_context_compaction_snapshot()
+
     async def get_active_profile(self) -> ProfileSnapshot:
         """Return the currently active profile as a snapshot."""
         try:

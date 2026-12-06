@@ -281,6 +281,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         if "parakeet" in engines
                         else "Local speech recognition with Whisper Base."
                     ),
+                    group="Engines",
                 ),
                 make_field(
                     "tts_engine",
@@ -293,6 +294,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Local synthesis. Selecting VibeVoice prepares its isolated runtime "
                         "and warms the model in the background."
                     ),
+                    group="Engines",
                 ),
                 make_field(
                     "kokoro_voice",
@@ -300,6 +302,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Kokoro Voice",
                     value=preferences["kokoro_voice"],
                     options=list(KOKORO_VOICES),
+                    group="Kokoro",
                 ),
                 make_field(
                     "kokoro_speed",
@@ -309,6 +312,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     min_value=0.5,
                     max_value=2.0,
                     step=0.1,
+                    group="Kokoro",
                 ),
                 make_field(
                     "vibevoice_voice",
@@ -316,6 +320,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "VibeVoice Voice",
                     value=preferences["vibevoice_voice"],
                     options=list(manifest()["tts"]["vibevoice"]["voices"]),
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_prompt",
@@ -326,6 +331,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Optional absolute path to your trusted cached .pt voice prompt. "
                         "Leave blank to use the selected preset."
                     ),
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_model",
@@ -336,6 +342,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Microsoft VibeVoice-Realtime-0.5B or an existing absolute model directory. "
                         "The default model download is pinned."
                     ),
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_device",
@@ -344,6 +351,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     value=preferences["vibevoice_device"],
                     options=["auto", "mps", "cuda", "cpu"],
                     help="Auto uses Apple MPS or CUDA when available, otherwise CPU.",
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_steps",
@@ -353,6 +361,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     min_value=1,
                     max_value=20,
                     step=1,
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_cfg",
@@ -362,6 +371,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     min_value=1.0,
                     max_value=3.0,
                     step=0.1,
+                    group="VibeVoice",
                 ),
                 make_field(
                     "transcription_status",
@@ -372,6 +382,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         f" · {transcription.get('state', 'off')}"
                     ),
                     help=transcription.get("detail", ""),
+                    group="Status and Device",
                 ),
                 make_field(
                     "speech_status",
@@ -382,6 +393,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         f" · {speech.get('state', 'off')}"
                     ),
                     help=speech.get("detail", ""),
+                    group="Status and Device",
                 ),
                 make_field(
                     "microphone",
@@ -392,6 +404,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Voice captures and plays audio on the device running Kollab. "
                         "This panel does not start the microphone."
                     ),
+                    group="Status and Device",
                 ),
                 make_field(
                     "voice_state",
@@ -402,6 +415,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Turn voice on with the microphone button in a chat, or /voice on; "
                         "/voice off, /voice status and /voice retry work in the terminal."
                     ),
+                    group="Status and Device",
                 ),
                 make_field(
                     "preferences_path",
@@ -409,6 +423,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Preferences File",
                     value=display_path(service_root() / "preferences.json"),
                     help="Saved for every chat on this device; independent of Project and Global configuration.",
+                    group="Status and Device",
                 ),
             ],
         },

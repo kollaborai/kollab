@@ -97,7 +97,7 @@ It creates its signing key, starts the relay and serves the signed key file on o
 |---|---|
 | `connect: unknown subcommand '…'` | Check the spelling with `/connect help`. |
 | `connect: codes never go in a command…` | Run `/connect` alone and type the code into the form. |
-| `unknown agent@device: run /connect status to see who is online` | The device is offline or the name is wrong. `/connect status` lists what is reachable. |
+| `unknown agent@device: run /connect status to see who is online` | The device is offline or the name is wrong. `/connect status` lists what is reachable. A failed lookup reports its connection error instead of treating the device as absent. |
 | `…the relay connection restarted after this code was created…` | That code can't be used any more. Press `c` on the `/connect` screen, or run `/connect code`, for a new one. |
 | A device is listed as offline | Kollab has to be running on it. Start it there. |
 | `connect: this window is not connected to its agent daemon; restart kollab` | Quit with `/quit` and start `kollab` again. |

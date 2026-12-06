@@ -407,6 +407,7 @@ def test_a_slow_plain_search_is_cut_short_and_finishes_into_the_cache(monkeypatc
     assert later_partial == []
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_a_stalled_call_gets_a_second_try_beside_it_and_a_4xx_is_final(monkeypatch):
     import threading
 
@@ -429,8 +430,9 @@ def test_a_stalled_call_gets_a_second_try_beside_it_and_a_4xx_is_final(monkeypat
         raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
 
     tries.clear()
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(urllib.error.HTTPError) as missing_error:
         asyncio.run(registry._get_cached("/servers/x%2Fy/versions/latest", missing))
+    missing_error.value.close()
     assert len(tries) == 1
 
     def busy(path):
@@ -438,8 +440,9 @@ def test_a_stalled_call_gets_a_second_try_beside_it_and_a_4xx_is_final(monkeypat
         raise urllib.error.HTTPError(path, 503, "Busy", None, None)
 
     tries.clear()
-    with pytest.raises(urllib.error.HTTPError, match="Busy"):
+    with pytest.raises(urllib.error.HTTPError, match="Busy") as busy_error:
         asyncio.run(registry._get_cached("/servers?search=y", busy))
+    busy_error.value.close()
     assert len(tries) == registry.TRIES  # a 5xx is replaced at once, up to TRIES
 
 
@@ -578,6 +581,7 @@ def test_names_taken_by_another_server_or_a_catalog_entry_move_aside(tmp_path):
     assert servers["weather-jo"]["registry"] == "io.github.jo/weather"  # "weather" is the catalog's
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_add_refuses_what_is_unusable_gone_or_unreachable(tmp_path):
     svc = _service(tmp_path, FakeRegistry([NUGET], statuses={}))
     assert asyncio.run(svc.add("registry:com.microsoft/azure")) == {
@@ -866,6 +870,7 @@ def test_a_reply_that_breaks_off_is_a_failed_call(monkeypatch):
         registry.http_get("/servers?search=x")
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_notes_say_only_what_is_true(tmp_path):
     found = asyncio.run(_service(tmp_path, FakeRegistry([NOTES], overflow=True)).registry_rows("notes zzz"))
     assert found["note"] == (

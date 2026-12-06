@@ -33,6 +33,7 @@ jobs:
     if: github.event_name != 'issue_comment' || github.event.issue.pull_request != null
     name: definition-of-done
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:

@@ -64,7 +64,7 @@ human-only-answer rule, the `invite`/`join` file pairing, and the `K1-…`
 | Model | The network is the hub across machines. A remote agent is a name in the roster; a message to it is a hub message. |
 | Trust | One setting per network: `open` (default), `agents`, `manual`. |
 | Addressing | `agent@device`. Keys and `relay:` addresses never appear in the UI. |
-| Device | One identity per workspace, as today, with a human name. |
+| Device | A computer. Each of its folders joins a network on its own key with a human name; a folder joins its computer's network in one click (`computer-network-membership.md`). |
 | Join code | 8 characters, `XXXX-XXXX`, one device, 5 minutes. See section 8. |
 | Strangers | A knock rings the device for 5 minutes, like a call; the directory passes it through and stores none. Every answer but accept reads `unavailable`. Missed knocks stay on the device, 20 at most. Who may knock: everyone, contacts or nobody. A stranger never gets `open`. Story 5. |
 | Automation | `kollab --hub msg agent@device "text"` from any shell. `hub_cron_add` on top. |
@@ -85,7 +85,8 @@ dedup. `wait="true"` to stop after a message.
 directory (kollabor.ai or your own), a trust level, and devices. The name is
 `<first device name>-net`, for example `laptop-kollab-net`: the device that starts
 the network gives it once, and each device that joins takes it from the signed
-decision that admits it. A device is a workspace identity with a human name. Its agents appear in every other
+decision that admits it. A device is one folder's identity on the network, with a human name; the folders of one
+computer group under that computer (`computer-network-membership.md`). Its agents appear in every other
 device's roster as `agent@device`. A hub message to `agent@device` is
 delivered to that device, wakes that agent, and is observed by the rest of the
 network exactly as a local message is observed by the rest of the hub.
@@ -273,7 +274,7 @@ notice, once per machine, before anyone has typed `/connect`.
 ```
  Connect
 
- This computer is not on a network yet.
+ This folder is not on a network yet.
 
  > Start a new network on kollabor.ai
    Join with a code
@@ -1327,7 +1328,7 @@ document before it merges.
 - **network**: a hub across machines, with a name, a directory and a trust level.
 - **directory**: kollabor.ai or a self-hosted domain: signed key file, relay, enrollment mailbox and knock routing.
 - **relay**: the directory's forwarder for machines that cannot reach each other directly. It sees sealed frames only.
-- **device**: one workspace identity with a human name.
+- **device**: one folder's identity on a network, with a human name. A computer's folders group under it.
 - **agent@device**: how any agent on the network is addressed.
 - **join code**: `XXXX-XXXX`, one device, five minutes.
 - **trust**: `open`, `agents`, `manual`, per network.

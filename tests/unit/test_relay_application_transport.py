@@ -441,17 +441,19 @@ async def test_phone_media_chat_and_close_fit_the_peer_dispatch_budget(pair):
         await asyncio.Event().wait()
 
     right.set_request_handler(handle)
-    # Browser clients have their own admission pool: two app requests, three
-    # media packets and one close/control request must fit without a busy reply.
-    for index in range(6):
+    # Browser clients have their own admission pool: app requests, reads that wait
+    # on streams, three media packets and one close/control request must fit
+    # without a busy reply (the lanes are sized in #2021).
+    budget = transport.MAX_PEER_DISPATCH
+    for index in range(budget):
         await right._handle_frame(encrypted(left, right, "request", {
             "method": "message", "arguments": {"index": index}, "timeout_ms": 30_000,
         }))
-    await until(lambda: len(admitted) == 6)
-    assert len(right._dispatch) == 6
+    await until(lambda: len(admitted) == budget)
+    assert len(right._dispatch) == budget
     with pytest.raises(RelayError, match="busy"):
-        await left.request(right.public_key, "message", {"index": 6})
-    assert len(admitted) == 6
+        await left.request(right.public_key, "message", {"index": budget})
+    assert len(admitted) == budget
 
 
 @pytest.mark.asyncio

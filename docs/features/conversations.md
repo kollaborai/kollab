@@ -62,9 +62,15 @@ conversation at a specific message.
 While reading a long conversation, loading older pages and reconciling compacted history preserves the visible messages and their scroll position.
 If a history refresh fails while saved messages remain visible, the status explains that the saved conversation is shown and offers Retry.
 
+When history cannot load, the error banner's Retry action has a 44px-high hit area on touch screens.
+
 In the Web UI, long assistant and user messages are restored in full when the
 chat reloads. Long tool results keep a preview and load the full result when
 expanded.
+
+Opening a remote agent can take time while its network becomes available. If
+you select another chat while it is opening, the newer selection stays active;
+a late remote-open result or error does not replace it.
 
 ## Branching Conversations
 

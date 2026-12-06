@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Copy } from "lucide-react";
+import { CopyFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { summaryRows, type PanelSummaryRow } from "./panel-model";
@@ -65,7 +65,7 @@ export function PanelSummary({
                   title={`Copy ${row.label}`}
                   onClick={() => void copy(row)}
                 >
-                  <Copy aria-hidden="true" />
+                  <CopyFilled aria-hidden="true" />
                 </Button>
               ) : null}
             </dd>

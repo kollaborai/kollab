@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { OctagonPause } from "lucide-react";
+import { PauseCircleFilled } from "@aliimam/icons";
 import type { EngineApi, PanelDescription } from "@/api";
 import { haltedLine } from "./halted-line";
 
@@ -27,7 +27,7 @@ export function HaltedLine({ api, folder, onOpen }: { api: EngineApi; folder: st
   if (!line) return null;
   return (
     <div className="text-muted-foreground flex items-start gap-2 px-2.5 py-1.5 text-xs" role="status">
-      <OctagonPause className="text-destructive mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <PauseCircleFilled className="text-destructive mt-0.5 size-3.5 shrink-0" aria-hidden />
       <p className="min-w-0 break-words">
         {line.text}.{" "}
         <button

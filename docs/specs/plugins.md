@@ -19,7 +19,7 @@ kollab, and the maintainer, whose PR-chain runner is the first real case.
   asking (#1035).
 - The web UI is one prebuilt bundle (`packages/kollabor-webui/frontend/dist`). Its main-area views are a
   closed list (`SessionView`, `components/shell/SessionPanel.tsx:87`), the right-hand menu rows are
-  hard-coded (MCP Servers, Who Is Online, Settings, Clear History, `SessionPanel.tsx:476`) and daemon
+  hard-coded (MCP Servers, Settings, Clear History, `SessionPanel.tsx:479`) and daemon
   panels are a closed tuple (`PANEL_MODULES`, `kollabor/panels/base.py:45`).
 - The engine (`kollabor_engine`, port 7433) mounts a fixed list of routers (`server.py:344-383`).
 - The configuration menu finds plugin settings with its own scanner, apart from the loader: it walks
@@ -75,7 +75,7 @@ Non-goals:
 Two words keep one meaning everywhere: a **chain** is one PR moving through the stages, and an **agent
 run** is one agent process.
 
-**Right-hand menu.** Each enabled plugin can add rows after Who Is Online, before Settings: an icon, a
+**Right-hand menu.** Each enabled plugin can add rows after MCP Servers, before Settings: an icon, a
 Title Case label and a short count on the right, like MCP Servers' `2/5`. PR Chain shows `PR Chain  4`,
 the chains running now. Hovering shows `4 chains running, 1 chain needs you`; the second part shows
 only when something needs you, and both parts use the singular for 1. When kollab itself knows the

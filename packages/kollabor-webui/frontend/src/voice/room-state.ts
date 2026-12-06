@@ -23,6 +23,11 @@ export type VoiceRoomState = {
   bargedIn: boolean;
   /** The user is speaking right now (LiveKit active speaker). */
   userSpeaking: boolean;
+  /** The local microphone is disabled while the voice session remains live. */
+  micAvailable: boolean;
+  micMuted: boolean;
+  micPending: boolean;
+  micError: string | null;
   error: string | null;
   /** Last applied (generation, sequence), for resuming the event stream. */
   cursor: { generation: number; sequence: number } | null;
@@ -38,6 +43,10 @@ export const initialRoomState: VoiceRoomState = {
   latency: null,
   bargedIn: false,
   userSpeaking: false,
+  micAvailable: false,
+  micMuted: false,
+  micPending: false,
+  micError: null,
   error: null,
   cursor: null,
 };
