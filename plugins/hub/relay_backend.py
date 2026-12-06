@@ -26,6 +26,14 @@ from .device_names import contact_route_hex
 
 logger = logging.getLogger(__name__)
 
+
+def _connection_quota_ip(source_ip: str) -> str:
+    address = ipaddress.ip_address(source_ip)
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/56", strict=False))
+    return str(address)
+
+
 LEASE_SECONDS = 35
 LEASE_RENEW_SECONDS = 10
 ROUTE_TIMEOUT_SECONDS = 3
@@ -153,21 +161,23 @@ class InMemoryBackend:
     async def reserve_connection(
         self, connection_id: str, source_ip: str
     ) -> str | None:
+        quota_ip = _connection_quota_ip(source_ip)
         if len(self.connections) >= self.limits.max_connections_per_node:
             return None
-        if self.source_counts[source_ip] >= self.limits.max_connections_per_source:
+        if self.source_counts[quota_ip] >= self.limits.max_connections_per_source:
             return None
         self.connections[connection_id] = (source_ip, connection_id)
-        self.source_counts[source_ip] += 1
+        self.source_counts[quota_ip] += 1
         return connection_id
 
     async def release_connection(
         self, connection_id: str, source_ip: str, reservation: str | None
     ) -> None:
         if self.connections.pop(connection_id, None) is not None:
-            self.source_counts[source_ip] -= 1
-            if self.source_counts[source_ip] <= 0:
-                del self.source_counts[source_ip]
+            quota_ip = _connection_quota_ip(source_ip)
+            self.source_counts[quota_ip] -= 1
+            if self.source_counts[quota_ip] <= 0:
+                del self.source_counts[quota_ip]
 
     async def register_room(
         self, room_hash: str, member: PeerRecord
@@ -334,16 +344,23 @@ class InMemoryBackend:
                 self.enrollment_rate.pop(key, None)
         self._prune_enrollment_nonces(now)
         return {
-            "rate_sources": len(self.enrollment_rate),
+            "rate_sources": sum(
+                key.startswith("enrollment:") for key in self.enrollment_rate
+            ),
             "nonce_records": self.enrollment_nonce_count,
         }
 
     async def consume_enrollment_rate(
-        self, source_hash: str, *, limit: int, window_ms: int
+        self,
+        source_hash: str,
+        *,
+        limit: int,
+        window_ms: int,
+        rate_scope: str = "enrollment",
     ) -> bool:
         now = time.monotonic()
         slot = int(now * 1000) // window_ms
-        bucket = f"{source_hash}:{slot}"
+        bucket = f"{rate_scope}:{source_hash}:{slot}"
         for key, (_, expires_at) in list(self.enrollment_rate.items()):
             if expires_at <= now:
                 self.enrollment_rate.pop(key, None)
@@ -352,7 +369,8 @@ class InMemoryBackend:
             return False
         if (
             bucket not in self.enrollment_rate
-            and len(self.enrollment_rate) >= ENROLLMENT_MAX_RATE_SOURCES
+            and sum(key.startswith(f"{rate_scope}:") for key in self.enrollment_rate)
+            >= ENROLLMENT_MAX_RATE_SOURCES
         ):
             return False
         self.enrollment_rate[bucket] = (current + 1, now + window_ms / 1000)
@@ -1374,7 +1392,9 @@ class RedisRelayBackend:
             raise RelayBackendError("relay backend is not ready")
         if not await self.owner_valid():
             raise RelayBackendError("relay worker no longer owns its node identity")
-        source_hash = hashlib.sha256(source_ip.encode("ascii")).hexdigest()
+        source_hash = hashlib.sha256(
+            _connection_quota_ip(source_ip).encode("ascii")
+        ).hexdigest()
         lease_ms = LEASE_SECONDS * 1000
         node_key = self._node_quota_key(self.node_id)
         ip_key = self._ip_key(source_hash)
@@ -1695,14 +1715,19 @@ class RedisRelayBackend:
             raise RelayBackendError("relay lease renewal failed") from exc
 
     async def consume_enrollment_rate(
-        self, source_hash: str, *, limit: int, window_ms: int
+        self,
+        source_hash: str,
+        *,
+        limit: int,
+        window_ms: int,
+        rate_scope: str = "enrollment",
     ) -> bool:
         try:
             result = await self._redis.eval(
                 _CONSUME_ENROLLMENT_RATE,
                 2,
-                self._enrollment_rate_key(source_hash),
-                self._enrollment_rate_index_key(),
+                self._enrollment_rate_key(source_hash, rate_scope),
+                self._enrollment_rate_index_key(rate_scope),
                 limit,
                 window_ms,
                 source_hash,
@@ -2408,12 +2433,14 @@ class RedisRelayBackend:
         return "kollab:relay:enrollment:{mailbox}:active-offers"
 
     @staticmethod
-    def _enrollment_rate_key(source_hash: str) -> str:
-        return f"kollab:relay:enrollment:{{mailbox}}:rate:{source_hash}"
+    def _enrollment_rate_key(source_hash: str, rate_scope: str = "enrollment") -> str:
+        prefix = "" if rate_scope == "enrollment" else f"{rate_scope}:"
+        return f"kollab:relay:enrollment:{{mailbox}}:rate:{prefix}{source_hash}"
 
     @staticmethod
-    def _enrollment_rate_index_key() -> str:
-        return "kollab:relay:enrollment:{mailbox}:rate-sources"
+    def _enrollment_rate_index_key(rate_scope: str = "enrollment") -> str:
+        suffix = "" if rate_scope == "enrollment" else f":{rate_scope}"
+        return f"kollab:relay:enrollment:{{mailbox}}:rate-sources{suffix}"
 
     @staticmethod
     def _enrollment_nonce_key(principal_hash: str) -> str:

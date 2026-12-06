@@ -109,10 +109,10 @@ where this document disagrees), the code is 8 characters from a 32-symbol
 alphabet (`0-9 A-Z` without `I L O U`), shown as `XXXX-XXXX`, typed in either
 case with the dash optional -- 40 bits, one device, five minutes, single use.
 Because the offer id is no longer inside the code, the joining device also
-derives a lookup tag, `HMAC-SHA256(key = lookup-domain || canonical relay
-origin, msg = the code's secret)`, and sends it to the relay's
-`/relay/v1/enrollment/lookup` route to resolve the offer id; the issuer
-registers a hash of the same tag at offer-creation time. The relay stores
+derives a lookup tag with `scrypt(code secret, salt = sha256(lookup-domain ||
+canonical relay origin))` and the verifier's work parameters, and sends it to
+the relay's `/relay/v1/enrollment/lookup` route to resolve the offer id; the
+issuer registers a hash of the same tag at offer-creation time. The relay stores
 hashes of both the lookup tag and the verifier, never the code or the tag
 itself, and burns the offer -- deleting it outright -- after 5 failed lookups
 or proofs from any source, returning the same generic error a missing or
