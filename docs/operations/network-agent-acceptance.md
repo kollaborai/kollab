@@ -97,7 +97,7 @@ not infer missing commit SHAs or artifact hashes from run IDs.
    A valid manifest prints `PASS agent-network acceptance evidence is
    complete`. Store the verifier output with the restricted run evidence.
 
-## Current-source identity
+## Current-source acceptance
 
 Before launching each source participant, record the source commit, whether the
 worktree is clean, and the source tree state. For a clean tree, the commit SHA
@@ -116,11 +116,12 @@ named commit. Preserve this source identity record with the private run
 evidence. If any participant cannot be tied to the recorded source identity,
 source acceptance was not established.
 
-## Installed-package identity
+## Installed-package acceptance
 
 Install the package into a fresh, isolated environment on each participant using
-the exact release artifact under test. Record the distribution name and version,
-wheel filename and SHA-256, source or index, and installation command. Verify the
+the exact release artifact under test. Record the distribution name and
+distribution version, wheel filename and SHA-256, source or index, and
+installation command. Verify the
 installed metadata and executable path from each environment; record the command
 output and hashes of the redacted evidence. For a non-wheel artifact, record its
 exact filename, format, and SHA-256 instead.
