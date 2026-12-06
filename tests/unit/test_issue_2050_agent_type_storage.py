@@ -228,3 +228,13 @@ def test_missing_base_file_and_provider_only_section_rejected(store):
     base.unlink()
     with pytest.raises(ValueError):
         store.get(item["slug"])
+
+
+def test_below_keeps_a_name_one_level_under_its_root(tmp_path):
+    from kollabor_agent.agent_types import _below
+
+    assert _below(tmp_path, "alpha") == tmp_path / "alpha"
+    assert _below(tmp_path, "role@openai.md") == tmp_path / "role@openai.md"
+    for name in ("", ".", "..", "../alpha", "alpha/beta", "/etc/passwd"):
+        with pytest.raises(ValueError):
+            _below(tmp_path, name)
