@@ -284,6 +284,8 @@ class EngineSession:
         self._pending_permissions: Dict[tuple[str, str], Dict[str, Any]] = {}
         # None until an event or status request establishes the current turn state.
         self._turn_in_progress: Optional[bool] = None
+        self._active_turns: set[tuple[str, str]] = set()
+        self._unidentified_active_turns = 0
         self._active_turn_task: Optional[asyncio.Task] = None
         self._event_task: Optional[asyncio.Task] = None
         self._facts_task: Optional[asyncio.Task] = None
@@ -1473,6 +1475,14 @@ class EngineSession:
 
                 elif etype == "turn_start":
                     self._turn_in_progress = True
+                    request_id = event.get("request_id")
+                    turn_id = event.get("turn_id")
+                    if request_id is not None or turn_id is not None:
+                        self._active_turns.add(
+                            (str(request_id or ""), str(turn_id or ""))
+                        )
+                    else:
+                        self._unidentified_active_turns += 1
                     if event.get("generation") is None:
                         continue
                     # ACP can start another prompt while the prior completion
@@ -1488,7 +1498,19 @@ class EngineSession:
                         # This admitted request was cancelled before a native
                         # turn started; it has no history or usage to count.
                         continue
-                    self._turn_in_progress = False
+                    request_id = event.get("request_id")
+                    turn_id = event.get("turn_id")
+                    if request_id is not None or turn_id is not None:
+                        turn_key = (str(request_id or ""), str(turn_id or ""))
+                        if turn_key in self._active_turns:
+                            self._active_turns.discard(turn_key)
+                        elif not self._active_turns and self._unidentified_active_turns:
+                            self._unidentified_active_turns -= 1
+                    elif self._unidentified_active_turns:
+                        self._unidentified_active_turns -= 1
+                    self._turn_in_progress = bool(
+                        self._active_turns or self._unidentified_active_turns
+                    )
                     self.total_turns += 1
                     self.total_input_tokens += int(event.get("input_tokens", 0) or 0)
                     self.total_output_tokens += int(event.get("output_tokens", 0) or 0)
