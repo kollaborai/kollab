@@ -1,4 +1,4 @@
-# Per-Agent MCP Servers and Plugin Settings
+# Per-Agent MCP Servers and Session Plugin Settings
 
 Issue: #2129  
 Status: Draft  
@@ -6,94 +6,352 @@ Owner: Engine + Web UI
 
 ## Problem
 
-Agent Settings and Agent Type designs expose MCP server and plugin choices, but the engine has no effective per-agent contract for them. MCP definitions and plugin configuration are currently shared across sessions.
+Agent Settings and Agent Type designs show MCP server and plugin choices, but
+the engine currently shares MCP configuration and plugin instances across
+sessions. The current session MCP name list is applied after daemon spawn and
+does not constrain discovery. Plugin IDs have no session-level consumer today.
+Persisting those fields alone would show controls that do not control runtime
+behavior.
 
 ## Goal and non-goals
 
-Let an agent definition choose the MCP servers and session-scoped plugin features a new chat starts with, with defaults from its assigned Agent Type. The agent field wins over the type default, as for tools and skills. Running chats keep their launch-time settings until restart.
+For a newly created chat, resolve MCP selection from the agent, then its Agent
+Type, then the workspace's enabled MCP definitions. Start only the resulting
+configured servers. Capture that selection and its resolved definitions for
+the life of the daemon. A session-aware plugin feature may be selected per
+agent; process-wide plugin lifecycle and settings stay process-wide.
 
-Here, per-agent plugin settings mean the set of plugin IDs enabled for that agent's session. Plugin instances, hooks, services, global enablement, and arbitrary plugin configuration remain process-wide; a plugin must honor session context for its session-level feature to vary by agent. No plugin reload, separate process per agent, or general plugin sandbox is specified.
+The first supported plugin selection is Context Compaction, after its hook
+callbacks read the per-session selection. Plugin IDs that have not implemented
+that API remain visible as read-only with the reason “Runs for the whole
+Kollab process.” They cannot be toggled per agent. This spec does not promise
+per-agent plugin installation, hook/service shutdown, plugin config values,
+arbitrary plugin isolation, or process-wide plugin enablement changes.
+
+Running chats retain their daemon-owned launch snapshot through engine attach
+and engine restart/adoption. Explicit MCP connect/disconnect controls remain
+live session overrides. They do not rewrite the launch selection. MCP reload
+reconnects from the session's captured definitions; it does not reread shared
+configuration or agent/type fields. Prompt rebuild does not change either
+selection.
 
 ## What people see
 
-Agent Settings adds `MCP Servers` and `Plugins` tabs to select server names and per-session plugin IDs. The Agent Type editor adds `MCP Servers` and `Plugin Defaults` groups. Both show catalog-backed choices. The UI marks a running chat as using its launch-time settings after an edit. Existing global plugin enablement and plugin value editors remain in their current settings surfaces.
+Agent Settings has MCP Servers and Plugins tabs; Agent Type has MCP Servers
+and Plugin Defaults groups. Each editable group has two modes: **Use defaults**
+(stored null) and **Select specific** (stored array; may be empty). For MCP,
+the choices are the workspace-aware effective catalog. For plugins, the first
+release exposes only session-aware plugin features; unsupported process
+plugins are read-only and explain why.
 
-The approved prototype has tabs `mcp-servers` and `plugins` with selectable rows (`AgentSettings.tsx:18-36,538-541`) and Agent Type Defaults groups (`AgentSettings.tsx:473-483`; file at `git show 02c627a26:packages/kollabor-webui/frontend/src/proto/AgentSettings.tsx`). The controls are backed by `agent.json.mcp_servers`, `agent.json.plugins`, and the corresponding `type.json` fields. Show no unbacked control.
+Rows show configured selection separately from runtime connection status.
+Unknown/stale values remain visible as unavailable and can be removed. A
+catalog load failure has an error and retry state; it is never rendered as an
+empty catalog. When a value is null, the UI explains the inherited source.
+Reset returns an override to **Use defaults**. An explicit empty selection is
+shown as **Select specific — none** and means none.
+
+The session panel shows the captured launch selection and any live connect or
+disconnect overrides. Editing an agent/type never changes an existing chat.
+New-chat failure reports the unavailable server or startup error and leaves no
+registered session/owner record behind.
+
+The approved prototype supplies tabs and binary selectable rows
+(`git show 02c627a26:packages/kollabor-webui/frontend/src/proto/AgentSettings.tsx:18-36,538-541`)
+and type groups (`:473-483`). Those rows are visual starting points only: the
+implementation must add mode/reset controls and supported/read-only states;
+the binary selection alone cannot represent null versus `[]`.
 
 ## Contract
 
 ### Current behavior and research
 
-- MCPIntegration reads workspace `.kollab/mcp` before global config directories and loads the `servers` map from `mcp_settings.json`; local entries override global entries (`packages/kollabor-agent/src/kollabor_agent/mcp_integration.py:768-808,900-933`). Engine CRUD uses global `~/.kollab/mcp/mcp_settings.json` (`packages/kollabor-engine/src/kollabor_engine/routes/mcp.py:27-29,93-110`).
-- Session creation reads `agent.json.mcp_servers`, appends them to request names, and passes the list to `EngineSession` (`packages/kollabor-engine/src/kollabor_engine/routes/sessions.py:286-307,360-365,493-500`). Non-empty lists are enabled; empty lists do not apply an allowlist, and unknown names are skipped (`packages/kollabor-engine/src/kollabor_engine/session.py:384-397,655-677`). `/mcp` edits shared config and reloads the current runtime (`kollabor/commands/mcp_command.py:561-605,745-752`). The session panel row opens status and connect/disconnect controls (`packages/kollabor-webui/frontend/src/components/shell/SessionPanel.tsx:669-677,760-775,907-919`).
-- Plugin discovery loads classes from the process plugin directory (`packages/kollabor-plugins/src/kollabor_plugins/discovery.py:316-380,472-498`). Factory enablement is `plugins.<id>.enabled`, and enabled classes are instantiated and initialized at app startup (`packages/kollabor-plugins/src/kollabor_plugins/factory.py:100-125,186-204`; `packages/kollabor-plugins/src/kollabor_plugins/base.py:63-95`). Built-in values use global config; package values live in `~/.kollab/plugin-data/<id>/values.json` (`packages/kollabor-engine/src/kollabor_engine/routes/plugins.py:345-417`; `packages/kollabor-plugins/src/kollabor_plugins/settings.py:94-148,191-231`).
-- The approved prototype presents both tabs and both type-default groups as selectable rows (`AgentSettings.tsx:18-36,473-483,526-541`; see the `git show` path above).
+- `MCPIntegration` initializes local paths first but loads global config first
+  and local config second, so local values override same-name global values
+  (`packages/kollabor-agent/src/kollabor_agent/mcp_integration.py:768-808`).
+  Discovery connects enabled configured servers and independently scans local
+  manifests (`:981-1044`). Engine `/mcp` CRUD reads the global
+  `~/.kollab/mcp/mcp_settings.json` by default
+  (`packages/kollabor-engine/src/kollabor_engine/routes/mcp.py:27-29,93-110`);
+  it is not a workspace catalog.
+- Session creation currently appends agent MCP names to caller names
+  (`packages/kollabor-engine/src/kollabor_engine/routes/sessions.py:286-307,360-365`),
+  spawns the daemon, then tries to enable names; unknown names are logged and
+  ignored (`packages/kollabor-engine/src/kollabor_engine/session.py:319-397,659-677`).
+  That path neither implements an allowlist nor fails creation. Attaching can
+  add names and reload (`routes/sessions.py:367-415`); session connect adds a
+  name and reloads (`:1787-1825`). `/mcp reload` reloads shared configuration
+  (`kollabor/commands/mcp_command.py:561-605`).
+- Plugin discovery/factory constructs enabled plugin instances for the process
+  (`packages/kollabor-plugins/src/kollabor_plugins/discovery.py:316-380,472-498`,
+  `factory.py:100-125,186-204`; `base.py:63-95`). Context Compaction checks
+  global config when registering hooks and during callbacks
+  (`plugins/context_compaction_plugin.py:513-553,1655-1672`); it does not yet
+  consult session selection. The engine plugin settings route saves built-in
+  settings with the global default, while the shared helper supports both
+  local and global save targets (`packages/kollabor-engine/src/kollabor_engine/routes/plugins.py:383-417`,
+  `packages/kollabor-plugins/src/kollabor_plugins/settings.py:94-148`).
 
-### Fields and resolution
+### Stored values and precedence
 
-`agent.json` may contain `mcp_servers` and `plugins`, each null/omitted or an array of unique strings. Null/omitted means no agent override; `[]` selects none; a non-empty array selects exactly those names. `mcp_servers` contains configured server names; `plugins` contains plugin IDs eligible for this session. This follows the agent-over-type rule for `tools` and `skills` (#1677 `docs/specs/agent-definition-api.md:44-56`; #2050 `docs/specs/agent-types.md:31,67`).
+`agent.json` and `type.json` may store `mcp_servers` and `plugins` as `null`
+or arrays of unique strings. For each field independently:
 
-`type.json` may contain nullable `mcp_servers` and `plugins` default arrays. Missing/null means no type default; `[]` means select none. New types default both fields to null. Use these field names, not `default_mcp_servers` or `default_plugins`; their location makes them type defaults.
+- omitted on a definition write means unchanged, following
+  `docs/specs/agent-definition-api.md:50-56`;
+- explicit null clears the agent override; for a type, null means no type
+  default;
+- an array, including `[]`, is an explicit selection and replaces the lower
+  precedence value;
+- the agent array wins, then the assigned type array, then the field's runtime
+  fallback.
 
-Resolve each field independently: agent array, else type array, else today's workspace/process behavior. If neither value is set, MCP uses the workspace's currently enabled effective definitions; plugins retain globally enabled process behavior. Caller-supplied session MCP names remain additive. An explicit MCP selection, including `[]`, is an allowlist and excludes other enabled workspace servers. Reject duplicates on writes.
+MCP fallback is the names of enabled definitions in the workspace's effective
+catalog, including global definitions overridden by workspace-local
+definitions. An explicit MCP array is an exact allowlist, not additive with
+caller-supplied `CreateSessionRequest.mcp_servers`. When an agent or type
+selection is effective, caller-supplied names must be a subset of it or
+creation returns `400`; when selection is inherited from the workspace,
+caller-supplied names are likewise limited to that effective enabled set and
+do not add names. `[]` therefore starts none. A selected configured server
+starts even if its shared config says `enabled: false`: selection is the
+session's explicit opt-in and does not change the shared enabled value.
 
-The plugin list gates only session-aware features that consult session context. It does not unload a plugin or disable process hooks, services, global `plugins.<id>.enabled`, or arbitrary plugin setting values. Those cannot vary by agent in the shared process; plugins without session-aware behavior retain process-wide behavior. The UI must state this limit and cannot claim it disables process lifecycle.
+The plugin fallback is the process's currently enabled plugin features. The
+per-session `plugins` selection filters only plugins/features registered as
+session-aware. In the first implementation that is Context Compaction, mapped
+to the canonical plugin ID `context_compaction`; prototype IDs are not runtime
+IDs. A disabled process plugin cannot be enabled by an agent. A missing,
+disabled, or unsupported plugin ID is reported unavailable, never silently
+treated as selected behavior. Unsupported process-wide plugins are not
+included in writable choices.
 
-### Routes, validation, and session snapshot
+New agents and types store null for these two fields. Unknown array values may
+be read and removed. For compatibility with the Agent Definition API, an
+unrelated edit must not fail solely because an existing stored value is now
+stale; supplied values are validated, and selecting or changing a value is
+validated according to the catalog rules below. Keep `tools`, `skills`,
+`sections`, copy-on-write, and type precedence rules from
+`agent-definition-api.md` and `agent-types.md` unchanged. In particular, null
+versus empty, omitted-property behavior, lock order, and missing-type fallback
+remain those specs' contracts.
 
-Extend `GET /agents/bundles/{name}` with stored `mcp_servers` and `plugins` (null without an override) and effective values when a type is assigned. Extend `PUT /agents/bundles/{name}/definition` to merge either field, preserve omitted and unknown metadata, and treat explicit null as clearing the override; arrays including `[]` store the exact selection. Keep #1677 `scope`, `workspace`, bundled copy-on-write, and type-lock-before-definition-lock rules. Validate agent overrides against the assigned type before publishing.
+### Catalogs, writes, and stale values
 
-Extend Agent Type create/read/update/restore routes and snapshots with both fields. GET normalizes missing old-snapshot fields to null. Create without `copy_from` defaults them to null; with `copy_from`, omitted fields inherit and supplied fields replace. PUT null means no type default. Keep #2050 version checks, immutable snapshots, atomic publish, and per-type lock.
+Add `GET /mcp/catalog?workspace=<absolute-folder>` returning
+`{servers:[{name,source,enabled,selected_available}],count}`. It merges the
+workspace `.kollab/mcp/mcp_settings.json` over global
+`~/.kollab/mcp/mcp_settings.json` using the runtime precedence, and includes
+valid configured entries regardless of their enabled flag. It does not execute
+servers or enumerate manifest-only discoveries; only configured definitions
+can be selected by name. `source` is `project` or `global`; `selected_available`
+means the named definition currently resolves in this workspace. Invalid
+workspace is `400`, malformed/unreadable catalog is `500`, and auth errors
+retain the engine's existing `401` behavior. Existing `/mcp` CRUD remains
+global by default.
 
-Validate list shape, strings, duplicates, and unknown MCP server/plugin names before writing; return `400` without mutation. Resolve MCP names from the requested workspace's effective local-over-global definitions and plugin IDs from the engine plugin catalog. Do not silently accept unknown names. Other errors follow existing conventions: missing agent/type `404`, stale type version `409`, storage/read failure `500`.
+Agent definition reads return stored `mcp_servers` and `plugins` (null when no
+override), plus `effective_mcp_servers`, `effective_plugins`, and
+`unavailable:{mcp_servers:[...],plugins:[...]}` for the requested workspace.
+The response keeps existing `type_missing`, `layer`, and editable fields. For
+a missing assigned type, use the #2050 untyped fallback: retain agent overrides;
+where absent, MCP falls back to workspace enabled servers and plugins to
+process-enabled session-aware features. Set `type_missing: true` and expose
+those resolved values. Corrupt type data is `500`, not a missing-type fallback.
 
-At session start, resolve the definition and one type snapshot under the type lock, then pass immutable effective selections to the session. Start exactly the resolved MCP allowlist; when both values are absent, preserve today's enabled workspace set. Capture plugin IDs in session context for session-aware consumers. An edit never mutates a running chat's captured lists. Show: “Changes apply to new chats. This chat keeps the settings it started with; restart it to use these changes.”
+Definition writes extend `PUT /agents/bundles/{name}/definition` with the two
+optional fields, retaining `scope` and `workspace`. Validate new agent MCP
+names against the effective catalog for the request workspace, for either
+global or project scope; validate new plugin IDs against the process plugin
+catalog and session-aware capability registry. A global or project Agent
+Type is workspace-independent: its POST/PUT/restore accepts syntactically
+valid names without validating workspace availability. Its GET response may
+include `unavailable` for an optional workspace query, and agent definition
+reads always calculate availability in their requested workspace. Therefore a
+project-only MCP name can be stored as a type default and appears unavailable
+outside that project. Copying a type copies its values without rewriting
+them. Unrelated agent/type edits and restores preserve stale values; an
+explicit replacement is checked as above. Return `400` with
+`{"detail":"..."}` for malformed or newly selected invalid names, without
+partial writes. This permits stale values to be inspected and repaired.
+
+Extend type POST with optional `mcp_servers` and `plugins`. Without `copy_from`,
+omitted fields are null; with `copy_from`, omitted fields inherit exactly and
+provided fields replace them. GET returns both normalized fields (null for
+old snapshots lacking them), and may return per-workspace `unavailable` when
+`workspace` is given. PUT requires the complete editable type body defined in
+`docs/specs/agent-types.md:46`, plus `mcp_servers` and `plugins`; omitted fields
+are `400`, explicit null means no type default, and arrays replace. Preserve
+`base_version`, snapshot, lock, response, and `{"detail":"..."}` error
+contracts from #2050. Restore takes only `{base_version}` and path `{n}` as
+specified in `agent-types.md:48`, has no workspace parameter, and restores
+stale names as stored; it validates shape and uniqueness, not workspace
+availability. GET/restore and unrelated writes never silently discard stale
+names.
+
+### Session launch, snapshot, attach, and live controls
+
+Before spawning the daemon, the engine resolves the agent and one Agent Type
+snapshot, resolves MCP definitions for the checked workspace, and validates
+all requested names. The daemon spawn contract carries the tri-state source
+selection and immutable resolved MCP definition objects. Discovery applies the
+selection before any configured-server connection or local-manifest scan;
+manifest-only servers are not eligible for per-agent selection and must not be
+started in this mode. With an explicit list, only those names may connect.
+With inherited selection, the effective enabled configured set is captured
+and only those definitions may connect. Reload uses captured definitions and
+the same allowlist. No code path may first perform unrestricted discovery and
+filter afterward.
+
+Keep the launch snapshot in daemon-owned persistent session state and expose it
+through the daemon RPC used by `EngineSession.adopt`; an engine restart or
+reattach reads this snapshot rather than resolving edited agent/type files.
+Attach to an existing `session_id` does not merge request, agent, type, or
+workspace defaults and does not reload MCP. Explicit session connect/disconnect
+routes may mutate a separate live override set; they report that set alongside
+the immutable launch snapshot. `/mcp reload` reconnects the live effective set
+using the snapshot definitions plus explicit live overrides. It must not
+re-read shared definitions. Session prompt rebuild changes neither set.
+
+Extend `GET /sessions/{id}/mcp` with `launch_selection` (the captured stored
+selection, null for inherited), `launch_servers` (the resolved launch names),
+`live_overrides:{connected:[name],disconnected:[name]}`, and
+`servers:{<name>:{status,tool_count,error?}}`. These names do not expose
+connection commands, environment values, or credentials. Extend the session
+metadata response with `plugin_features_launch:[id]` so the UI can compare
+captured plugin selection with current agent edits. Existing connection status
+remains separate from configured selection.
+
+Before daemon creation, an unknown selected name returns `409` with
+`{"detail":"MCP servers unavailable: <names>"}`; a caller-supplied name
+outside the resolved set is `400`. If connection startup fails after daemon
+spawn, creation fails with `503` and
+`{"detail":"MCP startup failed: <names>"}`; shut down the daemon, release
+the reserved session ID, and remove owner/persistence records.
+The response distinguishes configured selection from connection status;
+selection does not imply successful connection. No partial session is
+registered. An individual server with no tools is a startup failure for an
+explicit selection. Errors retain the engine's normal `{"detail":"..."}`
+shape. A UI retry can remove an unavailable item or use the catalog to repair
+its definition; it must not silently broaden selection.
+
+### Session-aware plugin API
+
+Introduce a session context field `enabled_plugin_features: frozenset[str]`
+on hook events, propagated from daemon session launch through
+`packages/kollabor-events/src/kollabor_events/models.py` and
+`executor.py`, and provided by `packages/kollabor-engine/src/kollabor_engine/session.py`
+and the daemon's event construction. `HookExecutor` exposes a helper to ask
+whether its owning plugin feature is enabled for that event. Missing context
+for non-session engine uses follows the global plugin setting. Per-agent
+settings cannot unregister shared hooks or stop services.
+
+Context Compaction's pre/post/error/tool-boundary hooks use the helper before
+doing compaction work, and its session state remains isolated by session ID.
+Its canonical ID is `context_compaction`; the UI displays “Context
+Compaction.” The engine plugin catalog marks entries with
+`session_aware:true|false` and a reason; only `true` entries are writable in
+agent/type selections. Any plugin without an explicit implementation of the
+session context contract is false/read-only. Process-level global disablement
+still disables the plugin for all sessions.
+
+### Failure modes
+
+- Invalid payload, duplicate name, invalid scope/workspace: `400`, no partial
+  write.
+- Unknown MCP name at new-chat launch: `409` with unavailable names; a caller
+  name outside an otherwise valid selection is `400`; do not start a broader
+  set.
+- Configured MCP process fails to start or returns no tools: `503`, failed
+  server names, daemon cleanup, no registered session.
+- A definition becomes stale after save: retain and expose it as unavailable;
+  launch fails until corrected. Unrelated edits and restores remain possible.
+- Missing assigned type: apply #2050's untyped fallback and preserve agent
+  overrides. Corrupt/unreadable type/catalog: `500`; never treat corruption as
+  absence or empty selection.
+- Engine attach/adoption: recover the daemon-owned launch snapshot and live
+  overrides; never apply newly edited defaults.
+- Plugin absent, globally disabled, or not session-aware: expose unavailable
+  or read-only reason; do not imply it has been disabled per agent.
+- Catalog read failure: show retry/error state; never convert it to an empty
+  list or save a widened selection.
 
 ## Scenarios
 
-- Agent list (including `[]`) wins; otherwise a type list (including `[]`) wins; otherwise current workspace/process behavior applies.
-- An explicit MCP list starts only its configured names; unknown names fail before save or start.
-- A session-aware plugin feature can vary by agent; process-wide hooks/services and global setting values cannot.
-- Edits during a chat leave its launch snapshot in place until restart, and the UI explains this.
-
-## Failure modes
-
-- Invalid shape, non-string entry, duplicate, or unknown name: `400`, no write.
-- Unknown type/section on definition update: `400`, no partial metadata write; stale type `base_version`: `409`, current snapshot intact.
-- Missing/corrupt type data or unreadable MCP/plugin catalog: return an error; do not widen access or silently use an empty set.
-- Server removed between save and launch: fail with a clear unavailable-server error; do not start a wider set.
-- Plugin removed or globally disabled before launch: report it unavailable and omit it from session participation; do not install or enable it.
-- Publish failure: `500`, clean temporary state when possible, keep prior data usable.
-- Edit after launch: keep the current snapshot and report restart is required.
+- If an agent value is null and its type value is `[]`, then that feature is
+  explicitly disabled, not inherited.
+- If both agent and type MCP values are null, then the engine captures enabled
+  definitions from that workspace's effective catalog at launch.
+- If a caller supplies an MCP name outside the resolved selection, then
+  creation returns `400` before spawning a daemon.
+- If a configured selected MCP server is disabled globally but starts
+  successfully, then it connects only in that session and global config stays
+  disabled.
+- If a server name was stored from one project and is absent in another,
+  reads show it unavailable, unrelated saves preserve it, and launch in the
+  second project returns `409` naming it.
+- If the assigned type folder is missing, then `type_missing:true` is returned,
+  agent overrides remain effective, and absent overrides use the normal
+  workspace/process fallback. Corrupt type data returns `500`.
+- If an existing session is attached after an agent edit, then the daemon
+  retains its original launch snapshot. A user connect/disconnect changes only
+  its live override set; reload reconnects using frozen definitions.
+- If Context Compaction is removed from a session-aware selection, its hooks
+  skip compaction for that session while other sessions retain their own
+  selections. An unsupported process plugin remains visibly process-wide.
+- If the selected MCP process fails after daemon spawn, then the engine shuts
+  down that daemon and returns `503` without leaving a session record.
 
 ## Decisions
 
-- Field names are `mcp_servers` and `plugins` in agent and type data, matching the existing agent MCP key and prototype rows.
-- Null/omitted means inherit; `[]` means none, preserving an explicit off state.
-- Explicit MCP lists are exact allowlists so an empty choice can exclude workspace defaults.
-- Plugin selection means session participation only; process lifecycle and arbitrary config remain process-wide because plugins initialize once per process.
-- Validate against current catalogs and reject stale names instead of silently widening runtime behavior.
-- Snapshot at start and require restart after edits, following #1677.
+- **Selection fields and null rules — Marco, #2129 issue and #1677/#2050
+  contracts:** use `mcp_servers` and `plugins`; omitted definition-write
+  properties remain unchanged, null clears/inherits, and `[]` is explicit
+  none. This matches existing definition merge semantics and preserves an
+  explicit empty selection.
+- **Exact MCP selection and caller names — Marco, #2129 scope; engine
+  implementation to enforce:** request names do not add to an explicit
+  selection. Exact allowlists are necessary for the UI's “none” state to mean
+  none and prevent excluded servers from starting.
+- **Workspace-specific validation — Engine + Web UI contract:** agent writes
+  validate against the request workspace; global Agent Types retain names
+  independent of any one workspace. Stale values stay inspectable and
+  repairable because types are shared across projects.
+- **Plugin scope — Engine + Web UI contract:** only registered
+  session-aware features can vary per agent. Shared hook/service lifecycle
+  remains process-wide because plugin factories initialize instances for the
+  process.
+- **First supported plugin — implementation prerequisite:** Context
+  Compaction is the first selectable feature because its hooks can be gated by
+  the event's session context; other plugins remain read-only until they
+  implement the same API.
+- **Launch and live state — Marco, #1677 running-chat decision extended to
+  MCP/plugin state:** agent/type edits affect new chats; deliberate session
+  connect/disconnect remains an explicit live override. Engine attach and
+  reload cannot rewrite the launch snapshot.
+- **Missing type — accepted #2050 contract:** behave as untyped, preserve agent
+  overrides, report `type_missing`, and warn once at session start. Corruption
+  remains an error so it cannot widen selection silently.
 
 ## Test plan
 
-No tests are run for this specification-only change. Add red-first tests before each phase:
+No tests are run for this specification-only change. Before each implementation
+phase, add and first run the named tests red. In PR CI, run every changed Python
+test file in required suites 20 times as required by `AGENTS.md`. Each phase's
+done-when is checked against its listed tests and runtime evidence.
 
-1. **Engine storage and routes.** Files: `packages/kollabor-agent/src/kollabor_agent/agent_types.py`, `packages/kollabor-engine/src/kollabor_engine/routes/agents.py`, `packages/kollabor-engine/src/kollabor_engine/routes/agent_types.py`. Test: `packages/kollabor-engine/tests/test_issue_2129_agent_mcp_plugins_routes.py`. Done when nullable fields round-trip through snapshots and scoped definition routes with validation and copy-on-write.
-2. **Session start.** Files: `packages/kollabor-engine/src/kollabor_engine/routes/sessions.py`, `packages/kollabor-engine/src/kollabor_engine/session.py`, MCP/plugin session context wiring. Test: `packages/kollabor-engine/tests/test_issue_2129_agent_mcp_plugins_sessions.py`. Done when precedence, exact MCP selection, fallback, and immutable running snapshots pass.
-3. **Agent Settings tabs.** Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`, `packages/kollabor-webui/frontend/src/api.ts`, session launch-time status UI. Test: `packages/kollabor-webui/frontend/tests/agent-mcp-plugins-2129.test.tsx`. Done when tabs edit/display engine-backed values and explain restart behavior.
-4. **Agent Type editor groups.** Files: Agent Type editor component and `packages/kollabor-webui/frontend/src/api.ts`. Test: `packages/kollabor-webui/frontend/tests/agent-type-mcp-plugins-2129.test.tsx`. Done when groups save, load, restore, and show catalog-backed choices.
+1. **MCP catalog and stored fields.** Files: `packages/kollabor-engine/src/kollabor_engine/routes/mcp.py`, `routes/agents.py`, `routes/agent_types.py`, `packages/kollabor-agent/src/kollabor_agent/agent_types.py`, and the definition/type API clients. Test: `tests/unit/test_issue_2129_agent_mcp_plugins_routes.py`. Cover global/local precedence, source scope, stale values, unrelated edits, copy, full PUT, old snapshots, restore and `{"detail":"..."}` errors. **Done when** all stored/effective/unavailable shapes and workspace/global-vs-project validation cases pass without partial writes.
+2. **MCP launch and recovery.** Files: `packages/kollabor-engine/src/kollabor_engine/routes/sessions.py`, `session.py`, `daemon_pool.py`; daemon `SpawnRequest`/startup and state RPC in `packages/kollabor-agent/src/kollabor_agent/process_manager.py`, `kollabor/daemon.py`, `kollabor/state/handlers.py`, `kollabor/state/local.py`, `kollabor/state/remote.py`; and `packages/kollabor-agent/src/kollabor_agent/mcp_integration.py`, `native_tools_handler.py`. Test: `tests/unit/test_issue_2129_agent_mcp_plugins_sessions.py`. Cover no discovery side effects for empty selection, disabled selected server, configured and manifest paths, pre-spawn validation, startup failure cleanup, no-tools, attach, live connect/disconnect, reload, engine re-adoption and frozen definitions. **Done when** no excluded MCP process starts on any discovery/reload path, failed launches leave no owned session, and adoption returns the original launch and live snapshots.
+3. **Session-aware plugin context.** Files: `packages/kollabor-events/src/kollabor_events/models.py`, `executor.py`; daemon/session context and event creation in `kollabor-engine` and `kollabor/state`; `plugins/context_compaction_plugin.py`; plugin capability catalog in `packages/kollabor-plugins/src/kollabor_plugins/registry.py` and engine `routes/plugins.py`. Test: `tests/unit/test_issue_2129_agent_mcp_plugins_context.py`. Cover selected/unselected Context Compaction across concurrent sessions, missing context fallback, globally disabled plugin, and unsupported plugin read-only metadata. **Done when** only the selected session suppresses Context Compaction work and unsupported process plugins cannot be persisted as per-agent toggles.
+4. **Agent and Agent Type UI.** Depends on #2050 Phase B editor/API being merged; #2129 itself depends only on #2050 Phase A storage/routes. Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx` (including its Agent Type editor), `packages/kollabor-webui/frontend/src/api.ts`, and `packages/kollabor-webui/frontend/src/components/shell/SessionPanel.tsx`. Tests: `packages/kollabor-webui/frontend/tests/agent-mcp-plugins-2129.test.tsx` and `agent-type-mcp-plugins-2129.test.tsx`. Cover null/empty/selected/reset, inherited source, unavailable removal, catalog retry, read-only plugin reason, stale chat launch snapshot, and failed new-chat feedback. **Done when** UI states round-trip through routes and visibly distinguish stored choice, availability, connection status, and captured session state.
+5. **Release acceptance.** Test file: the issue-named suites above; no additional test file. Run an engine integration session and Web UI flow under tmux: create global and project agents/types, launch in both workspaces, verify excluded MCP processes never start, force a startup failure and confirm cleanup, edit then attach/reload and compare snapshots, and toggle Context Compaction in two concurrent sessions. Sweep CLI `/mcp` reload/connect/disconnect, engine create/attach/rebuild, MCP catalog/CRUD, Agent Settings, Agent Type editor and session panel. **Done when** the recorded evidence shows the same selection and failure semantics across all surfaces and all required repeated test runs pass.
 
 ## Docs and changelog fragment
 
-Update this spec as phases land; add `changes/2129.feature.md` in the implementation PR. Feature PRs do not edit `CHANGELOG.md`.
+Update this spec as phases land. The implementation PR that changes user-visible
+behavior adds `changes/2129.added.md`; feature PRs do not edit `CHANGELOG.md`.
 
 ## Open questions
 
-### Questions with defaults
-
-- **Should `plugins` name process plugins or session-aware features?** Default: store process plugin IDs, apply them only to session-aware behavior, and make no claim that shared hooks/services are disabled.
-- **Does empty MCP selection inherit workspace servers?** Default: no; empty selects none and null/omitted inherits.
-- **Do caller MCP names override agent/type values?** Default: remain additive, preserving the current request contract.
-- **Are unknown plugin IDs preserved like unknown tools/skills?** Default: reject, because the UI selects from the current catalog and validation is required.
-- **Can arbitrary plugin values vary per agent?** Default: no; current storage and initialization are process-wide. A session-aware setting API would need its own schema and runtime contract.
+None. The #2050 Phase B dependency applies only to the UI implementation phase;
+engine storage and session behavior can proceed after #2050 Phase A.
