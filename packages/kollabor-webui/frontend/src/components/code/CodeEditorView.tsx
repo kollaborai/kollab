@@ -25,6 +25,8 @@ export interface CodeEditorViewProps {
   /** The session's device ("" for this computer). Tabs opened on another device are dropped like tabs from another folder. */
   device?: string;
   workspace: string;
+  /** Whether this kept-mounted view is currently shown. */
+  active?: boolean;
   /** "code" shows files, search and settings in the sidebar; "git" shows the git panel there. Same editor panes either way. */
   mode?: "code" | "git";
   /** True when the agent now runs the engine version after a daemon_outdated response. */
@@ -174,6 +176,7 @@ function CodeEditorFolder({
   sessionId,
   device = "",
   workspace,
+  active = true,
   mode = "code",
   daemonNotice,
   folderSource,
@@ -291,6 +294,7 @@ function CodeEditorFolder({
             <GitPanel
               sessionId={sessionId}
               workspace={workspace}
+              active={active}
               daemonNotice={daemonNotice}
               onOpenFile={(absPath) => void openFileInActivePane(workspace, absPath)}
               onOpenDiff={(absPath, headContent) => void openWorkspaceDiff(workspace, absPath, headContent)}

@@ -10,6 +10,10 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
 
+The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
+requests pause while the view or browser tab is hidden. Requests run one at a time and are cancelled when the view is
+hidden or closed. Git history loads when the Log tab is opened.
+
 Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
 continued with **Load more**.
 
