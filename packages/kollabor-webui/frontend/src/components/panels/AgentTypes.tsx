@@ -199,7 +199,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">System Prompt Sections</h2><p className="text-muted-foreground mt-1 text-xs">Shared sections included in this agent type.</p></div>
           <div className={segmentedTrack} role="group" aria-label="Prompt provider variant">{["all", ...sectionProviders].map((provider) => <Button key={provider} type="button" variant="ghost" size="sm" aria-pressed={providerVariant === provider} onClick={() => setProviderVariant(provider)} className={segmentedItem(providerVariant === provider)}>{provider === "all" ? "All Providers" : provider}</Button>)}</div>
         </div>
-        <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
+        {orderedSections.length ? <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
           {orderedSections.map((section, index) => {
             const selectedSection = draft.enabled_sections.includes(section.id);
             const editing = sectionEdit?.id === section.id;
@@ -222,7 +222,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
               </div>
             </div>;
           })}
-        </div>
+        </div> : null}
         <Button type="button" size="sm" variant="secondary" className="w-fit" onClick={addSection}>Add Section</Button>
       </section>
       <section className="grid gap-4 pt-4">
