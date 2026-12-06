@@ -134,7 +134,7 @@ APP_PROTOCOL = "kollab-phonelink-app/1"
 # read). Named to the phone so those waits never hold up its other requests (#2021). With the
 # four call packets they add up to relay_client.MAX_PEER_DISPATCH.
 PHONE_REQUEST_LANES = {"normal": 4, "stream": 12}
-APP_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+APP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SEEN_SAVE_SECONDS = 60
 
 

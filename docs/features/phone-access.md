@@ -150,6 +150,11 @@ built files) and runs it from a verified copy.
   before running anything. A wrong key, a changed file list or serial, a
   changed file, a malformed list or an older serial than the copy already on
   the phone is refused with a plain message and nothing runs.
+- **Loading.** The signed app starts with chat and its stylesheet. Code,
+  Terminal and other split views load their signed ES modules from the paired
+  computer when opened. The phone checks and caches each module before it runs;
+  Monaco workers are bundled inline so they also work from the verified module
+  URLs.
 - **Fingerprint.** Both screens show the host key's fingerprint
   (`XXXX-XXXX-XXXX-XXXX-XXXX`) beside a 12-character pairing code. Compare both
   before approving.
