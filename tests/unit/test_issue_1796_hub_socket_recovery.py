@@ -33,7 +33,6 @@ async def test_replaced_socket_is_rebound_without_unlinking_a_live_listener(
     monkeypatch.setattr(messenger, "get_socket_dir", lambda: socket_dir)
     owner = _server(socket_dir, "lapis")
     await owner.start()
-    original = owner.socket_path.stat()
 
     owner.socket_path.unlink()
     replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -42,8 +41,8 @@ async def test_replaced_socket_is_rebound_without_unlinking_a_live_listener(
 
     assert not owner.socket_path_matches_bound_socket()
     await owner.reconnect_if_socket_path_changed()
-    rebound = owner.socket_path.stat()
-    assert (rebound.st_dev, rebound.st_ino) != (original.st_dev, original.st_ino)
+    # Linux reuses freed inode numbers, so the rebound socket may get the old one back.
+    # The connect below proves the rebind: the replacement socket was closed and accepts nothing.
 
     reader, writer = await asyncio.open_unix_connection(str(owner.socket_path))
     writer.close()
