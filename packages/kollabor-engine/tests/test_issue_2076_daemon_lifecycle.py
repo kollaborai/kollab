@@ -94,6 +94,7 @@ async def test_stop_failure_does_not_make_closed_handle_live_again():
 
     async def close_then_fail():
         handle._closed = True
+        handle._transport_closed = True
         raise PermissionError("SIGTERM denied")
 
     handle.close = close_then_fail
