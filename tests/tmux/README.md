@@ -125,9 +125,19 @@ agents (paid model calls) and write conversation logs and vault entries there.
 - A spec that sets `HOME` inside its own command (the usual throwaway-`HOME`
   idiom) keeps it, and keeps its own project folders.
 - When the spec ends the runner runs `--hub stop all`, then stops every
-  process whose environment carries that `HOME` (daemons outlive the tmux pane),
-  removes leftover socket files and the project's empty socket directory, and
-  deletes the directory.
+  process whose environment carries that `HOME` (daemons outlive the tmux pane).
+  Graceful shutdown handles its own sockets. The subsequent filesystem check
+  is read-only: it never deletes shared Hub sockets, presence records, or runtime
+  directories, even if a record claims its PID is absent. Presence records cannot
+  prove socket ownership. A remaining project directory under `HOME/.kollab/projects`
+  or the project's hashed socket directory (including an empty one) preserves
+  `HOME` for diagnosis. Symlinks in any path component, non-directory components,
+  or unreadable paths also preserve `HOME`. Only a HOME without project state
+  and without its shared runtime directory is automatically deleted.
+  The warning prints the retained HOME. After inspecting its evidence and
+  independently establishing that no process owns its runtime resources, remove
+  that run's leftover state manually; automatic shared-state pruning is outside
+  this cleanup's scope.
   `KOLLAB_TMUX_KEEP=1` keeps the tmux session and the `HOME`.
 - `KOLLAB_WEBUI_HOSTS` (the developer's VPN address) is dropped from the app
   command and every `shell` step, so a web UI a spec starts listens on
@@ -143,7 +153,8 @@ A script that starts kollab without the runner (`phase_4_5_smoke.sh`,
 `lib/isolated_home.sh` for the same rules: `isolated_home_setup` makes the
 seeded throwaway `HOME` and project root, `$ISOLATED_ENV` prefixes the app
 command, `isolated_run` runs any other command that reads kollab state, and the
-cleanup stops every process carrying that `HOME`. A new script that starts
+cleanup stops every process carrying that `HOME` and applies the same read-only
+Hub state check before discarding it. A new script that starts
 kollab uses it too, never a bare `python main.py`.
 
 ### Free Ports and Own Processes
