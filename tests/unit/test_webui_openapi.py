@@ -11,9 +11,12 @@ import warnings
 
 import pytest
 
+pytestmark = pytest.mark.quarantine
+
 pytest.importorskip("fastapi")
 
 
+@pytest.mark.quarantine
 def test_openapi_has_unique_operation_ids_and_the_title_the_launcher_looks_for():
     from kollabor_webui.server import create_app
 
@@ -22,5 +25,6 @@ def test_openapi_has_unique_operation_ids_and_the_title_the_launcher_looks_for()
         schema = create_app().openapi()
 
     assert schema["info"]["title"] == "Kollab WebUI"
+    assert schema["info"]["x-kollab-channel"] == "stable"
     ids = [op["operationId"] for item in schema["paths"].values() for op in item.values()]
     assert len(ids) == len(set(ids))

@@ -212,16 +212,16 @@ and live rooms. Other engines refuse PhoneLink management while it is held.
 The durable local approval pin is authoritative; startup restores its transport
 approval before connecting, including after interruption between the two saves.
 
-The isolated host accepts only `phone_session` and `phone_http` requests from
-its locally approved key. `phone_session` exchanges ephemeral Curve25519 keys
-inside the normal authenticated NaCl envelopes. The Box shared key, protocol
-name and both relay session IDs derive distinct SHA-256 phone-to-host and
-host-to-phone SecretBox keys. Session changes erase those keys and cancel owned
-HTTP exchanges. Each encrypted inner packet has a monotonic sequence number.
-Neither method enters the agent messaging or config-sync handler.
+The isolated host accepts PhoneLink requests from its locally approved key.
+`phone_session` exchanges ephemeral keys inside authenticated NaCl envelopes.
+Current peers negotiate hybrid X25519 and ML-KEM-768 and send a single-encrypted
+push channel through the existing relay message route. The
+[PhoneLink push transport contract](phonelink-pq-mux-transport.md) describes
+the key schedule and frame bounds. A session change cancels the owned streams
+and retires its packet keys.
 
 `phone_http` carries bounded start/write/run/read/cancel operations. Bodies are
-limited to 8 MiB; negotiated chunks are at most 160 KiB, while legacy peers
+limited to 8 MiB; negotiated chunks are at most 24 KiB, while legacy peers
 retain 8 KiB. The host coalesces headers with the first body read only when the
 phone advertises that capability. Each phone has 16 outstanding HTTP exchanges
 and 16 queued output events per exchange. Relay limits remain in force. Headers
@@ -238,7 +238,7 @@ capabilities and chunk size. Missing or unsupported capabilities retain the
 legacy 8 KiB, uncompressed protocol and separate start/run/read sequence. When
 negotiated, an inner JSON packet is prefixed `KLPZ1` and gzip-compressed only if
 that makes it smaller; either peer rejects decompressed packets above 256 KiB.
-The maximum negotiated HTTP chunk is 160 KiB. PhoneLink application payloads
+PhoneLink application payloads
 are bounded at 320 KiB, relay ciphertext at 448 KiB, and relay frames at 512
 KiB. Ordinary relay application messages remain limited to 24 KiB.
 

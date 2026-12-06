@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, QrCode, Smartphone } from "lucide-react";
+import { TickCircleFilled, CopyFilled, ScanFilled, MobileFilled } from "@aliimam/icons";
 import type { EngineApi, PhoneLinkOffer, PhoneLinkState } from "@/api";
-import { errorText } from "@/api";
+import { ApiError, errorText } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HoverHelp } from "@/components/ui/hover-help";
@@ -13,19 +13,23 @@ type PhoneLinkPanelProps = {
   onOpenNetwork: () => void;
 };
 
+/** Phones are linked and removed on the computer itself; every other device gets this instead of the setup steps. */
+function ManagedOnComputer() {
+  return (
+    <section className="grid w-full gap-3 px-6 py-6">
+      <h3 className="text-lg font-semibold">
+        Manage PhoneLink on Your Computer
+      </h3>
+      <p className="text-muted-foreground text-sm">
+        Open PhoneLink in Kollab on your computer to link or remove phones.
+      </p>
+    </section>
+  );
+}
+
 export function PhoneLinkPanel(props: PhoneLinkPanelProps) {
-  if (window.location.pathname.startsWith("/relay/v1/phone/")) {
-    return (
-      <section className="grid w-full gap-3 px-6 py-6">
-        <h3 className="text-lg font-semibold">
-          Manage PhoneLink on Your Computer
-        </h3>
-        <p className="text-muted-foreground text-sm">
-          Open PhoneLink in Kollab on your computer to link or remove phones.
-        </p>
-      </section>
-    );
-  }
+  if (window.location.pathname.startsWith("/relay/v1/phone/"))
+    return <ManagedOnComputer />;
   return <DesktopPhoneLinkPanel {...props} />;
 }
 
@@ -44,6 +48,8 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
+  // The web UI answers 403 to a device that is not the computer (#1901); asking again cannot change that.
+  const [elsewhere, setElsewhere] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<"yes" | "failed" | "">("");
   const [now, setNow] = useState(Date.now());
@@ -61,7 +67,10 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
           setLoadError("");
         }
       } catch (reason) {
-        if (mine === epoch.current) setLoadError(errorText(reason));
+        if (mine !== epoch.current) return;
+        if (reason instanceof ApiError && reason.status === 403)
+          setElsewhere(true);
+        else setLoadError(errorText(reason));
       } finally {
         loading.current = false;
       }
@@ -69,6 +78,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
     [api],
   );
   useEffect(() => {
+    if (elsewhere) return;
     void load();
     const poll = window.setInterval(() => {
       setNow(Date.now());
@@ -78,7 +88,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
       epoch.current += 1;
       window.clearInterval(poll);
     };
-  }, [load]);
+  }, [load, elsewhere]);
   useEffect(() => {
     if (
       offer &&
@@ -100,20 +110,20 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
   useEffect(() => setCopied(""), [offer?.id]);
   const expired = Boolean(offer && now / 1000 >= offer.expires_at);
   const phones = state?.phones ?? [];
+  if (elsewhere) return <ManagedOnComputer />;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
       <section
         aria-label="PhoneLink"
         className="grid w-full min-w-0 gap-5 pb-3"
       >
         <div className="min-w-0">
-          <h3 className="text-lg font-semibold">PhoneLink</h3>
-          <p className="text-muted-foreground mt-1 text-sm">
+          <p className="text-muted-foreground text-sm">
             Open this computer’s Kollab app on your phone. Your agents keep
             running on this computer.
           </p>
         </div>
-        <ol className="grid list-decimal gap-6 pl-5 text-sm xl:grid-cols-3">
+        <ol className="grid max-w-2xl list-decimal gap-5 pl-5 text-sm marker:text-muted-foreground">
           <li className="min-w-0 pl-1">
             <div className="grid min-w-0 flex-1 gap-3">
               <div>
@@ -128,7 +138,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                 <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
                   <Input
                     aria-label="Phone name"
-                    placeholder="Phone name (optional)"
+                    placeholder="Phone Name (Optional)"
                     value={name}
                     maxLength={48}
                     disabled={busy || !state}
@@ -145,7 +155,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                       })
                     }
                   >
-                    <QrCode aria-hidden="true" />
+                    <ScanFilled aria-hidden="true" />
                     {busy ? "Creating Code…" : "Link a Phone"}
                   </Button>
                 </div>
@@ -188,7 +198,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                           className="focus-visible:ring-ring focus-visible:ring-[3px]"
                         >
                           <a href={offer.link} target="_blank" rel="noopener noreferrer">
-                            <Smartphone aria-hidden="true" />
+                            <MobileFilled aria-hidden="true" />
                             Open on This Phone
                           </a>
                         </Button>
@@ -203,9 +213,9 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                           }
                         >
                           {copied === "yes" ? (
-                            <Check aria-hidden="true" />
+                            <TickCircleFilled aria-hidden="true" />
                           ) : (
-                            <Copy aria-hidden="true" />
+                            <CopyFilled aria-hidden="true" />
                           )}
                           {copied === "yes" ? "Copied" : "Copy Link"}
                         </Button>

@@ -98,18 +98,26 @@ reports the release, so the two never install it at once.
 ## Nightly Builds
 
 `.github/workflows/nightly.yml` runs at 09:00 UTC and on manual dispatch, on
-`main` only. When main's head has no `nightly-*` tag yet and its `ci/tests`
-check passed, it stamps `X.Y.(Z+1).devYYYYMMDDHHMM` into
-every pyproject, every `kollabor-*` constraint and the frontend `package.json`
-(`scripts/nightly_version.py --stamp`; build only, never committed). It then
-builds the four binaries with the same `build_binary.py --expect-version` smoke
-test that releases run, and publishes them as a prerelease tagged
-`nightly-<version>`. The release-tag ruleset protects `v*`, so nightly tags never
-use that form. The workflow keeps the newest 14 nightlies. Desktop apps and PyPI
-are not built nightly.
+`main` only. When main's head has no complete `nightly-*` release yet and its
+`ci/tests` check passed, it stamps `X.Y.(Z+1).devYYYYMMDDHHMM` into the Python,
+frontend, and Tauri desktop versions (`scripts/nightly_version.py --stamp`;
+build only, never committed). It calls the same cross-platform workflow as a
+stable release to build CLI binaries, macOS apps, Linux packages, and the
+Windows installer from that source commit. Packages and runtimes report the
+same nightly version. Each artifact has a SHA-256 sidecar; the release includes
+source commit, test check, and workflow run provenance. The release remains a
+draft until the complete manifest and provenance pair upload, so retries can
+finish partial uploads without making them installable. The release-tag
+ruleset protects `v*`, so nightly tags never use that form. The workflow keeps
+the newest 14 nightlies. PyPI is not built nightly.
 
-`kollabor.updates.include_prereleases` is the nightly channel, honored only by
-the single-file binary (`running_binary()` set, `app_launcher()` unset). The
+`kollabor.updates.include_prereleases` is the CLI nightly channel, honored only
+by the single-file binary (`running_binary()` set, `app_launcher()` unset).
+macOS desktop apps follow the channel named by their installed version: stable
+apps query only stable releases, while nightly apps select only complete nightly
+desktop releases and verify the package checksum, provenance checksum, and
+tagged source commit before installing. A failed post-swap verification
+restores the prior app. The
 update cache saves the release tag and prerelease flag alongside the version,
 and a cache from the other channel is refetched. Older caches without those
 metadata fields use the stable `v<version>` and non-prerelease defaults. With

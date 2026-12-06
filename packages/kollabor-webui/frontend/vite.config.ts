@@ -116,6 +116,20 @@ function kollabCanonicalChangelogPlugin(): Plugin {
   };
 }
 
+// @aliimam/icons builds every icon in one file, each as a forwardRef call plus a displayName assignment, and is
+// not marked side-effect free, so the bundle kept every icon (+5 MB). Drop the displayName lines and mark the
+// calls pure so only imported icons ship (#1940).
+const aliimamIconsTreeshake: Plugin = {
+  name: "aliimam-icons-treeshake",
+  transform(code, id) {
+    if (!/@aliimam\/icons\/dist\/index\.mjs/.test(id)) return null;
+    return {
+      code: code.replace(/^\w+\.displayName = "\w+";$/gm, "").replace(/= (React\d*\.forwardRef\()/g, "= /* @__PURE__ */ $1"),
+      map: null,
+    };
+  },
+};
+
 // `phone-loader` and `phone-app` are the two halves of PhoneLink's page. The
 // loader is the only code a directory serves; the app is served by the user's
 // own computer and run only after its signature checks out (scripts/build.mjs).
@@ -124,7 +138,7 @@ const PHONE_BUILDS: Record<string, { entry: string; name: string; plugins: Plugi
   "phone-app": {
     entry: "src/phonelink/app-main.tsx",
     name: "KollabPhoneApp",
-    plugins: [kollabCanonicalChangelogPlugin(), phoneLearnMedia(true), react(), tailwindcss()],
+    plugins: [kollabCanonicalChangelogPlugin(), phoneLearnMedia(true), react(), tailwindcss(), aliimamIconsTreeshake],
   },
 };
 
@@ -135,6 +149,17 @@ export default defineConfig(({ mode }) => {
     ...mainConfig,
     plugins: phone.plugins,
     publicDir: false,
+    ...(mode === "phone-app"
+      ? {
+          resolve: {
+            ...mainConfig.resolve,
+            alias: {
+              ...(mainConfig.resolve?.alias as Record<string, string>),
+              "livekit-client": path.resolve(frontendDir, "src/phonelink/livekit-phone-stub.ts"),
+            },
+          },
+        }
+      : {}),
     define: {
       __APP_VERSION__: __APP_VERSION__,
       ...(mode === "phone-app"
@@ -157,7 +182,7 @@ export default defineConfig(({ mode }) => {
 });
 
 const mainConfig = defineConfig({
-  plugins: [kollabCanonicalChangelogPlugin(), phoneLearnMedia(false), react(), tailwindcss(), pluginRuntimePlugin()],
+  plugins: [kollabCanonicalChangelogPlugin(), phoneLearnMedia(false), react(), tailwindcss(), pluginRuntimePlugin(), aliimamIconsTreeshake],
   base: "./",
   define: {
     __APP_VERSION__: __APP_VERSION__,
@@ -167,6 +192,9 @@ const mainConfig = defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(frontendDir, "./src"),
+      // @aliimam/icons 1.1.3 names `main: dist/index.cjs` but never ships that file, so Node-style resolution
+      // (vitest) fails. Point at the ESM build it does ship.
+      "@aliimam/icons": path.resolve(frontendDir, "node_modules/@aliimam/icons/dist/index.mjs"),
     },
   },
   build: {

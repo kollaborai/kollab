@@ -14,6 +14,7 @@ import shlex
 import shutil
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -286,6 +287,8 @@ class AppsService:
         try:
             servers, overflow, errors = await registry.search(q, self.registry_get)
         except (OSError, ValueError) as exc:
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
             return {
                 "query": q,
                 "rows": [],
@@ -320,6 +323,9 @@ class AppsService:
         if errors:
             reason = registry.describe_error(errors[0])
             note = " ".join(filter(None, [f"Part of the search failed ({reason}), so this list may be short.", note]))
+            for error in errors:
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
         return {"query": q, "rows": rows, "note": note}
 
     async def registry_app(self, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -339,6 +345,8 @@ class AppsService:
             try:
                 app, row = await self.registry_app(name)
             except (OSError, ValueError) as exc:
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
                 raise ValueError(
                     f"Could not load {name} from the MCP Registry: {registry.describe_error(exc)}"
                 ) from exc
@@ -690,6 +698,8 @@ class AppsService:
         try:
             app, row = await self.registry_app(name)
         except (OSError, ValueError) as exc:
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
             return _result(False, f"Could not load {name} from the MCP Registry: {registry.describe_error(exc)}")
         if row["state"] != "available":
             return _result(

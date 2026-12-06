@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { File as FileIcon } from "lucide-react";
+import { DocumentFilled as FileIcon } from "@aliimam/icons";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
 import { cn } from "@/lib/utils";
 import { useEditorStore } from "@/components/code/editor-store";

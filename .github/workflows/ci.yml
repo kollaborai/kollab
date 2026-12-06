@@ -29,6 +29,7 @@ jobs:
   tests:
     name: ci/tests (${{ matrix.shard.gem }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +44,7 @@ jobs:
           - { index: 2, gem: coral }
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -52,7 +53,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           # Matrix legs need separate caches; otherwise they race to save one key.
           cache-suffix: ${{ github.job }}-${{ matrix.shard.gem }}
@@ -163,13 +164,14 @@ jobs:
   heavy_tests:
     name: ci/tests (heavy ${{ matrix.lane }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         lane: [a, b]
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -178,7 +180,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: ${{ github.job }}-${{ matrix.lane }}
 
@@ -227,12 +229,13 @@ jobs:
   supporting_tests:
     name: ci/tests (support, python)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       webui: ${{ steps.pick.outputs.webui }}
       voice: ${{ steps.pick.outputs.voice }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -265,7 +268,7 @@ jobs:
           cat "$lanes" >> "$GITHUB_OUTPUT"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: ${{ github.job }}
 
@@ -305,14 +308,15 @@ jobs:
     needs: [supporting_tests]
     if: needs.supporting_tests.outputs.voice == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: ${{ github.job }}
 
@@ -333,6 +337,7 @@ jobs:
     needs: [supporting_tests]
     if: needs.supporting_tests.outputs.webui == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -344,16 +349,16 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,setup-guide,slash-command-catalog,whats-new
+            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
-            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot
           - lane: notices
             suites: learn-notices,learn-retries
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -367,6 +372,10 @@ jobs:
         working-directory: packages/kollabor-webui/frontend
         run: npm ci --no-audit --no-fund
 
+      - name: Install Chromium for browser acceptance
+        working-directory: packages/kollabor-webui/frontend
+        run: npx playwright-core install --with-deps chromium
+
       - name: Run web UI tests
         if: matrix.lane == 'core'
         working-directory: packages/kollabor-webui/frontend
@@ -375,10 +384,6 @@ jobs:
           node scripts/check-test-discovery.mjs
           npx vitest run
           node --test $(node scripts/node-test-files.mjs)
-
-      - name: Install Chromium for browser acceptance
-        working-directory: packages/kollabor-webui/frontend
-        run: npx playwright-core install --with-deps chromium
 
       - name: Install virtual display for headed browser acceptance
         if: matrix.lane == 'core'
@@ -420,9 +425,10 @@ jobs:
     name: ci/tests (repeat changed tests)
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -432,7 +438,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: ${{ github.job }}
 
@@ -446,7 +452,7 @@ jobs:
       - name: Repeat changed Python test files
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20
+        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)"
 
       # The voice suite needs its own pinned environment (as in support_voice_tests);
       # it is installed only when a voice test changed.
@@ -460,7 +466,7 @@ jobs:
               --with livekit==1.1.20 --with livekit-agents==1.8.8 \
               --with livekit-plugins-silero==1.8.8 --with onnxruntime==1.30.0 \
               --with livekit-local-inference==0.2.7 \
-              python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --suites packages/kollabor-voice/tests
+              python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)" --suites packages/kollabor-voice/tests
           else
             echo "No changed voice test files; nothing to repeat."
           fi
@@ -469,9 +475,10 @@ jobs:
     name: ci/quarantine
     continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -480,7 +487,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: ${{ github.job }}
 
@@ -525,6 +532,7 @@ jobs:
     needs: [tests, heavy_tests, supporting_tests, support_voice_tests, support_webui_tests, repeat_changed_tests]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail unless every required test job passed
         env:
@@ -562,8 +570,9 @@ jobs:
   standards-check:
     name: ci/standards-check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           # Depth 2 keeps the PR merge commit's parents, so the changelog check can diff against the base.
           fetch-depth: 2
@@ -575,7 +584,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: ${{ github.job }}
 
@@ -601,8 +610,9 @@ jobs:
 
       - name: Check changelog entries
         # Entries live in changes/<issue>.<section>.md, so two PRs never conflict on CHANGELOG.md
-        # (#855). A PR may not edit either changelog copy unless its branch starts with release/
-        # or changelog/. On a PR the checkout is the merge commit, so HEAD^1 is the base.
+        # (#855). Release and repair branches may edit the changelog copies; generated merge-flow
+        # batch branches preserve that allowance only when the root project version changes. On a PR the
+        # checkout is the merge commit, so HEAD^1 is the base.
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_BRANCH: ${{ github.head_ref }}
@@ -616,8 +626,9 @@ jobs:
   security-scan:
     name: ci/security-scan
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -644,8 +655,9 @@ jobs:
   binary-smoke:
     name: ci/binary-smoke
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -654,7 +666,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: ${{ github.job }}  # one cache per job, see ci.yml
 

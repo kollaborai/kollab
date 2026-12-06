@@ -150,6 +150,7 @@ def _ingest_remote_rows(
 
     Rows are the ``agents`` a daemon's ``network_status`` answered: ``name``,
     ``device``, ``handle``, optional ``state``/``workspace``/``device_id``,
+    ``computer`` (the device row a joined folder sits under),
     ``agent_type`` (the bundle it runs), a harness agent's ``harness``/``acp_waiting`` and the ``current_tool``
     ({name, type}) the agent runs now, which its sidebar gem acts out.
     This device's own row is skipped (the sidebar's local group is its own).
@@ -170,7 +171,9 @@ def _ingest_remote_rows(
             own = device
         if target == device:
             continue  # this device's agents are the sidebar's local rows
-        device_row = _merge_device(block, target)
+        # A folder that joined through its computer sits under that computer (#1844).
+        computer = str(row.get("computer") or "")
+        device_row = _merge_device(block, computer if computer and computer != device else target)
         workspace_row = _merge_workspace(device_row, row.get("workspace") or "")
         agent = {
             "name": str(row.get("name") or ""),
