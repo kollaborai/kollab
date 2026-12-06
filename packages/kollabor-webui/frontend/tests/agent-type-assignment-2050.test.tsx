@@ -92,6 +92,20 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(host.textContent).toContain("Used By 2 Agents");
   });
 
+  it("shows when the viewed type was really last updated", async () => {
+    api.getAgentType.mockResolvedValue({ ...oldType, updated_at: "2026-03-15T12:00:00Z" });
+    await render();
+    expect(host.textContent).toContain("Version 2 · Last Updated");
+    expect(host.textContent).not.toContain("Last Updated Today");
+    expect(host.textContent).toContain("2026");
+  });
+
+  it("says Today only for a type updated today", async () => {
+    api.getAgentType.mockResolvedValue({ ...oldType, updated_at: new Date().toISOString() });
+    await render();
+    expect(host.textContent).toContain("Last Updated Today");
+  });
+
   it("opens a different type without assigning it, then assigns with Use For", async () => {
     api.getAgentDefinition.mockResolvedValueOnce(definition(null));
     await render();
