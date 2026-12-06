@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn, onOffIcon } from "@/lib/utils";
+import { useTimedToast } from "@/hooks/use-timed-toast";
 import type { AgentSettingsTab } from "./AgentSettings";
 import { agentTypeSectionRowClassName, agentTypeSectionToggleClassName, normalizeProvider } from "./AgentTypes";
 
@@ -40,7 +41,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useTimedToast<string>();
 
   const load = useCallback(async () => {
     setLoading(true);
