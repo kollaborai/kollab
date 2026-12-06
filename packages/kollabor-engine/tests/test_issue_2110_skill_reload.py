@@ -101,6 +101,7 @@ async def test_definition_save_recomposes_typed_chat_prompt_and_counts_remote_sk
     assert response["reload_skipped"] == 1
     installed = _resolve_agent("writer", str(workspace), provider_id="openai")
     assert "TYPE SECTION" in installed["system_prompt"]
+    assert "OLD" not in installed["system_prompt"]
     assert local_session.system_prompt == installed["system_prompt"]
     active = manager.get_active_agent()
     assert set(active.skills) == {"code-review"}
