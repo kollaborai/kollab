@@ -112,6 +112,14 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
     expect(api.createAgentType).toHaveBeenCalledWith({ name: "New Agent Type", description: "", section_order: [], enabled_sections: [], tools: ["*"], skills: [], sections: [] });
   });
 
+  it("lists configured profile providers while creating a type", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "main", provider: "openai" }], providers: [] });
+    await render();
+    await click("New Agent Type");
+    await click("Add Section");
+    expect(host.textContent).toContain("openai");
+  });
+
   it("saves the whole edited type with the base version", async () => {
     await render();
     await click("Reviewer");

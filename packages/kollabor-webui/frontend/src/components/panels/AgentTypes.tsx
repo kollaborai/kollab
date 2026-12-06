@@ -138,9 +138,17 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   }, [api, workspace]);
 
   const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setNewType(false); void loadList(); };
-  const startNew = () => {
-    setSelected(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]);
-    setDraft({ name: "New Agent Type", description: "", section_order: [], enabled_sections: [], tools: ["*"], skills: [], sections: [] });
+  const startNew = async () => {
+    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setLoading(true);
+    try {
+      const result = await api.listProfiles(workspace);
+      setProfileProviders([...new Set(result.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
+    } catch {
+      setProfileProviders([]);
+    } finally {
+      setDraft({ name: "New Agent Type", description: "", section_order: [], enabled_sections: [], tools: ["*"], skills: [], sections: [] });
+      setLoading(false);
+    }
   };
   const update = (change: Partial<Editable>) => setDraft((current) => current ? { ...current, ...change } : current);
 
