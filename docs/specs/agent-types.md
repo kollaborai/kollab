@@ -117,9 +117,9 @@ Running chats retain the prompt/config built at launch until restart or the exis
 
 ### Phase C — agent System Prompt tab
 
-- Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx` and `packages/kollabor-webui/frontend/src/api.ts`, plus `packages/kollabor-webui/frontend/tests/agent-type-prompt-2050.test.tsx`.
+- Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`, `AgentSystemPrompt.tsx`, `PanelHost.tsx`, and `AgentTypes.tsx`, plus `packages/kollabor-webui/frontend/tests/agent-type-prompt-2050.test.tsx`.
 - Red first: that named web test.
-- Done when the tab shows the #1677 Role Prompt and ordered type sections, supports per-agent Add/Remove including selecting none, saves through the existing prompt and definition routes, and clearly reflects effective provider variants. Phase B builds against landed Phase A routes; Phase C builds against landed Phase A and #1677 routes.
+- Built: Agent Settings now shows the System Prompt tab between Session and Agent Type. It loads and saves the Role Prompt and per-agent section selection through the existing routes, shows ordered shared sections with effective provider variants, supports editing shared section text with stale-version recovery, and links back to the Agent Type tab. Phase B builds against landed Phase A routes; Phase C builds against landed Phase A and #1677 routes.
 
 ## Docs and changelog fragment
 
