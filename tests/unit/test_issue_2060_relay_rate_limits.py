@@ -6,6 +6,7 @@ import asyncio
 import secrets
 from types import SimpleNamespace
 
+import aiohttp
 import pytest
 import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
@@ -117,3 +118,54 @@ async def test_large_frames_consume_more_server_byte_budget(relay_server, monkey
 
     assert result == {"type": "error", "code": "rate_limited", "id": "4" * 32}
     await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_address_byte_budget_is_shared_across_sockets(relay_server, monkeypatch):
+    monkeypatch.setattr(service, "TOKEN_BUCKET_BURST", 100.0)
+    monkeypatch.setattr(service, "TOKEN_BUCKET_RATE", 0.0)
+    monkeypatch.setattr(service, "BYTE_BUCKET_BURST", 64 * 1024, raising=False)
+    monkeypatch.setattr(service, "BYTE_BUCKET_RATE", 0.0, raising=False)
+    first = await connect_peer(relay_server)
+    second = await connect_peer(relay_server)
+    peers = list(relay_server.app["relay_state"].connections)
+    for peer in peers:
+        peer.tokens = 100.0
+        if hasattr(peer, "byte_tokens"):
+            peer.byte_tokens = 64 * 1024
+
+    padding = "x" * (40 * 1024)
+    await first.send_json({"type": "unknown", "id": "5" * 32, "padding": padding})
+    assert (await first.receive_json())["code"] == "invalid_frame"
+    await second.send_json({"type": "unknown", "id": "6" * 32, "padding": padding})
+
+    assert await second.receive_json() == {
+        "type": "error",
+        "code": "rate_limited",
+        "id": "6" * 32,
+    }
+    await first.close()
+    await second.close()
+
+
+@pytest.mark.asyncio
+async def test_repeated_rate_violations_close_after_the_strike_limit(
+    relay_server, monkeypatch
+):
+    monkeypatch.setattr(service, "TOKEN_BUCKET_BURST", 2.0)
+    monkeypatch.setattr(service, "TOKEN_BUCKET_RATE", 0.0)
+    monkeypatch.setattr(service, "RATE_LIMIT_STRIKES", 2, raising=False)
+    ws = await connect_peer(relay_server)
+    peer = next(iter(relay_server.app["relay_state"].connections))
+    peer.tokens = 0.0
+    monkeypatch.setattr(service, "TOKEN_BUCKET_BURST", 0.0)
+    monkeypatch.setattr(service, "TOKEN_BUCKET_RATE", 0.0)
+
+    await ws.send_json({"type": "unknown", "id": "7" * 32})
+    assert (await ws.receive_json())["code"] == "rate_limited"
+    assert not ws.closed
+    await ws.send_json({"type": "unknown", "id": "8" * 32})
+    assert (await ws.receive_json())["code"] == "rate_limited"
+    assert (await ws.receive()).type == aiohttp.WSMsgType.CLOSE
+
+    assert ws.closed
