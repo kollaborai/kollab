@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import sodium from "libsodium-wrappers";
 import { PhoneTransport, RequestSlots } from "../src/phonelink/phone-transport";
 
 describe("PhoneLink wake probe slot isolation (#2056)", () => {
@@ -9,6 +10,7 @@ describe("PhoneLink wake probe slot isolation (#2056)", () => {
   });
 
   it("probes an open socket without dropping in-flight normal requests", async () => {
+    await sodium.ready;
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", { OPEN: 1 });
     const transport = new PhoneTransport(
