@@ -110,12 +110,23 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
     ])].sort());
   };
 
+  // The engine owns the agent counts: re-read them after any assignment change. A failed re-read leaves the
+  // old counts but must not turn a saved assignment into an error.
+  const refreshTypes = async () => {
+    try {
+      setTypes((await api.listAgentTypes(workspace)).types);
+    } catch {
+      // counts stay as they were
+    }
+  };
+
   const assign = async (slug: string | null, undoMessage?: string) => {
     setSaving(true);
     setError(null);
     try {
       const saved = await api.updateAgentDefinition(agent, { type: slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
       setDefinition((current) => current ? { ...current, type: saved.type ?? slug, type_missing: false } : current);
+      await refreshTypes();
       if (slug) {
         const loaded = await api.getAgentType(slug, workspace);
         setAssignedType(loaded);
@@ -159,7 +170,7 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
         setViewedType(created);
         setViewedSlug(created.slug);
         setDraft(asDraft(created));
-        setTypes((current) => [...current.filter((item) => item.slug !== created.slug), { ...created, agents: 1 }]);
+        await refreshTypes();
         setToast({ message: "New Agent Type Created", undo: async () => { await assign(definition?.type ?? null); setToast(null); } });
       } catch (reason) {
         setError(`Created ${created.name} (${created.slug}), but it remains unassigned: ${messageOf(reason)}`);
@@ -185,6 +196,7 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
         try {
           await api.updateAgentDefinition(agent, { type: created.slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
           setDefinition((current) => current ? { ...current, type: created.slug, type_missing: false } : current);
+          await refreshTypes();
           setAssignedType(created);
           setViewedType(created);
           setViewedSlug(created.slug);
