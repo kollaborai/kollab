@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { EngineApi } from "@/api";
+import { AGENT_SETTINGS_TABS } from "@/components/panels/AgentSettings";
+import { AgentTypeAssignment } from "@/components/panels/AgentTypeAssignment";
+
+const oldType = {
+  slug: "reviewer", name: "Reviewer", description: "Reviews changes", version: 2,
+  updated_at: "2026-01-01T00:00:00Z", section_order: ["role"], enabled_sections: ["role"],
+  tools: ["*"], skills: [], sections: [{ id: "role", title: "Role", text: "Review carefully", provider_variants: [] }],
+};
+const otherType = { ...oldType, slug: "researcher", name: "Researcher", description: "Finds evidence", version: 1 };
+const definition = (type: string | null = oldType.slug, extra: Record<string, unknown> = {}) => ({
+  name: "coder", system_prompt: "", description: null, tools: null, skills: [], layer: "project" as const,
+  type, sections: null, effective_sections: ["role"], type_missing: false, ...extra,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let api: Record<string, ReturnType<typeof vi.fn>>;
+
+async function render(propsApi = api) {
+  await act(async () => root.render(<AgentTypeAssignment api={propsApi as unknown as EngineApi} agent="coder" workspace="/work" />));
+  await act(async () => {});
+}
+
+function button(label: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes(label) || item.getAttribute("aria-label") === label);
+}
+
+async function click(label: string) {
+  const target = button(label);
+  if (!target) throw new Error(`Missing button ${label}; rendered ${host.textContent}`);
+  await act(async () => target.click());
+}
+
+async function change(label: string, value: string) {
+  const input = [...host.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")]
+    .find((item) => item.getAttribute("aria-label") === label || item.getAttribute("placeholder") === label);
+  if (!input) throw new Error(`Missing input ${label}`);
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  api = {
+    listAgentTypes: vi.fn().mockResolvedValue({ types: [{ ...oldType, agents: 2 }, { ...otherType, agents: 4 }], count: 2 }),
+    getAgentDefinition: vi.fn().mockResolvedValue(definition()),
+    getAgentType: vi.fn().mockResolvedValue(oldType),
+    listTools: vi.fn().mockResolvedValue({ tools: [], count: 0 }),
+    listSkills: vi.fn().mockResolvedValue({ skills: [], count: 0 }),
+    updateAgentDefinition: vi.fn().mockImplementation((_name, body) => Promise.resolve(definition(body.type ?? null))),
+    createAgentType: vi.fn().mockResolvedValue({ ...oldType, slug: "reviewer-copy", name: "Reviewer Copy", version: 1 }),
+    updateAgentType: vi.fn().mockResolvedValue({ ...oldType, version: 3, name: "Reviewer Updated" }),
+    listAgentTypeVersions: vi.fn().mockResolvedValue({ versions: [{ version: 2, updated_at: oldType.updated_at }, { version: 1, updated_at: oldType.updated_at }], count: 2 }),
+    restoreAgentTypeVersion: vi.fn().mockResolvedValue({ ...oldType, version: 3 }),
+  };
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+});
+
+describe("Agent Settings Agent Type tab (#2050)", () => {
+  it("adds the Agent Type tab with the approved label", () => {
+    expect(AGENT_SETTINGS_TABS.find(({ id }) => id === "agent-type")).toMatchObject({ id: "agent-type", label: "Agent Type" });
+  });
+
+  it("loads the assigned type from the definition and shows its description and agent count", async () => {
+    await render();
+    expect(api.getAgentDefinition).toHaveBeenCalledWith("coder", "/work");
+    expect(host.textContent).toContain("Reviewer");
+    expect(host.textContent).toContain("Reviews changes");
+    expect(host.textContent).toContain("2 Agents");
+  });
+
+  it("saves a selected type and supports an untyped agent", async () => {
+    api.getAgentDefinition.mockResolvedValueOnce(definition(null));
+    await render();
+    await click("Researcher");
+    expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "researcher", scope: "project", workspace: "/work" });
+    await click("None");
+    expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: null, scope: "project", workspace: "/work" });
+  });
+
+  it("creates a copy from the assigned type with edits, then assigns the new slug", async () => {
+    await render();
+    await click("Edit Type");
+    await change("Type Name", "Reviewer Copy");
+    await click("Save Agent Type");
+    await click("Create A New Agent Type");
+    expect(api.createAgentType).toHaveBeenCalledWith(expect.objectContaining({ copy_from: "reviewer", name: "Reviewer Copy", sections: oldType.sections }));
+    expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "reviewer-copy", scope: "project", workspace: "/work" });
+  });
+
+  it("names a created but unassigned type when assignment fails", async () => {
+    api.updateAgentDefinition.mockRejectedValueOnce(new Error("assignment rejected"));
+    await render();
+    await click("Create Agent Type");
+    expect(host.textContent).toContain("Reviewer Copy");
+    expect(host.textContent).toContain("assignment rejected");
+  });
+
+  it("applies edits to all assigned agents with the current base version", async () => {
+    await render();
+    await click("Edit Type");
+    await change("Type Name", "Reviewer Updated");
+    await click("Save Agent Type");
+    await click("Apply To All 2 Agents");
+    expect(api.updateAgentType).toHaveBeenCalledWith("reviewer", expect.objectContaining({ base_version: 2, name: "Reviewer Updated" }));
+  });
+
+  it("undoes an apply-all save by restoring the previous version", async () => {
+    await render();
+    await click("Edit Type");
+    await click("Save Agent Type");
+    await click("Apply To All 2 Agents");
+    await click("Undo");
+    expect(api.restoreAgentTypeVersion).toHaveBeenCalledWith("reviewer", 2, { base_version: 3 });
+  });
+
+  it("undoes a copy by assigning the previous type back", async () => {
+    await render();
+    await click("Edit Type");
+    await click("Save Agent Type");
+    await click("Create A New Agent Type");
+    await click("Undo");
+    expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "reviewer", scope: "project", workspace: "/work" });
+  });
+
+  it("offers the picker when the stored type is missing", async () => {
+    api.getAgentDefinition.mockResolvedValueOnce(definition("gone", { type_missing: true }));
+    await render();
+    expect(host.textContent).toContain("gone");
+    expect(button("None")).toBeTruthy();
+  });
+
+  it("keeps edits and offers reload after a stale type save", async () => {
+    api.updateAgentType.mockRejectedValueOnce(Object.assign(new Error("stale"), { status: 409 }));
+    await render();
+    await click("Edit Type");
+    await change("Type Name", "Local Draft");
+    await click("Save Agent Type");
+    await click("Apply To All 2 Agents");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Type Name"]')?.value).toBe("Local Draft");
+    expect(button("Reload Type")).toBeTruthy();
+  });
+
+  it("shows an error when the agent definition cannot be read", async () => {
+    api.getAgentDefinition.mockRejectedValueOnce(new Error("definition unavailable"));
+    await render();
+    expect(host.textContent).toContain("definition unavailable");
+  });
+});
