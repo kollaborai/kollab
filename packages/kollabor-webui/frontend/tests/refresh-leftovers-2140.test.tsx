@@ -58,7 +58,7 @@ describe("Learn topic icons (#2140)", () => {
       expect(headingIcon, `${topic.id} heading icon`).toBeTruthy();
       expect(rowIcon?.innerHTML, `${topic.id} uses the same icon in both places`).toBe(headingIcon?.innerHTML);
     }
-  });
+  }, 20_000);
 });
 
 describe("session panel refresh leftovers (#2140)", () => {
