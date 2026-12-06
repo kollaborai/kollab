@@ -47,8 +47,13 @@ disabled, no MCP integration exists, or a read failed inside the daemon and
 was converted to an empty snapshot. A failed or never-attempted server can be
 absent rather than listed as not connected. The fixed sentence **MCP server
 status is unavailable.** is for a failed HTTP or transport request, including
-a non-2xx response, network error, or malformed reply. The page never inserts
-response error detail into its content.
+a non-2xx response, network error, or malformed reply. A reply is well formed
+only when it is a JSON object whose `servers` value is an object of rows, each
+with a boolean `connected` and, when present, an integer tool count; the tab
+checks this at runtime instead of trusting the TypeScript cast in `api.ts`.
+Malformed daemon data that the daemon already normalizes to an empty snapshot
+arrives as a well-formed empty reply and follows the empty state. The page
+never inserts response error detail into its content.
 
 The **Plugins** tab shows only **Per-agent choice is not built yet.** It does
 not request or display plugin inventory or session plugin state in Phase 1.
@@ -187,9 +192,10 @@ behavior; Phase 1 adds no stronger outcome guarantee.
   and returned as an empty snapshot follows the empty state.
 - Response arrives after target switching: ignore it unless its target still
   matches the current session.
-- A server has a failed connection attempt or was never attempted: report only
-  the current disconnected/not-connected state; Phase 1 cannot distinguish
-  the cases.
+- A server has a failed connection attempt or was never attempted: a row that
+  is present and disconnected shows as not connected; a server that never
+  registered a connection can be absent from the list. Phase 1 cannot tell the
+  cases apart.
 
 ## Decisions
 
@@ -221,7 +227,10 @@ per-agent-choice note and that neither tab exposes selection or write controls.
   unavailable sentence and the server's error detail is absent from the page.
   Verify that a successful empty reply follows the empty state; the frontend
   cannot distinguish whether it came from no connections or an internal
-  daemon read failure.
+  daemon read failure. Verify that invalid JSON and a 200 reply that is not a
+  well-formed envelope (no `servers`, `servers` of the wrong type, a row
+  without a boolean `connected`) show the unavailable sentence, never the
+  empty state, and never break the page.
 - **Per-agent-choice note:** verify the exact note appears on both tabs in all
   MCP states and is the only content of the Plugins tab.
 - **Target switch/stale response:** verify the new session is queried and a
@@ -396,3 +405,16 @@ state work; no answer or selection contract is defined here.
 - **Review 5, finding 2:** What daemon-side signal will distinguish an
   actually empty MCP connection list from an internal `get_mcp_state` failure
   that the current daemon converts into a successful empty snapshot?
+- **Review 5, finding 3:** How will a live check show a server whose first
+  connection failed, when today it never enters the snapshot and connecting
+  it by name returns 404?
+- **Review 5, finding 4:** Which earlier review findings does each phase 2
+  question answer, so none is dropped when the selection spec is written?
+- **Review 5, finding 5:** Which session does a per-agent view read when the
+  agent has several chats, none, a halted one, or a selected chat that goes
+  away while another stays active?
+- **Review 5, finding 6:** How will the UI list configured servers that failed
+  or were never attempted, which the current snapshot leaves out?
+- **Review 5, finding 7:** How are daemons that lack `state.get_mcp_state` or
+  answer with an older schema detected and shown, locally and on another
+  device?
