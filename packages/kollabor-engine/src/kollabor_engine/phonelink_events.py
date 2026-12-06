@@ -54,6 +54,7 @@ PHONE_DIAGNOSTIC_EVENTS = frozenset(
         "relay_socket_closed",
         "relay_reconnecting",
         "relay_error",
+        "relay_host_session_changed",
     }
 )
 

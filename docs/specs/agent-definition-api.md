@@ -15,7 +15,8 @@ needs one engine contract for those fields.
 The engine reads the effective agent definition, edits its system prompt and
 editable metadata, and lists skills available to the selected workspace. The
 first edit of a bundled definition creates a user-owned copy; bundled files are
-never changed.
+never changed. Agent definitions may also name a shared Agent Type and select
+its prompt sections.
 
 This API does not implement Agent Types CRUD, per-agent MCP servers, plugins, or
 Web UI components.
@@ -23,17 +24,22 @@ Web UI components.
 ## What people see
 
 The Web UI can load an agent's raw `system_prompt.md`, description, tools,
-skills, and the tier supplying the definition. Edits select global scope or
-project scope. The response says whether `project`, `global`, or `bundled`
-answered a read. A running session keeps its current prompt until it rebuilds
-it through the existing `POST /sessions/{id}/system-prompt` route.
+skills, type assignment, selected sections, and the tier supplying the
+definition. Edits select global scope or project scope. The response says
+whether `project`, `global`, or `bundled` answered a read. A running session
+keeps its current prompt until it rebuilds it through the existing
+`POST /sessions/{id}/system-prompt` route.
 
 ## Contract
 
 Routes are added to the engine agents router:
 
 - `GET /agents/bundles/{name}?workspace=<absolute-folder>` returns
-  `{name, system_prompt, description, tools, skills, layer}`. `workspace` is
+  `{name, system_prompt, description, tools, skills, type, sections,
+  effective_sections, layer}`. `type` is the stored slug or `null`; `sections`
+  is the stored selection override or `null`; `effective_sections` lists the
+  selected IDs in the assigned type's `section_order`. When the stored type
+  folder is gone, the response also returns `type_missing: true`. `workspace` is
   optional and defaults to the engine's folder. `system_prompt` is the raw
   UTF-8 text of `system_prompt.md`; absent metadata fields are `null` for
   `description` and `tools`, and `[]` for `skills`. A present `tools` value
@@ -42,9 +48,14 @@ Routes are added to the engine agents router:
 - `PUT /agents/bundles/{name}/prompt` accepts
   `{text, scope, workspace?}` and returns the selected layer and saved prompt.
 - `PUT /agents/bundles/{name}/definition` accepts
-  `{description?, tools?, skills?, scope, workspace?}` and returns the merged
-  definition and selected layer. Omitted editable properties remain unchanged;
-  unknown `agent.json` keys are preserved.
+  `{description?, tools?, skills?, type?, sections?, scope, workspace?}` and
+  returns the merged definition, type fields, and selected layer. Omitted
+  `description`, `tools`, and `skills` remain unchanged; unknown `agent.json`
+  keys are preserved. `type` is a type slug or `null` to clear it. Omitted or
+  null `sections` clears the stored override and uses the type's
+  `enabled_sections`; an array, including `[]`, stores an exact override.
+  Validate the assigned type and every selected section before writing. An
+  unknown type or section returns `400` without a partial write.
 - `GET /skills?workspace=<absolute-folder>` returns
   `{skills: [{name, description, layer}], count}`. Skills are resolved by name
   across bundled, global, and project skill roots, with project taking
@@ -83,7 +94,9 @@ publish with atomic replace. Temporary files are removed on failure.
 Malformed payloads or names return HTTP 400; an invalid workspace returns the
 existing workspace validation error; unknown agents or skills return HTTP 404;
 filesystem or serialization failures return HTTP 500. The API does not expose
-arbitrary filesystem paths.
+arbitrary filesystem paths. Assignment validation and session type resolution
+use the type's cross-process lock before any per-agent definition lock. A
+missing type renders as untyped and logs one warning per session start.
 
 ## Scenarios
 
@@ -95,6 +108,11 @@ arbitrary filesystem paths.
   answers reads for that workspace and other workspaces remain unaffected.
 - If a definition update omits an unknown metadata key, then that key remains
   in `agent.json`.
+- If a definition assigns a type and omits `sections`, then the type's enabled
+  sections become effective; an explicit `[]` selects none.
+- If a type has a provider variant matching the session's canonical provider
+  ID, then that section body replaces the base body. Type section text is never
+  template-rendered.
 - If a copied bundled prompt includes `../_base/base_prompt.md`, then the copy
   renders the shared base prompt from the highest available agent tier without
   freezing bundled files in the user folder.

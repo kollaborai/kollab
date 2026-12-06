@@ -245,7 +245,12 @@ def _sanitize_system_prompt(prompt: Optional[str]) -> Optional[str]:
     return prompt
 
 
-def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]:
+def _resolve_agent(
+    name: str,
+    workspace: Optional[str] = None,
+    *,
+    provider_id: Optional[str] = None,
+) -> Optional[dict]:
     """Load agent definition by name: local, then global, then bundled (AgentManager's order).
 
     The local tier is ``workspace``'s own ``.kollab/agents``, the folder the
@@ -274,7 +279,9 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
         if not agent_obj:
             return None
 
-        system_prompt = agent_obj.get_full_system_prompt(agent_manager=am)
+        system_prompt = agent_obj.get_full_system_prompt(
+            agent_manager=am, provider_id=provider_id
+        )
 
         # Read mcp_servers from agent.json directly (not parsed by Agent.from_directory)
         mcp_servers: list = []
@@ -298,6 +305,8 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
             "mcp_servers": mcp_servers,
             "tools": list(getattr(agent_obj, "tools", []) or []),
             "hub": hub,
+            "_agent_object": agent_obj,
+            "_agent_manager": am,
         }
     except Exception as e:
         logger.warning(f"Failed to resolve agent '{name}': {e}")
@@ -463,6 +472,17 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 status_code=404, detail=f"Profile '{effective_profile}' not found"
             )
         assert profile is not None  # narrowed by raise above
+
+    # Provider variants use the canonical engine provider id from the resolved
+    # profile, never a display label or the profile's user-facing name.
+    if body.agent and agent_data and agent_data.get("_agent_object"):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
+        agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
+            agent_manager=agent_data["_agent_manager"],
+            provider_id=canonical_provider_id(getattr(profile, "provider", None)),
+        )
+        safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
 
     # Match the normal CLI's memorable session IDs. Reserve both caller-supplied
     # and generated IDs before constructing or spawning a daemon so concurrent
@@ -1005,6 +1025,7 @@ async def get_session_context(session_id: str):
             "hard_cap": None,
             "threshold": None,
             "threshold_source": None,
+            "enabled": None,
             "estimated": False,
             "status": "available" if available else "unavailable",
             "source": "acp",
@@ -1032,6 +1053,11 @@ async def get_session_context(session_id: str):
         "hard_cap": snapshot.get("hard_cap_tokens"),
         "threshold": snapshot.get("automatic_compaction_threshold_tokens"),
         "threshold_source": snapshot.get("threshold_source"),
+        "enabled": (
+            snapshot.get("automatic_compaction_enabled")
+            if snapshot.get("available", True)
+            else None
+        ),
         "estimated": snapshot.get("current_prompt_tokens_estimated"),
         "status": (
             snapshot.get("compaction_status")
@@ -1040,6 +1066,61 @@ async def get_session_context(session_id: str):
         ),
         "source": "daemon",
     }
+
+
+@router.put("/{session_id}/context/threshold")
+async def set_session_context_threshold(session_id: str, body: Dict[str, Any]):
+    """Set a live session or active-loadout context compaction threshold."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.alive:
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    if getattr(getattr(session, "profile", None), "provider", "") == "acp":
+        raise HTTPException(status_code=409, detail="ACP sessions manage compaction themselves")
+
+    tokens = body.get("tokens")
+    scope = body.get("scope")
+    if scope not in {"session", "loadout"}:
+        raise HTTPException(status_code=400, detail="scope must be session or loadout")
+    if tokens is not None and (isinstance(tokens, bool) or not isinstance(tokens, int)):
+        raise HTTPException(status_code=400, detail="tokens must be an integer or null")
+
+    state = getattr(session, "state", None) or getattr(
+        getattr(session, "daemon", None), "state", None
+    )
+    try:
+        current = await state.get_context_compaction_snapshot()
+        to_dict = getattr(current, "to_dict", None)
+        if callable(to_dict):
+            current = to_dict()
+        if not isinstance(current, dict) or not current.get("available", True):
+            raise HTTPException(status_code=409, detail="Context status unavailable")
+        window = current.get("model_context_window_tokens")
+        if not isinstance(window, int) or window <= 0:
+            raise HTTPException(status_code=409, detail="Context window is unknown")
+        if current.get("automatic_compaction_enabled") is False:
+            raise HTTPException(status_code=409, detail="Automatic compaction is disabled")
+        hard_limit = current.get("hard_cap_tokens")
+        if not isinstance(hard_limit, int) or hard_limit <= 0:
+            hard_limit = min(window, 272_000)
+        floor = min(40_000, hard_limit)
+        if tokens is not None and not floor <= tokens <= hard_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"tokens must be between {floor} and {hard_limit}",
+            )
+        await state.set_context_threshold(tokens, scope)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Session %s threshold update failed: %s", session_id, exc)
+        raise HTTPException(status_code=502, detail="Context threshold update failed") from exc
+    return await get_session_context(session_id)
 
 
 @router.post("/{session_id}/compact")
@@ -1557,6 +1638,11 @@ async def get_system_prompt(session_id: str):
 async def rebuild_system_prompt(session_id: str):
     """Rebuild system prompt by rendering <trender> tags.
 
+    A session started for an agent is composed again from the agent's current
+    files, as create_session built it: the role prompt rendered, an agent
+    type's current sections inserted raw (#2050). Other sessions re-render the
+    prompt they were created with.
+
     Security note: Only renders prompts that were set at session creation time
     (which have already been sanitized). User-provided trender tags are blocked.
     """
@@ -1564,6 +1650,19 @@ async def rebuild_system_prompt(session_id: str):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    # Rendering an agent session's stored text again would expand template tags
+    # inside type section text and never pick up a type change.
+    if getattr(session, "agent", None):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
+        agent_data = _resolve_agent(
+            session.agent,
+            session.workspace,
+            provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
+        )
+        if agent_data and agent_data.get("system_prompt"):
+            return await _install_rebuilt_prompt(session, session_id, agent_data["system_prompt"])
 
     # Get raw prompt - what the session was created with, falling back to
     # whatever the daemon currently has installed.
@@ -1611,6 +1710,10 @@ async def rebuild_system_prompt(session_id: str):
             "warning": f"Rendering failed: {type(e).__name__}",
         }
 
+    return await _install_rebuilt_prompt(session, session_id, rendered)
+
+
+async def _install_rebuilt_prompt(session, session_id: str, rendered: str) -> dict:
     # Install the rendered prompt on the daemon, which owns the conversation
     session.system_prompt = rendered
     try:

@@ -801,6 +801,7 @@ export type SessionContext = {
   hard_cap: number | null;
   threshold: number | null;
   threshold_source: string | null;
+  enabled: boolean | null;
   estimated: boolean | null;
   status: string | null;
   source: "daemon" | "acp";
@@ -1194,7 +1195,7 @@ export class EngineApi {
     return this.config;
   }
 
-  listSessions() {
+  listSessions(signal?: AbortSignal) {
     return this.json<{
       sessions: Session[];
       offline?: OfflineAgent[];
@@ -1203,7 +1204,7 @@ export class EngineApi {
       order?: string[];
       order_revision?: number;
       order_warning?: string | null;
-    }>("/sessions");
+    }>("/sessions", signal ? { signal } : undefined);
   }
 
   phoneLinkState(refresh = false) {
@@ -1303,6 +1304,13 @@ export class EngineApi {
   getSessionContext(sessionId: string) {
     return this.json<SessionContext>(
       `/sessions/${encodeURIComponent(sessionId)}/context`,
+    );
+  }
+
+  setContextThreshold(sessionId: string, tokens: number | null, scope: "session" | "loadout") {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context/threshold`,
+      { method: "PUT", body: JSON.stringify({ tokens, scope }) },
     );
   }
 
@@ -1849,16 +1857,16 @@ export class EngineApi {
   }
 
   /** Every gem's live state on this computer, whatever folder it runs in: the sidebar's view. */
-  listAgentPool(refresh = false) {
-    return this.json<AgentPoolResponse>(`/agents?scope=computer${refresh ? "&refresh=true" : ""}`);
+  listAgentPool(refresh = false, signal?: AbortSignal) {
+    return this.json<AgentPoolResponse>(`/agents?scope=computer${refresh ? "&refresh=true" : ""}`, signal ? { signal } : undefined);
   }
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "") {
+  listLaunchPool(workspace = "", signal?: AbortSignal) {
     const query = new URLSearchParams({ refresh: "true" });
     if (workspace) query.set("workspace", workspace);
-    return this.json<AgentPoolResponse>(`/agents?${query}`);
+    return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */

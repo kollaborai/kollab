@@ -178,6 +178,12 @@ class StateService(Protocol):
         """Return current context usage and compaction-policy status."""
         ...
 
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        """Set or clear the running session's context threshold."""
+        ...
+
 
     # === Profile ===
 

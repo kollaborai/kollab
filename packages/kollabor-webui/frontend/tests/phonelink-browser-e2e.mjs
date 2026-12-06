@@ -290,13 +290,34 @@ try {
     await page.waitForTimeout(400);
     await shot(`phonelink-app-${w}`);
   }
+  await page.getByTestId("terminal-tab").click();
+  const attachedTerminal = page.locator('[data-terminal-view][data-status="attached"]');
+  await attachedTerminal.waitFor();
+  await waitForMetrics((metrics) => metrics.terminal_active === 1);
   await page.setViewportSize({ width: 390, height: 844 });
+  const terminalSidebar = page.getByRole("button", { name: "Terminals sidebar", exact: true });
+  if (await terminalSidebar.getAttribute("aria-pressed") === "false") await terminalSidebar.click();
+  await page.getByRole("button", { name: "New terminal", exact: true }).click();
+  await waitForMetrics((metrics) => metrics.terminal_active === 2);
+  for (const terminalNumber of [1, 2]) {
+    const tab = page.getByRole("tab", { name: `Terminal ${terminalNumber}`, exact: true });
+    await tab.click();
+    await attachedTerminal.waitFor();
+    await terminalSidebar.click();
+    await page.locator(".xterm-rows:visible").getByText(
+      `phone-terminal-${terminalNumber} ready`, { exact: false },
+    ).waitFor();
+    if (terminalNumber === 1) await terminalSidebar.click();
+  }
+  await shot("phonelink-terminals-390");
+  console.log("TERMINAL_E2E two concurrent tabs attached over the push channel");
   const seen = (await control("GET", "/status")).phones[0].last_seen;
   assert.ok(seen > 0, "computer records when the phone was last seen");
 
   // Next launch: no fragment, nothing new from the relay but the loader.
   sealKeys = true;
   fetched.length = 0;
+  const streamsBeforeReopen = (await control("GET", "/metrics")).chat_stream_starts.length;
   await page.goto(`${origin}/relay/v1/phone/`);
   await page.locator("#root > *").first().waitFor({ timeout: Number(process.env.PHONE_E2E_TIMEOUT_MS ?? 60000) }).catch(async (error) => {
     console.error("APP BODY:", await page.locator("body").innerText());
@@ -314,7 +335,6 @@ try {
   if (!seedLink) assert.equal(relaunched.key, paired.key, "the same link");
   assert.deepEqual([relaunched.sign, relaunched.box, relaunched.ids], [false, false, 1], "sealed, non-extractable");
 
-  const streamsBeforeReopen = (await control("GET", "/metrics")).chat_stream_starts.length;
   await page.getByText("synthetic-history-170", { exact: false }).first().waitFor({
     state: "attached",
     timeout: 15000,
@@ -396,7 +416,7 @@ try {
     /^Reconnecting to your computer/,
     "a removed phone waits on the reconnect bar",
   );
-  assert.ok(await phone.locator("#root > *").count(), "the saved app opened without the computer");
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
   if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-removed-390.png") });
   await scan.click();
   assert.equal(await phone.evaluate(() => window.__e2eRelinked), true, "Scan QR Code opens the app's link screen");
