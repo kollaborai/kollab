@@ -82,15 +82,28 @@ describe("plugin tagged text", () => {
     ]);
   });
   it("scans many unmatched backtick runs in linear time", () => {
-    const text = Array.from({ length: 1100 }, (_, index) => "`".repeat(index + 1)).join("x") +
-      "<todo_write>demo</todo_write>";
-    const started = performance.now();
-    const parts = splitPluginTags(text, ["todo_write"]);
-    const elapsed = performance.now() - started;
+    // Relative, not a wall-clock budget: 1100 runs make about 10x the text of 350 runs, so linear work grows about
+    // 10x and quadratic work about 100x.
+    const timeBestOfThree = (runCount: number) => {
+      const text = Array.from({ length: runCount }, (_, index) => "`".repeat(index + 1)).join("x") +
+        "<todo_write>demo</todo_write>";
+      let best = Infinity;
+      let parts: ReturnType<typeof splitPluginTags> = [];
+      for (let run = 0; run < 3; run += 1) {
+        const started = performance.now();
+        parts = splitPluginTags(text, ["todo_write"]);
+        best = Math.min(best, performance.now() - started);
+      }
+      return { best, parts };
+    };
 
-    expect(parts.at(-1)).toEqual({ type: "tag", name: "todo_write", content: "demo" });
-    expect(elapsed).toBeLessThan(1000);
-  });
+    timeBestOfThree(350);
+    const small = timeBestOfThree(350);
+    const large = timeBestOfThree(1100);
+
+    expect(large.parts.at(-1)).toEqual({ type: "tag", name: "todo_write", content: "demo" });
+    expect(large.best).toBeLessThan(small.best * 30);
+  }, 20_000);
   it("measures streaming a 100 KB fenced literal-tag block across 500 chunks", () => {
     const text = `\`\`\`text\n${"<card>literal</card>".repeat(5000)}\n\`\`\``;
     const chunkCount = 500;
