@@ -127,8 +127,9 @@ describe("issue 2103 chat row cache", () => {
     ]), "s1", { cache });
     store.start();
     await vi.waitFor(() => expect(store.running).toBe(true));
-    expect(cache.save).toHaveBeenCalledTimes(1);
+    expect(cache.save).not.toHaveBeenCalled();
     store.dispose();
+    expect(cache.save).toHaveBeenCalledTimes(1);
   });
 
   it("upgrades v1 rows with an updatedAt index and keeps the saved rows", async () => {
