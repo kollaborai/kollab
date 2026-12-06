@@ -96,6 +96,20 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: null, scope: "project", workspace: "/work" });
   });
 
+  it("uses the designed shared editor and the create toast copy", async () => {
+    await render();
+    await click("Edit Type");
+    expect(button("Edit Role")).toBeTruthy();
+    expect(button("Move Role up")).toBeTruthy();
+    expect(button("Move Role down")).toBeTruthy();
+    expect([...host.querySelectorAll("button")].some((item) => ["Move Up", "Move Down", "Add Role", "Remove Role"].includes(item.textContent?.trim() ?? ""))).toBe(false);
+    expect(host.querySelector('[role="group"][aria-label="Prompt provider variant"]')).toBeTruthy();
+    expect(host.querySelector('[role="group"][aria-label="Tool Access"]')).toBeTruthy();
+
+    await click("Create Agent Type");
+    expect(host.textContent).toContain("New Agent Type Created");
+  });
+
   it("creates a copy from the assigned type with edits, then assigns the new slug", async () => {
     await render();
     await click("Edit Type");
