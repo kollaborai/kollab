@@ -29,6 +29,7 @@ async def test_room_sync_updates_healthy_sibling_while_disconnect_stalls(monkeyp
     state.connections = {slow, healthy}
     state.room_snapshots = {}
     state._room_sync_locks = {}
+    state._room_sync_users = {}
     state._peer_update_semaphore = asyncio.Semaphore(32)
     state.config = SimpleNamespace(node_id="node")
     state.backend = SimpleNamespace()
