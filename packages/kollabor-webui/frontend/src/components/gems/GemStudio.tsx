@@ -48,6 +48,8 @@ import {
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
 import { resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
+import { MascotPickerPrototype } from "@/proto-1674/MascotPickerPrototype";
+import { mascotProtoEnabled } from "@/proto-1674/mascot-fixture";
 
 type Rgb = [number, number, number];
 
@@ -127,6 +129,7 @@ export function GemStudio({
   focus?: StudioFocus | null;
 }) {
   const focused = focus ? agents.find((agent) => agent.name === focus.gem) : undefined;
+  const [showGemControls, setShowGemControls] = useState(false);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -137,12 +140,25 @@ export function GemStudio({
       >
         {/* Mounted per open, so each visit starts from what is saved. */}
         {/* The list dresses gems; Agent Settings dresses one agent, whatever its roster drew it as. */}
-        <StudioBody
-          agents={agents.filter((agent) => isGemAvatar(agent.avatar))}
-          pinned={focused ?? null}
-          focus={focus}
-          onDone={() => onOpenChange(false)}
-        />
+        {mascotProtoEnabled() && !showGemControls ? (
+          <MascotPickerPrototype agents={agents} focus={focus} embedded={false} onDone={() => onOpenChange(false)} onOpenGemControls={() => setShowGemControls(true)} />
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {showGemControls ? (
+              <div className="px-5 pt-3">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowGemControls(false)}>
+                  Back to Mascot Picker
+                </Button>
+              </div>
+            ) : null}
+          <StudioBody
+            agents={agents.filter((agent) => isGemAvatar(agent.avatar))}
+            pinned={focused ?? null}
+            focus={focus}
+            onDone={() => onOpenChange(false)}
+          />
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -155,7 +171,21 @@ export function AgentAppearance({ agents, focus, onDone }: {
   onDone: () => void;
 }) {
   const pinned = agents.find((agent) => agent.name === focus.gem) ?? null;
-  return <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />;
+  const [showGemControls, setShowGemControls] = useState(false);
+  return mascotProtoEnabled()
+    ? showGemControls
+      ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="px-3 pt-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setShowGemControls(false)}>
+              Back to Mascot Picker
+            </Button>
+          </div>
+          <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />
+        </div>
+      )
+      : <MascotPickerPrototype agents={agents} focus={focus} embedded onDone={onDone} onOpenGemControls={() => setShowGemControls(true)} />
+    : <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />;
 }
 
 function StudioBody({
