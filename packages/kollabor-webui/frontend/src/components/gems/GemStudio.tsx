@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type ReactNode } from "react";
-import { ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
+import { DangerFilled, ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
@@ -48,8 +48,17 @@ import {
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
 import { resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
-import { MascotPickerPrototype } from "@/proto-1674/MascotPickerPrototype";
-import { mascotProtoEnabled } from "@/proto-1674/mascot-fixture";
+import { HoverHelp } from "@/components/ui/hover-help";
+import {
+  GEM_CROWN,
+  PROTO_INSTALLED,
+  PROTO_MASCOTS,
+  PROTO_MISSING,
+  PROTO_PARTS,
+  mascotMissingPickEnabled,
+  mascotProtoEnabled,
+  type ProtoMascot,
+} from "@/proto-1674/mascot-fixture";
 
 type Rgb = [number, number, number];
 
@@ -129,7 +138,6 @@ export function GemStudio({
   focus?: StudioFocus | null;
 }) {
   const focused = focus ? agents.find((agent) => agent.name === focus.gem) : undefined;
-  const [showGemControls, setShowGemControls] = useState(false);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -140,25 +148,12 @@ export function GemStudio({
       >
         {/* Mounted per open, so each visit starts from what is saved. */}
         {/* The list dresses gems; Agent Settings dresses one agent, whatever its roster drew it as. */}
-        {mascotProtoEnabled() && !showGemControls ? (
-          <MascotPickerPrototype agents={agents} focus={focus} embedded={false} onDone={() => onOpenChange(false)} onOpenGemControls={() => setShowGemControls(true)} />
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
-            {showGemControls ? (
-              <div className="px-5 pt-3">
-                <Button type="button" variant="ghost" size="sm" onClick={() => setShowGemControls(false)}>
-                  Back to Mascot Picker
-                </Button>
-              </div>
-            ) : null}
-          <StudioBody
-            agents={agents.filter((agent) => isGemAvatar(agent.avatar))}
-            pinned={focused ?? null}
-            focus={focus}
-            onDone={() => onOpenChange(false)}
-          />
-          </div>
-        )}
+        <StudioBody
+          agents={agents.filter((agent) => isGemAvatar(agent.avatar))}
+          pinned={focused ?? null}
+          focus={focus}
+          onDone={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -171,21 +166,7 @@ export function AgentAppearance({ agents, focus, onDone }: {
   onDone: () => void;
 }) {
   const pinned = agents.find((agent) => agent.name === focus.gem) ?? null;
-  const [showGemControls, setShowGemControls] = useState(false);
-  return mascotProtoEnabled()
-    ? showGemControls
-      ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="px-3 pt-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setShowGemControls(false)}>
-              Back to Mascot Picker
-            </Button>
-          </div>
-          <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />
-        </div>
-      )
-      : <MascotPickerPrototype agents={agents} focus={focus} embedded onDone={onDone} onOpenGemControls={() => setShowGemControls(true)} />
-    : <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />;
+  return <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />;
 }
 
 function StudioBody({
@@ -229,7 +210,16 @@ function StudioBody({
   const target: GemLook = (key && draft.gems?.[key]) || {};
   // What it shows now: the user's pick over the roster's. Eyes and hat dress a gem only.
   const rosterAvatar = pinned?.avatar;
-  const dressGem = isGemAvatar(target.avatar ?? rosterAvatar);
+  // Prototype (#1674): an installed character or wearable picked in this mockup. Not saved.
+  const proto = mascotProtoEnabled();
+  const [mascotId, setMascotId] = useState<string | null>(null);
+  const [partId, setPartId] = useState<string | null>(null);
+  const mascot = PROTO_MASCOTS.find((item) => item.id === mascotId) ?? null;
+  const headwearProfile = mascot ? mascot.headwear : GEM_CROWN;
+  const fitting = PROTO_PARTS.filter((part) => part.profile === headwearProfile);
+  const misfits = PROTO_PARTS.filter((part) => part.profile !== headwearProfile);
+  const gemPart = !mascot ? PROTO_PARTS.find((part) => part.id === partId && part.profile === GEM_CROWN) : undefined;
+  const dressGem = !mascot && isGemAvatar(target.avatar ?? rosterAvatar);
   const born = resolveGemLook({ born: draft.born, crew: draft.crew }, key, GEM_LOOK_VOCABULARY);
   const bornHat = HAT_STYLES.find((hat) => hat.id === born.bornHat)?.label;
   const baseColor = current?.color ?? (isPoolGem(current?.name) ? undefined : born.bornColor);
@@ -275,7 +265,8 @@ function StudioBody({
         </DialogDescription>
       </DialogHeader>}
 
-      <GemAppearancePreview appearance={draft}>
+      {/* Prototype: an installed hat replaces the gem's own hat and seasonal costume in the preview. */}
+      <GemAppearancePreview appearance={gemPart && key ? { ...withLook(draft, key, { hat: "none" }), season: "none" } : draft}>
         <div
           className={cn(
             "flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:overflow-hidden",
@@ -311,28 +302,46 @@ function StudioBody({
           )}
 
           <section className="flex min-h-[19rem] min-w-0 shrink-0 flex-col items-center justify-center gap-4 px-4 py-10 sm:px-6">
-            {current ? (
-              <Avatar
-                key={key}
-                gem={current.name}
-                avatar={rosterAvatar}
-                displayName={current.display_name}
-                folder={focus?.folder ?? undefined}
-                where={where}
-                caste={current.caste}
-                color={current.color}
-                state="idle"
-                live
-                activity={activity}
-                season="auto"
-                follow
-                size={phone ? 120 : 150}
-                label={name}
+            {mascot ? (
+              <img
+                src={(partId && mascot.wearing?.[partId]) || mascot.poster}
+                alt={`${name} as ${mascot.label}`}
+                className="size-[150px] object-contain sm:size-[180px] lg:size-[210px]"
               />
+            ) : current ? (
+              <div className="relative">
+                <Avatar
+                  key={key}
+                  gem={current.name}
+                  avatar={rosterAvatar}
+                  displayName={current.display_name}
+                  folder={focus?.folder ?? undefined}
+                  where={where}
+                  caste={current.caste}
+                  color={current.color}
+                  state="idle"
+                  live
+                  activity={activity}
+                  season="auto"
+                  follow
+                  size={phone ? 120 : 150}
+                  label={name}
+                />
+                {gemPart?.art ? (
+                  <img
+                    src={gemPart.art}
+                    alt=""
+                    className="pointer-events-none absolute left-1/2 -translate-x-1/2"
+                    style={{ top: phone ? 2 : 4, width: phone ? 64 : 80 }}
+                  />
+                ) : null}
+              </div>
             ) : null}
             <div className="text-center">
               <p className="text-lg font-semibold">{name}</p>
-              <p className="text-muted-foreground text-xs">{titleCase(current?.caste || "")}</p>
+              <p className="text-muted-foreground text-xs">
+                {mascot ? `${mascot.label} · Installed` : titleCase(current?.caste || "")}
+              </p>
             </div>
             {!dressGem ? null : (
               <>
@@ -385,9 +394,9 @@ function StudioBody({
                   {dressGem ? <TabsTrigger className={SCROLL_TAB} value="shape">Shape</TabsTrigger> : null}
                   {dressGem ? <TabsTrigger className={SCROLL_TAB} value="eyes">Eyes</TabsTrigger> : null}
                   {dressGem ? <TabsTrigger className={SCROLL_TAB} value="hair">Hair</TabsTrigger> : null}
-                  {dressGem ? <TabsTrigger className={SCROLL_TAB} value="hat">Hat</TabsTrigger> : null}
+                  {dressGem || mascot ? <TabsTrigger className={SCROLL_TAB} value="hat">Hat</TabsTrigger> : null}
                   {dressGem ? <TabsTrigger className={SCROLL_TAB} value="aura">Aura</TabsTrigger> : null}
-                  <TabsTrigger className={SCROLL_TAB} value="color">Color</TabsTrigger>
+                  {mascot ? null : <TabsTrigger className={SCROLL_TAB} value="color">Color</TabsTrigger>}
                 </TabsList>
 
                 {focus && current ? (
@@ -398,7 +407,16 @@ function StudioBody({
                       roster={rosterAvatar}
                       picked={target.avatar}
                       color={target.color ?? baseColor}
-                      onPick={(avatar) => set({ avatar })}
+                      onPick={(avatar) => {
+                        setMascotId(null);
+                        set({ avatar });
+                      }}
+                      proto={proto}
+                      mascot={mascot}
+                      onMascot={(id) => {
+                        setMascotId(id);
+                        setPartId(null);
+                      }}
                     />
                   </TabsContent>
                 ) : null}
@@ -459,12 +477,22 @@ function StudioBody({
                 </TabsContent>
 
                 <TabsContent value="hat" className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+                  {mascot ? (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        <Chip active={!partId} onClick={() => setPartId(null)}>
+                          None
+                        </Chip>
+                      </div>
+                      <InstalledHats parts={fitting} picked={partId} onPick={setPartId} misfits={misfits} owner={mascot.label} />
+                    </div>
+                  ) : (
                   <div className="flex flex-col gap-3">
                     <div className="flex flex-wrap gap-1.5">
-                      <Chip active={!target.hat} onClick={() => set({ hat: undefined })}>
+                      <Chip active={!gemPart && !target.hat} onClick={() => { setPartId(null); set({ hat: undefined }); }}>
                         Born
                       </Chip>
-                      <Chip active={target.hat === "auto"} onClick={() => set({ hat: "auto" })}>
+                      <Chip active={!gemPart && target.hat === "auto"} onClick={() => { setPartId(null); set({ hat: "auto" }); }}>
                         Auto
                       </Chip>
                     </div>
@@ -476,14 +504,16 @@ function StudioBody({
                         <p className="text-muted-foreground text-[0.6875rem] font-medium">{group}</p>
                         <div className="flex flex-wrap gap-1.5">
                           {HAT_STYLES.filter((hat) => hat.group === group).map((hat) => (
-                            <Chip key={hat.id} active={target.hat === hat.id} onClick={() => set({ hat: hat.id })}>
+                            <Chip key={hat.id} active={!gemPart && target.hat === hat.id} onClick={() => { setPartId(null); set({ hat: hat.id }); }}>
                               {hat.label}
                             </Chip>
                           ))}
                         </div>
                       </div>
                     ))}
+                    {proto ? <InstalledHats parts={fitting} picked={partId} onPick={setPartId} misfits={misfits} owner="gems" /> : null}
                   </div>
+                  )}
                 </TabsContent>
 
                 <TabsContent value="hair" className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
@@ -934,6 +964,47 @@ async function shrinkPicture(file: File): Promise<string> {
 }
 
 /** The Avatar tab: what the agent shows as, over what its roster drew it as. */
+function InstalledHats({
+  parts,
+  picked,
+  onPick,
+  misfits,
+  owner,
+}: {
+  parts: readonly { id: string; label: string }[];
+  picked: string | null;
+  onPick: (id: string) => void;
+  misfits: readonly { label: string }[];
+  owner: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-muted-foreground text-[0.6875rem] font-medium">Installed</p>
+      {parts.length ? (
+        <div className="flex flex-wrap gap-1.5">
+          {parts.map((part) => (
+            <Chip key={part.id} active={picked === part.id} onClick={() => onPick(part.id)}>
+              {part.label}
+            </Chip>
+          ))}
+        </div>
+      ) : (
+        <p className="text-muted-foreground text-xs">No installed hat fits {owner} yet.</p>
+      )}
+      {misfits.length ? (
+        <HoverHelp
+          className="text-muted-foreground text-[0.6875rem]"
+          text={`${misfits.map((part) => part.label).join(", ")}: made for a different body, so ${owner} can't wear ${misfits.length === 1 ? "it" : "them"}.`}
+        >
+          <span>
+            {misfits.length} installed {misfits.length === 1 ? "hat doesn't" : "hats don't"} fit {owner}
+          </span>
+        </HoverHelp>
+      ) : null}
+    </div>
+  );
+}
+
 function AvatarPanel({
   agent,
   where,
@@ -941,6 +1012,9 @@ function AvatarPanel({
   picked,
   color,
   onPick,
+  proto = false,
+  mascot = null,
+  onMascot,
 }: {
   agent: AgentPoolEntry;
   where?: string | null;
@@ -948,8 +1022,13 @@ function AvatarPanel({
   picked?: AvatarSpec;
   color?: readonly number[];
   onPick: (avatar: AvatarSpec | undefined) => void;
+  /** Prototype (#1674): installed characters sit beside the built-in avatars. */
+  proto?: boolean;
+  mascot?: ProtoMascot | null;
+  onMascot?: (id: string | null) => void;
 }) {
   const [problem, setProblem] = useState("");
+  const [libraryNote, setLibraryNote] = useState("");
   const [emoji, setEmoji] = useState(picked?.kind === "emoji" ? picked.value : "");
   const picture = picked?.kind === "image" ? picked : roster?.kind === "image" ? roster : null;
   const tile = (avatar: AvatarSpec | null | undefined) =>
@@ -979,19 +1058,31 @@ function AvatarPanel({
     }
   };
 
+  const tileClass = (active: boolean) =>
+    cn(
+      "flex flex-col items-center gap-1 rounded-lg px-1 pt-3 pb-1.5 text-[0.6875rem] transition-colors",
+      active ? "bg-accent" : "bg-muted/30 hover:bg-accent/50",
+    );
+
   return (
     <div className="flex flex-col gap-3">
+      {proto && mascotMissingPickEnabled() && !mascot ? (
+        <p role="status" className="flex items-start gap-1.5 text-xs">
+          <DangerFilled aria-hidden="true" className="text-destructive mt-0.5 size-3.5 shrink-0" />
+          <span>
+            {PROTO_MISSING} isn't installed on this engine, so {agentName(agent.name, agent.display_name)} shows its roster look.
+            Pick another avatar or reinstall it from Apps.
+          </span>
+        </p>
+      ) : null}
       <div className="grid grid-cols-3 gap-2">
         {options.map((option) => (
           <button
             key={option.label}
             type="button"
-            aria-pressed={option.active}
+            aria-pressed={option.active && !mascot}
             onClick={() => onPick(option.avatar)}
-            className={cn(
-              "flex flex-col items-center gap-1 rounded-lg px-1 pt-3 pb-1.5 text-[0.6875rem] transition-colors",
-              option.active ? "bg-accent" : "bg-muted/30 hover:bg-accent/50",
-            )}
+            className={tileClass(option.active && !mascot)}
           >
             {tile(option.avatar ?? roster)}
             <span className="mt-1.5">{option.label}</span>
@@ -1020,6 +1111,55 @@ function AvatarPanel({
         PNG, JPEG, WebP or GIF; cropped square.
       </label>
       {problem ? <p className="text-destructive text-[0.6875rem]">{problem}</p> : null}
+      {proto ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-muted-foreground text-[0.6875rem] font-medium">Installed</p>
+          <div className="grid grid-cols-3 gap-2">
+            {PROTO_MASCOTS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={mascot?.id === item.id}
+                onClick={() => onMascot?.(item.id)}
+                className={tileClass(mascot?.id === item.id)}
+              >
+                <span className="block size-11 overflow-hidden">
+                  <img
+                    src={item.poster}
+                    alt=""
+                    className="size-full object-contain"
+                    style={{ transform: `scale(${item.zoom})`, transformOrigin: "50% 22%" }}
+                  />
+                </span>
+                <span className="mt-1.5">{item.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-0.5 text-xs">
+            <HoverHelp
+              className="text-muted-foreground mr-1"
+              text="Characters and hats installed on this engine, in ~/.kollab/mascots. Every browser on this engine sees the same set."
+            >
+              <span>{PROTO_INSTALLED} Installed</span>
+            </HoverHelp>
+            <Button type="button" variant="ghost" size="xs" onClick={() => setLibraryNote("Library refreshed: nothing new.")}>
+              Refresh
+            </Button>
+            <Button type="button" variant="ghost" size="xs" onClick={() => setLibraryNote("Opens Apps at Mascots.")}>
+              Get More
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setLibraryNote("Starts a chat where an agent designs one with you.")}
+            >
+              Make Your Own
+            </Button>
+          </div>
+          {libraryNote ? <p className="text-muted-foreground text-[0.6875rem]">{libraryNote}</p> : null}
+        </div>
+      ) : null}
       <p className="text-muted-foreground text-[0.6875rem]">
         The avatar shows wherever this agent does, in every browser. Roster is what {agentName(agent.name, agent.display_name)}'s roster drew.
       </p>
