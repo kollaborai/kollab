@@ -1279,7 +1279,7 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
             await handler(state, client, frame)
         return ws
     finally:
-        await state.release(client)
+        await asyncio.shield(state.release(client))
 
 
 async def _handle_send(
