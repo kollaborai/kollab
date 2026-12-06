@@ -12,7 +12,7 @@ it("accepts a host-signed manifest with more than eight code chunks", async () =
   const host = sodium.to_hex(keys.publicKey);
   const files = Array.from({ length: 12 }, (_, index) => {
     const bytes = sodium.from_string(`chunk-${index}`);
-    return { name: `chunk-${index}.js`, sha256: sha(bytes), size: bytes.length };
+    return { name: `CodeEditorView-${index}.js`, sha256: sha(bytes), size: bytes.length };
   });
   const serial = 100;
   const listing = `${serial}\n` + files.map((file) => `${file.name} ${file.sha256} ${file.size}`).join("\n");
