@@ -203,8 +203,29 @@ def test_phone_frame_codec_roundtrips_and_bounds_decompression():
         decode_phone_frame(bomb)
 
 
+async def _read_body(packet, identifier):
+    """Read one reply to its end, as the phone does, and return its data chunks in order."""
+    first = await packet(op="read", id=identifier)
+    assert first["type"] == "headers"
+    chunks = [base64.b64decode(first["data"])] if "data" in first else []
+    done = first.get("end") is True
+    reads = 0
+    while not done:
+        reads += 1
+        assert reads <= 100, "reply did not end within 100 reads"
+        event = await packet(op="read", id=identifier)
+        if event["type"] == "end":
+            break
+        if event["type"] == "data":
+            chunks.append(base64.b64decode(event["data"]))
+            done = event.get("end") is True
+        else:
+            assert event["type"] == "waiting"
+    return chunks
+
+
 @pytest.mark.asyncio
-async def test_large_compressed_history_page_uses_one_read_roundtrip(setup_link):
+async def test_large_compressed_history_page_reads_in_negotiated_chunks(setup_link):
     packet = await secure_phone(
         setup_link,
         frame_compression=True,
@@ -217,15 +238,8 @@ async def test_large_compressed_history_page_uses_one_read_roundtrip(setup_link)
     assert session.frame_compression is True
     assert session.chunk_size == CHUNK
 
-    calls = 0
-
-    async def counted_packet(**message):
-        nonlocal calls
-        calls += 1
-        return await packet(**message)
-
     identifier = secrets.token_hex(16)
-    started = await counted_packet(
+    started = await packet(
         op="start",
         id=identifier,
         method="GET",
@@ -234,15 +248,14 @@ async def test_large_compressed_history_page_uses_one_read_roundtrip(setup_link)
         size=0,
     )
     assert started["ok"] is True
-    first = await counted_packet(op="read", id=identifier)
+    chunks = await _read_body(packet, identifier)
 
-    assert first["type"] == "headers"
-    assert first["end"] is True
-    body = base64.b64decode(first["data"])
+    body = b"".join(chunks)
     assert len(body) == 150_000
     assert body.startswith(b'{"history":"') and body.endswith(b'"}')
-    # One phone-session setup RTT plus start and one coalesced read = 3.
-    assert calls == 2
+    # A relayed reply must fit the 64 KiB backplane bound (#1798), so the page comes in CHUNK-sized reads.
+    assert max(len(chunk) for chunk in chunks) <= CHUNK
+    assert len(chunks) == -(-len(body) // CHUNK)
     assert not manager.exchanges
 
 
@@ -329,21 +342,15 @@ async def compressed_history_engine_stream(setup_link, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_real_history_page_stays_bounded_and_loads_in_three_phone_roundtrips(
+async def test_real_history_page_stays_bounded_and_loads_in_chunk_sized_reads(
     compressed_history_engine_stream,
 ):
     probe = compressed_history_engine_stream
     full_history_bytes = len(json.dumps(probe.session.history).encode())
     assert full_history_bytes > 1_800_000
-    calls = 0
-
-    async def counted_packet(**message):
-        nonlocal calls
-        calls += 1
-        return await probe.packet(**message)
 
     identifier = secrets.token_hex(16)
-    assert (await counted_packet(
+    assert (await probe.packet(
         op="start",
         id=identifier,
         method="GET",
@@ -351,16 +358,16 @@ async def test_real_history_page_stays_bounded_and_loads_in_three_phone_roundtri
         headers=[],
         size=0,
     ))["ok"] is True
-    first = await counted_packet(op="read", id=identifier)
+    chunks = await _read_body(probe.packet, identifier)
 
-    assert first["type"] == "headers"
-    assert first["end"] is True
-    body = base64.b64decode(first["data"])
+    body = b"".join(chunks)
     page = json.loads(body)
     assert len(body) <= 150_000
     assert len(page["history"]) == 50
     assert page["history"][-1]["metadata"]["history_output_ref"]
-    assert calls == 2  # one phone-session handshake + these two = three RTTs
+    # Every reply fits one negotiated chunk (#1798), so the page takes ceil(size / CHUNK) reads.
+    assert max(len(chunk) for chunk in chunks) <= CHUNK
+    assert len(chunks) == -(-len(body) // CHUNK)
     assert not probe.manager.exchanges
 
 

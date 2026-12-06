@@ -56,6 +56,7 @@ class RpcClient:
         self._writer: asyncio.StreamWriter = writer
         self._default_timeout: float = default_timeout
         self._pending: dict[str, asyncio.Future[Any]] = {}
+        self._pending_methods: dict[str, str] = {}
         self._lock: asyncio.Lock = asyncio.Lock()
         self._closed: bool = False
 
@@ -104,6 +105,7 @@ class RpcClient:
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[Any] = loop.create_future()
         self._pending[request_id] = fut
+        self._pending_methods[request_id] = method
 
         req = RpcRequest(
             request_id=request_id,
@@ -125,6 +127,11 @@ class RpcClient:
                 )
         finally:
             self._pending.pop(request_id, None)
+            self._pending_methods.pop(request_id, None)
+
+    def method_for_request(self, request_id: str) -> str | None:
+        """Return the method for an in-flight request, if it is still pending."""
+        return self._pending_methods.get(request_id)
 
     def on_reply(self, msg_data: dict[str, Any]) -> None:
         """Route an incoming ``rpc_reply`` dict to the waiting future.

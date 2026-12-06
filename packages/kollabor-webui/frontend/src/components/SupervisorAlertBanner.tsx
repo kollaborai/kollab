@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { TriangleAlert, X } from "lucide-react";
+import { DangerFilled, CloseCircleFilled } from "@aliimam/icons";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { supervisorAlerts, type StreamEvent } from "@/supervisor-alerts";
 
@@ -12,14 +12,14 @@ export function SupervisorAlertBanner({ events }: { events: ReadonlyArray<Stream
     <div role="alert" className="flex shrink-0 flex-col gap-1 bg-card px-4 py-2 text-sm sm:px-6">
       {alerts.slice(0, 3).map((alert) => (
         <div key={alert.key} className="flex items-start gap-2">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <DangerFilled className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
           <p className="min-w-0 flex-1 break-words text-foreground/90">{alert.message}</p>
           <TooltipIconButton
             tooltip="Dismiss alert"
             className="size-6"
             onClick={() => setDismissed((prev) => new Set(prev).add(alert.key))}
           >
-            <X className="size-3.5" aria-hidden="true" />
+            <CloseCircleFilled className="size-3.5" aria-hidden="true" />
           </TooltipIconButton>
         </div>
       ))}

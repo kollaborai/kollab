@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, until } from "./learn-browser-acceptance.mjs";
+import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel, until } from "./learn-browser-acceptance.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -95,8 +95,7 @@ async function main() {
     await keptView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await keptView.page.getByTestId("new-session-options").click();
     await keptView.page.locator("#new-session-model").click();
-    await keptView.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(keptView.page, "review", /claude-haiku/);
     await chooseOtherFolder(keptView.page);
     await keptView.page.waitForTimeout(500); // an answer that replaced the pick would be drawn by now
     assert.match(await keptView.page.locator("#new-session-model").innerText(), /claude-haiku/);

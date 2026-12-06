@@ -89,7 +89,10 @@ export class VoiceRoomController {
       if (this.phoneAudio) {
         this.set({ state: "connecting" });
         await this.phoneAudio.start(view.voice_session_id, view.generation);
-        if (epoch === this.epoch) this.phoneConnected = true;
+        if (epoch === this.epoch) {
+          this.phoneConnected = true;
+          this.set({ micAvailable: true });
+        }
         return;
       }
       const ticket = await this.api.join(view.voice_session_id, view.generation);
@@ -104,6 +107,7 @@ export class VoiceRoomController {
       await room.connect(ticket.livekit_url, ticket.participant_token);
       if (epoch !== this.epoch) return room.disconnect();
       await room.setMicrophoneEnabled(true);
+      if (epoch === this.epoch) this.set({ micAvailable: true });
     } catch (reason) {
       if (epoch !== this.epoch) return;
       this.set({ state: "error", error: errorText(reason), retryable: true });
@@ -149,6 +153,28 @@ export class VoiceRoomController {
     if (this.state.state === "stopping") this.set({ state: "stopped" });
   }
 
+  /** Mute the local input without ending the current voice session. */
+  async toggleMicrophone() {
+    if (!this.view || !this.state.micAvailable || this.state.micPending || this.state.state === "stopping") return;
+    const nextMuted = !this.state.micMuted;
+    const epoch = this.epoch;
+    this.set({ micPending: true, micError: null });
+    try {
+      if (this.phoneAudio) {
+        await this.phoneAudio.setMuted(nextMuted);
+      } else if (this.room) {
+        await this.room.setMicrophoneEnabled(!nextMuted);
+      } else {
+        throw new Error("The microphone is not connected yet.");
+      }
+      if (epoch === this.epoch) this.set({ micMuted: nextMuted });
+    } catch (reason) {
+      if (epoch === this.epoch) this.set({ micError: errorText(reason) });
+    } finally {
+      if (epoch === this.epoch) this.set({ micPending: false });
+    }
+  }
+
   private async teardown(reason: VoiceStopReason) {
     const view = this.view;
     this.view = null;
@@ -172,7 +198,7 @@ export class VoiceRoomController {
         // already stopped on the engine
       }
     }
-    this.set({ userSpeaking: false });
+    this.set({ userSpeaking: false, micAvailable: false, micMuted: false, micPending: false, micError: null });
   }
 
   /** Follow the voice-session SSE, resuming from the last cursor if it drops. */

@@ -157,7 +157,8 @@ async function main() {
       await view.page.evaluate((key) => localStorage.removeItem(key), draftKey);
       assert.equal(await view.page.evaluate((key) => localStorage.getItem(key), draftKey), null);
 
-      await view.page.getByRole("button", { name: "New Session" }).click();
+      await view.page.getByTestId("new-session-options").click();
+      await view.page.getByRole("button", { name: "Start Session" }).click();
       await view.page.getByText("Replacement session").waitFor();
       assert.equal(
         await messageBox(view.page).inputValue(),

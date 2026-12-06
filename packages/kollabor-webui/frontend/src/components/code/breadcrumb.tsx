@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ArrowRight2Filled } from "@aliimam/icons";
 import { cn } from "@/lib/utils";
 import { usePane } from "@/components/code/editor-store";
 
@@ -26,7 +26,7 @@ export function Breadcrumb({ paneId, rootPath }: BreadcrumbProps) {
         return (
           <div key={i} className="flex items-center gap-0.5 shrink-0">
             {i > 0 && (
-              <ChevronRight
+              <ArrowRight2Filled
                 aria-hidden="true"
                 className="h-2.5 w-2.5 shrink-0 text-muted-foreground/40"
               />

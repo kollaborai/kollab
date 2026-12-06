@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from kollabor_config import atomic_write
 from plugins.hub.plugin import HubPlugin
 from plugins.hub.scratchpad import SCRATCHPAD_MAX, Scratchpad
 
@@ -91,13 +92,10 @@ class TestHubScratchpadStorageFailures(unittest.IsolatedAsyncioTestCase):
         path = self.vault / "scratchpad.md"
         path.write_text("previous note", encoding="utf-8")
 
-        def partially_write_then_fail(target: Path, content: str, **kwargs):
-            with target.open("w", encoding=kwargs.get("encoding", "utf-8")) as f:
-                f.write(content[:4])
-            raise OSError("injected partial write")
-
         plugin = self._plugin()
-        with patch.object(Path, "write_text", new=partially_write_then_fail):
+        with patch.object(
+            atomic_write.os, "replace", side_effect=OSError("injected replace failure")
+        ):
             result = await plugin._handle_scratchpad_tool(
                 {"id": "write", "content": "replacement note"}
             )

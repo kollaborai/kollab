@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { DangerFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, HubCronJob, HubCronJobsView } from "@/api";
 import { errorText } from "@/api";
 import { Button } from "@/components/ui/button";
 import { SchedulesSection } from "./SchedulesPanel";
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 
 /** The badge next to an agent name: enough of the job id to tell rows apart. */
 export function shortId(id: string) {
@@ -45,7 +46,7 @@ function ErrorAlerts({ errors }: { errors: [string, string][] }) {
           role="alert"
           className="text-amber-700 dark:text-amber-400 text-sm wrap-anywhere"
         >
-          <AlertTriangle className="mr-1 inline size-4 align-[-3px]" />
+          <DangerFilled className="mr-1 inline size-4 align-[-3px]" />
           {agent}: {msg}
         </p>
       ))}
@@ -78,7 +79,7 @@ export function CronJobsBody({ view }: { view: HubCronJobsView }) {
   if (!view.jobs.length) {
     const partial = view.agents_unavailable.length > 0 || errorAgents.length > 0;
     return (
-      <div className="text-muted-foreground rounded-lg border p-4 text-sm">
+      <div className="text-muted-foreground rounded-xl bg-white/[0.035] px-3.5 py-3 text-sm">
         <ErrorAlerts errors={errorAgents} />
         <p className="text-foreground font-medium">
           {partial ? "No jobs reported by responding agents" : "No scheduled jobs"}
@@ -228,26 +229,24 @@ export function CronJobsPanel({ api }: { api: EngineApi }) {
       : "Loading scheduled jobs…";
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4 sm:px-6">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       <SchedulesSection api={api} />
       <div className="mt-8 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-medium">Agent Cron Jobs</h2>
-          <p className="text-muted-foreground text-sm">{summary}</p>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">Agent Cron Jobs</h2>
+          <p className="text-muted-foreground mt-0.5 text-[11px]">{summary}</p>
         </div>
         <Button
           type="button"
-          variant="outline"
-          size="sm"
+          variant="ghost"
+          size="icon-sm"
           onClick={() => void load(true)}
           disabled={busy}
           aria-label="Refresh cron jobs"
+          title="Refresh"
+          className="text-muted-foreground hover:text-foreground"
         >
-          <RefreshCw
-            className={busy ? "size-4 animate-spin" : "size-4"}
-            aria-hidden="true"
-          />
-          Refresh
+          {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <RefreshFilled className="size-4" aria-hidden="true" />}
         </Button>
       </div>
       {error ? (

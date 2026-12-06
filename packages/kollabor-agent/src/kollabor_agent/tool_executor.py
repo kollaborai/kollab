@@ -1464,7 +1464,17 @@ class ToolExecutor:
         interactive_shell = False
         if config:
             interactive_shell = config.get("terminal.interactive_shell", False)
-        self.shell_executor = ShellExecutor(interactive=interactive_shell)
+        network_access = (
+            config.get("tools.agent_shell_sandbox.network", False) is True
+            if config
+            else False
+        )
+        self.shell_executor = ShellExecutor(
+            interactive=interactive_shell,
+            agent_sandbox=False,
+            network_access=network_access,
+        )
+        self.agent_shell_executor = self.shell_executor
         self._voice_tool_guard = VoiceToolExecutionGuard()
         self.yes_approvals = YesApprovals()
         # Promotion gate (#725): off unless sandbox_gate.enabled.
@@ -2425,6 +2435,22 @@ class ToolExecutor:
 
         return results
 
+    def _sync_agent_sandbox(self) -> bool:
+        """Say whether agent shells use the OS sandbox now, and set the shell to match.
+
+        The sandbox is opt-in (``tools.agent_shell_sandbox.enabled``) and Trust All
+        always runs without it (#1947). Read per command so a config or approval-mode
+        change applies to the next command.
+        """
+        enabled = (
+            self._config.get("tools.agent_shell_sandbox.enabled", False) is True
+            if self._config
+            else False
+        )
+        active = enabled and not self.trust_all
+        self.agent_shell_executor.agent_sandbox = active
+        return active
+
     async def _execute_voice_terminal_plan(
         self,
         tool_data: Dict[str, Any],
@@ -2433,9 +2459,10 @@ class ToolExecutor:
     ) -> ToolExecutionResult:
         """Run a canonical voice plan with argv, never through a command shell."""
         async with self._terminal_execution_lock:
-            self._active_shell_executor = self.shell_executor
+            self._sync_agent_sandbox()
+            self._active_shell_executor = self.agent_shell_executor
             try:
-                result = await self.shell_executor.run_argv(
+                result = await self.agent_shell_executor.run_argv(
                     plan.argv,
                     timeout=min(
                         timeout_seconds,
@@ -2593,6 +2620,8 @@ class ToolExecutor:
                         name=tool_data.get("name"),
                         timeout=background_timeout,
                         cwd=str(cwd) if cwd else None,
+                        agent_sandbox=self._sync_agent_sandbox(),
+                        network_access=self.agent_shell_executor.network_access,
                     )
                     return ToolExecutionResult(
                         tool_id=tool_id,
@@ -2613,6 +2642,8 @@ class ToolExecutor:
                             command=command,
                             timeout=timeout_seconds,
                             cwd=str(cwd) if cwd else None,
+                            agent_sandbox=self._sync_agent_sandbox(),
+                            network_access=self.agent_shell_executor.network_access,
                         )
                     return ToolExecutionResult(
                         tool_id=tool_id,
@@ -2629,9 +2660,10 @@ class ToolExecutor:
 
         # Fallback: Use ShellExecutor (no terminal plugin available or it failed)
         async with self._terminal_execution_lock:
-            self._active_shell_executor = self.shell_executor
+            self._sync_agent_sandbox()
+            self._active_shell_executor = self.agent_shell_executor
             try:
-                result = await self.shell_executor.run(
+                result = await self.agent_shell_executor.run(
                     command,
                     timeout=fallback_timeout_seconds,
                     cwd=cwd,
@@ -2784,7 +2816,7 @@ class ToolExecutor:
                         "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
                         "-c", "protocol.allow=never", *actions[action]]
                 async with self._terminal_execution_lock:
-                    result = await self.shell_executor.run_argv(
+                    result = await ShellExecutor().run_argv(
                         argv, timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
                         cwd=root, env=env, max_output_bytes=MAX_VOICE_OUTPUT_BYTES,
                     )
@@ -2891,9 +2923,10 @@ class ToolExecutor:
             }
 
         async with self._terminal_execution_lock:
-            self._active_shell_executor = self.shell_executor
+            self._sync_agent_sandbox()
+            self._active_shell_executor = self.agent_shell_executor
             try:
-                result = await self.shell_executor.run_argv(
+                result = await self.agent_shell_executor.run_argv(
                     argv,
                     timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
                     cwd=cwd,
@@ -2951,13 +2984,22 @@ class ToolExecutor:
                     else:
                         lines = ["Active sessions:"]
                         for session in sessions:
+                            sandbox = session.get("sandbox_state", "inactive")
+                            network = "on" if session.get("network_access") else "off"
                             lines.append(
-                                f"  - {session['name']}: {session['status']} ({session['command']})"
+                                f"  - {session['name']}: {session['status']} ({session['command']}) "
+                                f"[OS sandbox: {sandbox}; network: {network}]"
                             )
                         output = "\n".join(lines)
                 else:
                     # Single session status
-                    output = f"Session '{session_name}': {result['status']} (command: {result['command']})"
+                    sandbox = result.get("sandbox_state", "inactive")
+                    network = "on" if result.get("network_access") else "off"
+                    output = (
+                        f"Session '{session_name}': {result['status']} "
+                        f"(command: {result['command']}) "
+                        f"[OS sandbox: {sandbox}; network: {network}]"
+                    )
             else:
                 output = result.get("message", "Failed to get session status")
 
@@ -3176,7 +3218,27 @@ class ToolExecutor:
             )
 
         try:
-            result = self.tmux_plugin.send_to_session(session_name.strip(), text)
+            safe_name = session_name.strip()
+            status = await self.tmux_plugin.get_session_status(safe_name)
+            if not status.get("success"):
+                return ToolExecutionResult(
+                    tool_id=tool_id,
+                    tool_type="terminal_send",
+                    success=False,
+                    error=status.get("message") or "Terminal session not found",
+                )
+            # With the sandbox on, input never reaches a session started outside it.
+            if self._sync_agent_sandbox() and status.get("sandbox_state") != "active":
+                return ToolExecutionResult(
+                    tool_id=tool_id,
+                    tool_type="terminal_send",
+                    success=False,
+                    error=(
+                        "Input is allowed only for an active OS-sandboxed agent "
+                        "terminal session"
+                    ),
+                )
+            result = self.tmux_plugin.send_to_session(safe_name, text)
             return ToolExecutionResult(
                 tool_id=tool_id,
                 tool_type="terminal_send",

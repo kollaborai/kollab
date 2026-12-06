@@ -6,6 +6,31 @@ claim that the current source tests or a relay ping prove a live device flow.
 Run only on isolated, owned devices or controlled hosts. Do not use production
 for acceptance or generate load as part of this procedure.
 
+Store each run record and its evidence bundle in the private acceptance-evidence
+area for the run. Do not commit credentials, private keys, prompts containing
+secrets, or private workspace contents. Redact sensitive values before saving
+logs, hash the redacted files, and list those hashes in the run record. Record
+failed, skipped, and unrun checks explicitly. Never change a failed or missing
+check to passed based on a later run; create a new run record instead.
+
+Each run record identifies:
+
+- A unique run ID, UTC start and finish times, operator-controlled machine
+  labels, Kollab and Python versions, and the exact command used to launch each
+  participant.
+- The acceptance scope and check names, their observed results and statuses
+  (`passed`, `failed`, `skipped`, or `not run`), and the paths and SHA-256 hashes
+  of supporting logs, manifests, and output artifacts.
+- The source or installed artifact identity for each participant, as described
+  in the current-source and installed-package sections below. Record each host
+  independently; matching version strings do not prove matching contents.
+- The final outcome and remaining gaps. Mark acceptance passed only when every
+  required check in the stated scope passed against the identified inputs.
+
+The verifier manifest below is a redacted, structured acceptance summary. Keep
+it with the detailed run record and identity evidence; the verifier validates
+manifest structure and claimed boundaries, not evidence provenance.
+
 ## Maintained tooling and evidence inventory
 
 Baseline reviewed: source commit `49d9180d1bb8f51a41a450768e06ea321c5d2a13`,
@@ -47,7 +72,8 @@ not infer missing commit SHAs or artifact hashes from run IDs.
    package artifact. Record the source commit/version and the installed
    version/installation verification separately. A manifest contains both
    complete runs; do not combine evidence from different builds within one
-   run record.
+   run record. Record each participant's source tree or installed artifact
+   identity in the accompanying run record.
 3. Pair only the test identities for this run. Confirm that both devices show
    the expected peer identities and workspaces before sending a task.
 4. From an explicit human authorization on the sender, dispatch a unique task
@@ -70,6 +96,40 @@ not infer missing commit SHAs or artifact hashes from run IDs.
 
    A valid manifest prints `PASS agent-network acceptance evidence is
    complete`. Store the verifier output with the restricted run evidence.
+
+## Current-source identity
+
+Before launching each source participant, record the source commit, whether the
+worktree is clean, and the source tree state. For a clean tree, the commit SHA
+identifies checked-in source; also record the SHA-256 of a source manifest used
+to stage or verify that tree on each participant. The manifest lists relative
+file paths and their SHA-256 hashes, including generated launch artifacts used
+by the run. Verify and record that the manifest digest and every listed file
+digest match on each participant. Record the exact interpreter and launch
+command so the evidence identifies the process that ran.
+
+Do not call a dirty checkout current source based on its commit alone. Either
+make and verify a clean source snapshot, or record the complete tracked diff,
+untracked-file manifest, and their hashes alongside the commit; identify that
+run as a modified-source candidate. Never imply that the candidate equals the
+named commit. Preserve this source identity record with the private run
+evidence. If any participant cannot be tied to the recorded source identity,
+source acceptance was not established.
+
+## Installed-package identity
+
+Install the package into a fresh, isolated environment on each participant using
+the exact release artifact under test. Record the distribution name and version,
+wheel filename and SHA-256, source or index, and installation command. Verify the
+installed metadata and executable path from each environment; record the command
+output and hashes of the redacted evidence. For a non-wheel artifact, record its
+exact filename, format, and SHA-256 instead.
+
+Record the exact launch command and confirm that the running process resolves to
+the environment and package whose artifact digest is recorded. Keep the
+installed-package run separate from any source checkout or source manifest used
+to build or inspect the release. If the installed artifact digest cannot be
+verified, installed-package acceptance was not established.
 
 ## Required outcomes and boundaries
 
@@ -138,3 +198,16 @@ their source and installed run records tied to the exact builds, artifact
 versions, and topologies. A successful run is functional evidence for that
 run; it is not a scale result. Capacity and operating-envelope measurements remain tracked by
 issue #905 and must use their own explicit authorization and report.
+
+## Reporting acceptance
+
+Acceptance requires separate current-source and installed-package live runs
+against the exact current build, even when a work item does not list both runs
+as acceptance criteria. If either run cannot be performed, report the work as
+incomplete and identify the missing run. Summarize the two outcomes separately,
+including their run IDs and exact source or artifact identities; link each claim
+to its saved record and hashed evidence. State which checks passed and list all
+failed, skipped, or unrun checks. Do not claim current-version acceptance when
+the evidence identifies only a different commit, an unverified staged copy, or
+an artifact with an unknown digest. If no controlled run exists for a mode, say
+acceptance for that mode is not established.

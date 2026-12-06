@@ -17,6 +17,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import Future as ConcurrentFuture
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -138,12 +139,17 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
     loop = asyncio.get_running_loop()
     deadline = loop.time() + CALL_SECONDS
     running: set[asyncio.Future[dict[str, Any]]] = set()
+    started_futures: dict[asyncio.Future[dict[str, Any]], ConcurrentFuture[dict[str, Any]]] = {}
+    handled_futures: set[asyncio.Future[dict[str, Any]]] = set()
     started = 0
     failure: Exception = TimeoutError(f"no answer in {CALL_SECONDS} s")
     try:
         while (left := deadline - loop.time()) > 0:
             if started < tries:
-                running.add(loop.run_in_executor(_executor, get, path))
+                concurrent_future = _executor.submit(get, path)
+                future = asyncio.wrap_future(concurrent_future)
+                running.add(future)
+                started_futures[future] = concurrent_future
                 started += 1
             elif not running:
                 break
@@ -151,7 +157,10 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
             done, running = await asyncio.wait(running, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
             for future in done:
                 exc = future.exception()
+                handled_futures.add(future)
                 if exc is None:
+                    if isinstance(failure, urllib.error.HTTPError):
+                        failure.close()
                     data = future.result()
                     _cache[path] = (time.monotonic(), data)
                     while len(_cache) > CACHE_ENTRIES:
@@ -160,12 +169,23 @@ async def _get_cached(path: str, get: Get, tries: int = TRIES) -> dict[str, Any]
                 if not isinstance(exc, (OSError, ValueError)) or (
                     isinstance(exc, urllib.error.HTTPError) and exc.code < 500
                 ):
+                    if failure is not exc and isinstance(failure, urllib.error.HTTPError):
+                        failure.close()
                     raise exc
                 logger.debug("MCP Registry call %s: a try failed: %s", path, exc)
+                if failure is not exc and isinstance(failure, urllib.error.HTTPError):
+                    failure.close()
                 failure = exc
     finally:
-        for future in running:
-            future.cancel()  # one already running finishes in its thread; its answer is dropped
+        # A winner can leave hedged executor calls in flight; close their errors when they finish.
+        def close_losing_error(future: ConcurrentFuture[dict[str, Any]]) -> None:
+            if not future.cancelled():
+                exc = future.exception()
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
+
+        for future in started_futures.keys() - handled_futures:
+            started_futures[future].add_done_callback(close_losing_error)
     raise failure
 
 
@@ -199,13 +219,25 @@ async def search(query: str, get: Get = http_get) -> tuple[list[dict[str, Any]],
     _finishing.add(plain)
     plain.add_done_callback(_finishing.discard)
     plain.add_done_callback(lambda task: task.cancelled() or task.exception())  # a late failure is not "unretrieved"
-    narrow = await asyncio.gather(*(_get_cached(path, get) for path in paths[1:]), return_exceptions=True)
+
+    def close_late_error(task: asyncio.Task[dict[str, Any]]) -> None:
+        if not task.cancelled():
+            exc = task.exception()
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+
     try:
-        first: Any = await asyncio.wait_for(asyncio.shield(plain), PLAIN_GRACE_SECONDS)
-    except asyncio.TimeoutError:
-        first = TimeoutError("the plain search is still running")  # it keeps going and fills the cache
-    except Exception as exc:  # noqa: BLE001 - the call's own failure, same as the narrow ones
-        first = exc
+        narrow = await asyncio.gather(*(_get_cached(path, get) for path in paths[1:]), return_exceptions=True)
+        try:
+            first: Any = await asyncio.wait_for(asyncio.shield(plain), PLAIN_GRACE_SECONDS)
+        except asyncio.TimeoutError:
+            first = TimeoutError("the plain search is still running")  # it keeps going and fills the cache
+            plain.add_done_callback(close_late_error)
+        except Exception as exc:  # noqa: BLE001 - the call's own failure, same as the narrow ones
+            first = exc
+    except asyncio.CancelledError:
+        plain.add_done_callback(close_late_error)
+        raise
     pages = [first, *narrow]
     servers: list[dict[str, Any]] = []
     seen: set[str] = set()
