@@ -209,14 +209,15 @@ def _write_scope(scope: Any, workspace: Optional[str]) -> tuple[Path, Path, str]
 
 async def _reload_definition_in_running_sessions(
     name: str, scope: str, workspace: Path
-) -> bool:
-    """Reload this definition in live local chats that resolve to its tier."""
+) -> tuple[bool, int]:
+    """Reload definitions and recompose matching local chats' engine prompts."""
     from ..server import get_session_registry
 
     failed = False
+    skipped = 0
     target_folder = os.path.realpath(workspace)
     for session in get_session_registry().values():
-        if not getattr(session, "alive", False) or getattr(session, "device", ""):
+        if not getattr(session, "alive", False):
             continue
         daemon = getattr(session, "daemon", None)
         session_agent = getattr(session, "agent", None) or getattr(
@@ -228,12 +229,22 @@ async def _reload_definition_in_running_sessions(
             getattr(session, "workspace", None) or ""
         ) != target_folder:
             continue
+        if getattr(session, "device", ""):
+            skipped += 1
+            continue
         try:
             if scope == "global":
                 active = await session.state.get_active_agent()
                 if getattr(active, "source", "") == "local":
                     continue
             await session.state.reload_agent(name)
+            from .sessions import _rebuild_agent_session_prompt
+
+            result = await _rebuild_agent_session_prompt(
+                session, getattr(session, "session_id", "?")
+            )
+            if result is not None and result.get("warning"):
+                failed = True
         except Exception as exc:
             failed = True
             logger.warning(
@@ -241,7 +252,7 @@ async def _reload_definition_in_running_sessions(
                 getattr(session, "session_id", "?"),
                 type(exc).__name__,
             )
-    return failed
+    return failed, skipped
 
 
 def _hub_dir(folder: str) -> Path:
@@ -801,7 +812,11 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
         **_type_fields(metadata, type_data),
         "layer": layer,
     }
-    if await _reload_definition_in_running_sessions(source_name, body["scope"], workspace):
+    reload_failed, reload_skipped = await _reload_definition_in_running_sessions(
+        source_name, body["scope"], workspace
+    )
+    response["reload_skipped"] = reload_skipped
+    if reload_failed:
         response["reload_warning"] = (
             "Some running chats could not be updated; start a new chat or retry."
         )
