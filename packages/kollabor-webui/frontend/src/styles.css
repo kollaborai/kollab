@@ -260,3 +260,26 @@
 .dark [data-slot="sidebar"] {
   --sidebar: oklch(0 0 0);
 }
+/* Soft mesh of blurred light behind borderless dialog content. */
+.mesh-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 93% 76% at 9% 10%, rgba(200, 200, 215, 0.26), transparent 72%),
+    radial-gradient(ellipse 89% 73% at 80% 24%, rgba(220, 220, 232, 0.3), transparent 74%),
+    radial-gradient(ellipse 86% 71% at 17% 83%, rgba(185, 185, 205, 0.23), transparent 76%),
+    radial-gradient(ellipse 90% 75% at 89% 89%, rgba(212, 212, 225, 0.28), transparent 74%),
+    radial-gradient(ellipse 83% 68% at 50% 50%, rgba(240, 240, 248, 0.18), transparent 78%),
+    linear-gradient(180deg, #f8f8fa 0%, #f3f3f7 100%);
+}
+.dark .mesh-backdrop {
+  background:
+    radial-gradient(ellipse 93% 76% at 9% 10%, rgba(80, 80, 120, 0.33), transparent 66%),
+    radial-gradient(ellipse 89% 73% at 80% 24%, rgba(100, 100, 150, 0.31), transparent 68%),
+    radial-gradient(ellipse 86% 71% at 17% 83%, rgba(70, 70, 110, 0.28), transparent 70%),
+    radial-gradient(ellipse 90% 75% at 89% 89%, rgba(90, 90, 140, 0.32), transparent 68%),
+    radial-gradient(ellipse 83% 68% at 50% 50%, rgba(110, 110, 160, 0.22), transparent 72%),
+    linear-gradient(180deg, #050508 0%, #07070c 100%);
+}

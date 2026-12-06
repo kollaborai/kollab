@@ -3036,7 +3036,7 @@ class RelayAgentBridge:
                         raise RelayError("secure directory transport is unavailable")
                     try:
                         result = await self.secure_transport.request(
-                            peer_key, "directory", {"agent_type": True}, timeout=3
+                            peer_key, "directory", {"agent_type": True}, timeout=10
                         )
                     except RelayError as exc:
                         # Older peers reject the extended shape at their
@@ -3048,7 +3048,7 @@ class RelayAgentBridge:
                         ) != "peer_application":
                             raise
                         result = await self.secure_transport.request(
-                            peer_key, "directory", {}, timeout=3
+                            peer_key, "directory", {}, timeout=10
                         )
                     agents = result.get("agents")
                     if not isinstance(agents, list) or len(agents) > MAX_DIRECTORY:
@@ -3215,6 +3215,10 @@ class RelayAgentBridge:
                     self._cache[cache_key] = cached
                 rows.extend(cached[1])
             except (RelayError, TimeoutError) as exc:
+                if requested == peer_key:
+                    # A targeted lookup is incomplete when its peer cannot be
+                    # reached; do not report that as an authoritative absence.
+                    raise
                 # Cached reads never refresh, so a device that stopped answering
                 # would be listed for as long as the mesh remembers its key.
                 if cached and time.monotonic() - cached[0] > DIRECTORY_STALE_SECONDS:

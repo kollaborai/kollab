@@ -119,15 +119,18 @@ def _application_payload_limit(method: str) -> int:
         else MAX_APPLICATION_PAYLOAD
     )
 MAX_PEER_PENDING = 4
-MAX_DISPATCH = 16
-# PhoneLink reserves two app requests plus three media packets and one close.
-# The global dispatch cap still bounds competing approved peers.
-MAX_PEER_DISPATCH = 6
+MAX_DISPATCH = 64
+# PhoneLink holds at once up to twelve reads that wait on event streams, four app
+# requests, three media packets and one close (#2021; the lanes are named in
+# phone_link.PHONE_REQUEST_LANES). The global dispatch cap still bounds competing
+# approved peers.
+MAX_PEER_DISPATCH = 20
 MAX_REQUEST_TIMEOUT = 300
 APPLICATION_ERRORS = frozenset(
     {"busy", "not_supported", "failed", "deadline", "cancelled"}
 )
 RequestHandler = Callable[[str, str, dict], Awaitable[dict]]
+RawMessageHandler = Callable[[str, str, str, bytes], Awaitable[None] | None]
 LINK_BINDING_DOMAIN = b"kollab-relay-link/1\x00"
 
 
@@ -293,6 +296,7 @@ class RelayClient:
         self._pending: dict[str, tuple[str, asyncio.Future]] = {}
         self._application_pending: dict[str, _ApplicationPending] = {}
         self._request_handler: RequestHandler | None = None
+        self._raw_message_handler: RawMessageHandler | None = None
         self._dispatch: dict[tuple[str, str, str, str], asyncio.Task] = {}
         self._replay: dict[tuple[str, str], int] = {}
         self._state = "disconnected"
@@ -356,6 +360,16 @@ class RelayClient:
         # An old handler must not continue under a replacement's policy.
         for task in self._dispatch.values():
             task.cancel()
+
+    def set_raw_message_handler(self, handler: RawMessageHandler | None) -> None:
+        """Install a fast-path handler for session-encrypted binary payloads (e.g. PhoneLink KMX1).
+
+        Only frames from approved peers on their active relay session with valid
+        canonical base64 ciphertext reach this callback.
+        """
+        if handler is not None and not callable(handler):
+            raise TypeError("raw message handler must be callable or None")
+        self._raw_message_handler = handler
 
     def add_peer_session_listener(
         self, listener: PeerSessionListener
@@ -1434,6 +1448,37 @@ class RelayClient:
             **guard,
         )
 
+    async def send_raw_ciphertext(
+        self,
+        key: str,
+        ciphertext: str,
+        message_id: str | None = None,
+        *,
+        expected_local_session: str | None = None,
+        expected_peer_session: str | None = None,
+    ) -> None:
+        """Send a pre-sealed canonical base64 ciphertext directly to an approved peer."""
+        validate_key(key)
+        if not isinstance(ciphertext, str) or len(ciphertext) > MAX_CIPHERTEXT:
+            raise RelayError("ciphertext size limit exceeded")
+        msg_id = message_id if message_id is not None else secrets.token_hex(16)
+        if not isinstance(msg_id, str) or not ID.fullmatch(msg_id):
+            raise RelayError("invalid relay message id")
+        async def check_session() -> None:
+            if (
+                self._state != "online"
+                or key not in self.state.approvals
+                or key not in self._peers
+                or (expected_local_session is not None and self._session_id != expected_local_session)
+                or (expected_peer_session is not None and self._peers.get(key) != expected_peer_session)
+            ):
+                raise RelayError("peer approval or relay session changed before send")
+
+        await self._send_frame(
+            {"type": "send", "to": key, "id": msg_id, "ciphertext": ciphertext},
+            before_send=check_session,
+        )
+
     async def _apply_frame(self, frame):
         if frame.get("type") == "peers":
             self._set_peers(frame)
@@ -1644,6 +1689,13 @@ class RelayClient:
         encrypted = base64.b64decode(ciphertext, validate=True)
         if base64.b64encode(encrypted).decode() != ciphertext:
             raise RelayError("noncanonical ciphertext encoding")
+        if self._raw_message_handler is not None and encrypted.startswith(b"KMX1"):
+            result = self._raw_message_handler(
+                key, frame["session"], self._session_id, encrypted
+            )
+            if inspect.isawaitable(result):
+                await result
+            return
         box = Box(
             self._store.key.to_curve25519_private_key(),
             VerifyKey(bytes.fromhex(key)).to_curve25519_public_key(),

@@ -600,7 +600,8 @@ def get_tool_result_summary(result: Any, tool_data: Optional[Dict] = None) -> st
     if result.success:
         output_lines = result.output.count("\n") + 1 if result.output else 0
         output_chars = len(result.output) if result.output else 0
-        first_line = result.output.strip().splitlines()[0] if result.output else ""
+        # Blank output (the capture of an agent that just started) has no first line (#2036).
+        first_line = next(iter((result.output or "").strip().splitlines()), "")
 
         if first_line.lower().startswith("error:"):
             suffix = "..." if len(first_line) > 80 else ""

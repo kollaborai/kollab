@@ -105,13 +105,13 @@ clears the stale cache and reloads the latest page. Loading, empty, and retryabl
 error states are shown in the thread. Large historical tool output is previewed
 (up to 4 KiB); expanding the tool fetches the full result, once per session.
 
-PhoneLink negotiates gzip frames and larger 160 KiB chunks when both peers
-support them. Decompression is bounded to 256 KiB per packet; legacy phones keep
-the 8 KiB, uncompressed behavior. Relay application payloads remain 24 KiB for
-ordinary messages, while PhoneLink frames use a separate 320 KiB payload bound
-and a 512 KiB relay frame bound. Both the computer's WebSocket and its outer
-JSON parser use that frame bound; decrypted packets keep their smaller
-method-specific limits. The history cursor-signing key is separate
+Current PhoneLink loaders and engines negotiate X25519 plus ML-KEM-768 during
+the authenticated session handshake. One encrypted push channel carries app
+requests, event streams, Terminal, and phone audio. The sender batches frames
+and paces delivery to fit the relay's worker limits. Earlier loaders keep the
+request protocol, with 8 KiB default chunks and up to 24 KiB when compression
+is negotiated. See the [push transport contract](../specs/phonelink-pq-mux-transport.md).
+The history cursor-signing key is separate
 from the rotating engine token and is stored in the user's Kollab config
 directory with mode 0600.
 
