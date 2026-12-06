@@ -16,7 +16,9 @@ export type AgentTypeDraft = Editable;
 const isConflict = (reason: unknown) => !!reason && typeof reason === "object" && "status" in reason && (reason as { status?: number }).status === 409;
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const agentCount = (count: number) => `${count} Agent${count === 1 ? "" : "s"}`;
-const normalizeProvider = (provider: string) => provider.trim().toLowerCase();
+export const normalizeProvider = (provider: string) => provider.trim().toLowerCase();
+export const agentTypeSectionRowClassName = "flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]";
+export const agentTypeSectionToggleClassName = "mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl";
 
 function editable(type: AgentType): Editable {
   return {
@@ -86,8 +88,8 @@ export function AgentTypeFields({ draft, onChange, providers, tools, skills, bef
       {orderedSections.length ? <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">{orderedSections.map((section, index) => {
         const enabled = draft.enabled_sections.includes(section.id); const editing = sectionEdit?.id === section.id;
         const displayedText = providerVariant === "all" ? section.text : section.provider_variants.find((variant) => normalizeProvider(variant.provider) === providerVariant)?.text ?? "";
-        return <div key={section.id} className="flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]">
-          <button type="button" aria-pressed={enabled} aria-label={`${enabled ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl"><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(enabled))} /></button>
+        return <div key={section.id} className={agentTypeSectionRowClassName}>
+          <button type="button" aria-pressed={enabled} aria-label={`${enabled ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className={agentTypeSectionToggleClassName}><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(enabled))} /></button>
           <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2">{editing ? <Input aria-label={`${section.id} title`} value={sectionEdit.title} onChange={(event) => setSectionEdit((current) => current ? { ...current, title: event.target.value } : current)} className="min-w-0 flex-1 text-sm font-medium" /> : <h3 className="text-sm font-medium">{section.title}</h3>}
             <div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${section.title} up`} disabled={index === 0} onClick={() => moveSection(section.id, -1)} className="text-muted-foreground hover:text-foreground"><ArrowUp3Filled className="size-4" /></Button><Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${section.title} down`} disabled={index === orderedSections.length - 1} onClick={() => moveSection(section.id, 1)} className="text-muted-foreground hover:text-foreground"><ArrowDown1Filled className="size-4" /></Button>{!editing ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${section.title}`} title="Edit" onClick={() => startSectionEdit(section)} className="text-muted-foreground hover:text-foreground"><Edit2Filled className="size-4" /></Button> : null}</div>
           </div>{editing ? <div className="mt-2 grid gap-2"><textarea aria-label={`Edit ${section.title}`} value={sectionEdit.text} onChange={(event) => setSectionEdit((current) => current ? { ...current, text: event.target.value } : current)} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs font-normal leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /><div className="flex justify-end gap-2"><Button type="button" variant="ghost" size="xs" onClick={() => setSectionEdit(null)}>Cancel</Button><Button type="button" size="xs" onClick={saveSectionEdit}>Save Section</Button></div></div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{displayedText}</p>}</div>
