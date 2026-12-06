@@ -79,26 +79,33 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(AGENT_SETTINGS_TABS.find(({ id }) => id === "agent-type")).toMatchObject({ id: "agent-type", label: "Agent Type" });
   });
 
-  it("loads the assigned type from the definition and shows its description and agent count", async () => {
+  it("shows the shared types list and opens the assigned type in the editor", async () => {
     await render();
     expect(api.getAgentDefinition).toHaveBeenCalledWith("coder", "/work");
     expect(host.textContent).toContain("Reviewer");
-    expect(host.textContent).toContain("Reviews changes");
-    expect(host.textContent).toContain("2 Agents");
+    expect(host.textContent).toContain("2 shared types");
+    expect(host.textContent).toContain("Assigned To coder");
+    expect(host.querySelectorAll('[data-testid="agent-type-choice"]')).toHaveLength(2);
+    expect([...host.querySelectorAll('[data-testid="agent-type-choice"]')].map((row) => row.textContent)).not.toContain("Reviews changes");
+    expect(host.textContent).toContain("Edit Agent Type");
+    expect(button("Edit Role")).toBeTruthy();
+    expect(host.textContent).toContain("Used By 2 Agents");
   });
 
-  it("saves a selected type and supports an untyped agent", async () => {
+  it("opens a different type without assigning it, then assigns with Use For", async () => {
     api.getAgentDefinition.mockResolvedValueOnce(definition(null));
     await render();
     await click("Researcher");
+    expect(api.updateAgentDefinition).not.toHaveBeenCalled();
+    expect(button("Use For coder")).toBeTruthy();
+    await click("Use For coder");
     expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "researcher", scope: "project", workspace: "/work" });
-    await click("None");
-    expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: null, scope: "project", workspace: "/work" });
+    expect(host.textContent).toContain("Using Researcher For coder");
   });
 
   it("uses the designed shared editor and the create toast copy", async () => {
     await render();
-    await click("Edit Type");
+    expect(host.textContent).toContain("Edit Agent Type");
     expect(button("Edit Role")).toBeTruthy();
     expect(button("Move Role up")).toBeTruthy();
     expect(button("Move Role down")).toBeTruthy();
@@ -112,7 +119,6 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
 
   it("creates a copy from the assigned type with edits, then assigns the new slug", async () => {
     await render();
-    await click("Edit Type");
     await change("Type Name", "Reviewer Copy");
     await click("Save Agent Type");
     await click("Create A New Agent Type");
@@ -130,7 +136,6 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
 
   it("applies edits to all assigned agents with the current base version", async () => {
     await render();
-    await click("Edit Type");
     await change("Type Name", "Reviewer Updated");
     await click("Save Agent Type");
     await click("Apply To All 2 Agents");
@@ -139,7 +144,6 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
 
   it("undoes an apply-all save by restoring the previous version", async () => {
     await render();
-    await click("Edit Type");
     await click("Save Agent Type");
     await click("Apply To All 2 Agents");
     await click("Undo");
@@ -148,24 +152,23 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
 
   it("undoes a copy by assigning the previous type back", async () => {
     await render();
-    await click("Edit Type");
     await click("Save Agent Type");
     await click("Create A New Agent Type");
     await click("Undo");
     expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "reviewer", scope: "project", workspace: "/work" });
   });
 
-  it("offers the picker when the stored type is missing", async () => {
+  it("offers the available types when the stored type is missing", async () => {
     api.getAgentDefinition.mockResolvedValueOnce(definition("gone", { type_missing: true }));
     await render();
     expect(host.textContent).toContain("gone");
-    expect(button("None")).toBeTruthy();
+    expect(button("None")).toBeFalsy();
+    expect(host.textContent).toContain("2 shared types");
   });
 
   it("keeps edits and offers reload after a stale type save", async () => {
     api.updateAgentType.mockRejectedValueOnce(Object.assign(new Error("stale"), { status: 409 }));
     await render();
-    await click("Edit Type");
     await change("Type Name", "Local Draft");
     await click("Save Agent Type");
     await click("Apply To All 2 Agents");
