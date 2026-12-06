@@ -91,6 +91,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         const created = await api.createAgentType({ name: draft.name, description: draft.description, section_order: draft.section_order, enabled_sections: draft.enabled_sections, tools: draft.tools, skills: draft.skills, sections: draft.sections });
         setSelected(created); setDraft(editable(created)); setNewType(false);
         await loadList();
+        setVersions((await api.listAgentTypeVersions(created.slug)).versions);
         return;
       }
       if (!selected) return;
