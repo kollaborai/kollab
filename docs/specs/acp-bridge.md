@@ -6,8 +6,9 @@ return handling, and Web UI integration are present in the shared checkout.
 The pinned qualification results cover adapter-specific runs, not every ACP
 command or version. Claude adapter 0.89.0 resumed its original vendor session
 after a same-host stop and restart with Claude CLI 2.1.302; the run does not
-establish cross-device continuity. Antigravity's missing-auth and clean-close rows
-pass, while supported-auth positive rows remain open. The dated evidence and
+establish cross-device continuity. The recorded Gemini CLI missing-auth and
+clean-close rows pass; they do not qualify Antigravity CLI (#2163), whose
+supported-auth positive rows remain open. The dated evidence and
 implementation inventory are in
 [`acp-bridge-phase1.md`](acp-bridge-phase1.md).
 
