@@ -2675,6 +2675,38 @@ class LocalStateService(StateService):
 
         return self._agent_to_snapshot(agent, is_active=True)
 
+    async def reload_agent(self, name: str) -> AgentSnapshot:
+        """Reload the active agent's files while retaining its active skills."""
+        if self._agent_manager is None:
+            raise ValueError("agent manager not available")
+        active = self._agent_manager.get_active_agent()
+        if active is None or getattr(active, "name", "") != name:
+            raise ValueError(f"agent is not active: {name!r}")
+
+        self._agent_manager._reload_agent(name)
+        agent = self._agent_manager.get_active_agent()
+        if agent is None:
+            raise ValueError(f"agent not found after reload: {name!r}")
+        self._sync_bundle_scope(agent)
+
+        # Engine-installed prompts are rendered snapshots. Clear that snapshot
+        # so rebuilding uses the freshly loaded agent and its current skills.
+        llm = self._llm_service
+        if llm is not None:
+            set_prompt = getattr(llm, "set_system_prompt_content", None)
+            if callable(set_prompt):
+                set_prompt(None)
+            rebuild = getattr(llm, "rebuild_system_prompt", None)
+            if callable(rebuild):
+                result = rebuild()
+                import asyncio as _aio
+                import inspect as _inspect
+
+                if _inspect.iscoroutine(result) or _aio.isfuture(result):
+                    await result
+
+        return self._agent_to_snapshot(agent, is_active=True)
+
     async def clear_agent(self) -> AgentSnapshot:
         """Clear the active agent and rebuild the system prompt.
 

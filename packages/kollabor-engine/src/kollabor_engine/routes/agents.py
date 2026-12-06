@@ -1,6 +1,7 @@
 """Agent identity pool routes for the web UI."""
 
 import hashlib
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -23,6 +24,7 @@ COORDINATOR_IDENTITY = "koordinator"
 router = APIRouter(prefix="/agents", tags=["agents"])
 skills_router = APIRouter(tags=["agents"])
 _bridge = HubBridge()
+logger = logging.getLogger(__name__)
 
 
 def _agent_name(name: str) -> str:
@@ -203,6 +205,43 @@ def _write_scope(scope: Any, workspace: Optional[str]) -> tuple[Path, Path, str]
         root = get_local_agents_path(source_workspace)
         layer = "project"
     return root, source_workspace, layer
+
+
+async def _reload_definition_in_running_sessions(
+    name: str, scope: str, workspace: Path
+) -> bool:
+    """Reload this definition in live local chats that resolve to its tier."""
+    from ..server import get_session_registry
+
+    failed = False
+    target_folder = os.path.realpath(workspace)
+    for session in get_session_registry().values():
+        if not getattr(session, "alive", False) or getattr(session, "device", ""):
+            continue
+        daemon = getattr(session, "daemon", None)
+        session_agent = getattr(session, "agent", None) or getattr(
+            daemon, "agent_name", ""
+        )
+        if session_agent != name:
+            continue
+        if scope == "project" and os.path.realpath(
+            getattr(session, "workspace", None) or ""
+        ) != target_folder:
+            continue
+        try:
+            if scope == "global":
+                active = await session.state.get_active_agent()
+                if getattr(active, "source", "") == "local":
+                    continue
+            await session.state.reload_agent(name)
+        except Exception as exc:
+            failed = True
+            logger.warning(
+                "Session %s agent definition reload failed: %s",
+                getattr(session, "session_id", "?"),
+                type(exc).__name__,
+            )
+    return failed
 
 
 def _hub_dir(folder: str) -> Path:
@@ -756,12 +795,17 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
             _copy_agent_definition(source_dir, source_root, target_dir, root)
         _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
     metadata = merged
-    return {
+    response = {
         "name": source_name,
         **{key: metadata.get(key) for key in editable},
         **_type_fields(metadata, type_data),
         "layer": layer,
     }
+    if await _reload_definition_in_running_sessions(source_name, body["scope"], workspace):
+        response["reload_warning"] = (
+            "Some running chats could not be updated; start a new chat or retry."
+        )
+    return response
 
 
 @skills_router.get("/skills")
