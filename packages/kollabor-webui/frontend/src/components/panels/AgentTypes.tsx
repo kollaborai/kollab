@@ -26,15 +26,20 @@ function editable(type: AgentType): Editable {
   };
 }
 
-export function AgentTypeFields({ draft, onChange, providers, tools, skills, beforeSections }: {
+export function AgentTypeFields({ draft, onChange, providers, tools, skills, beforeSections, onEdit, resetSectionEdit }: {
   draft: AgentTypeDraft;
   onChange: (change: Partial<AgentTypeDraft>) => void;
   providers: string[];
   tools: ChoiceRow[];
   skills: ChoiceRow[];
   beforeSections?: ReactNode;
+  /** Called on every section title or text keystroke, so the parent can tell an edit happened. */
+  onEdit?: () => void;
+  /** A new value closes the open section edit (the parent replaced the draft). */
+  resetSectionEdit?: number;
 }) {
   const [sectionEdit, setSectionEdit] = useState<SectionEdit | null>(null);
+  useEffect(() => { setSectionEdit(null); }, [resetSectionEdit]);
   const [providerVariant, setProviderVariant] = useState("all");
   const isAllTools = draft.tools.includes("*");
   const updateSection = (id: string, change: Partial<AgentTypeSection>) => onChange({ sections: draft.sections.map((section) => section.id === id ? { ...section, ...change } : section) });
@@ -88,9 +93,9 @@ export function AgentTypeFields({ draft, onChange, providers, tools, skills, bef
         const displayedText = providerVariant === "all" ? section.text : section.provider_variants.find((variant) => normalizeProvider(variant.provider) === providerVariant)?.text ?? "";
         return <div key={section.id} className="flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]">
           <button type="button" aria-pressed={enabled} aria-label={`${enabled ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl"><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(enabled))} /></button>
-          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2">{editing ? <Input aria-label={`${section.id} title`} value={sectionEdit.title} onChange={(event) => setSectionEdit((current) => current ? { ...current, title: event.target.value } : current)} className="min-w-0 flex-1 text-sm font-medium" /> : <h3 className="text-sm font-medium">{section.title}</h3>}
+          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2">{editing ? <Input aria-label={`${section.id} title`} value={sectionEdit.title} onChange={(event) => { onEdit?.(); setSectionEdit((current) => current ? { ...current, title: event.target.value } : current); }} className="min-w-0 flex-1 text-sm font-medium" /> : <h3 className="text-sm font-medium">{section.title}</h3>}
             <div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${section.title} up`} disabled={index === 0} onClick={() => moveSection(section.id, -1)} className="text-muted-foreground hover:text-foreground"><ArrowUp3Filled className="size-4" /></Button><Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${section.title} down`} disabled={index === orderedSections.length - 1} onClick={() => moveSection(section.id, 1)} className="text-muted-foreground hover:text-foreground"><ArrowDown1Filled className="size-4" /></Button>{!editing ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${section.title}`} title="Edit" onClick={() => startSectionEdit(section)} className="text-muted-foreground hover:text-foreground"><Edit2Filled className="size-4" /></Button> : null}</div>
-          </div>{editing ? <div className="mt-2 grid gap-2"><textarea aria-label={`Edit ${section.title}`} value={sectionEdit.text} onChange={(event) => setSectionEdit((current) => current ? { ...current, text: event.target.value } : current)} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs font-normal leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /><div className="flex justify-end gap-2"><Button type="button" variant="ghost" size="xs" onClick={() => setSectionEdit(null)}>Cancel</Button><Button type="button" size="xs" onClick={saveSectionEdit}>Save Section</Button></div></div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{displayedText}</p>}</div>
+          </div>{editing ? <div className="mt-2 grid gap-2"><textarea aria-label={`Edit ${section.title}`} value={sectionEdit.text} onChange={(event) => { onEdit?.(); setSectionEdit((current) => current ? { ...current, text: event.target.value } : current); }} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs font-normal leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /><div className="flex justify-end gap-2"><Button type="button" variant="ghost" size="xs" onClick={() => setSectionEdit(null)}>Cancel</Button><Button type="button" size="xs" onClick={saveSectionEdit}>Save Section</Button></div></div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{displayedText}</p>}</div>
         </div>;
       })}</div> : null}
       <Button type="button" size="sm" variant="secondary" className="w-fit" onClick={addSection}>Add Section</Button>
@@ -112,11 +117,15 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   const [saving, setSaving] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const restoreInFlight = useRef(false);
+  const editRevision = useRef(0);
+  const [loadEpoch, setLoadEpoch] = useState(0);
+  const [restoreEpoch, setRestoreEpoch] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [retrySlug, setRetrySlug] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
 
   const loadList = useCallback(async () => {
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setRetrySlug(null);
     try { setTypes((await api.listAgentTypes(workspace)).types); }
     catch (reason) { setError(messageOf(reason)); }
     finally { setLoading(false); }
@@ -124,24 +133,25 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   useEffect(() => { void loadList(); }, [loadList]);
 
   const loadType = useCallback(async (slug: string) => {
-    setLoading(true); setError(null); setConflict(false);
+    setLoading(true); setError(null); setConflict(false); setRetrySlug(slug);
     try {
-      const [loaded, history, profileResult] = await Promise.all([
+      const [loaded, history, profileResult, catalog, library] = await Promise.all([
         api.getAgentType(slug, workspace), api.listAgentTypeVersions(slug),
         api.listProfiles(workspace),
+        api.listTools(), api.listSkills(workspace),
       ]);
-      setSelected(loaded); setDraft(editable(loaded)); setVersions(history.versions); setNewType(false);
+      setSelected(loaded); setDraft(editable(loaded)); setVersions(history.versions); setNewType(false); setLoadEpoch((n) => n + 1);
       setProfileProviders([...new Set(profileResult.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
-      const [catalog, library] = await Promise.all([api.listTools(), api.listSkills(workspace)]);
       setTools(catalog.tools.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: BriefcaseFilled })));
       setSkills(library.skills.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: LampChargeFilled })));
+      setRetrySlug(null);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setLoading(false); }
   }, [api, workspace]);
 
-  const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setNewType(false); void loadList(); };
+  const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setRetrySlug(null); setNewType(false); void loadList(); };
   const startNew = async () => {
-    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setLoading(true);
+    setSelected(null); setDraft(null); setNewType(true); setError(null); setRetrySlug(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setLoadEpoch((n) => n + 1); setLoading(true);
     try {
       const [result, catalog, library] = await Promise.all([
         api.listProfiles(workspace), api.listTools(), api.listSkills(workspace),
@@ -156,7 +166,10 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
       setLoading(false);
     }
   };
-  const update = (change: Partial<Editable>) => setDraft((current) => current ? { ...current, ...change } : current);
+  const update = (change: Partial<Editable>) => {
+    editRevision.current += 1;
+    setDraft((current) => current ? { ...current, ...change } : current);
+  };
 
   const save = async () => {
     if (!draft) return;
@@ -164,14 +177,14 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     try {
       if (newType) {
         const created = await api.createAgentType({ name: draft.name, description: draft.description, section_order: draft.section_order, enabled_sections: draft.enabled_sections, tools: draft.tools, skills: draft.skills, sections: draft.sections });
-        setSelected(created); setDraft(editable(created)); setNewType(false);
+        setSelected(created); editRevision.current += 1; setDraft(editable(created)); setNewType(false);
         await loadList();
         setVersions((await api.listAgentTypeVersions(created.slug)).versions);
         return;
       }
       if (!selected) return;
       const saved = await api.updateAgentType(selected.slug, { ...draft, base_version: selected.version });
-      setSelected(saved); setDraft(editable(saved)); setVersions((current) => [{ version: saved.version, updated_at: saved.updated_at }, ...current]);
+      setSelected(saved); editRevision.current += 1; setDraft(editable(saved)); setVersions((current) => [{ version: saved.version, updated_at: saved.updated_at }, ...current]);
       await loadList();
     } catch (reason) {
       if (isConflict(reason)) setConflict(true);
@@ -181,12 +194,18 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const restore = async (version: number) => {
     if (!selected || restoreInFlight.current) return;
+    const revisionAtStart = editRevision.current;
     restoreInFlight.current = true;
     setRestoring(true);
     setError(null); setConflict(false);
     try {
       const restored = await api.restoreAgentTypeVersion(selected.slug, version, { base_version: selected.version });
-      setSelected(restored); setDraft(editable(restored)); setVersions([{ version: restored.version, updated_at: restored.updated_at }, ...versions]);
+      setSelected(restored);
+      if (editRevision.current === revisionAtStart) {
+        setDraft(editable(restored));
+        setRestoreEpoch((n) => n + 1);
+      }
+      setVersions([{ version: restored.version, updated_at: restored.updated_at }, ...versions]);
       await loadList();
     } catch (reason) {
       if (isConflict(reason)) setConflict(true);
@@ -208,7 +227,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
       {error ? (
         <div className="flex flex-col items-start gap-3">
           <p role="alert" className="text-destructive text-sm break-words">{error}</p>
-          <Button type="button" size="sm" variant="outline" onClick={() => void loadList()}>
+          <Button type="button" size="sm" variant="outline" onClick={() => retrySlug ? void loadType(retrySlug) : void loadList()}>
             Try Again
           </Button>
         </div>
@@ -225,7 +244,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
-      <Button type="button" variant="ghost" size="sm" className="-ml-2 mb-3 w-fit" onClick={back}><ArrowCircleLeftFilled className="size-4" />All Agent Types</Button>
+      <Button type="button" variant="ghost" size="sm" className="-ml-2 mb-3 w-fit" disabled={restoring} onClick={back}><ArrowCircleLeftFilled className="size-4" />All Agent Types</Button>
       {error ? <p role="alert" className="text-destructive mb-3 text-sm break-words">{error}</p> : null}
       {conflict ? <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-sm"><span>This type changed elsewhere.</span><Button type="button" size="xs" variant="secondary" onClick={reload}>Reload Type</Button></div> : null}
       <section className="flex min-w-0 flex-col gap-3">
@@ -234,9 +253,9 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
           <p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>
           {!newType ? <p className="text-muted-foreground mt-1 text-sm">Used By {agentCount(types.find((item) => item.slug === selected?.slug)?.agents ?? 0)}</p> : null}
         </div>
-        <AgentTypeFields key={newType ? "new" : `${selected?.slug}@${selected?.version}`} draft={draft} onChange={update} providers={profileProviders} tools={tools} skills={skills} beforeSections={<div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+        <AgentTypeFields key={`${newType ? "new" : selected?.slug}#${loadEpoch}`} draft={draft} onChange={update} onEdit={() => { editRevision.current += 1; }} resetSectionEdit={restoreEpoch} providers={profileProviders} tools={tools} skills={skills} beforeSections={<div className="mt-1 flex flex-wrap items-center justify-between gap-3">
           {!newType ? <span className="text-muted-foreground text-xs">Version {selected?.version}</span> : <span />}
-          <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save Agent Type"}</Button>
+          <Button type="button" size="sm" disabled={saving || restoring} onClick={() => void save()}>{saving ? "Saving…" : "Save Agent Type"}</Button>
         </div>} />
       </section>
       {!newType ? <section className="pt-4"><div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Version History</h2><p className="text-muted-foreground mt-1 text-xs">Restore a saved version to this editor.</p></div><span className="text-muted-foreground text-xs">{versions.length} version{versions.length === 1 ? "" : "s"}</span></div>
