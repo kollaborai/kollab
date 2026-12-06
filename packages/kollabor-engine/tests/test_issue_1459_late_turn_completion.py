@@ -68,3 +68,35 @@ async def test_late_completion_keeps_newer_turn_busy_during_restart_wait(monkeyp
             waiter.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await waiter
+
+
+@pytest.mark.asyncio
+async def test_completion_with_same_turn_id_and_other_request_id_ends_turn(tmp_path):
+    # A hub turn opened for a batch can be closed by a completion that names
+    # the same turn under another request id of that batch.
+    events = asyncio.Queue()
+    completed = asyncio.Event()
+    session = EngineSession(
+        session_id="s1",
+        profile=SimpleNamespace(name="default", provider="custom"),
+        workspace=str(tmp_path),
+        identity="lapis",
+    )
+    session.daemon = None
+    session.subscribe = lambda: events
+
+    async def refresh_history(**kwargs):
+        completed.set()
+
+    session.refresh_history = refresh_history
+    events.put_nowait({"type": "turn_start", "request_id": "batch-1", "turn_id": "t1"})
+    events.put_nowait({"type": "turn_complete", "request_id": "batch-2", "turn_id": "t1"})
+
+    tracker = asyncio.create_task(session._track_events())
+    try:
+        await completed.wait()
+        assert session._turn_in_progress is False, "the turn stayed active after its completion"
+    finally:
+        tracker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tracker
