@@ -145,7 +145,7 @@ async def _handshake_pq_mux(setup_link_tuple):
         sealed = seal_mux_packet(phone_out, seq_box["seq"], list(frames))
         seq_box["seq"] += 1
         b64 = base64.b64encode(sealed).decode()
-        # Every KMX1 packet must stay well below the relay's 48 KiB backplane cap.
+        # Keep every KMX1 packet compact even though cross-worker routes allow more.
         assert len(b64) < 48 * 1024
         await phone.send_raw_ciphertext(host.public_key, b64)
 
