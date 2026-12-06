@@ -71,6 +71,8 @@ class SystemPromptBuilder:
 
         # Plugin instances reference (set after plugins are loaded)
         self._plugin_instances: Optional[Dict[str, Any]] = None
+        self._installed_prompt: Optional[str] = None
+        self._installed_prompt_agent: Optional[str] = None
 
         # Build/rebuild counters
         self._build_count = 0
@@ -121,6 +123,25 @@ class SystemPromptBuilder:
     def set_session_id(self, session_id: str) -> None:
         """Set the current session ID for logging context."""
         self._session_id = session_id
+
+    def set_installed_prompt(self, content: str | None) -> None:
+        """Use a rendered, session-installed prompt as the base prompt."""
+        self._installed_prompt = content
+        self._installed_prompt_agent = (
+            self._active_agent_name() if content is not None else None
+        )
+
+    def _active_agent_name(self) -> Optional[str]:
+        """Return the active agent name used to scope an installed prompt."""
+        if self.agent_manager is None:
+            return None
+        name = getattr(self.agent_manager, "active_agent_name", None) or getattr(
+            self.agent_manager, "_active_agent_name", None
+        )
+        if not name:
+            agent = self.agent_manager.get_active_agent()
+            name = getattr(agent, "name", None) if agent is not None else None
+        return str(name) if name else None
 
 
     def ensure_shell_aliases_loaded(self) -> bool:
@@ -207,6 +228,18 @@ class SystemPromptBuilder:
             if self.agent_manager
             else None
         )
+
+        # An engine-installed prompt belongs to the agent that was active when
+        # it was installed. A later agent switch must return to that agent's
+        # own prompt rather than carrying the previous agent's text forward.
+        if (
+            self._installed_prompt is not None
+            and self._active_agent_name() != self._installed_prompt_agent
+        ):
+            self.set_installed_prompt(None)
+
+        if self._installed_prompt is not None:
+            return self._finalize_system_prompt([self._installed_prompt])
 
         # Check if we have an active agent with a system prompt
         if self.agent_manager:
