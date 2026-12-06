@@ -117,3 +117,21 @@ def test_invalid_tokens_reuse_disk_token_until_file_metadata_changes(
     assert auth.validate_token("invalid-one") is False
     assert auth.validate_token("invalid-two") is False
     assert reads == 1
+
+
+def test_token_rotation_invalidates_cache_when_size_and_mtime_are_preserved(
+    monkeypatch, tmp_path
+):
+    token_file = tmp_path / "engine.token"
+    token_file.write_text("token-one")
+    monkeypatch.setattr(auth, "_token_file", lambda: token_file)
+    monkeypatch.setattr(auth, "_disk_token_cache_key", None)
+    monkeypatch.setattr(auth, "_disk_token_cache_value", "")
+
+    assert auth.validate_token("token-one") is True
+    original = token_file.stat()
+    token_file.write_text("token-two")
+    os.utime(token_file, ns=(original.st_atime_ns, original.st_mtime_ns))
+
+    assert auth.validate_token("token-one") is False
+    assert auth.validate_token("token-two") is True
