@@ -86,7 +86,8 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import {
-  EngineApi,
+  engineApi,
+  type EngineApi,
   ApiError,
   type AgentBundleEntry,
   type AgentNetwork,
@@ -150,7 +151,7 @@ function waitForRetry(signal: AbortSignal, delayMs: number, timerRef: { current:
   });
 }
 
-const api = new EngineApi();
+const api = engineApi;
 
 /** True while this browser has no engaged guided-setup record: a first run,
  * or a record stuck at an undismissed welcome (older builds wrote that on
