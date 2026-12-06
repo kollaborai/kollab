@@ -42,8 +42,9 @@ def daemon(monkeypatch):
     registry = {SID: session}
     monkeypatch.setattr(code, "get_session_registry", lambda: registry)
     daemon.session = session
-    session.subscribe_terminal = lambda _link: daemon.events
+    session.subscribe_terminal = lambda _link, after_seq=None: daemon.events
     session.unsubscribe_terminal = lambda _link, _queue: None
+    session.discard_terminal_history = lambda _link: None
     daemon.registry = registry
     return daemon
 

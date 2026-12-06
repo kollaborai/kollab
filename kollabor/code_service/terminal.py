@@ -99,7 +99,10 @@ def _publish_link_frames(session: "_Session") -> None:
         if (session.exited or session.closed) and not any(
             message.get("type") == "exit" for message in messages
         ):
-            publisher({"type": "terminal_exit", "link": link_id, "code": session.exit_code})
+            publisher({
+                "type": "terminal_exit", "link": link_id,
+                "code": session.exit_code, "ack": session.next_seq,
+            })
 
 
 class _Session:

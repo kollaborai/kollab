@@ -438,6 +438,9 @@ def _terminal_closed(
     links, _ = _terminal_state(request)
     links.pop(link, None)
     _cancel_terminal_link_expiry(request, link)
+    session = get_session_registry().get(session_id)
+    if session is not None:
+        session.discard_terminal_history(link)
     return JSONResponse({"messages": [*messages, error], "closed": True}, headers=_NO_STORE)
 
 
@@ -446,6 +449,8 @@ async def _detach_terminal_link(link: str, session_id: str) -> None:
     if session is not None and session.alive:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(_ask(session, "terminal.detach", {"link": link}), timeout=5.0)
+    if session is not None:
+        session.discard_terminal_history(link)
 
 
 def _cancel_terminal_link_expiry(request: Request, link: str) -> None:
@@ -579,7 +584,7 @@ async def terminal_link_poll(session_id: str, link: str, request: Request) -> JS
     if ack is not None and (type(ack) is not int or ack < 0):
         return _fail(400, "invalid_ack", "The terminal acknowledgement must be an integer or null.")
     deadline = _terminal_clock() + TERMINAL_HTTP_POLL_SECONDS
-    queue = session.subscribe_terminal(link)
+    queue = session.subscribe_terminal(link, after_seq=ack)
     try:
         while True:
             links, _ = _terminal_state(request)
@@ -602,7 +607,10 @@ async def terminal_link_poll(session_id: str, link: str, request: Request) -> JS
                 return JSONResponse({"ack": next_ack, "messages": messages}, headers=_NO_STORE)
             if event.get("type") == "terminal_exit":
                 return JSONResponse(
-                    {"ack": ack, "messages": [{"type": "exit", "code": event.get("code")}]},
+                    {
+                        "ack": event.get("ack") if type(event.get("ack")) is int else ack,
+                        "messages": [{"type": "exit", "code": event.get("code")}],
+                    },
                     headers=_NO_STORE,
                 )
     except _DaemonLost as lost:
@@ -627,6 +635,7 @@ async def terminal_link_close(session_id: str, link: str, request: Request) -> J
         await _ask(session, "terminal.detach", {"link": link})
     except _DaemonLost as lost:
         return _terminal_closed(request, session_id, link, lost, [])
+    session.discard_terminal_history(link)
     return JSONResponse({"ok": True}, headers=_NO_STORE)
 
 
@@ -671,3 +680,4 @@ async def code_terminal_ws(ws: WebSocket, session_id: str) -> None:
         pump.cancel()
         with contextlib.suppress(Exception):
             await asyncio.wait_for(session.state.code_call("terminal.detach", {"link": link}), timeout=5.0)
+        session.discard_terminal_history(link)

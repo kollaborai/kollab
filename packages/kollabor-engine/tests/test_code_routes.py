@@ -73,8 +73,9 @@ def daemon(monkeypatch):
     session = SimpleNamespace(session_id=SID, alive=True, state=daemon)
     registry = {SID: session}
     monkeypatch.setattr(code, "get_session_registry", lambda: registry)
-    session.subscribe_terminal = lambda _link: daemon.events
+    session.subscribe_terminal = lambda _link, after_seq=None: daemon.events
     session.unsubscribe_terminal = lambda _link, _queue: None
+    session.discard_terminal_history = lambda _link: None
     daemon.session = session
     daemon.registry = registry
     return daemon

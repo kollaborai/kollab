@@ -52,7 +52,7 @@ async def test_link_output_is_published_as_a_push_frame_without_polling(monkeypa
     assert len(frames) == 1
     session.exited = True
     terminal._publish_link_frames(session)
-    assert frames[-1] == {"type": "terminal_exit", "link": "push-link", "code": None}
+    assert frames[-1] == {"type": "terminal_exit", "link": "push-link", "code": None, "ack": 1}
 
 
 @pytest_asyncio.fixture(autouse=True)

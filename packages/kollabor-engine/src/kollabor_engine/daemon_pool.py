@@ -37,6 +37,7 @@ import re
 import signal
 import subprocess
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -284,6 +285,7 @@ class DaemonHandle:
         self._read_task: Optional[asyncio.Task] = None
         self._subscribers: Set[asyncio.Queue] = set()
         self._terminal_subscribers: Dict[str, Set[asyncio.Queue]] = {}
+        self._terminal_history: Dict[str, deque[Dict[str, Any]]] = {}
 
         self._subscriber_contexts: Dict[asyncio.Queue, SessionReadContext] = {}
         self._closed = False
@@ -598,9 +600,14 @@ class DaemonHandle:
             self._subscriber_contexts[queue] = context
         return queue
 
-    def subscribe_terminal(self, link: str) -> asyncio.Queue:
+    def subscribe_terminal(self, link: str, after_seq: int | None = None) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
         self._terminal_subscribers.setdefault(link, set()).add(queue)
+        history = getattr(self, "_terminal_history", {}).get(link, ())
+        for event in history:
+            ack = event.get("ack")
+            if after_seq is None or not isinstance(ack, int) or ack > after_seq:
+                queue.put_nowait(event)
         return queue
 
     def unsubscribe_terminal(self, link: str, queue: asyncio.Queue) -> None:
@@ -612,14 +619,22 @@ class DaemonHandle:
             self._terminal_subscribers.pop(link, None)
 
     def _fan_out_terminal(self, link: str, event: Dict[str, Any]) -> None:
+        history = getattr(self, "_terminal_history", None)
+        if history is None:
+            history = self._terminal_history = {}
+        history.setdefault(link, deque(maxlen=1000)).append(event)
         for queue in tuple(self._terminal_subscribers.get(link, ())):
             try:
                 queue.put_nowait(event)
             except asyncio.QueueFull:
                 logger.warning("dropping terminal event for slow subscriber on session %s", self.session_id)
 
+    def discard_terminal_history(self, link: str) -> None:
+        getattr(self, "_terminal_history", {}).pop(link, None)
+
     def _fan_out_terminal_all(self, event: Dict[str, Any]) -> None:
-        for link in tuple(self._terminal_subscribers):
+        links = set(self._terminal_subscribers) | set(getattr(self, "_terminal_history", {}))
+        for link in links:
             self._fan_out_terminal(link, event)
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:

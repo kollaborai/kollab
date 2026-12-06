@@ -22,6 +22,7 @@ def test_abandoned_link_detaches_after_idle_deadline(monkeypatch):
     session_id = "agent@device"
     daemon = Daemon()
     session = SimpleNamespace(session_id=session_id, alive=True, state=daemon)
+    session.discard_terminal_history = lambda _link: None
     monkeypatch.setattr(code, "get_session_registry", lambda: {session_id: session})
     monkeypatch.setattr(code, "TERMINAL_LINK_IDLE_SECONDS", 0.01)
     app = FastAPI()

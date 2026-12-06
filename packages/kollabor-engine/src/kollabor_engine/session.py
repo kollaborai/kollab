@@ -648,14 +648,18 @@ class EngineSession:
         if self.daemon is not None:
             self.daemon.unsubscribe(queue)
 
-    def subscribe_terminal(self, link: str) -> asyncio.Queue:
+    def subscribe_terminal(self, link: str, after_seq: int | None = None) -> asyncio.Queue:
         if self.daemon is None:
             raise RuntimeError(f"session {self.session_id} has no live daemon")
-        return self.daemon.subscribe_terminal(link)
+        return self.daemon.subscribe_terminal(link, after_seq=after_seq)
 
     def unsubscribe_terminal(self, link: str, queue: asyncio.Queue) -> None:
         if self.daemon is not None:
             self.daemon.unsubscribe_terminal(link, queue)
+
+    def discard_terminal_history(self, link: str) -> None:
+        if self.daemon is not None:
+            self.daemon.discard_terminal_history(link)
 
     # === conversation ===
 
