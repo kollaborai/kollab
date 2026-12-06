@@ -21,8 +21,10 @@ different fallback path. The later run and its limits are documented in the
 
 Antigravity CLI is not a built-in profile. Its ACP server can be launched with
 `agy acp` in a custom profile, but positive Antigravity support has not been
-qualified. The recorded evidence covers missing-auth rejection and clean
-shutdown; supported-auth positive qualification remains open. See the
+qualified. The recorded Gemini CLI (since replaced by Antigravity CLI, #2163)
+evidence covers missing-auth rejection and clean shutdown; those results do not
+qualify Antigravity CLI. Supported-auth positive qualification remains open.
+See the
 [`qualification gates`](../specs/acp-bridge.md#9-build-order-and-proof) and the
 [`phase-one evidence`](../specs/acp-bridge-phase1.md).
 

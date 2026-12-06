@@ -118,8 +118,9 @@ Verified fixes and boundaries:
   sentinel, deadline cancellation and admissions racing close. The processing
   predicate is unchanged. The runner/profile/orchestrator/application lifecycle
   run passed 85 tests; five controlled SDK Hub/application integrations passed;
-  root independently reran 11 overlapping lifecycle cases. Real Antigravity CLI
-  0.63.0, on the exact bridge bytes now committed in `741e1a8d`, answered
+  root independently reran 11 overlapping lifecycle cases. Real Gemini CLI 0.63.0
+  (since replaced by Antigravity CLI, #2163), on the exact bridge bytes now
+  committed in `741e1a8d`, answered
   `initialize` id `0`, then rejected `session/new` id `1` with `-32000` and
   `Gemini API key is missing or not configured.` The runner preserved that code
   and reason, then closed with queue size zero, processing false, no worker,
@@ -517,10 +518,12 @@ Verified fixes and boundaries:
 
 Required open gates:
 
-1. Antigravity CLI 0.63.0: the empty-auth `-32000` and clean runner-close gate passes
-   against `741e1a8d`; successful model/tool/permission/cancel runs still need
-   supported authentication. Earlier session creation rejected the test
-   account's consumer Google authentication and reports an Antigravity migration.
+1. Antigravity CLI target: the recorded Gemini CLI 0.63.0 empty-auth `-32000`
+   and clean runner-close results against `741e1a8d` do not qualify Antigravity
+   CLI. Successful Antigravity model/tool/permission/cancel runs still need
+   supported authentication. The recorded Gemini CLI session creation rejected
+   the test account's consumer Google authentication and reported an Antigravity
+   migration.
    Google retired this consumer path on June 18, 2026. The pinned CLI advertises
    API-key, Vertex and gateway alternatives; none is configured in the checked
    CLI environment/store. The model/tool/permission/cancel matrix needs an
@@ -531,7 +534,7 @@ Required open gates:
    Today's read-only check at 13:34 UTC still found `oauth-personal` selected,
    existing consumer OAuth access/refresh fields, no API key in the checked
    Gemini stores/keychain, no supported API-key/Vertex environment or dotenv
-   configuration, and no Kollab Antigravity profile override. It inspected metadata
+   configuration, and no Kollab Gemini CLI profile override. It inspected metadata
    only; no secret values were recorded and no account, login, billing or
    credential settings were changed. Evidence:
    `/var/folders/m2/9jqrk_yj05nc0tw10f9nv0t80000gn/T/kacp-prerequisite-recheck-sb4kib4a/auth-prerequisite.json`.
@@ -546,7 +549,7 @@ Required open gates:
 The real-provider Web UI and interactive terminal walkthrough gate is now
 closed by the fresh private run recorded above, together with the earlier
 actual browser and Codex terminal cases. Controlled SDK and narrow-layout
-evidence remain separately identified. The earlier summary that only Antigravity
+evidence remain separately identified. The earlier summary that only Gemini
 remained preceded these actual user-facing acceptance checks and was too broad
 at that time. The user's existing Web UI instance was refreshed onto
 the updated engine, as recorded below; earlier private permission/Stop runs
@@ -939,7 +942,7 @@ implemented in commits 22da746d, 854d3dbb, 557fdebe, fca1178f,
 
 - portable `ACPProfile` command/cwd/workspace/env/pass_env resolution with
   provider-key stripping and device-local executable lookup
-- built-in portable `claude-code`, `codex-cli`, and Antigravity CLI profiles with
+- built-in portable `claude-code`, `codex-cli`, and `gemini-cli` profiles with
   pinned install guidance for missing adapters
 - device-local `~/.kollab/acp/resolved.json` cache recording command identity,
   symlink-preserving executable directory, and optional Node resolution;

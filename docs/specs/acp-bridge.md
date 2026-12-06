@@ -83,11 +83,12 @@ and its ACP adapter. These pinned versions are the qualification targets. The
 model, tool, permission, cancel, steering, resume and missing-login gates.
 Codex adapter 2.5.0 has a focused live multi-tool usage check, but its full
 qualification matrix had not been run in the evidence snapshot through
-2026-10-18. An Antigravity CLI run with configured consumer Google authentication was
-rejected; separate empty-auth startup and clean-close checks preserve `-32000`
-and the missing-API-key reason. These results do not establish Antigravity support
-policy, and supported-auth positive model gates remain open. Full qualification
-requires section 9's live runs for these versions and any later update.
+2026-10-18. A Gemini CLI (since replaced by Antigravity CLI, #2163) run with
+configured consumer Google authentication was rejected; separate empty-auth
+startup and clean-close checks preserve `-32000` and the missing-API-key reason.
+These Gemini CLI results do not qualify Antigravity CLI, and supported-auth
+positive model gates remain open. Full qualification requires section 9's live
+runs for these versions and any later update.
 
 | Profile | Log in with | ACP adapter |
 |---|---|---|
@@ -638,7 +639,7 @@ session in the engine registry. The New Session dialog keeps that error visible.
 Later rejected turns retain their machine reason code and carry a separate
 actionable message through direct input and Hub reply/end correlation.
 
-| Run | Claude Code (adapter 0.89.0) | Codex (adapter 2.1.1) | Antigravity CLI (0.63.0) |
+| Run | Claude Code (adapter 0.89.0) | Codex (adapter 2.1.1) | Gemini CLI (0.63.0) |
 |---|---|---|---|
 | `initialize`, `session/new`, `kollab mcp hub` tools listed | required | required | required |
 | a streamed turn with tool cards | required | required | required |
@@ -665,12 +666,13 @@ mutation attempts. Protocol/process observations do not count every upstream
 HTTP call. Exact traces, source hashes, setup mistakes and cleanup checks remain
 separate in the checkpoint.
 
-Antigravity CLI 0.63.0's missing-login row passes on the exact runner bytes committed
+Gemini CLI 0.63.0's missing-login row passes on the exact runner bytes committed
 in `741e1a8d`: `initialize` succeeds, `session/new` returns `-32000` with
 `Gemini API key is missing or not configured.`, and close leaves an empty queue,
-processing false and no owned process/connection/worker. The positive Antigravity
-model rows still require supported authentication. The checkpoint retains the
-initial unsupported-flag setup, the later anonymous statistics traffic and the
+processing false and no owned process/connection/worker. This recorded Gemini CLI
+result does not qualify Antigravity CLI; its positive model rows still require
+supported authentication. The checkpoint retains the initial unsupported-flag
+setup, the later anonymous statistics traffic and the
 final private statistics-off run's passive-observer limits separately.
 
 Clients: Zed first (initialize, a prompt, a permission, a cancel, attach).
@@ -716,7 +718,7 @@ metadata and thinking fields remain intact. The two native Hub system blocks
 regenerated as expected. In this 2026-10-14 refresh, Codex vendor IDs were
 retained and Claude vendor IDs rotated; this observation was later scoped by
 the 2026-10-18 same-host Claude resume run documented in the phase-one evidence.
-It does not establish cross-device Claude continuity. In the recorded Antigravity CLI
+It does not establish cross-device Claude continuity. In the recorded Gemini CLI
 run, supported-auth positive rows remained open because no API key was
 configured and that test project's Vertex API was disabled. This is a dated
 test limitation, not a statement of current provider policy. No installation
