@@ -1,0 +1,14 @@
+{
+ "new-session-home-desktop-dark": false,
+ "new-session-home-desktop-light": false,
+ "new-session-home-tablet-dark": false,
+ "new-session-home-tablet-light": false,
+ "new-session-home-phone-dark": false,
+ "new-session-home-phone-light": false,
+ "new-session-folder-b-desktop-dark": false,
+ "new-session-folder-b-desktop-light": false,
+ "new-session-folder-b-tablet-dark": false,
+ "new-session-folder-b-tablet-light": false,
+ "new-session-folder-b-phone-dark": false,
+ "new-session-folder-b-phone-light": false
+}
