@@ -253,7 +253,7 @@ async def test_large_compressed_history_page_reads_in_negotiated_chunks(setup_li
     body = b"".join(chunks)
     assert len(body) == 150_000
     assert body.startswith(b'{"history":"') and body.endswith(b'"}')
-    # Keep relayed replies in CHUNK-sized reads to stay within the frame budget (#1798).
+    # A relayed reply must fit the 64 KiB backplane bound (#1798), so the page comes in CHUNK-sized reads.
     assert max(len(chunk) for chunk in chunks) <= CHUNK
     assert len(chunks) == -(-len(body) // CHUNK)
     assert not manager.exchanges
