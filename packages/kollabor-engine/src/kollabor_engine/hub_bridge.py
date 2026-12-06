@@ -14,7 +14,9 @@ import logging
 import os
 import re
 import stat
+import subprocess
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, AsyncIterator, Collection, Dict, List, Optional, Tuple
 
@@ -71,14 +73,11 @@ def _pid_alive(pid: Any) -> bool:
     return True
 
 
-def _current_project_root() -> Path:
-    """Resolve the workspace root using Hub's project-scope precedence."""
-    override = os.environ.get("KOLLAB_PROJECT_ROOT", "").strip()
+@lru_cache(maxsize=16)
+def _resolve_project_root(override: str, cwd: str) -> Path:
+    """Resolve a project root once for each runtime project context."""
     if override:
         return Path(override).expanduser().resolve()
-
-    import subprocess
-
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
@@ -88,7 +87,14 @@ def _current_project_root() -> Path:
             return Path(result.stdout.strip()).resolve()
     except Exception:
         pass
-    return Path.cwd().resolve()
+    return Path(cwd).resolve()
+
+
+def _current_project_root() -> Path:
+    """Resolve the workspace root using Hub's project-scope precedence."""
+    return _resolve_project_root(
+        os.environ.get("KOLLAB_PROJECT_ROOT", "").strip(), os.getcwd()
+    )
 
 
 def _project_scoped() -> bool:
@@ -109,9 +115,8 @@ def _private_runtime_directory(path: Path) -> bool:
     )
 
 
-def _current_project_presence_dir() -> Optional[Path]:
+def _current_project_presence_dir(project_root: Path) -> Optional[Path]:
     """Return the current shared POSIX or per-user Windows presence dir."""
-    project_root = _current_project_root()
     if os.name != "nt":
         root = hub_socket_root()
         if not _private_runtime_directory(root):
@@ -126,9 +131,9 @@ def _current_project_presence_dir() -> Optional[Path]:
     return None
 
 
-def _legacy_current_project_presence_dir() -> Optional[Path]:
+def _legacy_current_project_presence_dir(project_root: Path) -> Optional[Path]:
     """Return current HOME's pre-shared-root records, when still present."""
-    for project_dir in get_project_data_dir_candidates(_current_project_root()):
+    for project_dir in get_project_data_dir_candidates(project_root):
         directory = project_dir / "hub" / "presence"
         if directory.is_dir():
             return directory
@@ -143,12 +148,13 @@ def _find_presence_dirs() -> List[Path]:
     were already running before the shared location was introduced.
     """
     dirs: List[Path] = []
+    project_root = _current_project_root()
 
-    current = _current_project_presence_dir()
+    current = _current_project_presence_dir(project_root)
     if current is not None:
         dirs.append(current)
 
-    legacy_current = _legacy_current_project_presence_dir()
+    legacy_current = _legacy_current_project_presence_dir(project_root)
     if legacy_current is not None and legacy_current not in dirs:
         dirs.append(legacy_current)
 

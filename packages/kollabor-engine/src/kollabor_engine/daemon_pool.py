@@ -417,7 +417,7 @@ class DaemonHandle:
         # A live local daemon that dropped us (its hub socket was re-created) takes
         # us back on the same path; without this every later call is a
         # BrokenPipeError until the engine restarts.
-        if not self._closed and self.socket_path and self.pid and self.alive:
+        if not self._closed and self.socket_path and self.pid and await self._is_alive():
             if await self._reattach():
                 return
         # Wake every SSE consumer so requests don't hang on a dead daemon.
@@ -530,7 +530,7 @@ class DaemonHandle:
         while True:
             await asyncio.sleep(delay if tries < attempts else slow_delay)
             tries += 1
-            if self._closed or not self.alive:
+            if self._closed or not await self._is_alive():
                 return False
             try:
                 await self.connect(self.socket_path)
@@ -640,6 +640,10 @@ class DaemonHandle:
             return True
         return True
 
+    async def _is_alive(self) -> bool:
+        """Check process liveness without blocking the engine event loop."""
+        return await asyncio.to_thread(lambda: self.alive)
+
     async def close(self, timeout: float = 10.0, *, stop_process: bool = True) -> None:
         """Close this transport, optionally stop the owned daemon process.
 
@@ -697,19 +701,24 @@ class DaemonHandle:
             try:
                 from .hub_bridge import HubBridge
 
-                agent = HubBridge().get_agent_by_identity(
-                    self.identity, use_cache=False, project=self.project
+                agent = await asyncio.to_thread(
+                    HubBridge().get_agent_by_identity,
+                    self.identity,
+                    use_cache=False,
+                    project=self.project,
                 )
                 if agent:
                     self.pid = int(agent.get("pid") or 0)
-                    self.process_started_at = _pid_start_time(self.pid)
+                    self.process_started_at = await asyncio.to_thread(
+                        _pid_start_time, self.pid
+                    )
             except Exception as e:
                 logger.debug("pid lookup during close failed: %s", e)
 
         # Never signal a recycled PID. Spawn and manifest-reown paths capture
         # creation time; an owned handle without that identity cannot safely kill.
-        if self.owned and self.pid and not _pid_matches_start_time(
-            self.pid, self.process_started_at
+        if self.owned and self.pid and not await asyncio.to_thread(
+            _pid_matches_start_time, self.pid, self.process_started_at
         ):
             logger.warning(
                 "not stopping daemon %s: pid %s no longer matches its recorded start time",
@@ -721,13 +730,13 @@ class DaemonHandle:
             try:
                 # psutil's Process handle also checks create time when sending a
                 # signal, closing the gap between validation and os.kill(pid).
-                process_handle = psutil.Process(self.pid)
+                process_handle = await asyncio.to_thread(psutil.Process, self.pid)
             except psutil.Error:
                 return
 
 
         # The launcher is long gone; signal the detached daemon by pid.
-        if self.pid and self.alive:
+        if self.pid and await self._is_alive():
             if process_handle is None:
                 return
             if os.name == "nt":
@@ -737,7 +746,7 @@ class DaemonHandle:
                 )
                 return
             try:
-                process_handle.send_signal(signal.SIGTERM)
+                await asyncio.to_thread(process_handle.send_signal, signal.SIGTERM)
             except psutil.NoSuchProcess:
                 return
             except psutil.Error as exc:
@@ -747,7 +756,7 @@ class DaemonHandle:
 
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
-                if not self.alive:
+                if not await self._is_alive():
                     break
                 await asyncio.sleep(0.1)
             else:
@@ -757,7 +766,7 @@ class DaemonHandle:
                     self.pid,
                 )
                 try:
-                    process_handle.send_signal(signal.SIGKILL)
+                    await asyncio.to_thread(process_handle.send_signal, signal.SIGKILL)
                 except psutil.NoSuchProcess:
                     pass
                 except psutil.Error as exc:
@@ -765,9 +774,9 @@ class DaemonHandle:
                         f"could not kill daemon {self.identity} (pid {self.pid}): {exc}"
                     ) from exc
                 kill_deadline = time.monotonic() + 2.0
-                while time.monotonic() < kill_deadline and self.alive:
+                while time.monotonic() < kill_deadline and await self._is_alive():
                     await asyncio.sleep(0.05)
-                if self.alive:
+                if await self._is_alive():
                     raise RuntimeError(
                         f"daemon {self.identity} (pid {self.pid}) remained alive after SIGKILL"
                     )
@@ -783,7 +792,9 @@ class DaemonHandle:
         and its children, such as stdio MCP servers, would outlive it (#268).
         """
         try:
-            children = process_handle.children(recursive=True)
+            children = await asyncio.to_thread(
+                process_handle.children, recursive=True
+            )
         except psutil.Error:
             children = []
         if self.socket_path:
@@ -796,21 +807,23 @@ class DaemonHandle:
             except Exception as exc:
                 logger.debug("shutdown request to %s failed: %s", self.identity, exc)
         deadline = time.monotonic() + timeout
-        while self.alive and time.monotonic() < deadline:
+        while await self._is_alive() and time.monotonic() < deadline:
             await asyncio.sleep(0.1)
-        if self.alive:
+        if await self._is_alive():
             logger.warning(
                 "daemon %s did not stop on request, ending pid %s",
                 self.identity,
                 self.pid,
             )
             try:  # and what it started since the snapshot
-                children += process_handle.children(recursive=True)
+                children += await asyncio.to_thread(
+                    process_handle.children, recursive=True
+                )
             except psutil.Error:
                 pass
         for process in (process_handle, *children):
             try:
-                process.kill()  # psutil refuses a pid that was reused
+                await asyncio.to_thread(process.kill)
             except psutil.NoSuchProcess:
                 pass
             except psutil.Error as exc:
@@ -821,9 +834,9 @@ class DaemonHandle:
                     exc,
                 )
         kill_deadline = time.monotonic() + 2.0
-        while time.monotonic() < kill_deadline and self.alive:
+        while time.monotonic() < kill_deadline and await self._is_alive():
             await asyncio.sleep(0.05)
-        if self.alive:
+        if await self._is_alive():
             raise RuntimeError(
                 f"daemon {self.identity} (pid {self.pid}) remained alive after it was ended"
             )
@@ -870,7 +883,11 @@ class DaemonPool:
         return [folder for _identity, folder in self._starting.values()]
 
     def _assign_identity(
-        self, preferred: Optional[str] = None, folder: Optional[str] = None
+        self,
+        preferred: Optional[str] = None,
+        folder: Optional[str] = None,
+        starting: Optional[tuple] = None,
+        handles: Optional[tuple] = None,
     ) -> str:
         """Choose a live hub identity using the same pool as the CLI.
 
@@ -906,12 +923,19 @@ class DaemonPool:
         # which live processes it owns or has adopted in this hub.
         owned_rows = (
             {"identity": handle.identity, "project": handle.project}
-            for handle in self._daemons.values()
+            for handle in (handles if handles is not None else tuple(self._daemons.values()))
             if getattr(handle, "identity", "")
             and getattr(handle, "pid", 0)
             and getattr(handle, "alive", False)
         )
         taken.update(row["identity"] for row in agents_in_folder(owned_rows, here))
+        taken.update(
+            identity
+            for identity, starting_folder in (
+                starting if starting is not None else tuple(self._starting.values())
+            )
+            if os.path.realpath(starting_folder) == here
+        )
 
         if requested and requested in taken:
             raise ValueError(
@@ -963,114 +987,119 @@ class DaemonPool:
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
     ) -> DaemonHandle:
-        """Start a daemon for `session_id` and attach to it.
+        """Start a daemon and reserve its identity only while startup is pending."""
+        existing = await self._live_handle(session_id)
+        if existing is not None:
+            return existing
 
-        Serialized: two daemons racing to claim hub identities at the same
-        moment is exactly the collision the hub's spawn guard rejects.
-        """
+        cwd = workspace or os.getcwd()
+        if not Path(cwd).is_dir():
+            raise ValueError(f"workspace does not exist: {cwd}")
+        folder = os.path.realpath(cwd)
         async with self._spawn_lock:
-            existing = await self._live_handle(session_id)
-            if existing is not None:
-                return existing
+            if session_id in self._starting:
+                raise RuntimeError(f"daemon session {session_id} is already starting")
+        identity_name = await asyncio.to_thread(
+            self._assign_identity,
+            identity,
+            workspace,
+            tuple(self._starting.values()),
+            tuple(self._daemons.values()),
+        )
+        # Keep `roster/name` so the daemon picks that roster's persona.
+        as_arg = identity if identity and identity.endswith("/" + identity_name) else identity_name
+        from kollabor.binary import kollab_argv
 
-            identity_name = self._assign_identity(identity, workspace)
-            # Keep `roster/name` so the daemon picks that roster's persona.
-            as_arg = identity if identity and identity.endswith("/" + identity_name) else identity_name
-            # The kollab this engine runs from: a binary or Kollab.app launcher,
-            # else this interpreter. Never whichever `kollab` PATH finds first, or a
-            # checkout's engine starts an older install's daemons.
-            from kollabor.binary import kollab_argv
+        argv = [*kollab_argv(), "--detached", "--as", as_arg]
+        if agent:
+            argv += ["--agent", agent]
+        if profile:
+            argv += ["--llm", profile]
 
-            argv = [*kollab_argv(), "--detached", "--as", as_arg]
-            if agent:
-                argv += ["--agent", agent]
-            if profile:
-                argv += ["--llm", profile]
+        env = dict(os.environ)
+        if system_prompt:
+            env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
+        env.pop("KOLLAB_LAUNCH_BRIEF", None)
+        if launch_brief:
+            env["KOLLAB_LAUNCH_BRIEF"] = launch_brief
+        env["MENTIKO_SESSION_ID"] = session_id
+        if user_token:
+            env["MENTIKO_SESSION_TOKEN"] = user_token
+        else:
+            env.pop("MENTIKO_SESSION_TOKEN", None)
+        if solo:
+            env["KOLLAB_HUB_SOLO"] = "1"
+        else:
+            env.pop("KOLLAB_HUB_SOLO", None)
+        env.update(profile_env or {})
+        if stop_on_owner_exit:
+            env["KOLLAB_PARENT_PID"] = str(os.getpid())
+            env["KOLLAB_PARENT_CREATE_TIME"] = str(
+                await asyncio.to_thread(lambda: psutil.Process(os.getpid()).create_time())
+            )
 
-            env = dict(os.environ)
-            if system_prompt:
-                env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
-            # Never inherit another agent's brief from the engine's own env.
-            env.pop("KOLLAB_LAUNCH_BRIEF", None)
-            if launch_brief:
-                env["KOLLAB_LAUNCH_BRIEF"] = launch_brief
-            # The daemon's MCP layer forwards these to MCP subprocesses (see
-            # MCPIntegration's ambient-env fallback); the session id routes UI
-            # effects back to this session. Never inherit another identity's
-            # token from the engine's own env.
-            env["MENTIKO_SESSION_ID"] = session_id
-            if user_token:
-                env["MENTIKO_SESSION_TOKEN"] = user_token
-            else:
-                env.pop("MENTIKO_SESSION_TOKEN", None)
-            # Solo: keep presence + socket for this pool, stay off the mesh
-            # (kollabor.hub_env.hub_solo_by_env).
-            if solo:
-                env["KOLLAB_HUB_SOLO"] = "1"
-            else:
-                env.pop("KOLLAB_HUB_SOLO", None)
-            # An inline profile (request credentials) exists only in these vars.
-            env.update(profile_env or {})
-            if stop_on_owner_exit:
-                import psutil
-
-                # ACP's stdio process owns this daemon even when a client drops
-                # the process before its finally block can run. Ordinary
-                # detached/Web sessions keep their independent lifetime.
-                env["KOLLAB_PARENT_PID"] = str(os.getpid())
-                env["KOLLAB_PARENT_CREATE_TIME"] = str(
-                    psutil.Process(os.getpid()).create_time()
+        # Identity discovery may do git, filesystem, and psutil work. Resolve it
+        # outside the lock, then make the in-memory reservation atomic.
+        while True:
+            async with self._spawn_lock:
+                if session_id in self._starting:
+                    raise RuntimeError(f"daemon session {session_id} is already starting")
+                collision = any(
+                    reserved_identity == identity_name and reserved_folder == folder
+                    for reserved_identity, reserved_folder in self._starting.values()
                 )
+                if not collision:
+                    self._starting[session_id] = (identity_name, folder)
+                    break
+            if identity:
+                raise ValueError(f"hub identity '{identity_name}' is already starting in {folder}")
+            identity_name = await asyncio.to_thread(
+                self._assign_identity,
+                None,
+                workspace,
+                tuple(self._starting.values()),
+                tuple(self._daemons.values()),
+            )
+            as_arg = identity_name
+            argv[argv.index("--as") + 1] = as_arg
 
-            cwd = workspace or os.getcwd()
-            if not Path(cwd).is_dir():
-                raise ValueError(f"workspace does not exist: {cwd}")
+        try:
+            from kollabor_config import proc_ctl
 
-            logger.info("spawning daemon %s for session %s", identity_name, session_id)
-            folder = os.path.realpath(cwd)
-            self._starting[session_id] = (identity_name, folder)
+            deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
+            process = proc_ctl.start_child(
+                argv,
+                detached=True,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            handle = DaemonHandle(session_id, identity_name, process)
+            handle.webui_owned = webui_owned
+            handle.project = folder
             try:
-                from kollabor_config import proc_ctl
-
-                # Its own session on POSIX; on Windows its own process group, outside
-                # the engine's job, so it outlives the engine as a setsid'd daemon does (#268).
-                process = proc_ctl.start_child(
-                    argv,
-                    detached=True,
-                    cwd=cwd,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-
-                handle = DaemonHandle(session_id, identity_name, process)
-                handle.webui_owned = webui_owned
-                handle.project = folder
-                try:
-                    deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
-                    while True:
-                        socket_path = await self._await_socket(handle)
-                        try:
-                            await handle.connect(socket_path)
-                            break
-                        except (ConnectionRefusedError, FileNotFoundError):
-                            # The socket file can predate the listener: a dead
-                            # daemon of the same gem leaves it behind, and the
-                            # new one publishes presence before it binds.
-                            if time.monotonic() >= deadline:
-                                raise
-                            await asyncio.sleep(0.25)
-                except BaseException:
+                while True:
+                    socket_path = await self._await_socket(handle, deadline=deadline)
                     try:
-                        await handle.close()
-                    except BaseException as cleanup_error:
-                        logger.warning("failed daemon startup cleanup (%s)", type(cleanup_error).__name__)
-                    raise
+                        await handle.connect(socket_path)
+                        break
+                    except (ConnectionRefusedError, FileNotFoundError):
+                        if time.monotonic() >= deadline:
+                            raise
+                        await asyncio.sleep(0.25)
+            except BaseException:
+                try:
+                    await handle.close()
+                except BaseException as cleanup_error:
+                    logger.warning("failed daemon startup cleanup (%s)", type(cleanup_error).__name__)
+                raise
 
-                self._daemons[session_id] = handle
-                return handle
-            finally:
+            self._daemons[session_id] = handle
+            return handle
+        finally:
+            async with self._spawn_lock:
                 self._starting.pop(session_id, None)
 
     async def adopt(
@@ -1081,68 +1110,69 @@ class DaemonPool:
         owned: bool = False,
         webui_owned: bool = False,
     ) -> DaemonHandle:
-        """Attach to an existing daemon, optionally reowning a saved WebUI PID.
-
-        Ordinary discovery defaults to unowned/detach-only. A validated
-        WebUI-manifest reown explicitly sets process-kill authority so Delete
-        can stop the same PID after the engine restarts.
-        """
-        async with self._spawn_lock:
-            existing = await self._live_handle(session_id)
-            if existing is not None:
-                if owned:
-                    expected_pid = int(found.get("daemon_pid") or found.get("pid") or 0)
-                    stored_start_time = found.get("daemon_started_at")
-                    if not expected_pid or (existing.pid and existing.pid != expected_pid):
-                        raise RuntimeError(
-                            f"cannot reown session {session_id}: daemon PID does not match manifest"
-                        )
-                    expected_start = (
-                        float(stored_start_time)
-                        if isinstance(stored_start_time, (int, float))
-                        else existing.process_started_at or _pid_start_time(expected_pid)
+        """Attach to an existing daemon, optionally reowning a saved WebUI PID."""
+        existing = await self._live_handle(session_id)
+        if existing is not None:
+            if owned:
+                expected_pid = int(found.get("daemon_pid") or found.get("pid") or 0)
+                stored_start_time = found.get("daemon_started_at")
+                if not expected_pid or (existing.pid and existing.pid != expected_pid):
+                    raise RuntimeError(
+                        f"cannot reown session {session_id}: daemon PID does not match manifest"
                     )
-                    if not _pid_matches_start_time(expected_pid, expected_start):
-                        raise RuntimeError(
-                            f"cannot reown session {session_id}: daemon process identity changed"
-                        )
-                    existing.pid = expected_pid
-                    existing.process_started_at = expected_start
-                    existing.owned = True
-                    existing.webui_owned = webui_owned
-                return existing
+                expected_start = (
+                    float(stored_start_time)
+                    if isinstance(stored_start_time, (int, float))
+                    else existing.process_started_at
+                    or await asyncio.to_thread(_pid_start_time, expected_pid)
+                )
+                matches = await asyncio.to_thread(
+                    _pid_matches_start_time, expected_pid, expected_start
+                )
+                if not matches:
+                    raise RuntimeError(
+                        f"cannot reown session {session_id}: daemon process identity changed"
+                    )
+                existing.pid = expected_pid
+                existing.process_started_at = expected_start
+                existing.owned = True
+                existing.webui_owned = webui_owned
+            return existing
 
-            handle = DaemonHandle(session_id, str(found.get("identity") or ""), None)
-            handle.owned = owned
-            handle.webui_owned = webui_owned
-            handle.pid = int(found.get("daemon_pid") or found.get("pid") or 0)
-
-            stored_start_time = found.get("daemon_started_at")
-            handle.process_started_at = (
-                float(stored_start_time)
-                if isinstance(stored_start_time, (int, float))
-                else _pid_start_time(handle.pid)
-            )
-            handle.project = str(found.get("workspace") or found.get("project") or "")
-            handle.agent_name = str(found.get("agent") or "")
-            if found.get("device"):
-                handle.state_timeout = REMOTE_STATE_TIMEOUT_SECONDS
+        handle = DaemonHandle(session_id, str(found.get("identity") or ""), None)
+        handle.owned = owned
+        handle.webui_owned = webui_owned
+        handle.pid = int(found.get("daemon_pid") or found.get("pid") or 0)
+        stored_start_time = found.get("daemon_started_at")
+        handle.process_started_at = (
+            float(stored_start_time)
+            if isinstance(stored_start_time, (int, float))
+            else await asyncio.to_thread(_pid_start_time, handle.pid)
+        )
+        handle.project = str(found.get("workspace") or found.get("project") or "")
+        handle.agent_name = str(found.get("agent") or found.get("name") or "")
+        if found.get("device"):
+            handle.state_timeout = REMOTE_STATE_TIMEOUT_SECONDS
+        try:
+            await handle.connect(str(found.get("socket_path") or ""))
+        except BaseException:
             try:
-                await handle.connect(str(found.get("socket_path") or ""))
-            except BaseException:
-                try:
-                    # Attach failure is not an explicit Delete or /quit request.
-                    await handle.close(stop_process=False)
-                except BaseException as cleanup_error:
-                    logger.warning("failed daemon attach cleanup (%s)", type(cleanup_error).__name__)
-                raise
-            self._daemons[session_id] = handle
-            return handle
+                await handle.close(stop_process=False)
+            except BaseException as cleanup_error:
+                logger.warning("failed daemon attach cleanup (%s)", type(cleanup_error).__name__)
+            raise
+        async with self._spawn_lock:
+            existing = self._daemons.get(session_id)
+            if existing is None:
+                self._daemons[session_id] = handle
+                return handle
+        await handle.close(stop_process=False)
+        return existing
 
     async def _live_handle(self, session_id: str) -> Optional[DaemonHandle]:
         """The session's handle if its daemon is alive; a dead one is closed."""
         existing = self._daemons.get(session_id)
-        if existing is None or existing.alive:
+        if existing is None or await asyncio.to_thread(lambda: existing.alive):
             return existing
 
         # A daemon can die outside this pool (for example after a Hub stop or
@@ -1156,14 +1186,17 @@ class DaemonPool:
             logger.debug("stale daemon handle cleanup failed for %s: %s", session_id, e)
         return None
 
-    async def _await_socket(self, handle: DaemonHandle) -> str:
+    async def _await_socket(
+        self, handle: DaemonHandle, *, deadline: Optional[float] = None
+    ) -> str:
         """Poll hub presence until the daemon publishes a live socket.
 
         Also records the real daemon pid: `kollab --detached` forks and the
         launcher exits 0 immediately, so a zero exit is success, not failure.
         Only a non-zero exit means the spawn actually failed.
         """
-        deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
+        if deadline is None:
+            deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             code = handle.launcher.poll()
             if code is not None and code != 0:
@@ -1174,8 +1207,11 @@ class DaemonPool:
             # use_cache=False is essential: we are polling for an agent that
             # starts *after* the cached presence snapshot was taken, so a
             # cached lookup can never see it.
-            agent = self._bridge.get_agent_by_identity(
-                handle.identity, use_cache=False, project=handle.project
+            agent = await asyncio.to_thread(
+                self._bridge.get_agent_by_identity,
+                handle.identity,
+                use_cache=False,
+                project=handle.project,
             )
             if agent:
                 # Record the pid the moment presence reports it, before the
@@ -1183,7 +1219,9 @@ class DaemonPool:
                 # leaves close() with no pid and the daemon orphaned.
                 handle.pid = int(agent.get("pid") or 0) or handle.pid
 
-                handle.process_started_at = _pid_start_time(handle.pid)
+                handle.process_started_at = await asyncio.to_thread(
+                    _pid_start_time, handle.pid
+                )
                 handle.agent_name = str(
                     agent.get("agent_name") or agent.get("name") or ""
                 )
@@ -1201,41 +1239,41 @@ class DaemonPool:
     async def detach(self, session_id: str) -> bool:
         """Close this engine's transport without signaling or killing the PID."""
         async with self._spawn_lock:
-            handle = self._daemons.get(session_id)
+            handle = self._daemons.pop(session_id, None)
             if handle is None:
                 return False
-            try:
-                await handle.close(stop_process=False)
-            except BaseException:
-                handle._closed = False
-                raise
-            if self._daemons.get(session_id) is handle:
-                self._daemons.pop(session_id)
-            return True
+        try:
+            await handle.close(stop_process=False)
+        except BaseException:
+            handle._closed = False
+            async with self._spawn_lock:
+                self._daemons.setdefault(session_id, handle)
+            raise
+        return True
 
 
     async def stop(self, session_id: str) -> bool:
         async with self._spawn_lock:
-            handle = self._daemons.get(session_id)
+            handle = self._daemons.pop(session_id, None)
             if handle is None:
                 return False
-            try:
-                await handle.close()
-            except BaseException:
-                # Keep the owner reachable for a later EOF/shutdown retry.
-                # close() reserves its closed flag before awaited cleanup.
-                handle._closed = False
-                raise
-            if self._daemons.get(session_id) is handle:
-                self._daemons.pop(session_id)
-            return True
+        try:
+            await handle.close()
+        except BaseException:
+            handle._closed = False
+            async with self._spawn_lock:
+                self._daemons.setdefault(session_id, handle)
+            raise
+        return True
 
     async def stop_all(self) -> None:
-        for session_id in list(self._daemons):
+        async def stop_one(session_id: str) -> None:
             try:
                 await self.stop(session_id)
             except Exception as e:
                 logger.warning("error stopping daemon for %s: %s", session_id, e)
+
+        await asyncio.gather(*(stop_one(session_id) for session_id in list(self._daemons)))
 
 
 _pool: Optional[DaemonPool] = None

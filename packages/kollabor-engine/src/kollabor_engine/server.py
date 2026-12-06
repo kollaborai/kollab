@@ -111,7 +111,9 @@ async def open_named_session(
         found = next(
             (
                 row
-                for row in HubBridge().discover_sessions(use_cache=False)
+                for row in await asyncio.to_thread(
+                    HubBridge().discover_sessions, use_cache=False
+                )
                 # This engine's own daemon, still starting, is not another agent.
                 if row["session_id"] == session_id and not get_daemon_pool().owns(row)
             ),
@@ -188,7 +190,9 @@ async def _engine_lifespan(app: FastAPI):
                 from .hub_bridge import HubBridge
 
                 try:
-                    discovered = HubBridge().discover_sessions(use_cache=False)
+                    discovered = await asyncio.to_thread(
+                        HubBridge().discover_sessions, use_cache=False
+                    )
                 except Exception:
                     # The manifest is independently sufficient to verify each
                     # local PID/socket tuple if presence is temporarily offline.
