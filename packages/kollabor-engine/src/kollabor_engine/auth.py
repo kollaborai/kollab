@@ -11,7 +11,7 @@ from kollabor_config.config_utils import get_config_directory
 logger = logging.getLogger(__name__)
 
 _current_token: str = ""
-_disk_token_cache_key: tuple[Path, int, int] | None = None
+_disk_token_cache_key: tuple[Path, int, int, int, int, int] | None = None
 _disk_token_cache_value = ""
 
 
@@ -87,7 +87,14 @@ def _read_disk_token() -> str:
     except OSError:
         return ""
 
-    cache_key = (token_file, metadata.st_mtime_ns, metadata.st_size)
+    cache_key = (
+        token_file,
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
+        metadata.st_size,
+    )
     if cache_key == _disk_token_cache_key:
         return _disk_token_cache_value
 
