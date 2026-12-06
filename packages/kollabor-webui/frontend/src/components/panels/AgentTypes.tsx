@@ -66,12 +66,16 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setNewType(false); void loadList(); };
   const startNew = async () => {
-    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setSectionEdit(null); setLoading(true);
+    setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setSectionEdit(null); setLoading(true);
     try {
-      const result = await api.listProfiles(workspace);
+      const [result, catalog, library] = await Promise.all([
+        api.listProfiles(workspace).catch(() => ({ profiles: [] })), api.listTools(), api.listSkills(workspace),
+      ]);
       setProfileProviders([...new Set(result.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
-    } catch {
-      setProfileProviders([]);
+      setTools(catalog.tools.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: BriefcaseFilled })));
+      setSkills(library.skills.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: LampChargeFilled })));
+    } catch (reason) {
+      setError(messageOf(reason));
     } finally {
       setDraft({ name: "New Agent Type", description: "", section_order: [], enabled_sections: [], tools: ["*"], skills: [], sections: [] });
       setLoading(false);
