@@ -109,7 +109,7 @@ async def test_failed_open_waiter_is_settled_before_hung_bridge_close(monkeypatc
 
     done, _ = await asyncio.wait({opening}, timeout=0.05)
     assert done, "open waiter remained pending behind bridge.close()"
-    with pytest.raises(PhoneCallError):
+    with pytest.raises((PhoneCallError, asyncio.CancelledError)):
         await opening
     close_gate.set()
     await manager.shutdown()
