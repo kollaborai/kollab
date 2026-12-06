@@ -273,7 +273,8 @@ Python test file in required suites 20 times as required by `AGENTS.md`.
    `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`.
    Test: `tests/unit/test_issue_2129_mcp_routes.py`. Cover null,
    omitted, empty and selected values; catalog precedence/source/description;
-   stale values; copy, full PUT, restore, missing/corrupt type; `sections`
+   stale values; copy, full PUT, restore; missing type with and without an
+   agent override; corrupt type with and without an agent override; `sections`
    round-trip including null, nonempty and empty; and error shapes. **Done
    when** API and client round-trips preserve the existing #1677/#2050
    contracts and resolve availability for the requested workspace.
