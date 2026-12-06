@@ -176,7 +176,14 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         <p className="text-muted-foreground text-sm">Reusable defaults for agents in any project</p>
         <Button type="button" size="sm" onClick={startNew}>New Agent Type</Button>
       </div>
-      {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
+      {error ? (
+        <div className="flex flex-col items-start gap-3">
+          <p role="alert" className="text-destructive text-sm break-words">{error}</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => void loadList()}>
+            Try Again
+          </Button>
+        </div>
+      ) : null}
       {loading ? <div className="flex justify-center py-6"><MetaballLoader size={16} aria-hidden="true" /></div> : types.length ? types.map((item) => (
         <button key={item.slug} type="button" onClick={() => void loadType(item.slug)} className="bg-white/[0.035] hover:bg-white/[0.06] flex min-w-0 flex-col items-start gap-1 rounded-xl p-4 text-left">
           <span className="text-sm font-semibold">{item.name}</span>
