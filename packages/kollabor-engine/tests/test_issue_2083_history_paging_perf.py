@@ -48,3 +48,22 @@ def test_reading_cursor_key_does_not_close_owned_descriptor_twice(tmp_path, monk
 
     assert load_history_cursor_secret(key_path) == b"k" * 32
     assert close_calls == []
+
+
+def test_page_one_byte_under_full_page_size_returns_shorter_page(monkeypatch):
+    monkeypatch.setattr(history_paging, "_CURSOR_SECRET", b"x" * 32)
+    history = [
+        {
+            "role": "user",
+            "content": f"消息-{index}-" + "é" * (index * 19),
+            "metadata": {"i": index},
+        }
+        for index in range(9)
+    ]
+    full_page = build_history_page("session-1", history, limit=6)
+    byte_limit = len(history_paging._canonical_bytes(full_page)) - 1
+
+    page = build_history_page("session-1", history, limit=6, byte_limit=byte_limit)
+
+    assert len(page["history"]) < len(full_page["history"])
+    assert len(history_paging._canonical_bytes(page)) <= byte_limit
