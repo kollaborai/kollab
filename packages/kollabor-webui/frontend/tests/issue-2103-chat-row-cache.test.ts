@@ -35,6 +35,88 @@ function transport(events: ChatStreamEvent[]): ChatTransport {
   };
 }
 
+function indexedDbHarness(oldVersion: number, initial: Record<string, unknown>[] = []) {
+  const records = new Map(initial.map((record) => [String(record.sessionId), record]));
+  const request = <T>(result: T) => {
+    const item: { result: T; onsuccess: ((event: Event) => void) | null; onerror: ((event: Event) => void) | null } = {
+      result,
+      onsuccess: null,
+      onerror: null,
+    };
+    queueMicrotask(() => item.onsuccess?.(new Event("success")));
+    return item;
+  };
+  let cursorRequest: ReturnType<typeof request<IDBCursorWithValue | null>> | undefined;
+  const cursorDelete = vi.fn(() => records.delete("s0"));
+  const cursorContinue = vi.fn(() => queueMicrotask(() => {
+    if (cursorRequest) {
+      cursorRequest.result = null;
+      cursorRequest.onsuccess?.(new Event("success"));
+    }
+  }));
+  const store = {
+    createIndex: vi.fn(),
+    put: vi.fn((record: Record<string, unknown>) => {
+      records.set(String(record.sessionId), record);
+      return request(undefined);
+    }),
+    delete: vi.fn((key: IDBValidKey) => records.delete(String(key))),
+    get: vi.fn((key: IDBValidKey) => request(records.get(String(key)))),
+    count: vi.fn(() => request(records.size)),
+    getAll: vi.fn(() => request([...records.values()])),
+    index: vi.fn(() => ({
+      openKeyCursor: vi.fn(() => {
+        const cursor = {
+          primaryKey: "s0",
+          delete: cursorDelete,
+          continue: cursorContinue,
+        } as unknown as IDBCursor;
+        cursorRequest = request(cursor as IDBCursorWithValue);
+        return cursorRequest;
+      }),
+    })),
+  } as unknown as IDBObjectStore;
+  const databases: IDBDatabase[] = [];
+  const open = vi.fn((_name: string, _version: number) => {
+    const transaction = {
+      objectStore: vi.fn(() => store),
+      oncomplete: null as ((event: Event) => void) | null,
+      onabort: null as ((event: Event) => void) | null,
+      onerror: null as ((event: Event) => void) | null,
+    } as unknown as IDBTransaction;
+    const database = {
+      onclose: null as ((event: Event) => void) | null,
+      onversionchange: null as ((event: Event) => void) | null,
+      transaction: vi.fn(() => {
+        queueMicrotask(() => transaction.oncomplete?.(new Event("complete")));
+        return transaction;
+      }),
+      createObjectStore: vi.fn(() => store),
+      close: vi.fn(),
+    } as unknown as IDBDatabase;
+    databases.push(database);
+    const result: {
+      result: IDBDatabase;
+      transaction: IDBTransaction;
+      onupgradeneeded: ((event: IDBVersionChangeEvent) => void) | null;
+      onsuccess: ((event: Event) => void) | null;
+      onerror: ((event: Event) => void) | null;
+    } = {
+      result: database,
+      transaction,
+      onupgradeneeded: null,
+      onsuccess: null,
+      onerror: null,
+    };
+    queueMicrotask(() => {
+      if (_version > oldVersion) result.onupgradeneeded?.({ oldVersion } as IDBVersionChangeEvent);
+      result.onsuccess?.(new Event("success"));
+    });
+    return result;
+  });
+  return { databases, open, records, store, cursorDelete };
+}
+
 describe("issue 2103 chat row cache", () => {
   it("does not save rows again for input.state or turn.state events", async () => {
     const cache: ChatRowCache = { load: vi.fn(async () => null), save: vi.fn(async () => {}) };
@@ -47,5 +129,49 @@ describe("issue 2103 chat row cache", () => {
     await vi.waitFor(() => expect(store.running).toBe(true));
     expect(cache.save).toHaveBeenCalledTimes(1);
     store.dispose();
+  });
+
+  it("upgrades v1 rows with an updatedAt index and keeps the saved rows", async () => {
+    vi.resetModules();
+    const saved = { sessionId: "s1", rows: [row], updatedAt: 1 };
+    const harness = indexedDbHarness(1, [saved]);
+    vi.stubGlobal("indexedDB", { open: harness.open });
+    const { browserChatRowCache } = await import("../src/chat-row-cache");
+
+    await expect(browserChatRowCache.load("s1")).resolves.toEqual([row]);
+    expect(harness.open).toHaveBeenCalledWith("kollab-chat-rows-v1", 2);
+    expect(harness.store.createIndex).toHaveBeenCalledWith("updatedAt", "updatedAt");
+    vi.unstubAllGlobals();
+  });
+
+  it("evicts by the updatedAt cursor without reading every session", async () => {
+    vi.resetModules();
+    const initial = Array.from({ length: 12 }, (_, index) => ({
+      sessionId: `s${index}`,
+      rows: [row],
+      updatedAt: index,
+    }));
+    const harness = indexedDbHarness(2, initial);
+    vi.stubGlobal("indexedDB", { open: harness.open });
+    const { browserChatRowCache } = await import("../src/chat-row-cache");
+
+    await browserChatRowCache.save("s12", [row]);
+    expect(harness.store.getAll).not.toHaveBeenCalled();
+    expect(harness.cursorDelete).toHaveBeenCalledOnce();
+    expect(harness.records.size).toBe(12);
+    vi.unstubAllGlobals();
+  });
+
+  it("reopens after IndexedDB closes its cached handle", async () => {
+    vi.resetModules();
+    const harness = indexedDbHarness(2);
+    vi.stubGlobal("indexedDB", { open: harness.open });
+    const { browserChatRowCache } = await import("../src/chat-row-cache");
+
+    await browserChatRowCache.load("s1");
+    harness.databases[0].onclose?.(new Event("close"));
+    await browserChatRowCache.load("s1");
+    expect(harness.open).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
   });
 });
