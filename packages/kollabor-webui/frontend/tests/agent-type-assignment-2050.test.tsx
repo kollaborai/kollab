@@ -32,6 +32,11 @@ function button(label: string) {
   return [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes(label) || item.getAttribute("aria-label") === label);
 }
 
+function choice(name: string) {
+  return [...host.querySelectorAll<HTMLElement>('[data-testid="agent-type-choice"]')]
+    .find((item) => item.querySelector("span")?.textContent === name);
+}
+
 async function click(label: string) {
   const target = button(label);
   if (!target) throw new Error(`Missing button ${label}; rendered ${host.textContent}`);
@@ -162,6 +167,41 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     await click("Create A New Agent Type");
     expect(api.createAgentType).toHaveBeenCalledWith(expect.objectContaining({ copy_from: "reviewer", name: "Reviewer Copy", sections: oldType.sections }));
     expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "reviewer-copy", scope: "project", workspace: "/work" });
+  });
+
+  it("keeps the type counts true after Use For", async () => {
+    api.listAgentTypes
+      .mockResolvedValueOnce({ types: [{ ...oldType, agents: 2 }, { ...otherType, agents: 4 }], count: 2 })
+      .mockResolvedValue({ types: [{ ...oldType, agents: 1 }, { ...otherType, agents: 5 }], count: 2 });
+    api.getAgentType.mockImplementation((slug: string) => Promise.resolve(slug === otherType.slug ? otherType : oldType));
+    await render();
+    await click("Researcher");
+    await click("Use For coder");
+    expect(host.textContent).toContain("Used By 5 Agents");
+    expect(choice("Reviewer")?.textContent).toContain("1 Agent");
+    expect(choice("Reviewer")?.textContent).not.toContain("2 Agents");
+  });
+
+  it("keeps the type counts true after Create Agent Type", async () => {
+    api.listAgentTypes
+      .mockResolvedValueOnce({ types: [{ ...oldType, agents: 2 }, { ...otherType, agents: 4 }], count: 2 })
+      .mockResolvedValue({ types: [{ ...oldType, agents: 1 }, { ...otherType, agents: 4 }, { ...oldType, slug: "reviewer-copy", name: "Reviewer Copy", version: 1, agents: 1 }], count: 3 });
+    await render();
+    await click("Create Agent Type");
+    expect(choice("Reviewer")?.textContent).toContain("1 Agent");
+    expect(choice("Reviewer Copy")?.textContent).toContain("Assigned To coder");
+  });
+
+  it("lists a copy saved with Create A New Agent Type", async () => {
+    api.listAgentTypes
+      .mockResolvedValueOnce({ types: [{ ...oldType, agents: 2 }, { ...otherType, agents: 4 }], count: 2 })
+      .mockResolvedValue({ types: [{ ...oldType, agents: 1 }, { ...otherType, agents: 4 }, { ...oldType, slug: "reviewer-copy", name: "Reviewer Copy", version: 1, agents: 1 }], count: 3 });
+    await render();
+    await change("Type Name", "Reviewer Copy");
+    await click("Save Agent Type");
+    await click("Create A New Agent Type");
+    expect(choice("Reviewer Copy")?.textContent).toContain("Assigned To coder");
+    expect(choice("Reviewer")?.textContent).toContain("1 Agent");
   });
 
   it("names a created but unassigned type when assignment fails", async () => {
