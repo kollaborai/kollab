@@ -120,8 +120,14 @@ describe("Agent Settings System Prompt tab (#2139)", () => {
 
   it("switches provider variants in the section list", async () => {
     await render();
-    await click("openai");
+    await click("OpenAI");
     expect(host.textContent).toContain("Check with OpenAI");
+  });
+
+  it("names provider variants as the design does", async () => {
+    await render();
+    expect(button("OpenAI")).toBeTruthy();
+    expect(button("openai")).toBeFalsy();
   });
 
   it("saves a full type with base_version and shows the section toast", async () => {
