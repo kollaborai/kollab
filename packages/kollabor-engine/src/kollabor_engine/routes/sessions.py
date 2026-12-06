@@ -1609,9 +1609,13 @@ async def restart_agent(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     try:
-        outcome = await session.state.restart_agent()
+        pending_replacement = getattr(session, "_outdated_restart_pending", False)
+        if pending_replacement:
+            outcome = await session.restart_outdated_agent()
+        else:
+            outcome = await session.state.restart_agent()
     except ValueError as exc:
-        if str(exc) != "this agent is too old to restart itself: quit it and start it again":
+        if pending_replacement or str(exc) != "this agent is too old to restart itself: quit it and start it again":
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
             outcome = await session.restart_outdated_agent()

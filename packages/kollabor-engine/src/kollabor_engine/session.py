@@ -238,6 +238,7 @@ class EngineSession:
         self._mcp_lock = asyncio.Lock()
         self._restart_guard = asyncio.Lock()
         self._restart_task: Optional[asyncio.Task[Dict[str, bool]]] = None
+        self._outdated_restart_pending = False
         # The mirror holds a disk seed the daemon has not replaced yet. A seed
         # is no prefix of the daemon's history (hub messages are logged apart),
         # so a page showing it replaces its thread whole when the daemon answers.
@@ -424,6 +425,9 @@ class EngineSession:
 
     async def _restart_outdated_agent_once(self) -> Dict[str, bool]:
         """Stop a pre-restart-RPC agent through Hub and start this session again."""
+        if self._outdated_restart_pending:
+            await self._initialize_outdated_agent()
+            return {"restarting": True, "waiting_for_turn": False}
         if self.device:
             raise ValueError(
                 "This agent is on another computer and cannot be restarted by this engine."
@@ -499,12 +503,20 @@ class EngineSession:
         await self.shutdown()
         self._borrowed_daemon = False
         self.external = False
+        self._outdated_restart_pending = True
+        await self._initialize_outdated_agent()
+        return {"restarting": True, "waiting_for_turn": waiting_for_turn}
+
+    async def _initialize_outdated_agent(self) -> None:
+        """Start the confirmed-stopped session and retain a retry after spawn failure."""
+
+        async def persist_spawned(candidate: "EngineSession") -> None:
+            candidate._outdated_restart_pending = False
+            candidate._notify_persistence_changed()
+
         try:
             # initialize() uses DaemonPool.spawn(), the same kollab_argv()-based
             # launcher used for an Offline row in the sidebar.
-            async def persist_spawned(candidate: "EngineSession") -> None:
-                candidate._notify_persistence_changed()
-
             await self.initialize(
                 on_spawned=persist_spawned,
                 resume_conversation_id=self.conversation_id,
@@ -518,7 +530,6 @@ class EngineSession:
             raise ValueError(
                 "The agent stopped, but the engine could not start it again."
             ) from exc
-        return {"restarting": True, "waiting_for_turn": waiting_for_turn}
 
     async def _wait_for_outdated_agent_idle(self, daemon, messenger) -> bool:
         """Wait for the old daemon's published turn state to settle before shutdown."""
