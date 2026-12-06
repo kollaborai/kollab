@@ -4,10 +4,10 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
-from kollabor_agent.agent_manager import AgentManager
 from kollabor_engine.routes.agents import put_agent_definition
+
 from kollabor.state.local import LocalStateService
+from kollabor_agent.agent_manager import AgentManager
 
 
 @pytest.mark.asyncio
