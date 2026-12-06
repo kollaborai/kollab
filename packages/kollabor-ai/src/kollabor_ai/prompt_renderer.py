@@ -51,6 +51,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def canonical_provider_id(provider: Any) -> Optional[str]:
+    """Return a profile/provider identifier in the engine's canonical form."""
+    value = getattr(provider, "value", provider)
+    return str(value).lower() if value else None
+
+
 def _get_shell_alias_utils() -> Dict[str, Any]:
     """Lazy import shell alias utilities from kollabor_agent.
 
@@ -215,8 +221,7 @@ class PromptRenderer:
                 if self.profile_manager
                 else None
             )
-            provider = getattr(profile, "provider", None)
-            return str(getattr(provider, "value", provider)) if provider else None
+            return canonical_provider_id(getattr(profile, "provider", None))
         except Exception:
             return None
 

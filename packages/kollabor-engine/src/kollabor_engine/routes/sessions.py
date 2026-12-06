@@ -245,7 +245,12 @@ def _sanitize_system_prompt(prompt: Optional[str]) -> Optional[str]:
     return prompt
 
 
-def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]:
+def _resolve_agent(
+    name: str,
+    workspace: Optional[str] = None,
+    *,
+    provider_id: Optional[str] = None,
+) -> Optional[dict]:
     """Load agent definition by name: local, then global, then bundled (AgentManager's order).
 
     The local tier is ``workspace``'s own ``.kollab/agents``, the folder the
@@ -274,7 +279,9 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
         if not agent_obj:
             return None
 
-        system_prompt = agent_obj.get_full_system_prompt(agent_manager=am)
+        system_prompt = agent_obj.get_full_system_prompt(
+            agent_manager=am, provider_id=provider_id
+        )
 
         # Read mcp_servers from agent.json directly (not parsed by Agent.from_directory)
         mcp_servers: list = []
@@ -298,6 +305,8 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
             "mcp_servers": mcp_servers,
             "tools": list(getattr(agent_obj, "tools", []) or []),
             "hub": hub,
+            "_agent_object": agent_obj,
+            "_agent_manager": am,
         }
     except Exception as e:
         logger.warning(f"Failed to resolve agent '{name}': {e}")
@@ -463,6 +472,17 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 status_code=404, detail=f"Profile '{effective_profile}' not found"
             )
         assert profile is not None  # narrowed by raise above
+
+    # Provider variants use the canonical engine provider id from the resolved
+    # profile, never a display label or the profile's user-facing name.
+    if body.agent and agent_data and agent_data.get("_agent_object"):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
+        agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
+            agent_manager=agent_data["_agent_manager"],
+            provider_id=canonical_provider_id(getattr(profile, "provider", None)),
+        )
+        safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
 
     # Match the normal CLI's memorable session IDs. Reserve both caller-supplied
     # and generated IDs before constructing or spawning a daemon so concurrent
@@ -1618,6 +1638,11 @@ async def get_system_prompt(session_id: str):
 async def rebuild_system_prompt(session_id: str):
     """Rebuild system prompt by rendering <trender> tags.
 
+    A session started for an agent is composed again from the agent's current
+    files, as create_session built it: the role prompt rendered, an agent
+    type's current sections inserted raw (#2050). Other sessions re-render the
+    prompt they were created with.
+
     Security note: Only renders prompts that were set at session creation time
     (which have already been sanitized). User-provided trender tags are blocked.
     """
@@ -1625,6 +1650,19 @@ async def rebuild_system_prompt(session_id: str):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    # Rendering an agent session's stored text again would expand template tags
+    # inside type section text and never pick up a type change.
+    if getattr(session, "agent", None):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
+        agent_data = _resolve_agent(
+            session.agent,
+            session.workspace,
+            provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
+        )
+        if agent_data and agent_data.get("system_prompt"):
+            return await _install_rebuilt_prompt(session, session_id, agent_data["system_prompt"])
 
     # Get raw prompt - what the session was created with, falling back to
     # whatever the daemon currently has installed.
@@ -1672,6 +1710,10 @@ async def rebuild_system_prompt(session_id: str):
             "warning": f"Rendering failed: {type(e).__name__}",
         }
 
+    return await _install_rebuilt_prompt(session, session_id, rendered)
+
+
+async def _install_rebuilt_prompt(session, session_id: str, rendered: str) -> dict:
     # Install the rendered prompt on the daemon, which owns the conversation
     session.system_prompt = rendered
     try:

@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response  # type: ignore[import-not-found]
 
+from kollabor_agent.agent_types import AgentTypeStore
 from kollabor_config.file_lock import locked_file
 
 from ..folders import agents_in_folder, hub_folder
@@ -79,6 +80,38 @@ def _read_agent_metadata(path: Path) -> dict[str, Any]:
     if not isinstance(metadata, dict):
         raise HTTPException(status_code=500, detail="Agent metadata must be a JSON object")
     return metadata
+
+
+def _type_snapshot(slug: Optional[str]) -> Optional[dict[str, Any]]:
+    if slug is None:
+        return None
+    store = AgentTypeStore()
+    if not store.valid_identifier(slug):
+        raise HTTPException(status_code=500, detail="Agent type slug is invalid")
+    try:
+        folder = store._type_dir(slug)
+        with locked_file(folder / ".lock", "a+", private=True):
+            return store.get(slug)
+    except FileNotFoundError:
+        return None
+
+
+def _type_fields(metadata: dict[str, Any], type_data: Optional[dict[str, Any]]) -> dict[str, Any]:
+    assigned = metadata.get("type")
+    selected = metadata.get("sections")
+    effective = []
+    if type_data is not None:
+        enabled = selected if selected is not None else type_data.get("enabled_sections", [])
+        selected_ids = set(enabled)
+        effective = [item for item in type_data.get("section_order", []) if item in selected_ids]
+    fields: dict[str, Any] = {
+        "type": assigned,
+        "sections": selected,
+        "effective_sections": effective,
+    }
+    if assigned is not None and type_data is None:
+        fields["type_missing"] = True
+    return fields
 
 
 def _atomic_agent_write(
@@ -561,6 +594,10 @@ async def get_agent_definition(
     description = metadata.get("description")
     tools = metadata.get("tools")
     skills = metadata.get("skills", [])
+    assigned_type = metadata.get("type")
+    if assigned_type is not None and not isinstance(assigned_type, str):
+        raise HTTPException(status_code=500, detail="Agent type must be a string or null")
+    type_data = _type_snapshot(assigned_type)
     if description is not None and not isinstance(description, str):
         raise HTTPException(status_code=500, detail="Agent description must be a string")
     if tools is not None and (not isinstance(tools, list) or not all(isinstance(item, str) for item in tools)):
@@ -579,6 +616,7 @@ async def get_agent_definition(
         "description": description,
         "tools": tools,
         "skills": skills,
+        **_type_fields(metadata, type_data),
         "layer": layer,
     }
 
@@ -613,7 +651,7 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
     name = _agent_name(name)
     editable = ("description", "tools", "skills")
     changes = {key: body[key] for key in editable if key in body}
-    if not changes:
+    if not any(key in body for key in (*editable, "type", "sections")):
         raise HTTPException(status_code=400, detail="At least one definition field is required")
     if "description" in changes and not isinstance(changes["description"], str):
         raise HTTPException(status_code=400, detail="description must be a string")
@@ -623,15 +661,46 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
             or not all(isinstance(item, str) for item in changes[key])
         ):
             raise HTTPException(status_code=400, detail=f"{key} must be a list of strings")
+    if "type" in body and body["type"] is not None and (
+        not isinstance(body["type"], str) or not AgentTypeStore.valid_identifier(body["type"])
+    ):
+        raise HTTPException(status_code=400, detail="type must be a valid slug or null")
+    requested_sections = body.get("sections")
+    if requested_sections is not None and (
+        not isinstance(requested_sections, list)
+        or not all(AgentTypeStore.valid_identifier(item) for item in requested_sections)
+        or len(set(requested_sections)) != len(requested_sections)
+    ):
+        raise HTTPException(status_code=400, detail="sections must contain unique valid section IDs")
 
     root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
     source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
     target_dir = _within(root / source_name, root, "agent")
     target_metadata = _within(target_dir / "agent.json", root, "agent metadata")
-    if not (target_dir / "system_prompt.md").exists():
-        _copy_agent_definition(source_dir, source_root, target_dir, root)
-    source_metadata = _within(source_dir / "agent.json", source_root, "agent metadata")
     merged: Dict[str, Any] = {}
+
+    source_metadata = _within(source_dir / "agent.json", source_root, "agent metadata")
+    current_metadata = _read_agent_metadata(
+        target_metadata if target_metadata.exists() else source_metadata
+    )
+    assigned_type = body.get("type", current_metadata.get("type"))
+    if assigned_type is not None and not isinstance(assigned_type, str):
+        raise HTTPException(status_code=500, detail="Agent type must be a string or null")
+    type_data = None
+    type_lock = None
+    if assigned_type is not None:
+        if not AgentTypeStore.valid_identifier(assigned_type):
+            raise HTTPException(status_code=400, detail="type must be a valid slug or null")
+        store = AgentTypeStore()
+        try:
+            type_folder = store._type_dir(assigned_type)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=400, detail="Unknown agent type") from exc
+        type_lock = type_folder / ".lock"
+    elif requested_sections is not None:
+        raise HTTPException(status_code=400, detail="sections require an assigned type")
+
+    sections_override = requested_sections
 
     def serialize_metadata() -> bytes:
         metadata_path = (
@@ -640,16 +709,59 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
             else source_metadata
         )
         metadata = _read_agent_metadata(metadata_path)
+        current_assignment = body.get("type", metadata.get("type"))
+        if current_assignment != assigned_type:
+            raise HTTPException(status_code=409, detail="Agent type changed concurrently; retry")
+        if assigned_type is not None:
+            assert type_lock is not None
+            # The outer type lock is held before _atomic_agent_write takes the
+            # per-agent definition lock.
+            type_data_holder = type_data
+        else:
+            type_data_holder = None
+        if sections_override is not None:
+            if type_data_holder is None:
+                raise HTTPException(status_code=400, detail="sections require an assigned type")
+            available = set(type_data_holder.get("section_order", []))
+            if any(section_id not in available for section_id in sections_override):
+                raise HTTPException(status_code=400, detail="sections reference an unknown type section")
         metadata.update(changes)
+        if "type" in body:
+            if body["type"] is None:
+                metadata.pop("type", None)
+            else:
+                metadata["type"] = body["type"]
+        # Omitted and null both clear the override; [] remains a stored value.
+        if sections_override is None:
+            metadata.pop("sections", None)
+        else:
+            metadata["sections"] = sections_override
         merged.update(metadata)
         try:
             return (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="Invalid agent metadata") from exc
 
-    _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
+    if type_lock is not None:
+        try:
+            with locked_file(type_lock, "a+", private=True):
+                type_data = store.get(assigned_type)
+                if not (target_dir / "system_prompt.md").exists():
+                    _copy_agent_definition(source_dir, source_root, target_dir, root)
+                _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=400, detail="Unknown agent type") from exc
+    else:
+        if not (target_dir / "system_prompt.md").exists():
+            _copy_agent_definition(source_dir, source_root, target_dir, root)
+        _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
     metadata = merged
-    return {"name": source_name, **{key: metadata.get(key) for key in editable}, "layer": layer}
+    return {
+        "name": source_name,
+        **{key: metadata.get(key) for key in editable},
+        **_type_fields(metadata, type_data),
+        "layer": layer,
+    }
 
 
 @skills_router.get("/skills")
