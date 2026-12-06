@@ -80,6 +80,22 @@ describe("Agent Settings System Prompt tab (#2139)", () => {
     expect(host.textContent).toContain("System Prompt Saved");
   });
 
+  it("hides its toast after six seconds, as the design does", async () => {
+    await render();
+    await change("Role Prompt", "Updated role");
+    vi.useFakeTimers();
+    try {
+      await click("Save Changes");
+      expect(host.textContent).toContain("System Prompt Saved");
+      await act(async () => { vi.advanceTimersByTime(5_900); });
+      expect(host.textContent).toContain("System Prompt Saved");
+      await act(async () => { vi.advanceTimersByTime(200); });
+      expect(host.textContent).not.toContain("System Prompt Saved");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("orders sections and uses enabled sections for a null override", async () => {
     await render();
     const rows = [...host.querySelectorAll("h3")].map((item) => item.textContent);
