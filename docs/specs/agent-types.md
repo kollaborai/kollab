@@ -111,9 +111,9 @@ Running chats retain the prompt/config built at launch until restart or the exis
 
 ### Phase B — Settings Agent Types area and Agent Type tab
 
-- Files: `packages/kollabor-webui/frontend/src/components/shell/SettingsShell.tsx`, `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`, and `packages/kollabor-webui/frontend/src/api.ts`, plus `packages/kollabor-webui/frontend/tests/agent-types-2050.test.tsx` and `packages/kollabor-webui/frontend/tests/agent-type-assignment-2050.test.tsx`.
-- Red first: both named web tests above.
-- Done when users can list/create/edit types, edit ordered/provider sections and tools/skills defaults, inspect versions/restore, and assign a type or choose create-copy/apply-to-all. Cover UI loading, error, and conflict states. No mock sample data ships.
+- Settings Agent Types area (#1676): `packages/kollabor-webui/frontend/src/components/panels/AgentTypes.tsx` provides the Settings list, create flow, editor, and version restore. It edits name, description, ordered sections and provider variants, tools, and skills; saves the complete type with `base_version`; and preserves edits on a `409` until reload. The area is first in app Settings and is also available in sessionless Settings. `packages/kollabor-webui/frontend/tests/agent-types-2050.test.tsx` covers these flows and their loading, error, and conflict states. This area does not assign a type to an agent.
+- Agent Settings type tab (remaining Phase B scope): `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx` supports assignment, create-copy for one agent, and apply-to-all. Cover it in `packages/kollabor-webui/frontend/tests/agent-type-assignment-2050.test.tsx` with red-first tests. No mock sample data ships.
+- Phase B is complete when both the Settings area and Agent Settings type tab are implemented with their route-backed behavior and focused tests.
 
 ### Phase C — agent System Prompt tab
 
