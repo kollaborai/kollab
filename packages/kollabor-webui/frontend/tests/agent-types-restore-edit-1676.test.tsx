@@ -27,7 +27,11 @@ it("keeps edits made while an Agent Type restore is pending", async () => {
     await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Restore"))?.click());
     const description = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]');
     if (!description) throw new Error("Missing Description field");
-    await act(async () => { description.value = "Edit made during restore"; description.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(description, "Edit made during restore");
+      description.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(description.value).toBe("Edit made during restore");
     resolveRestore(restored);
     await act(async () => {});
     expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]')?.value).toBe("Edit made during restore");
