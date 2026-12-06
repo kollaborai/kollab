@@ -3,16 +3,23 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
-import type { AvatarSpec, EngineApi } from "@/api";
+import type { AvatarSpec, EngineApi, GemAppearance } from "@/api";
 import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
-import { useGemLook, useLookKey } from "@/components/gems/gem-appearance";
+import { useGemAppearance, useGemLook, useLookKey } from "@/components/gems/gem-appearance";
+import { gemEngineMascotBackend } from "@/components/gems/gem-engine";
+import { MascotCatalogProvider, resolveMascotSelection, useMascotCatalog } from "@/components/agents/mascot-catalog";
+import { projectMascotHostSelection } from "@/components/mascots/catalog-projection";
+import { mountMascotHost } from "@/components/mascots/host";
+import type { MascotHostHandle } from "@/components/mascots/types";
 import { cn } from "@/lib/utils";
-import { imageSource, initialsOf, inkFor, isGemAvatar, tileColor } from "./avatar-model";
+import { imageSource, initialsOf, inkFor, isGemAvatar, mascotActivityFor, tileColor } from "./avatar-model";
 
 export type AvatarProps = GemAvatarProps & {
   /** What the engine says the agent looks like; absent or a gem draws the 3D gem. */
@@ -56,7 +63,11 @@ export function AvatarImageProvider({ api, children }: { api: EngineApi; childre
     },
     [api],
   );
-  return <AvatarImageContext.Provider value={load}>{children}</AvatarImageContext.Provider>;
+  return (
+    <AvatarImageContext.Provider value={load}>
+      <MascotCatalogProvider api={api}>{children}</MascotCatalogProvider>
+    </AvatarImageContext.Provider>
+  );
 }
 
 /** The picture of an image avatar: undefined until it is in, null when it cannot be shown. */
@@ -88,9 +99,29 @@ function useAvatarPicture(avatar: AvatarSpec | null | undefined, folder: string)
  * picked in the studio (Properties → Avatar) replaces the roster's.
  */
 export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
-  const look = useGemLook(useLookKey(gem.gem, gem.where));
+  const lookKey = useLookKey(gem.gem, gem.where);
+  const look = useGemLook(lookKey);
   const shown = look.avatar ?? avatar;
+  const loadImage = useContext(AvatarImageContext);
+  const appearance = useGemAppearance();
+  if (loadImage && appearance?.api) {
+    return (
+      <CatalogAvatar
+        avatar={avatar}
+        displayName={displayName}
+        folder={folder}
+        gem={gem}
+        api={appearance.api}
+        lookAvatar={look.avatar}
+        lookColor={look.color}
+        lookKey={lookKey}
+        appearance={appearance.appearance}
+        preview={appearance.preview}
+      />
+    );
+  }
   if (isGemAvatar(shown)) return <GemAvatar {...gem} />;
+  if (shown.kind === "mascot") return <GemAvatar {...gem} />;
   return (
     <FlatAvatar
       avatar={shown}
@@ -99,6 +130,150 @@ export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
       {...gem}
       color={look.color ?? gem.color}
     />
+  );
+}
+
+function CatalogAvatar({
+  avatar,
+  displayName,
+  folder,
+  gem,
+  api,
+  lookAvatar,
+  lookColor,
+  lookKey,
+  appearance,
+  preview,
+}: {
+  avatar: AvatarSpec | null | undefined;
+  displayName: string | null | undefined;
+  folder: string | null | undefined;
+  gem: Omit<AvatarProps, "avatar" | "displayName" | "folder">;
+  api: EngineApi;
+  lookAvatar: AvatarSpec | undefined;
+  lookColor: readonly number[] | null | undefined;
+  lookKey: string;
+  appearance: GemAppearance | null;
+  preview: boolean;
+}) {
+  const catalog = useMascotCatalog();
+  const fallback = lookAvatar ?? avatar;
+  const selection = useMemo(
+    () => catalog.snapshot ? resolveMascotSelection({
+      snapshot: catalog.snapshot,
+      appearance,
+      lookKey,
+      rosterAvatar: avatar,
+      previewAvatar: preview ? lookAvatar : undefined,
+    }) : null,
+    [catalog.snapshot, appearance, lookKey, avatar, preview, lookAvatar],
+  );
+  if (!catalog.snapshot || !selection) {
+    if (isGemAvatar(fallback) || fallback?.kind === "mascot") return <GemAvatar {...gem} />;
+    return <FlatAvatar avatar={fallback} displayName={displayName} folder={folder ?? ""} {...gem} color={lookColor ?? gem.color} />;
+  }
+  if (isGemAvatar(selection.avatar)) return <GemAvatar {...gem} />;
+  if (selection.avatar.kind !== "mascot") {
+    return <FlatAvatar avatar={selection.avatar} displayName={displayName} folder={folder ?? ""} {...gem} color={lookColor ?? gem.color} />;
+  }
+  return (
+    <MascotAvatar
+      key={`${selection.catalogRevision}:${selection.avatar.id}:${Object.entries(selection.parts).map(([slot, part]) => `${slot}=${part.status === "selected" ? part.id : part.status}`).join(",")}`}
+      selection={selection}
+      api={api}
+      snapshot={catalog.snapshot}
+      size={gem.size ?? 32}
+      label={gem.label}
+      live={gem.live}
+      state={gem.state}
+      activity={gem.activity}
+      color={lookColor ?? gem.color}
+      className={gem.className}
+    />
+  );
+}
+
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return reduced;
+}
+
+function MascotAvatar({
+  selection,
+  api,
+  snapshot,
+  size,
+  label,
+  live,
+  state,
+  activity,
+  color,
+  className,
+}: {
+  selection: ReturnType<typeof resolveMascotSelection>;
+  api: EngineApi;
+  snapshot: NonNullable<ReturnType<typeof useMascotCatalog>["snapshot"]>;
+  size: number;
+  label?: string;
+  live?: boolean;
+  state?: string | null;
+  activity?: AvatarProps["activity"];
+  color?: readonly number[] | null;
+  className?: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hostRef = useRef<MascotHostHandle | null>(null);
+  const reducedMotion = useReducedMotion();
+  const projected = useMemo(
+    () => projectMascotHostSelection(api, snapshot, selection, {
+      activity: mascotActivityFor(state, live, activity),
+      viewport: { width: size, height: size, devicePixelRatio: typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2) },
+      presentation: { live: live !== false, reducedMotion },
+    }),
+    [api, snapshot, selection, state, live, activity, size, reducedMotion],
+  );
+  useLayoutEffect(() => {
+    if (!projected) {
+      hostRef.current?.dispose();
+      hostRef.current = null;
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const pixelRatio = projected.input.viewport.devicePixelRatio ?? 1;
+    const width = Math.max(1, Math.round(size * pixelRatio));
+    const height = Math.max(1, Math.round(size * pixelRatio));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    if (hostRef.current) hostRef.current.update(projected.input);
+    else hostRef.current = mountMascotHost(canvas, projected.input, projected.loadAsset, gemEngineMascotBackend);
+  }, [projected, size]);
+  useLayoutEffect(() => () => {
+    hostRef.current?.dispose();
+    hostRef.current = null;
+  }, []);
+  const rem = (px: number) => `${px / 16}rem`;
+  const a11y = label ? { role: "img" as const, "aria-label": label } : { "aria-hidden": true as const };
+  const rgb = tileColor(color, selection.avatar.kind === "mascot" ? selection.avatar.id : "mascot");
+  const fallbackStyle: CSSProperties = {
+    width: rem(size * 0.8),
+    height: rem(size * 0.8),
+    borderRadius: rem(size * 0.8 * 0.22),
+    background: `rgb(${rgb.join(",")})`,
+  };
+  return (
+    <span {...a11y} className={cn("relative inline-flex shrink-0 items-center justify-center", live === false && "opacity-50 grayscale", className)} style={{ width: rem(size), height: rem(size) }}>
+      <span aria-hidden="true" className="inline-block shrink-0" style={fallbackStyle} />
+      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 block size-full" />
+    </span>
   );
 }
 
