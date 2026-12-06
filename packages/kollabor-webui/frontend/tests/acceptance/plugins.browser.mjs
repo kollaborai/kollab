@@ -507,7 +507,7 @@ async function pluginCssWarningFlow() {
   try {
     await page.getByRole("button", { name: "Settings" }).first().click();
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("tab", { name: "Plugins", exact: true }).click();
+    await settings.getByRole("button", { name: "Plugins", exact: true }).click();
     const add = settings.getByRole("button", { name: "Add Plugin", exact: true });
     await add.waitFor({ state: "visible", timeout: 5000 });
     await add.click();
