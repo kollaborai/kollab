@@ -412,7 +412,6 @@ def build_history_page(
         )
         return (
             len(_canonical_bytes(envelope))
-            - 2
             + message_bytes
             + max(0, message_count - 1)
         )
@@ -439,15 +438,14 @@ def build_history_page(
             proposed_bytes = selected_bytes + candidate_bytes
             proposed_count = len(reversed_selected) + 1
             if encoded_page_size(next_start, proposed_bytes, proposed_count) > byte_limit:
-                if not reversed_selected:
-                    candidate = _truncated_message(session_id, original, index)
-                    candidate_bytes = len(_canonical_bytes(candidate))
-                if encoded_page_size(next_start, candidate_bytes, 1) > byte_limit:
-                    if not reversed_selected:
-                        raise HistoryPageTooLarge(
-                            "One history message exceeds the page byte cap."
-                        )
+                if reversed_selected:
                     break
+                candidate = _truncated_message(session_id, original, index)
+                candidate_bytes = len(_canonical_bytes(candidate))
+                if encoded_page_size(next_start, candidate_bytes, 1) > byte_limit:
+                    raise HistoryPageTooLarge(
+                        "One history message exceeds the page byte cap."
+                    )
             reversed_selected.append(candidate)
             selected_bytes += candidate_bytes
             page_start = next_start
@@ -474,15 +472,14 @@ def build_history_page(
             proposed_bytes = selected_bytes + candidate_bytes
             proposed_count = len(reversed_selected) + 1
             if encoded_page_size(next_start, proposed_bytes, proposed_count) > byte_limit:
-                if not reversed_selected:
-                    candidate = _truncated_message(session_id, original, index)
-                    candidate_bytes = len(_canonical_bytes(candidate))
-                if encoded_page_size(next_start, candidate_bytes, 1) > byte_limit:
-                    if not reversed_selected:
-                        raise HistoryPageTooLarge(
-                            "One history message exceeds the page byte cap."
-                        )
+                if reversed_selected:
                     break
+                candidate = _truncated_message(session_id, original, index)
+                candidate_bytes = len(_canonical_bytes(candidate))
+                if encoded_page_size(next_start, candidate_bytes, 1) > byte_limit:
+                    raise HistoryPageTooLarge(
+                        "One history message exceeds the page byte cap."
+                    )
             reversed_selected.append(candidate)
             selected_bytes += candidate_bytes
             page_start = next_start
