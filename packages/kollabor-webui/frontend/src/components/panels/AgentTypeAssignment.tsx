@@ -23,6 +23,14 @@ const asDraft = (type: AgentType): Draft => ({
   sections: type.sections.map((section) => ({ ...section, provider_variants: section.provider_variants.map((variant) => ({ ...variant })) })),
 });
 
+/** "Today" for a same-day update, otherwise the date; empty when the engine sent no usable time. */
+function lastUpdated(iso: string | undefined) {
+  const date = iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  if (date.toDateString() === new Date().toDateString()) return "Today";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi; agent: string; workspace: string }) {
   const [types, setTypes] = useState<AgentTypeEntry[]>([]);
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
@@ -252,7 +260,7 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
           <div><h2 className="text-sm font-semibold">Edit Agent Type</h2><p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p><p className="text-muted-foreground mt-1 text-xs">Used By {count} {count === 1 ? "Agent" : "Agents"}</p></div>
           <AgentTypeFields draft={draft} onChange={updateDraft} providers={providers} tools={tools} skills={skills} />
           {!viewedIsAssigned ? <Button type="button" size="sm" variant="secondary" className="w-fit" disabled={saving} onClick={() => void assign(viewedSlug ?? viewedType.slug, `Using {type} For ${agent}`)}>Use For {agent}</Button> : null}
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-3"><span className="text-muted-foreground text-xs">Version {viewedType.version} · Last Updated Today</span><Button type="button" size="sm" disabled={saving} onClick={() => setSaveOpen(true)}>Save Agent Type</Button></div>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-3"><span className="text-muted-foreground text-xs">Version {viewedType.version}{lastUpdated(viewedType.updated_at) ? ` · Last Updated ${lastUpdated(viewedType.updated_at)}` : ""}</span><Button type="button" size="sm" disabled={saving} onClick={() => setSaveOpen(true)}>Save Agent Type</Button></div>
         </section> : null}
       </div>
       {toast ? <div role="status" className="bg-popover sticky bottom-1 flex items-center justify-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg"><span>{toast.message}</span><Button type="button" size="xs" variant="ghost" onClick={() => void toast.undo()}>Undo</Button></div> : null}
