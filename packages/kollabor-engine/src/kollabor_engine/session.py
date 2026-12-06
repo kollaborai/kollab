@@ -533,6 +533,14 @@ class EngineSession:
                 "The agent stopped, but the engine could not start it again."
             ) from exc
 
+    async def _outdated_agent_processing(self) -> bool:
+        """Whether the agent is working or has queued work, from its state RPC."""
+        try:
+            snapshot = await self.state.get_processing_state()
+        except Exception as exc:
+            raise ValueError("This agent's turn state could not be confirmed.") from exc
+        return bool(snapshot.is_processing or snapshot.queue_size)
+
     async def _wait_for_outdated_agent_idle(self, daemon, messenger) -> bool:
         """Wait for the old daemon's published turn state to settle before shutdown."""
         loop = asyncio.get_running_loop()
@@ -553,7 +561,9 @@ class EngineSession:
             elif self._turn_in_progress is not None:
                 busy = self._turn_in_progress
             else:
-                raise ValueError("This agent's turn state could not be confirmed.")
+                # Old agents answer get_status with state "unknown"; before any
+                # turn event arrives, the agent's own processing state decides.
+                busy = await self._outdated_agent_processing()
 
             if not busy:
                 return waiting_for_turn
