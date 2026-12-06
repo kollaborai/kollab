@@ -50,6 +50,18 @@ test("every static control candidate has an explicit inventory disposition", asy
   assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition");
 });
 
+test("plugin install CSS warning candidates have explicit inventory dispositions", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  const files = new Set(["src/plugins/install.tsx", "src/plugins/install-css-warning.test.tsx"]);
+  const discovered = (await inventoryControls(frontendRoot)).candidates
+    .filter(({ file }) => files.has(file))
+    .map(({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`);
+  const inventoried = inventory.staticControlCandidates.candidates
+    .filter((candidate) => [...files].some((file) => candidate.startsWith(`${file}:`)));
+
+  assert.deepEqual(inventoried, discovered, "the plugin CSS warning files need explicit control inventory dispositions");
+});
+
 test("the issue 1680 regression fixture has explicit inventory dispositions", async () => {
   const filename = "src/components/shell/issue_1680_remove_who_is_online.test.tsx";
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
