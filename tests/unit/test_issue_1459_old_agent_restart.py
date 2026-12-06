@@ -549,3 +549,28 @@ async def test_engine_fallback_can_retry_after_replacement_spawn_fails(monkeypat
     assert result == {"restarting": True, "waiting_for_turn": False}
     assert session.daemon is replacement
     assert initialize.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_restart_route_retries_pending_replacement_without_old_agent_rpc(monkeypatch):
+    state_restart = AsyncMock()
+    engine_restart = AsyncMock(
+        return_value={"restarting": True, "waiting_for_turn": False}
+    )
+    session = SimpleNamespace(
+        _outdated_restart_pending=True,
+        state=SimpleNamespace(restart_agent=state_restart),
+        restart_outdated_agent=engine_restart,
+    )
+    monkeypatch.setattr(session_routes, "get_session_registry", lambda: {"s1": session})
+
+    result = await session_routes.restart_agent("s1")
+
+    assert result == {
+        "ok": True,
+        "session_id": "s1",
+        "restarting": True,
+        "waiting_for_turn": False,
+    }
+    state_restart.assert_not_awaited()
+    engine_restart.assert_awaited_once_with()
