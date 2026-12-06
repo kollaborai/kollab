@@ -51,6 +51,7 @@ from .relay_backend import (
     ENROLLMENT_MAX_RATE_SOURCES,
     ENROLLMENT_RATE_LIMIT,
     ENROLLMENT_RATE_WINDOW_MS,
+    LEASE_RENEW_SECONDS,
     LINK_TTL_SECONDS,
     MAX_ACTIVE_ENROLLMENT_OFFERS,
     MAX_CIPHERTEXT_CHARS,
@@ -603,6 +604,9 @@ class RelayState:
         self.ready = False
         self.shutting_down = False
         self.maintenance_task: asyncio.Task[None] | None = None
+        self._room_sync_locks: dict[str, asyncio.Lock] = {}
+        self._room_sync_users: dict[str, int] = {}
+        self._peer_update_semaphore = asyncio.Semaphore(32)
         self.metrics = {
             "relay_forward_attempts_total": 0,
             "relay_forward_delivered_total": 0,
@@ -812,6 +816,30 @@ class RelayState:
         force: bool,
         exclude_connection_id: str | None = None,
     ) -> None:
+        lock = self._room_sync_locks.setdefault(room_hash, asyncio.Lock())
+        self._room_sync_users[room_hash] = self._room_sync_users.get(room_hash, 0) + 1
+        try:
+            async with lock:
+                await self._sync_room_locked(
+                    room_hash,
+                    force=force,
+                    exclude_connection_id=exclude_connection_id,
+                )
+        finally:
+            users = self._room_sync_users[room_hash] - 1
+            if users:
+                self._room_sync_users[room_hash] = users
+            else:
+                self._room_sync_users.pop(room_hash)
+                self._room_sync_locks.pop(room_hash)
+
+    async def _sync_room_locked(
+        self,
+        room_hash: str,
+        *,
+        force: bool,
+        exclude_connection_id: str | None = None,
+    ) -> None:
         local = list(self.rooms.get(room_hash, {}).values())
         if not local:
             self.room_snapshots.pop(room_hash, None)
@@ -852,24 +880,32 @@ class RelayState:
             nodes = {record.node_id for record in records} - {self.config.node_id}
             if nodes:
                 await self.backend.notify_room_change(room_hash, nodes)
-        for peer in local:
+        async def update_peer(peer: PeerConnection) -> None:
             if (
                 peer.key is None
                 or peer not in self.connections
                 or peer.connection_id == exclude_connection_id
             ):
-                continue
+                return
             snapshot = [
                 {"key": record.key, "session": record.session}
                 for record in sorted(records, key=lambda item: item.key)
                 if record.key != peer.key
             ]
-            snapshot += linked.get(peer.key, [])[: max(0, MAX_SNAPSHOT_PEERS - len(snapshot))]
-            if not await _send_json(peer, {"type": "peers", "peers": snapshot}):
+            snapshot += linked.get(peer.key, [])[
+                : max(0, MAX_SNAPSHOT_PEERS - len(snapshot))
+            ]
+            async with self._peer_update_semaphore:
+                delivered = await _send_json(
+                    peer, {"type": "peers", "peers": snapshot}
+                )
+            if not delivered:
                 _debug_member_event(
                     "disconnect", peer.key, peer.room_hash, "peers push failed"
                 )
                 await _disconnect_peer(self, peer)
+
+        await asyncio.gather(*(update_peer(peer) for peer in local))
 
     async def backend_failed(self) -> None:
         self.ready = False
@@ -884,63 +920,96 @@ class RelayState:
         )
 
     async def _maintain(self) -> None:
-        semaphore = asyncio.Semaphore(32)
+        tasks = {
+            asyncio.create_task(self._maintain_health()),
+            asyncio.create_task(self._maintain_connections()),
+            asyncio.create_task(self._maintain_rooms()),
+        }
         try:
-            while not self.shutting_down:
-                await asyncio.sleep(10)
-                if not await self.backend.health():
-                    await self.backend_failed()
-                    return
-                clients = list(self.connections)
-                invalid: list[PeerConnection] = []
-
-                async def renew_client(client: PeerConnection) -> None:
-                    async with semaphore:
-                        member = None
-                        if client.room_hash and client.key and client.session:
-                            member = PeerRecord(
-                                client.key,
-                                client.session,
-                                self.config.node_id,
-                                client.connection_id,
-                            )
-                        valid = await self.backend.renew(
-                            client.connection_id,
-                            client.source_ip,
-                            client.reservation,
-                            member,
-                            client.room_hash,
-                        )
-                    if not valid:
-                        invalid.append(client)
-
-                await asyncio.gather(*(renew_client(client) for client in clients))
-                if invalid:
-                    for client in invalid:
-                        _debug_member_event(
-                            "lease_renewal_invalid",
-                            client.key,
-                            client.room_hash,
-                            "lease renewal rejected",
-                        )
-                    await _close_websockets(
-                        invalid,
-                        code=WSCloseCode.GOING_AWAY,
-                        message=b"relay lease expired",
-                    )
-                if not self.ready:
-                    return
-                rooms = list(self.rooms)
-
-                async def reconcile(room_hash: str) -> None:
-                    async with semaphore:
-                        await self._sync_room(room_hash, force=False)
-
-                await asyncio.gather(*(reconcile(room) for room in rooms))
+            done, _pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                task.result()
         except asyncio.CancelledError:
             raise
         except Exception:
             await self.backend_failed()
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _maintain_health(self) -> None:
+        loop = asyncio.get_running_loop()
+        next_run = loop.time()
+        while not self.shutting_down:
+            next_run += LEASE_RENEW_SECONDS
+            if not await self.backend.health():
+                await self.backend_failed()
+                return
+            await asyncio.sleep(max(0, next_run - loop.time()))
+
+    async def _maintain_connections(self) -> None:
+        semaphore = asyncio.Semaphore(32)
+        loop = asyncio.get_running_loop()
+        next_run = loop.time()
+        while not self.shutting_down:
+            next_run += LEASE_RENEW_SECONDS
+            clients = list(self.connections)
+            invalid: list[PeerConnection] = []
+
+            async def renew_client(client: PeerConnection) -> None:
+                async with semaphore:
+                    member = None
+                    if client.room_hash and client.key and client.session:
+                        member = PeerRecord(
+                            client.key,
+                            client.session,
+                            self.config.node_id,
+                            client.connection_id,
+                        )
+                    valid = await self.backend.renew(
+                        client.connection_id,
+                        client.source_ip,
+                        client.reservation,
+                        member,
+                        client.room_hash,
+                    )
+                if not valid:
+                    invalid.append(client)
+
+            await asyncio.gather(*(renew_client(client) for client in clients))
+            if invalid:
+                for client in invalid:
+                    _debug_member_event(
+                        "lease_renewal_invalid",
+                        client.key,
+                        client.room_hash,
+                        "lease renewal rejected",
+                    )
+                await _close_websockets(
+                    invalid,
+                    code=WSCloseCode.GOING_AWAY,
+                    message=b"relay lease expired",
+                )
+            await asyncio.sleep(max(0, next_run - loop.time()))
+
+    async def _maintain_rooms(self) -> None:
+        semaphore = asyncio.Semaphore(32)
+        loop = asyncio.get_running_loop()
+        next_run = loop.time()
+        while not self.shutting_down:
+            next_run += LEASE_RENEW_SECONDS
+            rooms = list(self.rooms)
+
+            async def reconcile(room_hash: str) -> None:
+                async with semaphore:
+                    await self._sync_room(room_hash, force=False)
+
+            await asyncio.gather(*(reconcile(room) for room in rooms))
+            await asyncio.sleep(max(0, next_run - loop.time()))
 
 
 def create_app(config: RelayConfig) -> web.Application:
@@ -1524,8 +1593,10 @@ async def cleanup_relay(app: web.Application) -> None:
 async def _disconnect_peer(state: RelayState, peer: PeerConnection) -> None:
     await state.release(peer)
     try:
-        await peer.websocket.close(code=WSCloseCode.GOING_AWAY)
-    except (ConnectionError, RuntimeError):
+        await asyncio.wait_for(
+            peer.websocket.close(code=WSCloseCode.GOING_AWAY), timeout=1
+        )
+    except (asyncio.TimeoutError, ConnectionError, RuntimeError, OSError):
         pass
 
 
