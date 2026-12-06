@@ -29,7 +29,10 @@ logger = logging.getLogger(__name__)
 LEASE_SECONDS = 35
 LEASE_RENEW_SECONDS = 10
 ROUTE_TIMEOUT_SECONDS = 3
-MAX_BACKPLANE_MESSAGE_BYTES = 64 * 1024
+# Keep the private route envelope within the public WebSocket frame budget while
+# reserving enough room for its metadata around the largest accepted ciphertext.
+MAX_CIPHERTEXT_CHARS = 448 * 1024
+MAX_BACKPLANE_MESSAGE_BYTES = 512 * 1024
 MAX_ROOM_MEMBERS = 256
 MAX_WORK_QUEUE_ITEMS = 4096
 MAX_WORK_QUEUE_BYTES = 16 * 1024 * 1024
@@ -56,6 +59,10 @@ LINK_WITHDRAWAL_SECONDS = 5 * 60
 
 class RelayBackendError(RuntimeError):
     """The shared relay backend is unavailable or returned invalid data."""
+
+
+class RelayRouteTooLargeError(ValueError):
+    """A single cross-worker route exceeds the relay's frame budget."""
 
 
 def relay_owner_key(node_id: str) -> str:
@@ -2073,6 +2080,8 @@ class RedisRelayBackend:
             )
         except asyncio.TimeoutError:
             return False
+        except RelayRouteTooLargeError:
+            raise
         except RelayBackendError:
             raise
         except Exception as exc:
@@ -2124,6 +2133,20 @@ class RedisRelayBackend:
                 if parsed is None:
                     continue
                 kind, payload = parsed
+                if kind == "rejected_route":
+                    negative_ack = _negative_route_ack(payload)
+                    try:
+                        self._ack_queue.put_nowait(negative_ack)
+                    except asyncio.QueueFull:
+                        await self._publish_node(
+                            negative_ack["reply_node"],
+                            {
+                                "type": "ack",
+                                "route_id": negative_ack["route_id"],
+                                "ok": False,
+                            },
+                        )
+                    continue
                 if kind in {"probe", "ack"}:
                     self._handle_control_message(kind, payload)
                     continue
@@ -2217,6 +2240,9 @@ class RedisRelayBackend:
             return None
         if message["type"] != "route" or self._state is None:
             return None
+        can_acknowledge = _is_id(message.get("reply_node")) and _is_id(
+            message.get("route_id")
+        )
         required = {
             "type",
             "route_id",
@@ -2233,7 +2259,7 @@ class RedisRelayBackend:
             "ticket",
         }
         if set(message) != required:
-            return None
+            return ("rejected_route", message) if can_acknowledge else None
         kind, ticket = message["kind"], message["ticket"]
         if (
             kind not in ("message", "knock", "knock_answer")
@@ -2241,7 +2267,7 @@ class RedisRelayBackend:
             or len(ticket) > 2048
             or (kind == "knock") != bool(ticket)
         ):
-            return None
+            return ("rejected_route", message) if can_acknowledge else None
         if (
             not _is_id(message["route_id"])
             or not _is_id(message["reply_node"])
@@ -2254,9 +2280,9 @@ class RedisRelayBackend:
             or not _is_id(message["id"])
             or not isinstance(message["ciphertext"], str)
             or not message["ciphertext"]
-            or len(message["ciphertext"]) > 48 * 1024
+            or len(message["ciphertext"]) > MAX_CIPHERTEXT_CHARS
         ):
-            return None
+            return ("rejected_route", message) if can_acknowledge else None
         return "route", message
 
     def _handle_control_message(self, kind: str, message: dict[str, Any]) -> None:
@@ -2517,7 +2543,7 @@ def validate_backend_url(url: str, *, cluster: bool) -> None:
 def _bounded_json(value: dict[str, Any]) -> str:
     encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=True)
     if len(encoded.encode("utf-8")) > MAX_BACKPLANE_MESSAGE_BYTES:
-        raise RelayBackendError("internal route exceeds bounded backplane frame")
+        raise RelayRouteTooLargeError("internal route exceeds bounded backplane frame")
     return encoded
 
 

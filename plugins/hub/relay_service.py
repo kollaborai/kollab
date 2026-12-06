@@ -53,12 +53,14 @@ from .relay_backend import (
     ENROLLMENT_RATE_WINDOW_MS,
     LINK_TTL_SECONDS,
     MAX_ACTIVE_ENROLLMENT_OFFERS,
+    MAX_CIPHERTEXT_CHARS,
     MAX_LINK_PEERS,
     InMemoryBackend,
     PeerRecord,
     RedisRelayBackend,
     RelayBackendError,
     RelayLimits,
+    RelayRouteTooLargeError,
     validate_backend_url,
 )
 
@@ -99,7 +101,6 @@ PROTOCOLS_HEADER = "X-Kollab-Relay-Protocols"
 HEALTH_PATH = "/relay/v1/health"
 WEBSOCKET_PATH = "/relay/v1/ws"
 MAX_FRAME_BYTES = 512 * 1024
-MAX_CIPHERTEXT_CHARS = 448 * 1024
 # The client rejects a peers snapshot longer than this; linked devices only fill what
 # the room leaves.
 MAX_SNAPSHOT_PEERS = 256
@@ -1248,6 +1249,10 @@ async def _handle_send(
     }
     try:
         delivered = await state.forward(recipient, route)
+    except RelayRouteTooLargeError:
+        state.metrics["relay_forward_errors_total"] += 1
+        await _send_error(client, "frame_too_large", message_id)
+        return
     except RelayBackendError:
         state.metrics["relay_forward_errors_total"] += 1
         await _send_error(client, "backend_unavailable", message_id)
