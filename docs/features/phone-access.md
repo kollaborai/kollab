@@ -233,6 +233,8 @@ startup with an actionable error. The WebUI verifies the Host and same-origin
 API request, then allows only clients in the exact CIDR assigned to a configured
 bind interface. Other addresses, including arbitrary RFC1918 networks, do not
 inherit access.
+IPv6 interface netmasks reported in address-mask or `/prefix` form are resolved
+to the same exact assigned subnet.
 
 The WebUI supports direct private binding only. Uvicorn proxy-header rewriting
 is disabled, and WebUI requests carrying `Forwarded` or `X-Forwarded-*` client
