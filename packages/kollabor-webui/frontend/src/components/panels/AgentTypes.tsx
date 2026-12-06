@@ -17,6 +17,12 @@ const isConflict = (reason: unknown) => !!reason && typeof reason === "object" &
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const agentCount = (count: number) => `${count} Agent${count === 1 ? "" : "s"}`;
 export const normalizeProvider = (provider: string) => provider.trim().toLowerCase();
+const PROVIDER_NAMES: Record<string, string> = {
+  acp: "ACP", anthropic: "Anthropic", azure_openai: "Azure OpenAI", custom: "Custom", gemini: "Gemini", ollama: "Ollama",
+  openai: "OpenAI", openai_responses: "OpenAI Responses", openrouter: "OpenRouter",
+};
+/** A normalized provider id named as the design names it ("ollama" -> "Ollama"); unknown ids get a capital first letter. */
+export const providerLabel = (provider: string) => PROVIDER_NAMES[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 export const agentTypeSectionRowClassName = "flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]";
 export const agentTypeSectionToggleClassName = "mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl";
 
@@ -84,7 +90,7 @@ export function AgentTypeFields({ draft, onChange, providers, tools, skills, bef
     <label className="grid gap-1.5 text-sm font-medium">Description<textarea aria-label="Description" value={draft.description} onChange={(event) => onChange({ description: event.target.value })} rows={3} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg px-3 py-2 text-sm font-normal leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
     {beforeSections}
     <section className="grid gap-3 pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">System Prompt Sections</h2><p className="text-muted-foreground mt-1 text-xs">Shared sections included in this agent type.</p></div><div className={segmentedTrack} role="group" aria-label="Prompt provider variant">{["all", ...sectionProviders].map((provider) => <Button key={provider} type="button" variant="ghost" size="sm" aria-pressed={providerVariant === provider} onClick={() => setProviderVariant(provider)} className={segmentedItem(providerVariant === provider)}>{provider === "all" ? "All Providers" : provider}</Button>)}</div></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">System Prompt Sections</h2><p className="text-muted-foreground mt-1 text-xs">Shared sections included in this agent type.</p></div><div className={segmentedTrack} role="group" aria-label="Prompt provider variant">{["all", ...sectionProviders].map((provider) => <Button key={provider} type="button" variant="ghost" size="sm" aria-pressed={providerVariant === provider} onClick={() => setProviderVariant(provider)} className={segmentedItem(providerVariant === provider)}>{provider === "all" ? "All Providers" : providerLabel(provider)}</Button>)}</div></div>
       {orderedSections.length ? <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">{orderedSections.map((section, index) => {
         const enabled = draft.enabled_sections.includes(section.id); const editing = sectionEdit?.id === section.id;
         const displayedText = providerVariant === "all" ? section.text : section.provider_variants.find((variant) => normalizeProvider(variant.provider) === providerVariant)?.text ?? "";

@@ -7,7 +7,7 @@ import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn, onOffIcon } from "@/lib/utils";
 import { useTimedToast } from "@/hooks/use-timed-toast";
 import type { AgentSettingsTab } from "./AgentSettings";
-import { agentTypeSectionRowClassName, agentTypeSectionToggleClassName, normalizeProvider } from "./AgentTypes";
+import { agentTypeSectionRowClassName, agentTypeSectionToggleClassName, normalizeProvider, providerLabel } from "./AgentTypes";
 
 type SectionEdit = { id: string; text: string; provider: string | null };
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -155,7 +155,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div><h2 className="text-sm font-semibold">Prompt Sections</h2><p className="text-muted-foreground mt-1 text-sm">Reusable sections included in agent type prompts.</p></div>
           <div className={segmentedTrack} role="group" aria-label="Prompt provider variant">
-            {["all", ...sectionProviders].map((item) => <Button key={item} type="button" variant="ghost" size="sm" aria-pressed={provider === item} onClick={() => setProvider(item)} className={segmentedItem(provider === item)}>{item === "all" ? "All Providers" : item}</Button>)}
+            {["all", ...sectionProviders].map((item) => <Button key={item} type="button" variant="ghost" size="sm" aria-pressed={provider === item} onClick={() => setProvider(item)} className={segmentedItem(provider === item)}>{item === "all" ? "All Providers" : providerLabel(item)}</Button>)}
           </div>
         </div>
         <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
