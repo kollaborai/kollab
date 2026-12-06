@@ -270,9 +270,11 @@ describe("PromptsView role (rendered)", () => {
   const html = renderView();
 
   it("renders sidebar, sections and editor", () => {
-    for (const id of ["prompts-page", "prompts-sidebar", "prompts-sections", "prompts-editor", "prompts-target-select"]) {
+    for (const id of ["prompts-page", "prompts-sidebar", "prompts-sections", "prompts-editor"]) {
       expect(html).toContain(`data-testid="${id}"`);
     }
+    expect(html).toContain('role="group" aria-label="Library or Role"');
+    expect(html).not.toContain("<select");
   });
 
   it("lists libraries and roles in the sidebar", () => {

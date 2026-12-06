@@ -26,6 +26,8 @@ export type PanelField = {
   /** Dropdown only: option -> the text to show; the option is still what is saved. */
   option_labels?: Record<string, string> | null;
   save_path?: string | null;
+  /** Named sub-area in long sections; omitted by older or simpler panels. */
+  group?: string | null;
   placeholder?: string | null;
   editable: boolean;
   managed_by?: string | null;

@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { CloseCircleFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -83,7 +83,7 @@ export function WhatsNewDialog({
             aria-label="Close What’s New"
             onClick={close}
           >
-            <X />
+            <CloseCircleFilled />
           </Button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4">

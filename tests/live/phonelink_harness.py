@@ -12,7 +12,6 @@ through https://relay.localhost:<port> (tests/live/phonelink_emulator.sh).
 """
 
 import asyncio
-import base64
 import json
 import os
 import secrets
@@ -25,11 +24,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import web
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from kollabor_engine import phone_link
-from kollabor_engine.history_paging import build_history_page, resolve_history_output
-from kollabor_engine.phone_link import PhoneLink, decode_phone_frame
+from kollabor_engine.phone_link import PhoneLink
 
 from plugins.hub import phone_portal, relay_service
 from plugins.hub.relay_client import RelayClient
@@ -50,45 +48,72 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
 
     engine = FastAPI()
     synthetic_session_id = "synthetic-phone-history"
-    synthetic_history = [
+    terminal_token = secrets.token_urlsafe(32)
+    phone_link.get_token = lambda: terminal_token
+    tool_output = (
+        "SYNTHETIC_TOOL_OUTPUT_START"
+        + "x" * 90_000
+        + "SYNTHETIC_TOOL_OUTPUT_END"
+    )
+    tool_output_revision = "a" * 64
+    synthetic_rows = [
         {
+            "id": f"synthetic-row-{index}",
+            "seq": index,
+            "kind": "input" if index % 2 == 0 else "reply",
             "role": "user" if index % 2 == 0 else "assistant",
-            "content": f"synthetic-history-{index:03d} " + ("fixture-data-" * 220),
+            "turn_id": None,
+            "status": "completed",
+            "parts": [{
+                "type": "text",
+                "text": f"synthetic-history-{index:03d} " + ("fixture-data-" * 220),
+            }],
+            "created_at": "2026-01-01T00:00:00Z",
         }
-        for index in range(219)
+        for index in range(220)
     ]
-    synthetic_history.append({
-        "role": "tool",
-        "tool_call_id": "synthetic-tool-219",
-        "metadata": {"tool_call_id": "synthetic-tool-219"},
-        "content": (
-            "SYNTHETIC_TOOL_OUTPUT_START"
-            + "x" * 1_200_000
-            + "SYNTHETIC_TOOL_OUTPUT_END"
-        ),
-    })
+    synthetic_rows[-1]["parts"].append(
+        {
+            "type": "tool-call",
+            "tool_call_id": "synthetic-tool-219",
+            "tool_name": "read_file",
+            "args": {"path": "synthetic.txt"},
+            "result": None,
+            "chat_stream_result_preview": {
+                "kind": "chat-stream-tool-output-preview",
+                "session_id": synthetic_session_id,
+                "row_id": "synthetic-row-219",
+                "tool_call_id": "synthetic-tool-219",
+                "output_bytes": len(tool_output.encode("utf-8")),
+                "output_chars": len(tool_output),
+                "output_type": "text",
+                "output_revision": tool_output_revision,
+                "preview": tool_output[:1024],
+            },
+        }
+    )
     metrics = {
         "phone_sessions": 0,
         "command_reads": 0,
         "voice_mic_frames": 0,
         "voice_mic_nonzero": False,
         "voice_closes": 0,
-        "history_starts": [],
-        "history_reads": [],
-        "history_output_ref": False,
+        "chat_stream_starts": [],
+        "row_reads": [],
         "tool_output_reads": [],
+        "terminal_opens": 0,
+        "terminal_active": 0,
     }
-    exchange_paths = {}
-
     @engine.get("/sessions")
     async def sessions():
         return {
             "sessions": [{
                 "session_id": synthetic_session_id,
                 "name": "Synthetic PhoneLink History",
-                "history_length": len(synthetic_history),
+                "history_length": len(synthetic_rows),
                 "updated_at": "2026-01-01T00:00:00Z",
                 "active": False,
+                "workspace": str(scratch),
             }],
             "network": {"device": "scratch", "remote": []},
             "offline": [],
@@ -97,30 +122,83 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
             "order_revision": 0,
         }
 
-    @engine.get("/sessions/{session_id}/history")
-    async def history_page(
-        session_id: str,
-        limit: int = 50,
-        before: str | None = None,
-        after: str | None = None,
-    ):
+    @engine.get("/sessions/{session_id}/stream")
+    async def chat_stream(session_id: str, request: Request):
         if session_id != synthetic_session_id:
-            return {"error": "unknown synthetic session"}
-        return build_history_page(
-            session_id,
-            synthetic_history,
-            limit=limit,
-            before=before,
-            after=after,
-        )
+            return StreamingResponse(iter(()), status_code=404)
+        latest = synthetic_rows[-50:]
+        snapshot = {
+            "seq": len(synthetic_rows) - 1,
+            "conversation_uid": synthetic_session_id,
+            "generation": "synthetic-generation-1",
+            "type": "snapshot",
+            "data": {
+                "rows": latest,
+                "next_seq": len(synthetic_rows),
+                "older": str(len(synthetic_rows) - len(latest)),
+                "turns": [],
+                "inputs": [],
+            },
+        }
+        metrics["chat_stream_starts"].append({
+            "path": str(request.url),
+            "rows": len(latest),
+            "older": snapshot["data"]["older"],
+        })
 
-    @engine.get("/sessions/{session_id}/history/output")
-    async def history_output(session_id: str, ref: str):
+        async def events():
+            yield f"data: {json.dumps(snapshot, separators=(',', ':'))}\n\n"
+            while True:
+                await asyncio.sleep(1)
+                yield ": keepalive\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    @engine.get("/sessions/{session_id}/rows")
+    async def older_rows(session_id: str, before: int = 0, limit: int = 50):
         if session_id != synthetic_session_id:
             return {"error": "unknown synthetic session"}
+        end = max(0, min(before, len(synthetic_rows)))
+        start = max(0, end - min(max(limit, 1), 100))
+        page_rows = synthetic_rows[start:end]
+        cursor = str(start) if start > 0 else None
+        metrics["row_reads"].append(
+            {"before": str(before), "items": len(page_rows), "older": cursor}
+        )
+        return {"rows": page_rows, "older": cursor}
+
+    @engine.get("/sessions/{session_id}/chat-stream/rows/{row_id}/tool-output")
+    async def chat_stream_tool_output(
+        session_id: str,
+        row_id: str,
+        tool_call_id: str,
+        output_revision: str,
+        offset: int = 0,
+        limit: int = 32_768,
+    ):
+        if (
+            session_id != synthetic_session_id
+            or row_id != "synthetic-row-219"
+            or tool_call_id != "synthetic-tool-219"
+            or output_revision != tool_output_revision
+        ):
+            return {"error": "unknown synthetic tool output"}
+        start = max(0, min(offset, len(tool_output)))
+        end = min(len(tool_output), start + min(max(limit, 1), 32_768))
+        chunk = tool_output[start:end]
+        metrics["tool_output_reads"].append(
+            {"path": row_id, "bytes": len(chunk.encode("utf-8"))}
+        )
         return {
-            "session_id": session_id,
-            "content": resolve_history_output(session_id, synthetic_history, ref),
+            "row_id": row_id,
+            "tool_call_id": tool_call_id,
+            "output_revision": output_revision,
+            "offset": start,
+            "next_offset": end,
+            "total_chars": len(tool_output),
+            "output_type": "text",
+            "content": chunk,
+            "done": end >= len(tool_output),
         }
 
     @engine.get("/sessions/{session_id}/permissions")
@@ -156,6 +234,40 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
                 await asyncio.sleep(1)
         return StreamingResponse(events(), media_type="text/event-stream")
 
+    @engine.get("/sessions/{session_id}/code/terminal/env")
+    async def terminal_env(session_id: str):
+        return {
+            "success": True,
+            "data": {"count": 0, "shell": "zsh", "hidden": {"secret": [], "kollab": [], "denied": []}},
+        }
+
+    @engine.websocket("/sessions/{session_id}/code/terminal")
+    async def terminal(ws: WebSocket, session_id: str):
+        await ws.accept()
+        auth = await ws.receive_json()
+        if session_id != synthetic_session_id or auth != {"type": "auth", "token": terminal_token}:
+            await ws.close(code=4401)
+            return
+        opened = False
+        try:
+            while True:
+                request = await ws.receive_json()
+                if request.get("type") == "open" and not opened:
+                    opened = True
+                    metrics["terminal_opens"] += 1
+                    metrics["terminal_active"] += 1
+                    label = f"phone-terminal-{metrics['terminal_opens']}"
+                    await ws.send_json({"type": "ready", "sessionId": label})
+                    await ws.send_json({"type": "output", "seq": 0, "data": f"{label} ready\r\n"})
+                elif request.get("type") == "close":
+                    await ws.close()
+                    return
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if opened:
+                metrics["terminal_active"] -= 1
+
     class ScratchVoiceBridge:
         async def send_mic(self, n, pcm):
             metrics["voice_mic_frames"] += 1
@@ -180,48 +292,9 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
     await manager.start()
 
     async def handle_phone_request(identifier, peer, method, payload):
-        session = manager.sessions.get(identifier)
-        request_info = None
         if method == "phone_session":
             metrics["phone_sessions"] += 1
-        if method == "phone_http" and session:
-            raw = session.incoming.decrypt(base64.b64decode(payload["packet"]))
-            if session.frame_compression:
-                raw = decode_phone_frame(raw)
-            request_info = json.loads(raw)
-            if request_info.get("op") == "start":
-                path = request_info.get("path", "")
-                exchange_paths[(identifier, str(request_info.get("id")))] = path
-                if "/history" in path and "/output" not in path:
-                    metrics["history_starts"].append(path)
         response = await manager._receive(identifier, peer, method, payload)
-        if method == "phone_http" and session and request_info and request_info.get("op") == "read":
-            raw = session.outgoing.decrypt(base64.b64decode(response["packet"]))
-            if session.frame_compression:
-                raw = decode_phone_frame(raw)
-            event = json.loads(raw)
-            path = exchange_paths.get((identifier, str(request_info.get("id"))), "")
-            body_chunk = base64.b64decode(event["data"]) if isinstance(event.get("data"), str) else b""
-            size = len(body_chunk)
-            if "/history" in path and "/output" not in path:
-                try:
-                    page_data = json.loads(body_chunk) if body_chunk else {}
-                    history_items = len(page_data.get("history", []))
-                    metrics["history_output_ref"] = metrics["history_output_ref"] or any(
-                        message.get("metadata", {}).get("history_output_ref")
-                        for message in page_data.get("history", [])
-                        if isinstance(message.get("metadata"), dict)
-                    )
-                except (json.JSONDecodeError, AttributeError):
-                    history_items = None
-                metrics["history_reads"].append({
-                    "path": path,
-                    "bytes": size,
-                    "items": history_items,
-                    "end": event.get("end") is True or event.get("type") == "end",
-                })
-            if "/history/output" in path:
-                metrics["tool_output_reads"].append({"path": path, "bytes": size})
         return response
 
 

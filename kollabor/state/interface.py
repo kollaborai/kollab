@@ -178,6 +178,12 @@ class StateService(Protocol):
         """Return current context usage and compaction-policy status."""
         ...
 
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        """Set or clear the running session's context threshold."""
+        ...
+
 
     # === Profile ===
 
@@ -878,4 +884,15 @@ class StateService(Protocol):
             {"accepted": bool, "reason": str}. `accepted` is False when no LLM
             service is wired or a turn is already in flight.
         """
+        ...
+
+    async def send_message_batch(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        expected_active_request_ids: tuple[str, ...],
+        on_attempt: Any = None,
+        on_admission: Any = None,
+    ) -> dict[str, Any]:
+        """Admit an ordered batch after the captured active turn settles."""
         ...

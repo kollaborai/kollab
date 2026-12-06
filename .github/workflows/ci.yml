@@ -29,6 +29,7 @@ jobs:
   tests:
     name: ci/tests (${{ matrix.shard.gem }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -163,6 +164,7 @@ jobs:
   heavy_tests:
     name: ci/tests (heavy ${{ matrix.lane }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -227,6 +229,7 @@ jobs:
   supporting_tests:
     name: ci/tests (support, python)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       webui: ${{ steps.pick.outputs.webui }}
       voice: ${{ steps.pick.outputs.voice }}
@@ -305,6 +308,7 @@ jobs:
     needs: [supporting_tests]
     if: needs.supporting_tests.outputs.voice == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -333,6 +337,7 @@ jobs:
     needs: [supporting_tests]
     if: needs.supporting_tests.outputs.webui == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -344,11 +349,11 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,setup-guide,slash-command-catalog,whats-new
+            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
-            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot
           - lane: notices
             suites: learn-notices,learn-retries
 
@@ -367,6 +372,10 @@ jobs:
         working-directory: packages/kollabor-webui/frontend
         run: npm ci --no-audit --no-fund
 
+      - name: Install Chromium for browser acceptance
+        working-directory: packages/kollabor-webui/frontend
+        run: npx playwright-core install --with-deps chromium
+
       - name: Run web UI tests
         if: matrix.lane == 'core'
         working-directory: packages/kollabor-webui/frontend
@@ -375,10 +384,6 @@ jobs:
           node scripts/check-test-discovery.mjs
           npx vitest run
           node --test $(node scripts/node-test-files.mjs)
-
-      - name: Install Chromium for browser acceptance
-        working-directory: packages/kollabor-webui/frontend
-        run: npx playwright-core install --with-deps chromium
 
       - name: Install virtual display for headed browser acceptance
         if: matrix.lane == 'core'
@@ -420,6 +425,7 @@ jobs:
     name: ci/tests (repeat changed tests)
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v7
@@ -446,7 +452,7 @@ jobs:
       - name: Repeat changed Python test files
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20
+        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)"
 
       # The voice suite needs its own pinned environment (as in support_voice_tests);
       # it is installed only when a voice test changed.
@@ -460,7 +466,7 @@ jobs:
               --with livekit==1.1.20 --with livekit-agents==1.8.8 \
               --with livekit-plugins-silero==1.8.8 --with onnxruntime==1.30.0 \
               --with livekit-local-inference==0.2.7 \
-              python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --suites packages/kollabor-voice/tests
+              python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)" --suites packages/kollabor-voice/tests
           else
             echo "No changed voice test files; nothing to repeat."
           fi
@@ -469,6 +475,7 @@ jobs:
     name: ci/quarantine
     continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -525,6 +532,7 @@ jobs:
     needs: [tests, heavy_tests, supporting_tests, support_voice_tests, support_webui_tests, repeat_changed_tests]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail unless every required test job passed
         env:
@@ -562,6 +570,7 @@ jobs:
   standards-check:
     name: ci/standards-check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -617,6 +626,7 @@ jobs:
   security-scan:
     name: ci/security-scan
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -645,6 +655,7 @@ jobs:
   binary-smoke:
     name: ci/binary-smoke
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:

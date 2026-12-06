@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Info } from "lucide-react";
+import { InfoCircleFilled } from "@aliimam/icons";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -50,7 +50,7 @@ export function HoverHelp({
             }}
             className="text-muted-foreground relative shrink-0 opacity-0 transition-opacity group-hover/help:opacity-100 group-focus-within/help:opacity-100 [@media(pointer:coarse)]:opacity-100 after:absolute after:-inset-3 after:content-['']"
           >
-            <Info aria-hidden="true" className="size-3" />
+            <InfoCircleFilled aria-hidden="true" className="size-3" />
           </button>
         </span>
       </TooltipTrigger>

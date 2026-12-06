@@ -87,7 +87,7 @@ try {
   });
   // The page keeps its https origin (so the browser sends the right Origin header);
   // its requests and websocket are mapped to the scratch relay on loopback.
-  await page.route(`${origin}/**`, async (route) => {
+  const relayRoute = async (route) => {
     const url = new URL(route.request().url());
     fetched.push(url.pathname);
     const response = await fetch(`http://127.0.0.1:${relayPort}${url.pathname}${url.search}`);
@@ -96,7 +96,8 @@ try {
     if (headers["content-security-policy"])
       headers["content-security-policy"] = headers["content-security-policy"].replace("connect-src 'self'", `connect-src 'self' ws://127.0.0.1:${relayPort}`);
     await route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
-  });
+  };
+  await page.route(`${origin}/**`, relayRoute);
   await context.addInitScript((port) => {
     const Native = window.WebSocket;
     window.WebSocket = class extends Native {
@@ -197,31 +198,24 @@ try {
   const initialText = (await historyViewport.textContent()) ?? "";
   assert.ok(initialText.includes("synthetic-history-170"), "initial page starts at the newest 50-message window");
   assert.ok(!initialText.includes("synthetic-history-169"), "older messages wait for scroll-back");
-  assert.ok(initialText.includes("Tool Result"), "historical tool output remains available in the thread");
+  assert.ok(
+    await page.locator('[data-slot="tool-fallback-trigger"]').count() > 0,
+    "historical tool calls remain available in the thread",
+  );
   assert.ok(!initialText.includes("SYNTHETIC_TOOL_OUTPUT_END"), "full tool output is not loaded eagerly");
 
-  let historyMetrics = await waitForMetrics((metrics) =>
-    metrics.history_starts.some((path) => path.includes("/history?") && !path.includes("before=") && !path.includes("after=")) &&
-    metrics.history_reads.some((read) => read.path.includes("/history?") && !read.path.includes("before=") && !read.path.includes("after=")),
-  );
-  const firstHistoryPath = historyMetrics.history_starts.find(
-    (path) => path.includes("/history?") && !path.includes("before=") && !path.includes("after="),
-  );
-  const firstHistoryRead = historyMetrics.history_reads.filter((read) => read.path === firstHistoryPath);
-  assert.equal(firstHistoryRead.length, 1, "a bounded first page fits in one coalesced PhoneLink read");
-  assert.ok(firstHistoryRead[0].bytes <= 150_000, "first-page JSON stays under the byte cap");
-  assert.equal(firstHistoryRead[0].items, 50);
-  assert.equal(firstHistoryRead[0].end, true);
-
-  assert.equal(historyMetrics.history_output_ref, true, "the tool result has a signed lazy-output reference");
+  let chatMetrics = await waitForMetrics((metrics) => metrics.chat_stream_starts.length > 0);
+  const firstSnapshot = chatMetrics.chat_stream_starts[0];
+  assert.equal(firstSnapshot.rows, 50, "the initial chat snapshot is a bounded newest window");
+  assert.equal(firstSnapshot.older, "170", "the snapshot carries a cursor for older rows");
 
   const cachedHistory = await page.evaluate(async () => {
     const databases = await indexedDB.databases();
-    if (!databases.some((database) => database.name === "kollab-history-pages-v1")) {
+    if (!databases.some((database) => database.name === "kollab-chat-rows-v1")) {
       return { exists: false, sessions: [] };
     }
     const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open("kollab-history-pages-v1");
+      const request = indexedDB.open("kollab-chat-rows-v1");
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -230,37 +224,34 @@ try {
       const request = transaction.objectStore("sessions").getAll();
       request.onsuccess = () => resolve(request.result.map((entry) => ({
         sessionId: entry.sessionId,
-        pages: entry.pages.map((page) => ({
-          start_index: page.start_index,
-          end_index: page.end_index,
-          items: page.history.length,
-          has_newer_cursor: typeof page.newer_cursor === "string",
-        })),
+        rows: entry.rows.length,
+        newestRow: entry.rows.at(-1)?.id,
       })));
       request.onerror = () => reject(request.error);
     });
     database.close();
     return { exists: true, sessions };
   });
-  assert.ok(cachedHistory.exists, "history cache uses persistent IndexedDB, not only memory");
+  assert.ok(cachedHistory.exists, "chat rows use persistent IndexedDB, not only memory");
   assert.ok(cachedHistory.sessions.some((entry) => entry.sessionId === "synthetic-phone-history"));
 
   const cachedSession = cachedHistory.sessions.find((entry) => entry.sessionId === "synthetic-phone-history");
-  assert.ok(cachedSession.pages.some((page) => page.has_newer_cursor), "the latest cached page carries its refresh cursor");
+  assert.equal(cachedSession.rows, 50, "the saved chat stays within its row bound");
+  assert.equal(cachedSession.newestRow, "synthetic-row-219");
 
-  historyMetrics = await waitForMetrics((metrics) =>
-    metrics.history_reads.some((read) => read.path.includes("before=") && read.end),
+  await historyViewport.evaluate((element) => { element.scrollTop = 0; });
+  await historyViewport.hover({ position: { x: 40, y: 20 } });
+  await page.mouse.wheel(0, -2500);
+  chatMetrics = await waitForMetrics((metrics) =>
+    metrics.row_reads.some((read) => read.before === "170"),
   );
-  await historyViewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await historyViewport.hover();
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    await page.mouse.wheel(0, -2500);
-    if (await page.getByText("synthetic-history-169", { exact: false }).count()) break;
-  }
   await page.getByText("synthetic-history-169", { exact: false }).first().waitFor({
     state: "attached",
     timeout: 15000,
   });
+
+  const olderPage = chatMetrics.row_reads.find((read) => read.before === "170");
+  assert.equal(olderPage.items, 50, "scroll-back loads one bounded older page");
 
   const expandToolResult = page.locator('[data-slot="tool-fallback-trigger"]').last();
   await expandToolResult.waitFor({ state: "visible", timeout: 15000 });
@@ -268,7 +259,7 @@ try {
   await expandToolResult.click();
   try {
     await page.waitForFunction(() =>
-      document.querySelector('[data-slot="history-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_START"),
+      document.querySelector('[data-slot="chat-stream-tool-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_START"),
       null,
       { timeout: 15000 },
     );
@@ -280,12 +271,13 @@ try {
   }
   // Expanding the card is the trigger: the full output loads with no second click.
   await page.waitForFunction(() =>
-    document.querySelector('[data-slot="history-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_END"),
+    document.querySelector('[data-slot="chat-stream-tool-output-preview"] pre')?.textContent?.includes("SYNTHETIC_TOOL_OUTPUT_END"),
     null,
     { timeout: 60000 },
   );
-  historyMetrics = await waitForMetrics((metrics) => metrics.tool_output_reads.length > 0);
-  assert.ok(historyMetrics.tool_output_reads.length > 0, "expanding a tool requests the large output lazily");
+  chatMetrics = await waitForMetrics((metrics) => metrics.tool_output_reads.length > 0);
+  assert.ok(chatMetrics.tool_output_reads.length > 0, "expanding a tool requests the large output lazily");
+  assert.ok(chatMetrics.tool_output_reads.length > 1, "large output is loaded in bounded chunks");
 
 
   await page.waitForTimeout(1500);
@@ -298,13 +290,34 @@ try {
     await page.waitForTimeout(400);
     await shot(`phonelink-app-${w}`);
   }
+  await page.getByTestId("terminal-tab").click();
+  const attachedTerminal = page.locator('[data-terminal-view][data-status="attached"]');
+  await attachedTerminal.waitFor();
+  await waitForMetrics((metrics) => metrics.terminal_active === 1);
   await page.setViewportSize({ width: 390, height: 844 });
+  const terminalSidebar = page.getByRole("button", { name: "Terminals sidebar", exact: true });
+  if (await terminalSidebar.getAttribute("aria-pressed") === "false") await terminalSidebar.click();
+  await page.getByRole("button", { name: "New terminal", exact: true }).click();
+  await waitForMetrics((metrics) => metrics.terminal_active === 2);
+  for (const terminalNumber of [1, 2]) {
+    const tab = page.getByRole("tab", { name: `Terminal ${terminalNumber}`, exact: true });
+    await tab.click();
+    await attachedTerminal.waitFor();
+    await terminalSidebar.click();
+    await page.locator(".xterm-rows:visible").getByText(
+      `phone-terminal-${terminalNumber} ready`, { exact: false },
+    ).waitFor();
+    if (terminalNumber === 1) await terminalSidebar.click();
+  }
+  await shot("phonelink-terminals-390");
+  console.log("TERMINAL_E2E two concurrent tabs attached over the push channel");
   const seen = (await control("GET", "/status")).phones[0].last_seen;
   assert.ok(seen > 0, "computer records when the phone was last seen");
 
   // Next launch: no fragment, nothing new from the relay but the loader.
   sealKeys = true;
   fetched.length = 0;
+  const streamsBeforeReopen = (await control("GET", "/metrics")).chat_stream_starts.length;
   await page.goto(`${origin}/relay/v1/phone/`);
   await page.locator("#root > *").first().waitFor({ timeout: Number(process.env.PHONE_E2E_TIMEOUT_MS ?? 60000) }).catch(async (error) => {
     console.error("APP BODY:", await page.locator("body").innerText());
@@ -327,20 +340,9 @@ try {
     timeout: 15000,
   });
 
-  let reopenedMetrics;
-  try {
-    reopenedMetrics = await waitForMetrics((metrics) =>
-      metrics.history_starts.some((request) => request.includes("after=")),
-    );
-  } catch (error) {
-    console.error("REOPEN METRICS:", JSON.stringify(await control("GET", "/metrics")));
-    console.error("REOPEN IDB:", JSON.stringify(await page.evaluate(() => indexedDB.databases())));
-    throw error;
-  }
-  const refreshPath = reopenedMetrics.history_starts.find((request) => request.includes("after="));
-  const refreshRead = reopenedMetrics.history_reads.find((read) => read.path === refreshPath);
-  assert.ok(refreshRead, "reopening checks only history newer than the cached cursor");
-  assert.equal(refreshRead.items, 0, "unchanged history returns no duplicate messages");
+  chatMetrics = await waitForMetrics((metrics) => metrics.chat_stream_starts.length > streamsBeforeReopen);
+  const reopenedNewestRowCount = await page.getByText("synthetic-history-170", { exact: false }).count();
+  assert.equal(reopenedNewestRowCount, 1, "reopening replaces the cached window without duplicating rows");
 
   // A modified copy on the phone. Online, the computer's signed app replaces it.
   const tamper = () =>
@@ -393,23 +395,57 @@ try {
   assert.equal(await page.locator("#root > *").count(), 0, "tampered copy did not run");
   await shot("phonelink-refused-390");
 
+  // #1967: the link is removed on the computer. Inside the phone app the saved app still
+  // opens, its reconnect bar leads to the link screen, and a new QR code links it again.
+  const launchTimeout = Number(process.env.PHONE_E2E_TIMEOUT_MS ?? 60000);
+  const phone = await context.newPage();
+  await phone.route(`${origin}/**`, relayRoute);
+  await phone.addInitScript(() => {
+    window.__KOLLAB_APP__ = { relink() { window.__e2eRelinked = true; } };
+  });
+  await phone.goto(`${origin}/relay/v1/phone/`);
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
   await control("DELETE", `/phones/${offer.id}`);
+  assert.equal((await control("GET", "/status")).phones.length, 0, "the computer forgot the phone");
+  await phone.goto("about:blank");
+  await phone.goto(`${origin}/relay/v1/phone/`);
+  const scan = phone.locator("#kollab-phone-shell").getByRole("button", { name: "Scan QR Code" });
+  await scan.waitFor({ timeout: launchTimeout });
+  assert.match(
+    await phone.locator('#kollab-phone-shell [role="status"]').innerText(),
+    /^Reconnecting to your computer/,
+    "a removed phone waits on the reconnect bar",
+  );
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
+  if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-removed-390.png") });
+  await scan.click();
+  assert.equal(await phone.evaluate(() => window.__e2eRelinked), true, "Scan QR Code opens the app's link screen");
+  const again = await control("POST", "/offer");
+  await phone.goto("about:blank");
+  await phone.goto(`${origin}/relay/v1/phone/#${again.fragment}`);
+  await phone.getByText("Your Computer's Fingerprint").waitFor();
+  await control("POST", "/approve");
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
+  await scan.waitFor({ state: "detached", timeout: launchTimeout });
+  const relinked = (await control("GET", "/status")).phones;
+  assert.equal(relinked.length, 1, "the computer has one linked phone again");
+  assert.equal(relinked[0].id, again.id, "the new QR code replaced the removed link");
+  if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-relinked-390.png") });
+  await control("DELETE", `/phones/${again.id}`);
   assert.ok(
     httpErrors.every((error) => error.url.endsWith("/api/update/check")),
     `unexpected HTTP errors: ${JSON.stringify(httpErrors)}`,
   );
-  const lazyOutputBytes = historyMetrics.tool_output_reads.reduce(
+  const lazyOutputBytes = chatMetrics.tool_output_reads.reduce(
     (total, read) => total + read.bytes,
     0,
   );
-  console.log("HISTORY_E2E", JSON.stringify({
-    firstPageBytes: firstHistoryRead[0].bytes,
-    firstPageItems: firstHistoryRead[0].items,
-    firstPageReadPackets: firstHistoryRead.length,
-    prefetchedOlderPages: historyMetrics.history_starts.filter((path) => path.includes("before=")).length,
+  console.log("CHAT_STREAM_E2E", JSON.stringify({
+    initialRows: firstSnapshot.rows,
+    olderPages: chatMetrics.row_reads.length,
     lazyOutputBytes,
-    reopenedAfterCursor: refreshPath.includes("after="),
-    reopenedNewItems: refreshRead.items,
+    reopenedSnapshots: chatMetrics.chat_stream_starts.length - streamsBeforeReopen,
+    reopenedDuplicates: reopenedNewestRowCount - 1,
   }));
   console.log("PASS phonelink browser e2e");
 } catch (error) {

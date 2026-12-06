@@ -13115,6 +13115,18 @@ class HubPlugin(BasePlugin):
 
         for agent in agents:
             if agent.agent_id == my_id:
+                if message.scope == MessageScope.DIRECT.value and (
+                    message.metadata or {}
+                ).get("schedule_id"):
+                    # The schedule timer runs in the coordinator, so a fire for
+                    # this very agent is a message to ourselves: hand it to our
+                    # own receiver instead of dropping it (#2027).
+                    if await self._on_message_received(message) is False:
+                        rejections.append(
+                            (agent.identity, "the agent refused the scheduled message")
+                        )
+                    else:
+                        delivered_identities.add(agent.identity)
                 continue
             try:
                 delivered = await self._deliver_to_agent(agent, message)
@@ -16746,9 +16758,10 @@ class HubPlugin(BasePlugin):
         """Replace schedules.json with ``rows`` for the Web UI (#612, stage 4).
 
         Only the coordinator takes it. A secondary on a network forwards the
-        whole list to the primary (the only writer; its push brings it back);
-        a primary, or a device on no network, writes the file and wakes the
-        grid timer.
+        whole list to the primary (the only writer; its push brings it back)
+        and wakes its own grid timer, since workspaces on one machine share
+        the file; a primary, or a device on no network, writes the file and
+        wakes the grid timer.
         """
         from kollabor_config.config_utils import get_config_directory
 
@@ -16790,6 +16803,11 @@ class HubPlugin(BasePlugin):
                         "error": "the network primary did not take the change "
                         f"({reply['error']})"
                     }
+                # A second workspace on this machine shares the file the
+                # primary just wrote, and its timer may own a row in it (#1923).
+                timer = getattr(self, "_schedule_timer", None)
+                if timer is not None:
+                    timer.wake()
                 return {"ok": True, "via": "primary"}
         ScheduleStore(get_config_directory() / "schedules.json").save(clean)
         timer = getattr(self, "_schedule_timer", None)
