@@ -116,9 +116,22 @@ describe("plugin tagged text", () => {
     expect(splitPluginTags(text, ["todo_write"])).toEqual([{ type: "text", text }]);
   });
   it("pairs many unclosed opens with one close in linear time", () => {
-    const started = performance.now();
+    const timeBestOfThree = (openCount: number) => {
+      const text = "<x>".repeat(openCount) + "</x>";
+      const runs = Array.from({ length: 3 }, () => {
+        const started = performance.now();
+        splitPluginTags(text, ["x"]);
+        return performance.now() - started;
+      });
+      return Math.min(...runs);
+    };
+
+    splitPluginTags("<x>".repeat(20000) + "</x>", ["x"]);
+    const smallElapsed = timeBestOfThree(20000);
+    const largeElapsed = timeBestOfThree(200000);
     const parts = splitPluginTags("<x>".repeat(200000) + "</x>", ["x"]);
-    expect(performance.now() - started).toBeLessThan(1500);
+
+    expect(largeElapsed).toBeLessThan(smallElapsed * 30);
     expect(parts).toEqual([
       { type: "text", text: "<x>".repeat(199999) },
       { type: "tag", name: "x", content: "" },
