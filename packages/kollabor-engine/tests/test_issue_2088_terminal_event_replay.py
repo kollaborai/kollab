@@ -1,11 +1,9 @@
 """Push frames that land between HTTP long-poll requests remain available."""
 
-import pytest
 from kollabor_engine.daemon_pool import DaemonHandle
 
 
-@pytest.mark.asyncio
-async def test_terminal_frame_between_polls_is_replayed_to_next_subscription():
+def test_terminal_frame_between_polls_is_replayed_to_next_subscription():
     handle = object.__new__(DaemonHandle)
     handle.session_id = "probe"
     handle._terminal_subscribers = {}
@@ -22,4 +20,4 @@ async def test_terminal_frame_between_polls_is_replayed_to_next_subscription():
     handle._fan_out_terminal(link, event)
 
     next_poll = handle.subscribe_terminal(link)
-    assert await next_poll.get() == event
+    assert next_poll.get_nowait() == event
