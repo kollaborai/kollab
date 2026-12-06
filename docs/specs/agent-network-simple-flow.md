@@ -850,7 +850,8 @@ minutes, single use.
 How it stays secure with 40 bits:
 
 - The joining device derives two values from the code: a lookup tag
-  `HMAC(domain="lookup", network, code)` and the verifier
+  `scrypt(code, salt=sha256(lookup-domain || canonical relay origin))`, using
+  the verifier's work parameters, and the verifier
   `scrypt(code, salt=offer id)` as today. The relay stores hashes of both,
   never the code. The lookup tag finds the offer; the verifier proves it.
 - The relay burns an offer after 5 failed proofs from any source. A failed

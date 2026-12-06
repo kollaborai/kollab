@@ -326,8 +326,17 @@ def derive_enrollment_lookup_tag(code: str, origin: str) -> str:
     secret = _normalize_enrollment_code(code)
     if not isinstance(origin, str) or not origin:
         raise ValueError("invalid origin")
-    key = ENROLLMENT_LOOKUP_DOMAIN + origin.encode("ascii")
-    tag = hmac.new(key, secret.encode("ascii"), hashlib.sha256).digest()
+    salt = hashlib.sha256(
+        ENROLLMENT_LOOKUP_DOMAIN + origin.encode("ascii")
+    ).digest()
+    tag = hashlib.scrypt(
+        secret.encode("ascii"),
+        salt=salt,
+        n=ENROLLMENT_CODE_SCRYPT_N,
+        r=ENROLLMENT_CODE_SCRYPT_R,
+        p=ENROLLMENT_CODE_SCRYPT_P,
+        dklen=32,
+    )
     return _base64url_encode(tag)
 
 
@@ -1293,7 +1302,10 @@ async def _admit_knock(state: RelayState, client: PeerConnection, kind: str) -> 
         f"{kind}\0{_address_block(client.source_ip)}".encode("ascii")
     ).hexdigest()
     return await state.backend.consume_enrollment_rate(
-        bucket, limit=KNOCKS_PER_ADDRESS_BLOCK, window_ms=KNOCK_WINDOW_SECONDS * 1000
+        bucket,
+        limit=KNOCKS_PER_ADDRESS_BLOCK,
+        window_ms=KNOCK_WINDOW_SECONDS * 1000,
+        rate_scope="knock",
     )
 
 
@@ -1855,7 +1867,15 @@ async def _consume_enrollment_request_rate(
     source_ip = _source_ip(request, state.config.trusted_proxies)
     if source_ip is None:
         raise _EnrollmentHTTPError(403, "unauthorized")
-    source_hash = hashlib.sha256(f"{source_ip}\0{endpoint}".encode("ascii")).hexdigest()
+    address = ipaddress.ip_address(source_ip)
+    rate_source = (
+        str(ipaddress.ip_network(f"{address}/56", strict=False))
+        if address.version == 6
+        else str(address)
+    )
+    source_hash = hashlib.sha256(
+        f"{rate_source}\0{endpoint}".encode("ascii")
+    ).hexdigest()
     limit = (
         ENROLLMENT_POLL_RATE_LIMIT
         if endpoint
