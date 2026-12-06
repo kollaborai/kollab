@@ -55,6 +55,21 @@ try {
   const page = await context.newPage();
   await context.addInitScript(() => {
     window.__phoneAudioPlayed = 0;
+    window.__phoneMicTracks = [];
+    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (...args) => {
+      const stream = await getUserMedia(...args);
+      for (const track of stream.getTracks()) {
+        const record = { track, stopCount: 0 };
+        const stop = track.stop.bind(track);
+        track.stop = () => {
+          record.stopCount += 1;
+          return stop();
+        };
+        window.__phoneMicTracks.push(record);
+      }
+      return stream;
+    };
     const Native = window.AudioWorkletNode;
     window.AudioWorkletNode = class extends Native {
       constructor(...args) {
@@ -183,6 +198,35 @@ try {
   await page.getByRole("button", { name: "Start voice mode" }).click();
   await waitForMetrics((metrics) => metrics.voice_mic_frames >= 2 && metrics.voice_mic_nonzero);
   await page.waitForFunction(() => window.__phoneAudioPlayed > 0, null, { timeout: 15000 });
+  await page.getByText("Speaking", { exact: true }).waitFor();
+  const beforeMute = await control("GET", "/metrics");
+  await page.getByRole("button", { name: "Microphone" }).click();
+  await page.getByText("Microphone muted", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.__phoneMicTracks?.[0]?.stopCount > 0);
+  const muteStarted = await waitForMetrics((metrics) =>
+    metrics.voice_mic_silent_frames > beforeMute.voice_mic_silent_frames,
+  );
+  const playbackAtMuteStart = await page.evaluate(() => window.__phoneAudioPlayed);
+  // 27 silence frames at the 200 ms PhoneLink cadence keep the call muted for at least 5.4 s.
+  const mutedMetrics = await waitForMetrics((metrics) =>
+    metrics.voice_mic_silent_frames >= muteStarted.voice_mic_silent_frames + 27,
+  );
+  assert.equal(mutedMetrics.voice_closes, beforeMute.voice_closes, "the muted call survives beyond the three-second watchdog");
+  assert.equal(mutedMetrics.voice_mic_nonzero_frames, muteStarted.voice_mic_nonzero_frames,
+    "no live microphone frames are sent during sustained mute");
+  const playbackWhileMuted = await page.evaluate(() => window.__phoneAudioPlayed);
+  assert.ok(playbackWhileMuted > playbackAtMuteStart, "assistant audio keeps playing while the microphone is muted");
+  await shot("phonelink-call-muted-390");
+
+  await page.getByRole("button", { name: "Microphone" }).click();
+  await page.getByText("Microphone on", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.__phoneMicTracks?.length > 1 &&
+    window.__phoneMicTracks[1].track.readyState === "live");
+  const resumedMetrics = await waitForMetrics((metrics) =>
+    metrics.voice_mic_nonzero_frames > mutedMetrics.voice_mic_nonzero_frames,
+  );
+  assert.ok(resumedMetrics.voice_mic_frames > mutedMetrics.voice_mic_frames, "the live mic resumes after unmute");
+  await shot("phonelink-call-unmuted-390");
   await page.getByRole("button", { name: "Stop voice room" }).click();
   await waitForMetrics((metrics) => metrics.voice_closes > 0);
   const voiceMetrics = await control("GET", "/metrics");
