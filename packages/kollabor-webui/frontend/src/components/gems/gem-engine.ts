@@ -1,4 +1,4 @@
-import { Color, Mesh, PerspectiveCamera, SRGBColorSpace, Scene, Vector3, WebGLRenderer, type ShaderMaterial } from "three";
+import { Color, Mesh, PerspectiveCamera, SRGBColorSpace, Scene, Vector3, Vector4, WebGLRenderer, type ShaderMaterial } from "three";
 import {
   SHAPES,
   bodyGeometry,
@@ -39,6 +39,8 @@ import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type 
 import { drawn } from "./gem-look";
 import { HOLDS, drawHeld, drawProps } from "./gem-props";
 import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
+import { drawGemOverlayPart, resolveGemCoatPart, validateGemOverlayPart, type GemCoatPart, type GemOverlayPart } from "./gem-parts";
+import { GEM_MOTION_MODULES } from "./gem-motions/index.ts";
 import {
   BLINK,
   DANCE,
@@ -97,8 +99,8 @@ const SINK = 0.13;
  * "cycle" strolls into another shape now and then and comes home when the
  * pointer comes close. Each agent is born with one, drawn from its look key.
  */
-export type GemMotion = "mood" | "jelly" | "cycle";
-export const GEM_MOTIONS: readonly GemMotion[] = ["mood", "jelly", "cycle"];
+export type GemMotion = keyof typeof GEM_MOTION_MODULES;
+export const GEM_MOTIONS: readonly GemMotion[] = Object.keys(GEM_MOTION_MODULES) as GemMotion[];
 
 export type GemProps = {
   gem?: string | null;
@@ -134,10 +136,31 @@ export type GemProps = {
   /** The user's settings of their styles' knobs (gem-face.ts COAT_KNOBS), over each style's own. */
   hairKnobs?: CoatKnobs;
   furKnobs?: CoatKnobs;
+  /** Validated installed parts; the renderer paints them through its existing atlas and face seat. */
+  mascotParts?: {
+    face?: GemOverlayPart;
+    eyes?: GemOverlayPart;
+    headwear?: GemOverlayPart;
+    eyewear?: GemOverlayPart;
+    hair?: GemCoatPart;
+    fur?: GemCoatPart;
+  };
   /** Auras around it (gem-aura.ts), how much it sparkles (absent: as it always has), and their color. */
   auras?: readonly Aura[];
   sparkles?: Sparkle;
   auraColor?: readonly number[] | "gem" | null;
+};
+
+/** Shared-renderer seam for a data-only mascot scene owned by another host. */
+export type GemMascotSceneBackend = {
+  render(
+    scene: Scene,
+    camera: PerspectiveCamera,
+    output: CanvasRenderingContext2D,
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+  ): void;
 };
 
 type Glint = { x: number; y: number; age: number; ttl: number; size: number; hue: number | null };
@@ -258,6 +281,7 @@ type Pending = {
   /** Null when it draws no face. */
   seat: Seat | null;
   hat: HatFit | null;
+  installedHeadwear: { part: GemOverlayPart; fit: HatFit } | null;
   faceScale: number;
   /** The face's stretch along a fast dart. */
   stretch: [number, number];
@@ -500,11 +524,13 @@ function headFor(w: ArrayLike<number>, build: readonly [number, number], fit: nu
 
 /** The hair and fur a gem wears: each style's look with the user's knob settings over it. */
 function coats(props: GemProps): { hair?: CoatStyle; fur?: CoatStyle } {
-  const hair = props.hair && props.hair !== "none" ? HAIR_COATS[props.hair] : undefined;
-  const fur = props.fur && props.fur !== "none" ? FUR_COATS[props.fur] : undefined;
+  const installedHair = props.mascotParts?.hair && resolveGemCoatPart(props.mascotParts.hair);
+  const installedFur = props.mascotParts?.fur && resolveGemCoatPart(props.mascotParts.fur);
+  const hair = installedHair?.kind === "hair" ? installedHair.style : props.hair && props.hair !== "none" ? HAIR_COATS[props.hair] : undefined;
+  const fur = installedFur?.kind === "fur" ? installedFur.style : props.fur && props.fur !== "none" ? FUR_COATS[props.fur] : undefined;
   return {
-    hair: hair && props.hairKnobs ? { ...hair, ...props.hairKnobs } : hair,
-    fur: fur && props.furKnobs ? { ...fur, ...props.furKnobs } : fur,
+    hair: hair && !installedHair && props.hairKnobs ? { ...hair, ...props.hairKnobs } : hair,
+    fur: fur && !installedFur && props.furKnobs ? { ...fur, ...props.furKnobs } : fur,
   };
 }
 
@@ -514,11 +540,11 @@ function coats(props: GemProps): { hair?: CoatStyle; fur?: CoatStyle } {
  * coat under it flat (`pressed`), one open on top (a crown, horns) lets it
  * stand around it. Headphones arc over the coat.
  */
-function hatBand(props: GemProps, hat: Exclude<HatStyle, "none">, head: Head) {
+function hatBand(props: GemProps, hat: Exclude<HatStyle, "none">, head: Head, coatMode?: "perch" | "press") {
   const { hair, fur } = coats(props);
-  const over = hat === "headphones";
+  const over = coatMode ? coatMode === "perch" : hat === "headphones";
   const lift = over ? Math.max(coatCrown(hair), coatCrown(fur)) : Math.max(coatPress(hair), coatPress(fur));
-  return { by: head.by + lift, bx: head.bx + (over ? 0.6 : 1) * lift, lift, pressed: COVERS.has(hat) && !!(hair || fur) };
+  return { by: head.by + lift, bx: head.bx + (over ? 0.6 : 1) * lift, lift, pressed: (coatMode ? coatMode === "press" : COVERS.has(hat)) && !!(hair || fur) };
 }
 
 class GemEngine {
@@ -558,6 +584,91 @@ class GemEngine {
   /** False when WebGL is unavailable; GemAvatar then draws a CSS gem. */
   get supported(): boolean {
     return !this.failed && this.ensureRenderer();
+  }
+
+  /** Render a custom scene through this engine's atlas, then copy it before returning. */
+  renderMascotScene(
+    scene: Scene,
+    camera: PerspectiveCamera,
+    output: CanvasRenderingContext2D,
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+  ): void {
+    const outputCanvas = output.canvas;
+    output.save();
+    output.setTransform(1, 0, 0, 1, 0, 0);
+    output.globalAlpha = 1;
+    output.globalCompositeOperation = "source-over";
+    output.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+    try {
+      if (canvas !== outputCanvas || !Number.isInteger(width) || !Number.isInteger(height)
+        || width <= 0 || height <= 0 || width !== canvas.width || height !== canvas.height
+        || width > this.atlas || height > this.atlas) {
+        throw new RangeError(`Gem shared-renderer bounds ${width}x${height} exceed canvas or atlas`);
+      }
+      if (!this.ensureRenderer() || !this.renderer) throw new Error("Gem shared WebGL renderer is unavailable");
+      if (this.lost) throw new Error("Gem shared WebGL context is lost");
+
+      const renderer = this.renderer;
+      const saved = {
+        target: renderer.getRenderTarget(),
+        cubeFace: renderer.getActiveCubeFace(),
+        mipLevel: renderer.getActiveMipmapLevel(),
+        viewport: renderer.getViewport(new Vector4()),
+        scissor: renderer.getScissor(new Vector4()),
+        scissorTest: renderer.getScissorTest(),
+        clearColor: renderer.getClearColor(new Color()),
+        clearAlpha: renderer.getClearAlpha(),
+        autoClear: renderer.autoClear,
+        autoClearColor: renderer.autoClearColor,
+        autoClearDepth: renderer.autoClearDepth,
+        autoClearStencil: renderer.autoClearStencil,
+        outputColorSpace: renderer.outputColorSpace,
+        toneMapping: renderer.toneMapping,
+      };
+      const x = this.atlas - width;
+      const y = this.atlas - height;
+      try {
+        // Atlas coordinates and Canvas source coordinates are top-origin; WebGL viewport Y is bottom-origin.
+        renderer.setRenderTarget(null);
+        renderer.setScissorTest(true);
+        renderer.setViewport(x, this.atlas - y - height, width, height);
+        renderer.setScissor(x, this.atlas - y - height, width, height);
+        renderer.autoClear = false;
+        renderer.autoClearColor = false;
+        renderer.autoClearDepth = false;
+        renderer.autoClearStencil = false;
+        renderer.setClearColor(0x000000, 0);
+        renderer.clear(true, true, true);
+        renderer.render(scene, camera);
+        if (this.lost) throw new Error("Gem shared WebGL context was lost during render");
+        // The custom scene has finished synchronously; copying now makes atlas reuse safe.
+        output.drawImage(renderer.domElement, x, y, width, height, 0, 0, width, height);
+      } finally {
+        if (!this.lost) {
+          renderer.setRenderTarget(saved.target, saved.cubeFace, saved.mipLevel);
+          renderer.setViewport(saved.viewport);
+          renderer.setScissor(saved.scissor);
+          renderer.setScissorTest(saved.scissorTest);
+          renderer.setClearColor(saved.clearColor, saved.clearAlpha);
+          renderer.autoClear = saved.autoClear;
+          renderer.autoClearColor = saved.autoClearColor;
+          renderer.autoClearDepth = saved.autoClearDepth;
+          renderer.autoClearStencil = saved.autoClearStencil;
+          renderer.outputColorSpace = saved.outputColorSpace;
+          renderer.toneMapping = saved.toneMapping;
+        }
+      }
+    } catch (error) {
+      output.setTransform(1, 0, 0, 1, 0, 0);
+      output.globalAlpha = 1;
+      output.globalCompositeOperation = "source-over";
+      output.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+      throw error;
+    } finally {
+      output.restore();
+    }
   }
 
   private ensureRenderer(): boolean {
@@ -1158,21 +1269,21 @@ class GemEngine {
     }
     // Reduced motion keeps only the mood shapes, which say what the gem is doing.
     if (this.still) return goal;
-    if (avatar.motion === "jelly") {
-      const e = Math.min(1, avatar.stir);
-      pull(shapeOf("dome"), e * 0.3);
-      pull(shapeOf("cloud"), e * 0.2);
-    } else if (avatar.motion === "cycle" && activity === "idle") {
-      // Now and then it strolls into another shape for a few seconds, and
-      // comes home early when the pointer arrives.
-      if (t > avatar.strollAt && (near || t > avatar.strollAt + 3)) {
-        avatar.strollAt = t + 14 + 10 * Math.random();
-        const crystal = avatar.home[shapeOf("crystal")] > 0.5;
-        const options = [shapeOf("dome"), shapeOf("cloud"), shapeOf(crystal ? "brilliant" : "crystal")];
-        avatar.stroll = options[Math.floor(Math.random() * options.length)];
-      }
-      if (t >= avatar.strollAt) pull(avatar.stroll, 0.7);
-    }
+    GEM_MOTION_MODULES[avatar.motion].paint({
+      activity,
+      still: this.still,
+      t,
+      near,
+      stir: avatar.stir,
+      home: avatar.home,
+      goal,
+      shapeOf,
+      pull,
+      strollAt: avatar.strollAt,
+      stroll: avatar.stroll,
+      setStroll: (at, shape) => { avatar.strollAt = at; avatar.stroll = shape; },
+      random: Math.random,
+    });
     return goal;
   }
 
@@ -1246,21 +1357,29 @@ class GemEngine {
    * the head, and pressed down or shrunk to stay inside the layout box.
    */
   private hatFit(avatar: Avatar, hat: Exclude<HatStyle, "none">, vis: number, px: number, g: number): HatFit {
+    return this.projectHatFit(avatar, HAT_SIZES[hat], vis, px, g, hat === "headphones");
+  }
+
+  private projectHatFit(
+    avatar: Avatar,
+    size: { band: number; fit: number; rise: number; coat: "perch" | "press" },
+    vis: number,
+    px: number,
+    g: number,
+    headphones = false,
+  ): HatFit {
     const body = this.body as Mesh;
-    const size = HAT_SIZES[hat];
     const head = headFor(weights, avatar.spec.build, size.fit);
-    // Over hair or fur the hat rides up and opens out by the coat's depth under it.
-    const { by, bx, lift: coat } = hatBand(avatar.props, hat, head);
+    const { by, bx, lift: coat } = hatBand(avatar.props, headphones ? "headphones" : "crown", head, size.coat);
     P.set(0, by, 0.5 * bx * vis);
     this.project(P, px, c0);
     U.copy(P).applyMatrix4(body.matrixWorld);
     const near = CAMERA_DISTANCE / (CAMERA_DISTANCE - U.z);
     P.y += 0.25;
     this.project(P, px, c1);
-    const angle = Math.atan2(c1.x - c0.x, -(c1.y - c0.y)) + (hat === "headphones" ? 0 : avatar.tilt + avatar.jig);
+    const angle = Math.atan2(c1.x - c0.x, -(c1.y - c0.y)) + (headphones ? 0 : avatar.tilt + avatar.jig);
     const unit = g / FRAME;
     let k = (bx * body.scale.x * unit * near) / size.band;
-    // The room above the band at rest (without a bounce) up to the box's top.
     const room = c0.y + avatar.bob * unit - ((px - avatar.gemPx) / 2 - 0.04 * avatar.gemPx);
     let squash = 1;
     if (size.rise * k > room) {
@@ -1268,7 +1387,7 @@ class GemEngine {
       k = Math.min(k, Math.max(0, room) / (size.rise * squash));
     }
     const ears = { lx: 0, ly: 0, rx: 0, ry: 0, tx: 0, ty: 0 };
-    if (hat === "headphones") {
+    if (headphones) {
       P.set(-head.ex - 0.5 * coat, head.ey, 0);
       this.project(P, px, c2);
       [ears.lx, ears.ly] = [c2.x, c2.y];
@@ -1293,12 +1412,15 @@ class GemEngine {
     if (!renderer || !body) return null;
     const glow = Math.min(1.1, avatar.glow + avatar.burst * 0.6);
     const face = avatar.props.face ?? "pill";
+    const hasFacePart = avatar.props.mascotParts?.face?.slot === "face" && validateGemOverlayPart(avatar.props.mascotParts.face);
     const season = avatar.props.season === "auto" ? seasonFor() : (avatar.props.season ?? "none");
-    const hatProp = avatar.props.hat ?? "auto";
+    const installedHeadwear = activity !== "offline" && avatar.props.mascotParts?.headwear &&
+      validateGemOverlayPart(avatar.props.mascotParts.headwear) ? avatar.props.mascotParts.headwear : null;
+    const hatProp = installedHeadwear ? "none" : avatar.props.hat ?? "auto";
     // A bubbled (offline) gem rests bare-headed.
     const hat = activity === "offline" ? "none" : hatProp === "auto" ? autoHat(avatar.props.caste, season, avatar.seed) : hatProp;
     // Without a face nothing is seated, the hat included.
-    this.pose(avatar, activity, t, glow, face === "none" ? "none" : hat);
+    this.pose(avatar, activity, t, glow, face === "none" && !hasFacePart ? "none" : hat);
     const px = avatar.px;
     // WebGL counts rows from the bottom.
     renderer.setViewport(sx, this.atlas - sy - px, px, px);
@@ -1338,8 +1460,15 @@ class GemEngine {
       mouthShape: avatar.mouth.map((spring) => spring.x),
       mouthOpen: avatar.mouthOpen,
     };
-    const pending: Pending = { avatar, frame, sx, sy, glow, seat: null, hat: null, faceScale: FACE_SCALE, stretch: [1, 1] };
-    if (face === "none") return pending;
+    const pending: Pending = { avatar, frame, sx, sy, glow, seat: null, hat: null, installedHeadwear: null, faceScale: FACE_SCALE, stretch: [1, 1] };
+    if (installedHeadwear?.visual.fit) {
+      body.updateMatrixWorld(true);
+      pending.installedHeadwear = {
+        part: installedHeadwear,
+        fit: this.projectHatFit(avatar, installedHeadwear.visual.fit, 1, px, g),
+      };
+    }
+    if (face === "none" && !hasFacePart) return pending;
 
     // The face, hat and held tools are seated on the surface, so they ride the
     // body: its turn toward the pointer, dance, lean, squash and breath.
@@ -1355,6 +1484,12 @@ class GemEngine {
     const vy = Math.abs(avatar.gaze[1].v);
     pending.stretch = [1 + Math.min(vx * 0.01, 0.04) - Math.min(vy * 0.005, 0.02), 1 + Math.min(vy * 0.01, 0.04) - Math.min(vx * 0.005, 0.02)];
     if (frame.hat !== "none") pending.hat = this.hatFit(avatar, frame.hat, pending.seat.vis, px, g);
+    else if (installedHeadwear?.visual.fit) {
+      pending.installedHeadwear = {
+        part: installedHeadwear,
+        fit: this.projectHatFit(avatar, installedHeadwear.visual.fit, pending.seat.vis, px, g),
+      };
+    }
     return pending;
   }
 
@@ -1392,10 +1527,19 @@ class GemEngine {
    * to it (a beret's sides curve up, and a heart's lobes stand at its edges).
    */
   private crownClip(p: Pending, px: number): Path2D | null {
+    if (p.installedHeadwear?.part.visual.fit?.coat === "press") {
+      const fit = p.installedHeadwear.fit;
+      const half = 0.55 * p.installedHeadwear.part.visual.fit.band * fit.k;
+      return this.crownMask(fit, half, px);
+    }
     const fit = p.hat;
     const hat = p.frame.hat;
     if (!fit || hat === "none" || !COVERS.has(hat)) return null;
     const half = 0.55 * HAT_SIZES[hat].band * fit.k;
+    return this.crownMask(fit, half, px);
+  }
+
+  private crownMask(fit: HatFit, half: number, px: number): Path2D {
     const cos = Math.cos(fit.angle);
     const sin = Math.sin(fit.angle);
     const path = new Path2D();
@@ -1450,6 +1594,10 @@ class GemEngine {
     ctx.drawImage(atlas, sx, sy, px, px, 0, 0, px, px);
     ctx.restore();
     if (!seat) {
+      if (p.installedHeadwear) {
+        const { part, fit } = p.installedHeadwear;
+        drawGemOverlayPart(ctx, part, frame, { x: fit.x, y: fit.y, angle: fit.angle, scale: fit.k, squash: fit.squash });
+      }
       this.drawGlints(ctx, avatar, o + slideX, oy - lift, g);
       if (aura) this.auraFront(aura, avatar);
       return;
@@ -1457,6 +1605,10 @@ class GemEngine {
 
     // The hat goes on first, so a face turned toward a headphone cup passes in front.
     if (p.hat) drawHat(frame, p.hat);
+    if (p.installedHeadwear) {
+      const { part, fit } = p.installedHeadwear;
+      drawGemOverlayPart(ctx, part, frame, { x: fit.x, y: fit.y, angle: fit.angle, scale: fit.k, squash: fit.squash });
+    }
 
     // The face, holiday lights and glints are paint on the body: drawn apart,
     // trimmed to its silhouette (wide shades on a turned gem never stick out),
@@ -1468,7 +1620,17 @@ class GemEngine {
         paint.globalAlpha = seat.vis;
         paint.setTransform(seat.a, seat.b, seat.c, seat.d, seat.e, seat.f);
         paint.scale(p.stretch[0], p.stretch[1]);
-        drawFace({ ...local, ctx: paint });
+        if (avatar.props.mascotParts?.face?.slot === "face" && validateGemOverlayPart(avatar.props.mascotParts.face)) {
+          drawGemOverlayPart(paint, avatar.props.mascotParts.face, { ...local, ctx: paint }, { x: 0, y: 0, angle: 0, scale: 1 });
+        } else {
+          drawFace({ ...local, ctx: paint });
+        }
+        if (avatar.props.mascotParts?.eyes?.slot === "eyes" && validateGemOverlayPart(avatar.props.mascotParts.eyes)) {
+          drawGemOverlayPart(paint, avatar.props.mascotParts.eyes, { ...local, ctx: paint }, { x: 0, y: 0, angle: 0, scale: 1 });
+        }
+        if (avatar.props.mascotParts?.eyewear?.slot === "eyewear" && validateGemOverlayPart(avatar.props.mascotParts.eyewear)) {
+          drawGemOverlayPart(paint, avatar.props.mascotParts.eyewear, { ...local, ctx: paint }, { x: 0, y: 0, angle: 0, scale: 1 });
+        }
         // Upright at the face, at the body's scale: the lights hang below the
         // mouth. Too small to read under 40px, so they stay off there.
         if (avatar.props.size >= 40) {
@@ -1638,13 +1800,20 @@ class GemEngine {
     u.uGlow.value = Math.min(0.8, glow * 0.85) * (1 - avatar.rest);
     if (this.hairCoat && this.furCoat) {
       const { hairColor, furColor } = avatar.props;
+      const customHair = avatar.props.mascotParts?.hair && resolveGemCoatPart(avatar.props.mascotParts.hair);
+      const customFur = avatar.props.mascotParts?.fur && resolveGemCoatPart(avatar.props.mascotParts.fur);
       const { hair, fur } = coats(avatar.props);
       const gem = { weights, rest: avatar.rest, face: faceHeight(weights), unitPx: (avatar.gemPx * FIT) / FRAME };
       // A hat over the crown presses the coat flat under its band.
-      const pulled = hat === "none" ? null : hatBand(avatar.props, hat, headFor(weights, avatar.spec.build, HAT_SIZES[hat].fit));
+      const installedFit = activity === "offline" ? undefined : avatar.props.mascotParts?.headwear?.visual.fit;
+      const pulled = installedFit
+        ? hatBand(avatar.props, "crown", headFor(weights, avatar.spec.build, installedFit.fit), installedFit.coat)
+        : hat === "none" ? null : hatBand(avatar.props, hat, headFor(weights, avatar.spec.build, HAT_SIZES[hat].fit));
       const band = pulled?.pressed ? { y: pulled.by, r: pulled.bx } : null;
-      dressCoat(this.hairCoat, material, hair, hairColor, gem, band);
-      dressCoat(this.furCoat, material, fur, furColor, gem, band);
+      if (customHair?.kind === "hair") customHair.definition.paint(dressCoat, this.hairCoat, material, hairColor, gem, band, customHair.style);
+      else dressCoat(this.hairCoat, material, hair, hairColor, gem, band);
+      if (customFur?.kind === "fur") customFur.definition.paint(dressCoat, this.furCoat, material, furColor, gem, band, customFur.style);
+      else dressCoat(this.furCoat, material, fur, furColor, gem, band);
     }
   }
 
@@ -1677,3 +1846,7 @@ class GemEngine {
 }
 
 export const gemEngine = new GemEngine();
+export const gemEngineMascotBackend: GemMascotSceneBackend = {
+  render: (scene, camera, output, canvas, width, height) =>
+    gemEngine.renderMascotScene(scene, camera, output, canvas, width, height),
+};
