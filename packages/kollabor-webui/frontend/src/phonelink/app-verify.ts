@@ -3,7 +3,7 @@ import sodium from "libsodium-wrappers";
 /** What the phone checks before it runs any page code the computer sends. */
 export const APP_PROTOCOL = "kollab-phonelink-app/1";
 const KEY = /^[0-9a-f]{64}$/;
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
 const SHA = /^[0-9a-f]{64}$/;
 export type AppFile = { name: string; sha256: string; size: number };
 export type AppManifest = {
