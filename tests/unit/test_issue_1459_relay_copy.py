@@ -4,9 +4,18 @@ from types import SimpleNamespace
 
 import pytest
 
+from plugins.hub.connect_guide import WEBUI_JOIN_FAILURE_REASONS
 from plugins.hub.models import HubMessage, MessageScope
 from plugins.hub.plugin import HubPlugin
 from plugins.hub.relay_state import RelayError
+
+
+def test_outdated_relay_join_copy_names_the_page_update_controls():
+    message = WEBUI_JOIN_FAILURE_REASONS["update_required"]
+
+    assert "Update Now" in message
+    assert "Settings → Configuration" in message
+    assert "Check Again" in message
 
 
 @pytest.mark.asyncio
