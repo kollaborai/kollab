@@ -485,6 +485,7 @@ class AgentSocketServer:
         # Use identity-based name when provided, fall back to agent_id
         self.socket_path = get_socket_dir() / f"{socket_name or agent_id}.sock"
         self._server: Optional[asyncio.AbstractServer] = None
+        self._socket_identity: tuple[int, int] | None = None
         self._endpoint: Any = None  # Windows: the local_ipc endpoint behind _server
         self._on_message = on_message
         self._on_get_output = on_get_output
@@ -564,9 +565,37 @@ class AgentSocketServer:
             # agent: make it again (ours, 0700), or every re-bind fails with
             # "No such file or directory" until another agent starts (#542).
             get_socket_dir()
-        # Clean stale socket
+        # A path may survive its listener, but never remove one that still
+        # answers: another live daemon may own it (or have just replaced ours).
         if self.socket_path.exists():
-            self.socket_path.unlink()
+            try:
+                before = self.socket_path.lstat()
+            except FileNotFoundError:
+                before = None
+            if before is not None:
+                try:
+                    from kollabor_config import local_ipc
+
+                    local_ipc.connect_blocking(str(self.socket_path), 0.2).close()
+                except OSError:
+                    pass
+                else:
+                    raise RuntimeError(
+                        f"socket path is already accepting connections: {self.socket_path}"
+                    )
+                try:
+                    after = self.socket_path.lstat()
+                except FileNotFoundError:
+                    after = None
+                if after is not None and (before.st_dev, before.st_ino) != (
+                    after.st_dev,
+                    after.st_ino,
+                ):
+                    raise RuntimeError(
+                        f"socket path changed while checking its owner: {self.socket_path}"
+                    )
+                if after is not None:
+                    self.socket_path.unlink()
 
         try:
             if os.name == "nt":
@@ -597,6 +626,7 @@ class AgentSocketServer:
         except Exception as e:
             raise RuntimeError(f"socket bind failed: {e}")
         os.chmod(str(self.socket_path), 0o600)
+        self._remember_socket_identity()
         logger.info(f"Agent socket listening: {self.socket_path}")
 
         # Off-box TCP/TLS listener (optional). Same handler as the unix
@@ -637,6 +667,33 @@ class AgentSocketServer:
                 self._tcp_server = None
 
         return str(self.socket_path)
+
+    def _remember_socket_identity(self) -> None:
+        try:
+            info = self.socket_path.lstat()
+        except OSError:
+            self._socket_identity = None
+        else:
+            self._socket_identity = (info.st_dev, info.st_ino)
+
+    def socket_path_matches_bound_socket(self) -> bool:
+        """Whether the path still names the filesystem socket we bound."""
+        if self._socket_identity is None:
+            return False
+        try:
+            info = self.socket_path.lstat()
+        except OSError:
+            return False
+        return (info.st_dev, info.st_ino) == self._socket_identity
+
+    async def reconnect_if_socket_path_changed(self) -> bool:
+        """Rebind when the path vanished or was replaced; leave live owners alone."""
+        if self._server is not None and self.socket_path_matches_bound_socket():
+            return False
+        if self._server is not None:
+            await self.stop()
+        await self.start()
+        return True
 
     @staticmethod
     def _get_peer_credentials(
@@ -2437,11 +2494,12 @@ class AgentSocketServer:
             except Exception:
                 pass
 
-        if self.socket_path.exists():
+        if self.socket_path_matches_bound_socket():
             try:
                 self.socket_path.unlink()
             except OSError:
                 pass
+        self._socket_identity = None
         logger.info("Agent socket stopped")
 
 
