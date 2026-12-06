@@ -139,7 +139,7 @@ verified, installed-package acceptance was not established.
 | `task_reply` | One human-authorized task, receiver tool effect, and correlated final result consumed by sender, all with one task ID | Application |
 | `unauthorized_peer` | Receiver rejects the request and records no task/tool effect | Receiver authorization |
 | `revoked_peer` | Revocation is effective at receiver; no task/tool effect follows | Receiver authorization |
-| `wrong_workspace` | Authenticated request reaches receiver authorization and is denied for workspace mismatch | Receiver authorization; sender lookup rejection does not count |
+| `wrong_workspace` | Authenticated request reaches receiver authorization and is denied for workspace mismatch, with no task/tool effect | Receiver authorization; sender lookup rejection does not count |
 | `transport_replay` | Repeated authenticated transport record is rejected before a second dispatch | Transport replay |
 | `application_duplicate` | A separately admitted duplicate application task is suppressed by application deduplication | Application deduplication |
 | `cancellation` | Cancellation is acknowledged; after cleanup, the unique target file/tool effect is absent and no late effect appears | Application |
@@ -164,7 +164,9 @@ and a non-empty `evidence` array; every evidence object has a unique non-empty
 string `id` across the whole manifest. Each non-task check also requires
 scenario-specific `event` records and fields: receiver rejections identify the
 receiver and exact reason (`unauthorized_peer`, `revoked_peer`, or
-`workspace_mismatch`); transport replay identifies the rejected record;
+`workspace_mismatch`) and include a `receiver_no_effect` event for that receiver
+with JSON booleans `task_effect: false` and `tool_effect: false`; transport
+replay identifies the rejected record;
 application duplicate suppression identifies its task; cancellation has
 correlated `cancellation_acknowledged` and `tool_effect_absent` records;
 reconnect records the recovered task and sender result; TLS binding has both

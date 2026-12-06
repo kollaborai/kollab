@@ -41,7 +41,9 @@ carry its role-specific fields. The sender identity must match between
 `sender_task` and `sender_result`; the receiver identity must match between
 `sender_task` and `receiver_tool`.
 Every negative/recovery check must also carry its scenario-specific event
-category and fields: receiver rejection and reason, replay record, duplicate
+category and fields: receiver rejection and reason plus a correlated
+`receiver_no_effect` event whose `task_effect` and `tool_effect` fields are JSON
+booleans `false`, replay record, duplicate
 task, correlated cancellation and no-effect events, recovered task and result,
 or rejected and valid TLS binding events for the same peer. Required event
 names and fields are listed in `docs/operations/network-agent-acceptance.md`.
@@ -78,6 +80,8 @@ records.
 - Missing required check or evidence ID: reject the manifest.
 - Missing scenario event, required event field, or event correlation: reject the
   manifest.
+- A receiver denial without evidence that task and tool effects were absent:
+  reject the manifest.
 - Boundary or outcome mismatch: reject the manifest.
 - Duplicate evidence IDs or task correlation mismatch: reject the manifest.
 - A cancellation with a late tool effect: reject the manifest.

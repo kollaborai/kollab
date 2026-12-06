@@ -23,12 +23,15 @@ _REQUIRED_CHECKS = {
 _REQUIRED_EVIDENCE = {
     "unauthorized_peer": {
         "receiver_rejection": {"receiver", "reason"},
+        "receiver_no_effect": {"receiver"},
     },
     "revoked_peer": {
         "receiver_rejection": {"receiver", "reason"},
+        "receiver_no_effect": {"receiver"},
     },
     "wrong_workspace": {
         "receiver_rejection": {"receiver", "reason"},
+        "receiver_no_effect": {"receiver"},
     },
     "transport_replay": {
         "transport_replay_rejected": {"record_id"},
@@ -49,9 +52,18 @@ _REQUIRED_EVIDENCE = {
     },
 }
 _EXPECTED_EVIDENCE_VALUES = {
-    "unauthorized_peer": {"receiver_rejection": {"reason": "unauthorized_peer"}},
-    "revoked_peer": {"receiver_rejection": {"reason": "revoked_peer"}},
-    "wrong_workspace": {"receiver_rejection": {"reason": "workspace_mismatch"}},
+    "unauthorized_peer": {
+        "receiver_rejection": {"reason": "unauthorized_peer"},
+        "receiver_no_effect": {"task_effect": False, "tool_effect": False},
+    },
+    "revoked_peer": {
+        "receiver_rejection": {"reason": "revoked_peer"},
+        "receiver_no_effect": {"task_effect": False, "tool_effect": False},
+    },
+    "wrong_workspace": {
+        "receiver_rejection": {"reason": "workspace_mismatch"},
+        "receiver_no_effect": {"task_effect": False, "tool_effect": False},
+    },
 }
 
 
@@ -203,6 +215,7 @@ def _verify_run(run: Any, mode: str, errors: list[str]) -> list[dict]:
                     )
                     and all(
                         record.get(field) == value
+                        and (not isinstance(value, bool) or record.get(field) is value)
                         for field, value in expected_values.get(event, {}).items()
                     )
                 ),
