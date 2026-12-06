@@ -220,9 +220,21 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
     expect(button("Reload Type")).toBeTruthy();
   });
 
-  it("shows a request error when the list route fails", async () => {
+  it("retries loading the list after a request error", async () => {
     api.listAgentTypes.mockRejectedValueOnce(new Error("Could not load types"));
     await render();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Could not load types");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not load types");
+    const retry = button("Try Again");
+    expect(retry).toBeTruthy();
+    expect(retry?.getAttribute("data-variant")).toBe("outline");
+    expect(retry?.getAttribute("data-size")).toBe("sm");
+    expect(alert?.nextElementSibling).toBe(retry);
+
+    await click("Try Again");
+
+    expect(api.listAgentTypes).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Reviewer");
   });
 });
