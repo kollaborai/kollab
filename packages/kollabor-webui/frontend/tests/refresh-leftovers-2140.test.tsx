@@ -128,6 +128,11 @@ describe("session panel refresh leftovers (#2140)", () => {
       await vi.advanceTimersByTimeAsync(250);
     });
     expect(document.body.textContent).toContain("How full this agent's context window is and when it compacts.");
+    // The hover card's trigger is the row's wrapper. A display: contents wrapper has no box, so the card was placed
+    // at the top-left corner of the window instead of beside the row.
+    const trigger = contextRow!.parentElement!;
+    expect(trigger.getAttribute("data-state")).toBe("open");
+    expect(trigger.classList.contains("contents")).toBe(false);
 
     await act(async () => contextRow!.click());
     const slider = host.querySelector<HTMLElement>('[role="slider"][aria-label="Compaction threshold"]');
