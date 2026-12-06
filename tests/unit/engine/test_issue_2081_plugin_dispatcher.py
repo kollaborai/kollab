@@ -78,8 +78,11 @@ async def test_retirement_waiters_share_one_loaded_revision(tmp_path, monkeypatc
     assert len(released_vendors) == 2
 
 
+@pytest.mark.parametrize("unavailable_status", [403, 404])
 @pytest.mark.asyncio
-async def test_retirement_waiter_revalidates_disabled_plugin(tmp_path, monkeypatch):
+async def test_retirement_waiter_revalidates_unavailable_plugin(
+    tmp_path, monkeypatch, unavailable_status
+):
     from kollabor_engine.routes import plugins
 
     _registry(monkeypatch)
@@ -89,13 +92,14 @@ async def test_retirement_waiter_revalidates_disabled_plugin(tmp_path, monkeypat
     def context_for_plugin(_plugin_id, _hub):
         nonlocal enabled
         if not enabled:
-            raise HTTPException(status_code=403, detail="Plugin is disabled")
+            raise HTTPException(status_code=unavailable_status, detail="Plugin unavailable")
         checked.set()
         return SimpleNamespace(
             root=tmp_path, manifest={"engine": "engine.py:make_router"}, token=None
         )
 
     monkeypatch.setattr(plugins, "_engine_context", context_for_plugin)
+    monkeypatch.setattr(plugins, "_release_vendor", lambda _vendor: None)
     dispatcher = plugins.PluginDispatcher(plugins.PluginEventHub(), _Tokens())
     retired = _loaded_plugin(plugins)
     retired.active = 1
