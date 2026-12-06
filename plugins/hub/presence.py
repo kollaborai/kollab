@@ -63,10 +63,9 @@ def all_presence_dirs(
     """
     from kollabor_config.config_utils import get_config_directory
 
-    config_roots = {
-        Path(get_config_directory()),
-        _system_home_directory() / ".kollab",
-    }
+    config_roots = {Path(get_config_directory())}
+    if os.environ.get("KOLLAB_RUNTIME_CHANNEL") != "dev":
+        config_roots.add(_system_home_directory() / ".kollab")
     candidates = set(extra_dirs or [])
 
     for root in config_roots:
@@ -83,7 +82,7 @@ def all_presence_dirs(
             candidates.update(projects_root.glob("*/hub/presence"))
 
     socket_roots = {Path(SOCKET_DIR_ROOT), Path(hub_socket_root())}
-    if os.name == "nt":
+    if os.name == "nt" and os.environ.get("KOLLAB_RUNTIME_CHANNEL") != "dev":
         socket_roots.add(_system_home_directory() / ".kollab" / "hub-sockets")
 
     for root in socket_roots:

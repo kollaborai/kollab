@@ -16,6 +16,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Callable, Optional
 
+from kollabor_paths import (
+    APP_CONFIG_DIR_NAME as APP_CONFIG_DIR_NAME,
+)
+from kollabor_paths import (
+    DEV_CONFIG_DIR_NAME,
+    get_config_directory,
+    get_local_config_directory,
+    is_dev_runtime,
+)
+
 from .atomic_write import write_text_atomic
 from .file_lock import locked_file
 
@@ -28,26 +38,84 @@ _SEED_DIR_FD_SUPPORTED = all(
     function in os.supports_dir_fd for function in (os.open, os.mkdir, os.link, os.unlink)
 )
 
-# Canonical runtime/config roots for the public Kollab app.
-APP_CONFIG_DIR_NAME = ".kollab"
+def get_provider_env_value(name: str) -> str | None:
+    """Read a provider credential without falling back to a stable shell key."""
+    if is_dev_runtime() and os.environ.get("KOLLAB_RUNTIME_ENV_PREPARED") != "1":
+        return os.environ.get(f"KOLLAB_DEV_{name}")
+    return os.environ.get(name)
 
 
-def get_config_directory() -> Path:
-    """Get the global Kollab runtime/config directory."""
-    return Path.home() / APP_CONFIG_DIR_NAME
+def prepare_runtime_environment() -> None:
+    """Isolate dev state, provider sessions, and inherited provider credentials.
+
+    The original home is retained only as the parent of the private dev home;
+    Kollab state itself is always resolved through ``get_config_directory``.
+    """
+    if not is_dev_runtime():
+        return
+    # Children inherit the prepared environment, including already mapped dev
+    # credentials. Preparing it again must not erase those credentials.
+    if os.environ.get("KOLLAB_RUNTIME_ENV_PREPARED") == "1":
+        return
+
+    original_home = Path(os.environ.get("KOLLAB_RUNTIME_ORIGINAL_HOME") or Path.home())
+    dev_home = original_home / DEV_CONFIG_DIR_NAME
+    from .private_fs import check_private_dir, ensure_private_dir
+
+    try:
+        ensure_private_dir(dev_home)
+        check_private_dir(dev_home)
+    except OSError as exc:
+        raise RuntimeError(f"Cannot safely initialize development state: {exc}") from None
+
+    os.environ["KOLLAB_RUNTIME_ORIGINAL_HOME"] = str(original_home)
+    os.environ["HOME"] = str(dev_home)
+    if os.name == "nt":
+        os.environ["USERPROFILE"] = str(dev_home)
+    for variable, child in (
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_CACHE_HOME", ".cache"),
+        ("XDG_STATE_HOME", ".local/state"),
+    ):
+        os.environ[variable] = str(dev_home / child)
+    os.environ["HF_HOME"] = str(dev_home / ".cache" / "huggingface")
+    os.environ["CODEX_HOME"] = str(dev_home / ".codex")
+    os.environ["CLAUDE_CONFIG_DIR"] = str(dev_home / ".claude")
+
+    credentials = {
+        name: value
+        for name, value in os.environ.items()
+        if name.startswith("KOLLAB_DEV_")
+        and _is_provider_credential_env(name.removeprefix("KOLLAB_DEV_"))
+    }
+    for name in tuple(os.environ):
+        if name.startswith("KOLLAB_DEV_") or _is_provider_credential_env(name):
+            os.environ.pop(name, None)
+    for name, value in credentials.items():
+        os.environ[name.removeprefix("KOLLAB_DEV_")] = value
+    os.environ["KOLLAB_RUNTIME_ENV_PREPARED"] = "1"
+
+    state_dir = get_config_directory()
+    try:
+        ensure_private_dir(state_dir)
+        check_private_dir(state_dir)
+    except OSError:
+        raise RuntimeError("Cannot safely initialize development config state") from None
+    os.environ["KOLLAB_CONFIG_DIR"] = str(state_dir)
+    os.environ["KOLLAB_VOICE_ROOT"] = str(state_dir / "voice")
+
+
+def _is_provider_credential_env(name: str) -> bool:
+    """Recognize common provider and profile credential environment variables."""
+    return name.endswith(
+        ("_API_KEY", "_AUTH_TOKEN", "_ACCESS_TOKEN", "_REFRESH_TOKEN", "_CLIENT_SECRET")
+    )
 
 
 def get_config_directory_candidates() -> list[Path]:
     """Return global config roots in read precedence order."""
     return [get_config_directory()]
-
-
-def get_local_config_directory(project_path: Optional[Path] = None) -> Path:
-    """Get the project-local Kollab runtime/config directory.
-
-    Of ``project_path``, or of the current working directory when none is given.
-    """
-    return (project_path or Path.cwd()) / APP_CONFIG_DIR_NAME
 
 
 def get_local_config_directory_candidates(
