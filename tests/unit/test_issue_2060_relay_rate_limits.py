@@ -71,7 +71,8 @@ async def test_send_frame_retries_after_an_early_timer_wakeup(tmp_path, monkeypa
 
     await client._send_frame({"type": "ping"})
 
-    assert len(sleeps) == 2
+    assert len(sleeps) == 3
+    assert sleeps[1] > 0
     assert client._tokens < 1.0
 
 
