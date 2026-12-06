@@ -2342,7 +2342,7 @@
       "src/components/shell/SessionPanel.tsx:683:11:Button",
       "src/components/shell/SessionPanel.tsx:684:13:MessageAddFilled",
       "src/components/shell/SessionPanel.tsx:687:9:MenuHoverCard",
-      "src/components/shell/SessionPanel.tsx:688:37:SessionContextMeter",
+      "src/components/shell/SessionPanel.tsx:688:35:SessionContextMeter",
       "src/components/shell/SessionPanel.tsx:696:7:span",
       "src/components/shell/SessionPanel.tsx:698:9:Sheet",
       "src/components/shell/SessionPanel.tsx:699:11:SheetContent",
