@@ -37,6 +37,7 @@ let api: {
   restoreAgentTypeVersion: ReturnType<typeof vi.fn>;
   listTools: ReturnType<typeof vi.fn>;
   listSkills: ReturnType<typeof vi.fn>;
+  listProfiles: ReturnType<typeof vi.fn>;
 };
 
 async function render(propsApi = api) {
@@ -49,6 +50,11 @@ function button(name: string) {
 async function click(name: string) {
   const item = button(name);
   if (!item) throw new Error(`Missing button: ${name}`);
+  await act(async () => item.click());
+}
+async function clickLabel(label: string) {
+  const item = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (!item) throw new Error(`Missing button with aria-label: ${label}`);
   await act(async () => item.click());
 }
 function input(label: string) {
@@ -78,6 +84,7 @@ beforeEach(() => {
     restoreAgentTypeVersion: vi.fn().mockResolvedValue({ ...type, version: 4 }),
     listTools: vi.fn().mockResolvedValue({ tools: [{ name: "terminal", description: "Run commands" }, { name: "file-read", description: "Read files" }], count: 2 }),
     listSkills: vi.fn().mockResolvedValue({ skills: [{ name: "code-review", description: "Review code" }], count: 1 }),
+    listProfiles: vi.fn().mockResolvedValue({ profiles: [], providers: [] }),
   };
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
@@ -108,7 +115,7 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
   it("saves the whole edited type with the base version", async () => {
     await render();
     await click("Reviewer");
-    await click("Edit");
+    await clickLabel("Edit Review Style");
     await change("Edit Review Style", "Report only actionable findings.");
     await click("Save Section");
     await click("Save Agent Type");
@@ -118,6 +125,59 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
       tools: ["*"], skills: ["code-review"],
       sections: [{ ...section, text: "Report only actionable findings." }],
     });
+  });
+
+  it("uses the designed section controls and lists configured and existing providers", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "main", provider: "ANTHROPIC" }, { name: "other", provider: "openai" }], providers: [] });
+    await render();
+    await click("Reviewer");
+    expect(host.querySelector('button[aria-label="Edit Review Style"]')).toBeTruthy();
+    expect(host.querySelector('button[aria-label="Move Review Style up"]')).toBeTruthy();
+    expect(host.querySelector('button[aria-label="Move Review Style down"]')).toBeTruthy();
+    expect(host.textContent).not.toContain("Provider Variants");
+    expect(host.textContent).toContain("All Providers");
+    expect(host.textContent).toContain("anthropic");
+    expect(host.textContent).toContain("openai");
+    expect(host.textContent).toContain("ollama");
+    expect(host.textContent).not.toContain("gemini");
+  });
+
+  it("saves an edited body as the selected provider variant", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "main", provider: "openai" }], providers: [] });
+    await render();
+    await click("Reviewer");
+    await click("openai");
+    await clickLabel("Edit Review Style");
+    await change("Edit Review Style", "OpenAI specific review instructions.");
+    await click("Save Section");
+    await click("Save Agent Type");
+    expect(api.updateAgentType.mock.lastCall?.[1].sections[0].provider_variants).toEqual([
+      { provider: "ollama", text: "Keep reviews concise." },
+      { provider: "openai", text: "OpenAI specific review instructions." },
+    ]);
+  });
+
+  it("drops an emptied provider variant from the saved type", async () => {
+    await render();
+    await click("Reviewer");
+    await click("ollama");
+    await clickLabel("Edit Review Style");
+    await change("Edit Review Style", "");
+    await click("Save Section");
+    await click("Save Agent Type");
+    expect(api.updateAgentType.mock.lastCall?.[1].sections[0].provider_variants).toEqual([]);
+  });
+
+  it("uses singular agent and version counts", async () => {
+    api.listAgentTypes.mockResolvedValueOnce({ types: [{ slug: type.slug, name: type.name, description: type.description, version: type.version, updated_at: type.updated_at, agents: 1 }], count: 1 });
+    api.listAgentTypeVersions.mockResolvedValueOnce({ versions: [{ version: 3, updated_at: type.updated_at }], count: 1 });
+    await render();
+    expect(host.textContent).toContain("1 Agent");
+    expect(host.textContent).not.toContain("1 Agents");
+    await click("Reviewer");
+    expect(host.textContent).toContain("Used By 1 Agent");
+    expect(host.textContent).toContain("1 version");
+    expect(host.textContent).not.toContain("1 versions");
   });
 
   it("saves all tools as a wildcard and a selected tool list as chosen", async () => {
