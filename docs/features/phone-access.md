@@ -59,8 +59,9 @@ capability endpoint before offering a QR code.
 - The chat microphone starts a voice session using the phone's microphone and
   speaker. Audio travels inside the encrypted PhoneLink session to a bridge on
   the computer; the LiveKit server remains on loopback. Stop, disconnect and
-  revocation close the call. A typed `/voice` command controls the computer's
-  microphone instead.
+  revocation close the call. Reconnecting a phone only stops audio calls owned
+  by its previous session, so a call opened on the replacement session stays
+  active. A typed `/voice` command controls the computer's microphone instead.
 - The existing authenticated, session-bound relay envelopes carry a dedicated
   phone channel. A fresh ephemeral key exchange protects the HTTP content per
   connection; reconnect invalidates the old session and its requests.
