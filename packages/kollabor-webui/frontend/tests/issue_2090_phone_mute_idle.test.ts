@@ -8,7 +8,7 @@ describe("PhoneLink mute keeps the engine call alive", () => {
     vi.useFakeTimers();
     const sent: { n: number; mic: string }[] = [];
     const playback: Record<string, unknown>[] = [];
-    const tracks = [{ stopped: false, stop() { this.stopped = true; } }];
+    const tracks: { stopped: boolean; stop(): void }[] = [];
     let listener: ((event: MessageEvent) => void) | null = null;
     let lastTick = Date.now();
     const transport: PhoneCallTransport = {
@@ -60,30 +60,36 @@ describe("PhoneLink mute keeps the engine call alive", () => {
         createMediaStreamSource: () => ({ connect() {}, disconnect() {} }),
       }) as unknown as AudioContext,
       workletNodeFactory: () => node,
-      getUserMedia: async () => stream,
+      getUserMedia: async () => {
+        tracks.push({ stopped: false, stop() { this.stopped = true; } });
+        return stream;
+      },
     });
 
     try {
       await audio.start(VS_ID, 1);
       listener?.({
-        data: { type: "mic", pcm: new Float32Array(3200).fill(0.25).buffer },
+        data: { type: "mic", pcm: new Float32Array(3201).fill(0.25).buffer },
       } as MessageEvent);
       await vi.waitFor(() => expect(sent).toHaveLength(1));
+      await vi.waitFor(() => expect(playback.some(({ type }) => type === "play")).toBe(true));
       await audio.setMuted(true);
-      expect(tracks[0].stopped).toBe(true);
+      expect(tracks).toHaveLength(1);
 
       await vi.advanceTimersByTimeAsync(5200);
       expect(sent).toHaveLength(27);
       expect(sent.slice(1).every(({ mic }) => atob(mic).split("").every((c) => c === "\0"))).toBe(true);
       expect(playback.filter(({ type }) => type === "play").length).toBeGreaterThan(1);
+      expect(tracks[0].stopped).toBe(true);
 
       await audio.setMuted(false);
+      expect(tracks[1].stopped).toBe(false);
       listener?.({
-        data: { type: "mic", pcm: new Float32Array(3200).fill(0.5).buffer },
+        data: { type: "mic", pcm: new Float32Array(3201).fill(0.75).buffer },
       } as MessageEvent);
       await vi.waitFor(() => expect(sent).toHaveLength(28));
       expect(sent.map(({ n }) => n)).toEqual(Array.from({ length: sent.length }, (_, n) => n));
-      expect(atob(sent.at(-1)!.mic).charCodeAt(0)).not.toBe(0);
+      expect(sent.slice(1).some(({ mic }) => atob(mic).charCodeAt(0) !== 0)).toBe(true);
     } finally {
       await audio.stop();
       vi.useRealTimers();
