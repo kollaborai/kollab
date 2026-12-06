@@ -53,7 +53,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     try {
       const [loaded, history, profileResult] = await Promise.all([
         api.getAgentType(slug, workspace), api.listAgentTypeVersions(slug),
-        api.listProfiles(workspace).catch(() => ({ profiles: [] })),
+        api.listProfiles(workspace),
       ]);
       setSelected(loaded); setDraft(editable(loaded)); setVersions(history.versions); setNewType(false); setSectionEdit(null);
       setProfileProviders([...new Set(profileResult.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
@@ -69,7 +69,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setSectionEdit(null); setProviderVariant("all"); setLoading(true);
     try {
       const [result, catalog, library] = await Promise.all([
-        api.listProfiles(workspace).catch(() => ({ profiles: [] })), api.listTools(), api.listSkills(workspace),
+        api.listProfiles(workspace), api.listTools(), api.listSkills(workspace),
       ]);
       setProfileProviders([...new Set(result.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
       setTools(catalog.tools.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: BriefcaseFilled })));
