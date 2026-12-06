@@ -309,6 +309,9 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
     async def anything(path: str):
         return []
 
+    # The scratch host loads source packages, which may have no installed dist metadata.
+    # Its phone has no saved app version, so use a deterministic test serial.
+    phone_link._app_serial = lambda: 10**10 + 1
     manager = PhoneLink(engine, scratch / "phones", open_phone_bridge=open_voice_bridge)
     phone_app = manager._phone_app
 
