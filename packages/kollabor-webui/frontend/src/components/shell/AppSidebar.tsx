@@ -422,6 +422,7 @@ export function AppSidebar({
                               color={look?.color}
                               state={agent ? agent.state : live ? "idle" : "offline"}
                               live={live}
+                              animationPriority={live && session.session_id === activeId ? "active" : "still"}
                               activity={session.session_id === activeId ? activeActivity : presenceActivity(agent?.current_tool)}
                               season="auto"
                               follow

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Issue 1674 Combined Renderer Fixture</title>
+    <style>
+      body { margin: 0; padding: 24px; background: #f6f4f0; color: #24232a; font: 14px/1.4 system-ui, sans-serif; }
+      main { display: grid; gap: 24px; }
+      section { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+      section h1, section h2 { flex-basis: 100%; margin: 0; }
+      figure { margin: 0; text-align: center; }
+      canvas { display: block; background: #fff; border-radius: 8px; }
+      figcaption { margin-top: 4px; font-size: 11px; }
+      .primary canvas { width: 128px; height: 128px; }
+      .clay-hosts canvas { width: 240px; height: 240px; }
+      .fallbacks canvas { width: 160px; height: 160px; }
+      .row-load canvas { width: 36px; height: 36px; }
+    </style>
+  </head>
+  <body>
+    <main id="fixture" aria-label="Issue 1674 renderer integration proof"></main>
+    <script type="module" src="./mascot-character-1674.combined.fixture.ts"></script>
+  </body>
+</html>

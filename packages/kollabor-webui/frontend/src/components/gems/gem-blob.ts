@@ -14,6 +14,7 @@ import {
 } from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import type { GemCut, GemMaterial } from "./gem-specs";
+import { GEM_CUT_MODULES } from "./gem-cuts/index.ts";
 
 /**
  * The gem's body: one sphere mesh that morphs between soft shapes. Each shape
@@ -225,29 +226,9 @@ const RAW: Radial[] = [
 ];
 
 /** The shape mix each cut rests in, by weight. An egg is a drop rounded out by a ball. */
-const HOME: Record<GemCut, Partial<Record<Shape, number>>> = {
-  brilliant: { brilliant: 1 },
-  cushion: { cushion: 1 },
-  emerald: { emerald: 1 },
-  crystal: { crystal: 1 },
-  sphere: { dome: 1 },
-  cabochon: { cabochon: 1 },
-  egg: { pear: 0.45, dome: 0.55 },
-  pear: { pear: 1 },
-  trillion: { trillion: 1 },
-  heart: { heart: 1 },
-  hopper: { hopper: 1 },
-  hex: { hex: 1 },
-  ingot: { ingot: 1 },
-  octahedron: { octa: 1 },
-  cloud: { cloud: 1 },
-  person: { person: 1 },
-};
-
 /** The weights (one per SHAPES entry) of the shape a cut rests in. */
 export function homeWeights(cut: GemCut): number[] {
-  const mix = HOME[cut] ?? HOME.brilliant;
-  return SHAPES.map((shape) => mix[shape] ?? 0);
+  return GEM_CUT_MODULES[cut]?.paint(SHAPES) ?? GEM_CUT_MODULES.brilliant.paint(SHAPES);
 }
 
 /**

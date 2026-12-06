@@ -5,6 +5,11 @@
  */
 
 import type { AvatarSpec } from "../../api.ts";
+import type { Activity } from "../gems/gem-face.ts";
+import { gemMood } from "../gems/gem-specs.ts";
+import type { GemAvatarProps } from "../gems/GemAvatar.tsx";
+import { resolveGemCoatPart, validateGemOverlayPart } from "../gems/gem-parts.ts";
+import type { ResolvedMascotSelection } from "./mascot-catalog.tsx";
 
 type Rgb = readonly [number, number, number];
 
@@ -66,6 +71,48 @@ export function imageSource(
 /** A gem, or no avatar at all, is drawn as the 3D gem; any other avatar is a flat tile with no gem look to dress. */
 export function isGemAvatar(avatar: AvatarSpec | null | undefined): avatar is { kind: "gem" } | null | undefined {
   return !avatar || avatar.kind === "gem";
+}
+
+/** Project only currently selected, Gem-compatible catalog parts into GemEngine props. */
+export function catalogGemMascotParts(
+  selection: ResolvedMascotSelection,
+  explicit: GemAvatarProps["mascotParts"],
+  explicitHat: string | undefined,
+): GemAvatarProps["mascotParts"] {
+  const parts: NonNullable<GemAvatarProps["mascotParts"]> = {};
+  const overlaySlots = ["face", "eyes", "headwear", "eyewear"] as const;
+  for (const slot of overlaySlots) {
+    const selected = selection.parts[slot];
+    if (selected?.status !== "selected" || (slot === "headwear" && explicitHat !== undefined)) continue;
+    if (validateGemOverlayPart(selected.manifest)) parts[slot] = selected.manifest;
+  }
+  for (const slot of ["hair", "fur"] as const) {
+    const selected = selection.parts[slot];
+    if (selected?.status !== "selected") continue;
+    const part = selected.manifest;
+    if (part && typeof part === "object" && "visual" in part &&
+      resolveGemCoatPart(part as Parameters<typeof resolveGemCoatPart>[0])) parts[slot] = part as NonNullable<GemAvatarProps["mascotParts"]>[typeof slot];
+  }
+  return { ...parts, ...explicit };
+}
+
+const ACTIVITIES = new Set<Activity>([
+  "idle", "thinking", "reading", "typing", "speaking", "searching", "messaging", "tasking",
+  "error", "waiting", "dreaming", "dance", "booting", "offline",
+]);
+
+/** Normalize host status into the shared activity vocabulary before authored clip fallback. */
+export function mascotActivityFor(
+  state: string | null | undefined,
+  live: boolean | undefined,
+  activity?: Activity | null,
+): Activity {
+  if (live === false) return "offline";
+  if (activity) return activity;
+  const normalized = state?.toLowerCase();
+  if (normalized && ACTIVITIES.has(normalized as Activity)) return normalized as Activity;
+  const mood = gemMood(state, true);
+  return mood === "working" ? "thinking" : mood;
 }
 
 /** The identity a New Session or a launch sends: a plain name, or `roster/name` for a roster the folder does not draw from. */

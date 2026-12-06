@@ -159,58 +159,37 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-export type CoatStyle = {
-  /** Where it grows (COAT_GLSL): 1 the head, 2 all over. */
-  mode: number;
-  length: number;
-  /** How far strands lie down along the surface; 0 stands them straight out. */
-  lie: number;
-  sway: number;
-  /** How far strands gather into pointed clumps (spikes), how far they fall (long hair), and its length over the face (1: the same). */
-  clump: number;
-  fall: number;
-  bangs: number;
-  /** Sheen along the strands. */
-  gloss: number;
-  /** How much darker than the coat's color its roots are, and how far its tips lighten toward white. */
-  dark: number;
-  tip: number;
-  /** The hairline over the face's height, how far it drops toward the back, and a mohawk's half width (0: a full head). */
-  hairline: number;
-  back: number;
-  strip: number;
-  /** Curl amplitude and turns along the strand; absent for straight coats. */
-  curl?: number;
-  curlCycles?: number;
-};
+export type { CoatStyle } from "./gem-coats";
 
 /**
  * How each style grows. Read every frame, so the dev tuning page
  * (coat-tuner.html) can change them live.
  */
+import { GEM_COATS, type CoatStyle } from "./gem-coats/index";
+
 export const HAIR_COATS: Record<HairStyle, CoatStyle> = {
-  short: { mode: 1, length: 0.2, lie: 2.2, sway: 0.1, clump: 0, fall: 0, bangs: 1, gloss: 0.3, dark: 0.65, tip: 0.05, hairline: 0.42, back: 0.3, strip: 0 },
-  long: { mode: 1, length: 0.55, lie: 1.6, sway: 0.2, clump: 0.15, fall: 1, bangs: 0.3, gloss: 0.3, dark: 0.65, tip: 0.05, hairline: 0.42, back: 0.7, strip: 0 },
-  spiky: { mode: 1, length: 0.3, lie: 0.4, sway: 0.07, clump: 0.9, fall: 0, bangs: 1, gloss: 0.25, dark: 0.65, tip: 0.1, hairline: 0.71, back: 0, strip: 0.6 },
-  mohawk: { mode: 1, length: 0.6, lie: 0.1, sway: 0.05, clump: 0.8, fall: 0, bangs: 1, gloss: 0.25, dark: 0.6, tip: 0.08, hairline: 0.3, back: 0.7, strip: 0.32 },
-  buzz: { mode: 1, length: 0.06, lie: 0.2, sway: 0.02, clump: 0, fall: 0, bangs: 1, gloss: 0.2, dark: 0.65, tip: 0.05, hairline: 0.4, back: 0.25, strip: 0 },
-  crop: { mode: 1, length: 0.3, lie: 0.4, sway: 0.05, clump: 0.15, fall: 0, bangs: 1, gloss: 0.2, dark: 0.65, tip: 0.05, hairline: 0.55, back: 0.15, strip: 0, curl: 1, curlCycles: 2.5 },
-  fringe: { mode: 1, length: 0.33, lie: 3.5, sway: 0.1, clump: 0.1, fall: 0.2, bangs: 1, gloss: 0.3, dark: 0.65, tip: 0.05, hairline: 0.25, back: 0.1, strip: 0 },
-  bob: { mode: 1, length: 0.38, lie: 2.8, sway: 0.12, clump: 0, fall: 0.8, bangs: 0.4, gloss: 0.3, dark: 0.65, tip: 0.05, hairline: 0.4, back: 0.5, strip: 0, curl: 0.7, curlCycles: 2 },
-  page: { mode: 1, length: 0.36, lie: 4.5, sway: 0.12, clump: 0, fall: 1.3, bangs: 1, gloss: 0.35, dark: 0.65, tip: 0.05, hairline: 0.3, back: 0.9, strip: 0 },
-  mane: { mode: 1, length: 0.6, lie: 1.2, sway: 0.25, clump: 0.2, fall: 0.8, bangs: 0.22, gloss: 0.3, dark: 0.65, tip: 0.05, hairline: 0.48, back: 1.0, strip: 0, curl: 0.5, curlCycles: 2.5 },
-  plume: { mode: 1, length: 0.72, lie: 0.25, sway: 0.3, clump: 0, fall: 0, bangs: 0.75, gloss: 0.25, dark: 0.6, tip: 0.1, hairline: 0.65, back: 0, strip: 0 },
-  crest: { mode: 1, length: 0.38, lie: 0.1, sway: 0.08, clump: 0.6, fall: 0, bangs: 1, gloss: 0.25, dark: 0.6, tip: 0.08, hairline: 0.62, back: 0.1, strip: 0.22 },
-  quiff: { mode: 1, length: 0.5, lie: 0.65, sway: 0.1, clump: 0.7, fall: 0, bangs: 1, gloss: 0.3, dark: 0.6, tip: 0.08, hairline: 0.45, back: 0, strip: 0.45 },
-  halo: { mode: 1, length: 0.25, lie: 0, sway: 0.14, clump: 0, fall: 0, bangs: 1, gloss: 0.2, dark: 0.6, tip: 0.1, hairline: 0.35, back: 0.45, strip: 0 },
+  short: GEM_COATS["hair.short"].style,
+  long: GEM_COATS["hair.long"].style,
+  spiky: GEM_COATS["hair.spiky"].style,
+  mohawk: GEM_COATS["hair.mohawk"].style,
+  buzz: GEM_COATS["hair.buzz"].style,
+  crop: GEM_COATS["hair.crop"].style,
+  fringe: GEM_COATS["hair.fringe"].style,
+  bob: GEM_COATS["hair.bob"].style,
+  page: GEM_COATS["hair.page"].style,
+  mane: GEM_COATS["hair.mane"].style,
+  plume: GEM_COATS["hair.plume"].style,
+  crest: GEM_COATS["hair.crest"].style,
+  quiff: GEM_COATS["hair.quiff"].style,
+  halo: GEM_COATS["hair.halo"].style,
 };
 export const FUR_COATS: Record<FurStyle, CoatStyle> = {
-  short: { mode: 2, length: 0.16, lie: 0.3, sway: 0.35, clump: 0, fall: 0, bangs: 1, gloss: 0.15, dark: 0, tip: 0.25, hairline: 0, back: 0, strip: 0 },
-  shaggy: { mode: 2, length: 0.3, lie: 1.2, sway: 0.45, clump: 0.35, fall: 0.3, bangs: 1, gloss: 0.1, dark: 0.15, tip: 0.2, hairline: 0, back: 0, strip: 0 },
-  velvet: { mode: 2, length: 0.05, lie: 0.3, sway: 0.1, clump: 0, fall: 0, bangs: 1, gloss: 0.15, dark: 0, tip: 0.2, hairline: 0, back: 0, strip: 0 },
-  plush: { mode: 2, length: 0.23, lie: 0.3, sway: 0.3, clump: 0, fall: 0, bangs: 1, gloss: 0.15, dark: 0, tip: 0.25, hairline: 0, back: 0, strip: 0 },
-  long: { mode: 2, length: 0.48, lie: 1.2, sway: 0.35, clump: 0.25, fall: 0.5, bangs: 1, gloss: 0.1, dark: 0.15, tip: 0.2, hairline: 0, back: 0, strip: 0 },
-  flowing: { mode: 2, length: 0.62, lie: 1.5, sway: 0.45, clump: 0.2, fall: 0.55, bangs: 1, gloss: 0.1, dark: 0.15, tip: 0.2, hairline: 0, back: 0, strip: 0 },
+  short: GEM_COATS["fur.short"].style,
+  shaggy: GEM_COATS["fur.shaggy"].style,
+  velvet: GEM_COATS["fur.velvet"].style,
+  plush: GEM_COATS["fur.plush"].style,
+  long: GEM_COATS["fur.long"].style,
+  flowing: GEM_COATS["fur.flowing"].style,
 };
 
 /** How far a coat stands above the crown, in body units: where a perched hat sits on it. */

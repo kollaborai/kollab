@@ -1781,6 +1781,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     color={nextGem.color}
                     state={busy ? "working" : "idle"}
                     live
+                    animationPriority="active"
                     season="auto"
                     follow
                     size={112}

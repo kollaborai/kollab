@@ -6,6 +6,8 @@
  * the hero gem.
  */
 
+import { GEM_EYES } from "./gem-eyes/index";
+
 export type EyeStyle =
   | "pill"
   | "dot"
@@ -503,6 +505,11 @@ export function drawFace(f: FaceFrame) {
 }
 
 function drawEye(f: FaceFrame, ex: number, ey: number, side: -1 | 0 | 1, k: number, m: FaceMood) {
+  const variant = GEM_EYES[f.style];
+  variant.paint(() => drawEyeBuiltIn(f, ex, ey, side, k, m));
+}
+
+function drawEyeBuiltIn(f: FaceFrame, ex: number, ey: number, side: -1 | 0 | 1, k: number, m: FaceMood) {
   const { ctx, box, style } = f;
   const s = box.s;
   if (style === "pill") {

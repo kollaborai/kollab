@@ -58,6 +58,126 @@ export type ResolvedGemLook = {
   auraColor?: LookColor;
 };
 
+export type GemAppearanceRebase =
+  | { ok: true; appearance: GemAppearance }
+  | { ok: false; conflicts: string[] };
+
+type AppearancePath =
+  | { kind: "season" }
+  | { kind: "look"; key: string; field: string }
+  | { kind: "part"; key: string; character: string; slot: string };
+
+function ownValue<T = unknown>(record: object | undefined, key: string): T | undefined {
+  const values = record as Record<string, T> | undefined;
+  return values && Object.hasOwn(values, key) ? values[key] : undefined;
+}
+
+function ownOrCreate<T extends object>(record: Record<string, T>, key: string): T {
+  const existing = ownValue<T>(record, key);
+  if (existing) return existing;
+  const value = {} as T;
+  Object.defineProperty(record, key, { value, enumerable: true, configurable: true, writable: true });
+  return value;
+}
+
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, i) => sameJsonValue(value, right[i]));
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = Object.keys(leftRecord);
+  return keys.length === Object.keys(rightRecord).length && keys.every((key) => Object.hasOwn(rightRecord, key) && sameJsonValue(leftRecord[key], rightRecord[key]));
+}
+
+function valueAt(appearance: GemAppearance, path: AppearancePath): unknown {
+  if (path.kind === "season") return appearance.season;
+  const look = ownValue<GemLook>(appearance.gems, path.key);
+  if (path.kind === "look") return ownValue(look, path.field as keyof GemLook);
+  return ownValue(ownValue<Record<string, string | null>>(look?.partsByCharacter, path.character), path.slot);
+}
+
+function writeValue(appearance: GemAppearance, path: AppearancePath, value: unknown): void {
+  if (path.kind === "season") {
+    if (value === undefined) delete appearance.season;
+    else appearance.season = value as string;
+    return;
+  }
+  const gems = (appearance.gems ??= {});
+  const look = ownOrCreate(gems, path.key);
+  if (path.kind === "look") {
+    if (value === undefined) delete look[path.field as keyof GemLook];
+    else Object.defineProperty(look, path.field, { value, enumerable: true, configurable: true, writable: true });
+    return;
+  }
+  const parts = (look.partsByCharacter ??= {});
+  const characterParts = ownOrCreate(parts, path.character);
+  if (value === undefined) delete characterParts[path.slot];
+  else characterParts[path.slot] = value as string | null;
+  if (!Object.keys(characterParts).length) delete parts[path.character];
+  if (!Object.keys(parts).length) delete look.partsByCharacter;
+}
+
+function appearancePaths(base: GemAppearance, draft: GemAppearance): AppearancePath[] {
+  const paths: AppearancePath[] = [{ kind: "season" }];
+  const keys = new Set([...Object.keys(base.gems ?? {}), ...Object.keys(draft.gems ?? {})]);
+  for (const key of keys) {
+    const before = ownValue<GemLook>(base.gems, key);
+    const after = ownValue<GemLook>(draft.gems, key);
+    const fields = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})].filter((field) => field !== "partsByCharacter"));
+    for (const field of fields) paths.push({ kind: "look", key, field });
+    const characters = new Set([
+      ...Object.keys(before?.partsByCharacter ?? {}),
+      ...Object.keys(after?.partsByCharacter ?? {}),
+    ]);
+    for (const character of characters) {
+      const slots = new Set([
+        ...Object.keys(ownValue<Record<string, string | null>>(before?.partsByCharacter, character) ?? {}),
+        ...Object.keys(ownValue<Record<string, string | null>>(after?.partsByCharacter, character) ?? {}),
+      ]);
+      for (const slot of slots) paths.push({ kind: "part", key, character, slot });
+    }
+  }
+  return paths;
+}
+
+function pathLabel(path: AppearancePath): string {
+  if (path.kind === "season") return "season";
+  if (path.kind === "look") return `gems[${path.key}].${path.field}`;
+  return `gems[${path.key}].partsByCharacter[${path.character}].${path.slot}`;
+}
+
+/**
+ * Reapply only fields changed since the editor's base snapshot. Independent
+ * edits merge; edits to the same field conflict unless both chose the same value.
+ */
+export function rebaseGemAppearanceDraft(
+  base: GemAppearance,
+  draft: GemAppearance,
+  current: GemAppearance,
+): GemAppearanceRebase {
+  const paths = appearancePaths(base, draft).filter((path) => !sameJsonValue(valueAt(base, path), valueAt(draft, path)));
+  const conflicts = paths.filter((path) => {
+    const currentValue = valueAt(current, path);
+    const draftValue = valueAt(draft, path);
+    return !sameJsonValue(valueAt(base, path), currentValue) && !sameJsonValue(currentValue, draftValue);
+  });
+  if (conflicts.length) return { ok: false, conflicts: conflicts.map(pathLabel) };
+
+  const appearance: GemAppearance = {
+    ...current,
+    gems: current.gems ? structuredClone(current.gems) : undefined,
+  };
+  for (const path of paths) writeValue(appearance, path, valueAt(draft, path));
+  for (const [key, look] of Object.entries(appearance.gems ?? {})) {
+    if (!Object.keys(look).length) delete appearance.gems?.[key];
+  }
+  if (appearance.gems && !Object.keys(appearance.gems).length) delete appearance.gems;
+  return { ok: true, appearance };
+}
+
 /**
  * Whose look it is. A name repeats across folders and computers (a
  * koordinator per project), and each of those agents dresses on its own. The
