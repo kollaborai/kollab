@@ -2,181 +2,227 @@
 
 Issue: #2129  
 Status: Draft  
-Owner: Engine + Web UI
+Owner: Web UI
 
 ## Problem
 
-The approved Agent Settings design (#1677) and Agent Type design (#2050) show
-MCP server and plugin selection controls. The current MCP state belongs to each
-session daemon, while plugin instances are initialized in that process. The
-settings surface must report the selected agent's actual running state without
-claiming that per-agent selection exists.
+The approved Agent Settings design (#1677) includes MCP Servers and Plugins
+tabs. The current MCP state belongs to a session daemon, and the UI needs to
+show the state of the chat that Agent Settings targets. Neither tab provides
+per-agent selection in this phase. The current plugin inventory is not a
+session's initialized plugin state, so Phase 1 does not show plugin data.
 
 ## Goal and non-goals
 
-Phase 1 adds read-only MCP Servers and Plugins tabs for the selected agent's
-session daemon. MCP rows report server name, connected or failed status, and
-tool count. Plugin rows report the plugin instances that are on in that daemon.
-Both tabs include the one-line message: **Per-agent choice is not built yet.**
-No selection fields are added, and the tabs do not write settings.
+Phase 1 adds a read-only MCP Servers tab backed by the existing session MCP
+read path. The Plugins tab contains only the note **Per-agent choice is not
+built yet.** Both tabs make that limitation explicit. Phase 1 adds no engine
+or daemon code, changes no route or snapshot, and adds no selection or write
+behavior.
 
-Phase 2 is an outline of questions only. It covers per-agent selection and the
-open points raised in reviews 1–3. This spec defines no Phase 2 contract.
-
-This spec does not change Agent Type storage or the agent definition API in
-`docs/specs/agent-types.md` and `docs/specs/agent-definition-api.md`.
+Phase 2 is a list of questions only. This spec defines no Phase 2 contract.
+Agent Type storage and the agent definition API in
+`docs/specs/agent-types.md` and `docs/specs/agent-definition-api.md` are
+unchanged.
 
 ## What people see
 
-In Agent Settings, the **MCP Servers** tab lists the MCP servers loaded by the
-selected agent's session daemon. Each row shows name, **Connected** or
-**Failed**, and tool count. Failed servers show a count of zero. Rows are
-read-only and do not expose connection settings. If no session daemon exists,
-the tab says: “Start a session to view this agent's loaded MCP servers.”
+Agent Settings' **MCP Servers** tab shows the server name and connected or not
+connected state from the response, and the tool count where the response
+provides one. A successful connected row shows its reported count, including
+zero. A not-connected row is not labeled as a confirmed failure: a failed
+attempt and a server never attempted both read as not connected, and Phase 1
+does not tell them apart. The tab does not show response error details or add
+rows from shared configuration.
 
-The **Plugins** tab lists plugin instances initialized in that session daemon,
-with status **On**. It is read-only and does not present an enabled toggle. If
-no session daemon exists, it says: “Start a session to view this agent's
-plugins.” Both tabs display the per-agent-choice message above.
+The tab shows **Start a chat with this agent to see its MCP servers.** when
+Agent Settings has no session for its target agent. While the MCP request is
+pending it shows a loading state. A successful response with no servers shows
+an empty state. A failed request shows the fixed sentence **MCP server status
+is unavailable.** The UI never inserts the response's error detail into the
+page.
 
-The approved prototype's Agent Type **MCP Servers** and **Plugin Defaults**
-groups are not implemented as editable or read-only status rows in Phase 1;
-they remain Phase 2 selection controls. The mapping below accounts for every
-MCP/plugin control in the prototype. Tools, Skills, prompt sections, and Agent
-Type assignment are outside this issue's controls and retain their #1677/#2050
-contracts.
+The **Plugins** tab shows only **Per-agent choice is not built yet.** It does
+not request or display plugin inventory or session plugin state in Phase 1.
+Both tabs show that same note, including while MCP is loading, empty, or in an
+error state.
+
+The panel target is the exact session selected when Agent Settings is opened:
+opening it from a chat uses that chat's `session_id`; opening agent properties
+for a session uses the session selected for those properties. If one agent has
+several sessions, the panel uses only the active or explicitly selected
+session that opened Agent Settings; it does not choose another session or
+combine their MCP state. `App.tsx` selects that session and passes it to
+`PanelHost`; `panel-model.ts` mounts the host on the active, unhalted session
+and otherwise supplies a sessionless setup/halt target. A target change starts
+the read for the new `session_id`; a late response for the previous target is
+ignored.
 
 | Approved prototype control | Phase 1 or Phase 2 treatment |
 | --- | --- |
-| Agent Settings **MCP Servers** tab and its sample selectable rows | Phase 1: replace sample rows with read-only rows for the selected session's loaded servers; show actual name, status, and tool count. |
-| Agent Settings **Plugins** tab and its sample selectable rows | Phase 1: replace sample rows with read-only rows for plugin instances on in the selected session daemon. |
-| Agent Type **MCP Servers** defaults group and its selectable rows | Phase 2: per-agent/type MCP selection questions; no Phase 1 control or contract. |
-| Agent Type **Plugin Defaults** group and its selectable rows | Phase 2: per-agent/type plugin selection questions; no Phase 1 control or contract. |
+| Agent Settings **MCP Servers** tab and its sample selectable rows | Phase 1: show read-only names, connected/not-connected state, and reported tool counts from the target session response. No selectable controls. |
+| Agent Settings **Plugins** tab and its sample selectable rows | Phase 1: replace sample choices with the per-agent-choice note. Plugin selection is a Phase 2 question; no plugin state is claimed. |
+| Agent Type **MCP Servers** defaults group and selectable rows | Phase 2 question; no Phase 1 control or contract. |
+| Agent Type **Plugin Defaults** group and selectable rows | Phase 2 question; no Phase 1 control or contract. |
+
+Tools, Skills, prompt sections, and Agent Type assignment retain their #1677
+and #2050 contracts and are outside this issue's controls.
 
 ## Contract
 
-### MCP session state
+### MCP session read
 
-The engine already exposes `GET /sessions/{session_id}/mcp` in
-`packages/kollabor-engine/src/kollabor_engine/routes/sessions.py`. It calls
-`session.state.get_mcp_state()`, which uses `state.get_mcp_state` over the
-daemon RPC (`kollabor/state/interface.py`, `local.py`, `handlers.py`, and
-`remote.py`). The current response reports connected servers with their tool
-count and reports other servers as disconnected with a generic error; it does
-not distinguish a failed connection from one not attempted.
+Reuse the existing `GET /sessions/{session_id}/mcp` route in
+`packages/kollabor-engine/src/kollabor_engine/routes/sessions.py:1738-1784`.
+It calls `session.state.get_mcp_state()` through `_mcp_snapshot`. The local
+state implementation at `kollabor/state/local.py:1301-1355` builds its
+snapshot from the daemon's `MCPIntegration.server_connections` and
+`tool_registry`; it does not retain failed attempts that return before a
+connection is registered. The route returns server names and connected or
+disconnected status; connected rows include `tool_count` and tool names, and
+disconnected rows include a generic error but no tool count. The tab renders
+only the name, connection state, and reported count, not tool names or error
+details.
 
-Extend this existing read path only as needed to report every MCP server
-attempted or loaded by that daemon as `{name, status, tool_count}`, where
-`status` is `connected` or `failed`, and `tool_count` is an integer (zero on
-failure). A successful initialized connection with no tools is `connected`
-with count zero. Keep the existing `servers`, `tools`, and `total_tools`
-response envelope/data; clients of the `status` field accept `failed` as the
-explicit result for a failed attempt. Use a sanitized error string only if
-needed for the existing `error` field. Never return server commands,
-arguments, environment values, or credentials.
+When a server is present in the snapshot but not connected, the route reports
+it as `disconnected`. This can describe a failed attempt or a server that was
+never attempted; Phase 1 does not distinguish those cases. The route and
+snapshot remain unchanged. In particular, do not filter or reshape this
+response: `POST /sessions/{session_id}/mcp/{server_name}/connect` in
+`sessions.py:1787-1809` and its session-panel control continue to use the
+existing snapshot contract.
 
-The status source is the session daemon's `MCPIntegration` connection and
-discovery result, not shared MCP configuration or the engine's global `/mcp`
-CRUD route. The UI may not infer that a server is loaded from its configured
-enabled value. Manifest-discovered servers are included only if that session
-daemon actually attempted or loaded them. A state RPC failure is an error
-state, not an empty server list.
+The daemon RPC already exists as `state.get_mcp_state`: it is declared by
+`kollabor/state/interface.py:206`, implemented by
+`kollabor/state/local.py:1301`, serialized by
+`kollabor/state/handlers.py:234-236` and registered at `handlers.py:933`, and
+called by `kollabor/state/remote.py:344-352`. Previously running and remote
+daemons use this existing RPC contract too; Phase 1 adds no RPC method. If the
+read fails, the MCP tab shows **MCP server status is unavailable.** and does
+not render an empty list.
 
-### Plugin session state
+### Plugins tab
 
-There is no current engine route or daemon state RPC that reports the plugin
-instances initialized in a particular session daemon. Engine `GET /plugins`
-is an inventory and does not prove which plugins the target session daemon has
-loaded. Add the smallest read-only daemon-backed path:
+Phase 1 reads no plugin endpoint and adds no plugin snapshot, RPC, or session
+route. The existing engine `GET /plugins` is inventory, not evidence of
+initialized plugin state in the target daemon. The tab shows only **Per-agent
+choice is not built yet.**
 
-- Add `PluginSnapshot` (a list of initialized plugin instance names) to
-  `kollabor/state/snapshots.py` and `get_plugin_state()` to
-  `kollabor/state/interface.py`.
-- Implement `get_plugin_state()` in `kollabor/state/local.py` from the actual
-  plugin instances installed on that daemon's LLM service prompt builder
-  (`llm_service._prompt_builder._plugin_instances`), and expose it as
-  `state.get_plugin_state` through `kollabor/state/handlers.py` and
-  `kollabor/state/remote.py`.
-- Add `GET /sessions/{session_id}/plugins` in
-  `packages/kollabor-engine/src/kollabor_engine/routes/sessions.py`. It returns
-  `{session_id, plugins:[{name,status}]}`, with `status: "on"` for each
-  initialized instance. It reads only the target session's daemon state.
+### Frontend owners
 
-The plugin list means initialized instances in that daemon; it is not a claim
-that every configured or installed plugin is active. The route returns no
-plugin configuration, commands, environment values, or credentials. Missing
-sessions return `404`; daemon read failures return `502` using the existing
-session state-route error pattern. The UI shows loading, empty, and retryable
-error states separately.
-
-### Scope and safety
+Implementation owns `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`
+for the tabs and their content, `PanelHost.tsx` for the target session and
+rendering, and `packages/kollabor-webui/frontend/src/api.ts` to reuse the
+existing `getSessionMcp` client. Any extracted tab component is also in scope.
+The existing MCP endpoint/client are at `api.ts:2025-2028`; the panel target
+and session pass-through are in `PanelHost.tsx:255` and `PanelHost.tsx:906-936`.
 
 Phase 1 performs no writes and adds no `mcp_servers` or `plugins` fields to
-`agent.json` or `type.json`. It adds no catalog, launch selection, server
-connection, or plugin enable/disable behavior. Existing MCP connection
-controls elsewhere in the session UI keep their existing contract. The new
-tabs only read state for the selected session ID.
+`agent.json` or `type.json`. It adds no catalog, launch selection, connection,
+plugin enable/disable behavior, or engine/daemon code. Existing MCP connect
+controls elsewhere in the session UI keep their existing contract.
 
 ## Scenarios
 
-- If a loaded MCP server is connected and exposes three tools, its row says
-  **Connected** and shows `3`.
-- If an MCP connection attempt failed, its row says **Failed** and shows `0`;
-  it is not presented as a configured-but-running server.
-- If an MCP server is configured but the daemon has not loaded or attempted it,
-  it does not appear as a loaded server.
-- If a plugin instance is initialized in the selected session daemon, its row
-  says **On**; a plugin merely present in engine inventory is insufficient.
-- If either daemon state read fails, the tab shows an error/retry state and
-  does not render an empty list as if the read succeeded.
-- If no daemon exists for the selected agent, the tab shows its start-session
-  message and the per-agent-choice message.
-- If an Agent Type MCP Servers or Plugin Defaults control is encountered, it is
-  tracked as a Phase 2 control and this spec provides no selection behavior.
+- If the target session response contains a connected server with three tools,
+  its row shows the server name, connected state, and `3`.
+- If a target server reads as disconnected, its row says not connected; the UI
+  does not claim whether an attempt failed or never happened.
+- If a connected server reports zero tools, its row shows connected and `0`.
+- If the response has no servers, the MCP tab shows its empty state.
+- If Agent Settings has no target session, the MCP tab shows **Start a chat
+  with this agent to see its MCP servers.**
+- If the target session changes while a read is in flight, a response for the
+  previous `session_id` is ignored.
+- If the read fails, the MCP tab shows **MCP server status is unavailable.**
+  and not the exception or response detail.
+- The Plugins tab shows **Per-agent choice is not built yet.** and no plugin
+  names or status values.
+- The existing session-panel MCP connect control still connects through its
+  current endpoint and snapshot behavior.
 
 ## Failure modes
 
-- Unknown session ID: route returns `404`.
-- Unreachable or failed daemon state RPC: route returns `502`; the UI offers
-  retry and does not substitute inventory/configuration data.
-- MCP connection failure: the row reports `failed` with zero tools; command,
-  argument, environment, and credential values are not exposed.
-- Plugin not initialized in the daemon: it is absent from the active instance
-  list; installation or engine inventory does not imply **On**.
-- Missing session daemon: show the no-session state rather than an empty
-  successful snapshot.
+- No target session: show the specified start-a-chat sentence; do not request
+  `/sessions/{id}/mcp` with an empty ID.
+- MCP request pending: show loading and retain the per-agent-choice note.
+- Successful response with no servers: show empty state, distinct from error.
+- MCP route or daemon read failure: show the fixed unavailable sentence,
+  without rendering response error details or pretending the read was empty.
+- Response arrives after target switching: ignore it unless its target still
+  matches the current session.
+- A server has a failed connection attempt or was never attempted: report only
+  the current disconnected/not-connected state; Phase 1 cannot distinguish
+  the cases.
 
 ## Decisions
 
-- **Read-only Phase 1 — feature lead, round-four brief:** limit this spec to
-  actual daemon state because prior rounds found selection unsafe to specify
-  without broader daemon-start changes.
-- **MCP state source — existing engine and daemon contract:** extend
-  `GET /sessions/{id}/mcp` and `state.get_mcp_state`; the existing global `/mcp`
-  route reports configuration, not session state.
-- **Plugin state source — feature lead, round-four brief:** add the smallest
-  read-only daemon state RPC and session route because existing `GET /plugins`
-  reports engine inventory, not the session daemon's initialized instances.
-- **Selection controls — feature lead, round-four brief:** Agent Type defaults
-  and any write/select behavior are Phase 2 questions; this spec defines no
-  selection contract.
+- **Phase 1 scope — feature lead, round-five brief:** use existing state only;
+  adding daemon state would require lifecycles for failure attempts, plugin
+  instances, old daemons, and remote daemons, which are outside this phase.
+- **MCP source — existing engine/daemon contract:** reuse the session MCP route
+  and RPC without changing them, keeping the existing session connect control
+  contract intact.
+- **Plugin display — feature lead, round-five brief:** show no plugin data
+  until per-agent plugin choice and authoritative plugin state are designed.
 
 ## Test plan
 
 No tests are run for this specification-only change. During implementation,
-write and first run the red-first file
-`tests/unit/test_issue_2129_readonly_state.py`. Cover the existing MCP read
-path's connected and failed rows, tool counts, no command/argument/environment
-or credential disclosure, plugin instance status from the session daemon,
-engine inventory differing from daemon instances, missing session, daemon RPC
-failure, and UI loading/empty/error/read-only states for both tabs.
+write and first run the red-first frontend test file
+`packages/kollabor-webui/frontend/tests/agent-settings-mcp-2129.test.tsx`.
+It covers each state below, the target switching rule, and ignoring a stale
+response for the previous target. It also verifies that both tabs show the
+per-agent-choice note and that neither tab exposes selection or write controls.
 
-**Done when:** `GET /sessions/{id}/mcp` and the corresponding state RPC report
-actual daemon-loaded MCP names, connected/failed status, and tool counts;
-`GET /sessions/{id}/plugins` and its daemon RPC report actual initialized
-instances; the two tabs render those read-only results for the selected agent,
-show the one-line Phase 2 message, and expose no selection/write controls; and
-all failures remain distinguishable from empty state.
+- **No session:** verify the MCP start-a-chat sentence and no session request.
+- **Loading:** verify loading appears while the MCP request is pending and the
+  note appears on both tabs.
+- **Empty:** verify a successful connected-session response with no servers
+  shows empty state, distinct from loading and error.
+- **Error:** verify one fixed unavailable sentence is shown and the server's
+  error detail is absent from the page.
+- **Per-agent-choice note:** verify the exact note appears on both tabs in all
+  MCP states and is the only content of the Plugins tab.
+- **Target switch/stale response:** verify the new session is queried and a
+  reply for the previous target cannot replace its result.
+- **Read-only rows:** verify MCP names, connection state and returned counts
+  render without selectable controls.
+
+**Live proof:** use a scratch engine and open Agent Settings for an agent with
+a running chat whose MCP setup includes one connected server and one failed
+connection. Record the MCP Servers and Plugins tab contents for each; confirm
+the MCP result reflects the current route (including that failure and a
+never-attempted server are not distinguished) and the Plugins tab shows only
+the note. Confirm the session panel's MCP connect control still works.
+
+A tmux spec does not apply because this is a web UI-only change: the target
+screen and interactions run in the web frontend, not the terminal UI. Record
+the scratch-engine session ID, the response/tab observations, and the connect
+control result. Sweep the session panel MCP controls and Agent Settings tabs
+for regressions.
+
+**Done when — no session:** the MCP tab shows the exact start-a-chat sentence
+and issues no MCP request without a target session.
+
+**Done when — loading:** the MCP tab has a distinct loading state while the
+read is pending and both tabs show the per-agent-choice note.
+
+**Done when — empty:** a successful target-session response with no servers
+shows an empty state distinct from loading and error.
+
+**Done when — error:** a failed read shows only **MCP server status is
+unavailable.**, never the response's error detail, and does not look empty.
+
+**Done when — note:** both tabs display **Per-agent choice is not built yet.**;
+the Plugins tab contains no plugin data or controls.
+
+**Done when — switching:** changing target sessions loads the new target and
+ignores stale responses from the previous target.
+
+**Done when — read-only MCP:** rows show only response-backed server name,
+connected/not-connected state, and reported tool count; no selection/write
+control is present and the existing connect control still works.
 
 ## Docs and changelog fragment
 
@@ -186,8 +232,8 @@ implementation PR that changes user-visible behavior adds
 
 ## Open questions — Phase 2 outline only
 
-Each line is an unresolved question for a future per-agent selection spec; no
-answer or selection contract is defined here.
+Each item is an unresolved question for future per-agent selection and plugin
+state work; no answer or selection contract is defined here.
 
 - **Review 1, finding 1:** What session context, canonical plugin IDs, and
   state-isolation model must plugin hooks and other entry points use, and which
@@ -246,20 +292,35 @@ answer or selection contract is defined here.
   successful zero-tool connections from failures and defines timeout,
   cancellation, cleanup, and CLI behavior?
 - **Review 3, finding 4:** How does plugin status authoritatively describe the
-  target daemon's initialized instances, startup errors, unavailable state, and
-  changes after launch?
+  target daemon's initialized instances, startup errors, unavailable state,
+  and changes after launch?
 - **Review 3, finding 5:** What precedence and user-visible outcomes apply
   when process-wide MCP is disabled with inherited, empty, or nonempty
   selection?
-- **Review 3, finding 6:** How are MCP commands, arguments, environment values,
-  credentials, snapshots, events, logs, RPC access, storage permissions, and
-  cleanup protected throughout launch, failure, adoption, and shutdown?
+- **Review 3, finding 6:** How are MCP commands, arguments, environment
+  values, credentials, snapshots, events, logs, RPC access, storage
+  permissions, and cleanup protected throughout launch, failure, adoption,
+  and shutdown?
 - **Review 3, finding 7:** What exact stored/effective/source/unavailable
   fields distinguish no type, type inheritance, workspace fallback, explicit
   empty, and stale values?
 - **Review 3, finding 8:** How do catalog and launch share resolution rules
   for malformed files, invalid entries, missing executables, and project
   overrides of global definitions?
-- **Review 3, finding 9:** Which named tests and done-when evidence prove
-  untyped-agent behavior, both editor surfaces, stale restore, readiness,
-  disabled MCP, and secret redaction?
+- **Review 3, finding 9:** Which named tests and acceptance prove untyped-agent
+  behavior, both editor surfaces, stale restore, readiness, disabled MCP, and
+  secret redaction?
+- **Review 4, finding 1:** What authoritative per-attempt MCP runtime state
+  must selection expose for pending discovery, success, failure, retry,
+  reload, and removal, given the current read path cannot distinguish failed
+  from never-attempted servers?
+- **Review 4, finding 3:** How should per-agent selection identify a target
+  session, handle several sessions for one agent, and distinguish no session
+  from a stopped or unreachable daemon?
+- **Review 4, finding 4:** What unsupported/old-daemon detection and user
+  behavior must plugin state support for local, remote, and adopted daemons?
+- **Review 4, finding 5:** Which MCP/plugin fields and error paths are safe to
+  expose, and how are raw exceptions and untrusted server/tool strings handled?
+- **Review 4, finding 6:** What authoritative plugin identity, alias
+  deduplication, pre-initialization, and initialization-failure states are
+  required for per-agent plugin selection?
