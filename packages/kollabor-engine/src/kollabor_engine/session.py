@@ -1275,6 +1275,7 @@ class EngineSession:
         messages: list[Dict[str, Any]],
         *,
         expected_active_request_ids: tuple[str, ...],
+        input_source: str | None = None,
         on_attempt: Any = None,
         on_admission: Any = None,
     ) -> Dict[str, Any]:
@@ -1296,12 +1297,14 @@ class EngineSession:
                 "reason": "force_send_unavailable",
                 "results": [],
             }
-        result = await submit(
-            messages,
-            expected_active_request_ids=expected_active_request_ids,
-            on_attempt=on_attempt,
-            on_admission=on_admission,
-        )
+        batch_kwargs = {
+            "expected_active_request_ids": expected_active_request_ids,
+            "on_attempt": on_attempt,
+            "on_admission": on_admission,
+        }
+        if input_source is not None:
+            batch_kwargs["input_source"] = input_source
+        result = await submit(messages, **batch_kwargs)
         if not isinstance(result, dict):
             raise TypeError("state.send_message_batch expected a result dict")
         return result
@@ -1339,45 +1342,6 @@ class EngineSession:
             raise ValueError(str(result["error"]))
         if result.get("recorded"):
             await self.refresh_history(notify=True)  # open windows hear the new row
-        return result
-
-    async def send_message_batch(
-        self,
-        messages: list[Dict[str, Any]],
-        *,
-        expected_active_request_ids: tuple[str, ...],
-        input_source: str | None = None,
-        on_attempt: Any = None,
-        on_admission: Any = None,
-    ) -> Dict[str, Any]:
-        """Admit a trusted Send Now batch after its captured native turn settles."""
-        if not self.alive:
-            return {
-                "accepted": False,
-                "complete": False,
-                "accepted_count": 0,
-                "reason": "session_unavailable",
-                "results": [],
-            }
-        submit = getattr(self.state, "send_message_batch", None)
-        if not callable(submit):
-            return {
-                "accepted": False,
-                "complete": False,
-                "accepted_count": 0,
-                "reason": "force_send_unavailable",
-                "results": [],
-            }
-        batch_kwargs = {
-            "expected_active_request_ids": expected_active_request_ids,
-            "on_attempt": on_attempt,
-            "on_admission": on_admission,
-        }
-        if input_source is not None:
-            batch_kwargs["input_source"] = input_source
-        result = await submit(messages, **batch_kwargs)
-        if not isinstance(result, dict):
-            raise TypeError("state.send_message_batch expected a result dict")
         return result
 
     def cancel_turn(self, voice_turn_id: str | None = None) -> None:
