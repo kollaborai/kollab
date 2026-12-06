@@ -169,6 +169,23 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "reviewer-copy", scope: "project", workspace: "/work" });
   });
 
+  it("hides its toast after six seconds, as the design does", async () => {
+    api.getAgentDefinition.mockResolvedValueOnce(definition(null));
+    await render();
+    await click("Researcher");
+    vi.useFakeTimers();
+    try {
+      await click("Use For coder");
+      expect(host.textContent).toContain("Using Researcher For coder");
+      await act(async () => { vi.advanceTimersByTime(5_900); });
+      expect(host.textContent).toContain("Using Researcher For coder");
+      await act(async () => { vi.advanceTimersByTime(200); });
+      expect(host.textContent).not.toContain("Using Researcher For coder");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the type counts true after Use For", async () => {
     api.listAgentTypes
       .mockResolvedValueOnce({ types: [{ ...oldType, agents: 2 }, { ...otherType, agents: 4 }], count: 2 })

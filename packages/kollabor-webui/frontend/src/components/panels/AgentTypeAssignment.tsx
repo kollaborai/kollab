@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { useTimedToast } from "@/hooks/use-timed-toast";
 import { AgentTypeFields, type AgentTypeDraft } from "./AgentTypes";
 import type { ChoiceRow } from "./ChoiceList";
 
@@ -46,7 +47,7 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
-  const [toast, setToast] = useState<{ message: string; undo: () => Promise<void> } | null>(null);
+  const [toast, setToast] = useTimedToast<{ message: string; undo: () => Promise<void> }>();
 
   const load = useCallback(async () => {
     setLoading(true);
