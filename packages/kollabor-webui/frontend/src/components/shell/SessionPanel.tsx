@@ -685,7 +685,7 @@ export function SessionPanel({
           </Button>
         </MenuHoverCard>
         <MenuHoverCard card={MENU_CARDS.context}>
-          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
+          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
         </MenuHoverCard>
       </div>
     </div>
