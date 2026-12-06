@@ -28,10 +28,10 @@ async def test_room_sync_updates_healthy_sibling_while_disconnect_stalls(monkeyp
     state.rooms = {"room": {"a": slow, "b": healthy}}
     state.connections = {slow, healthy}
     state.room_snapshots = {}
+    state._room_sync_locks = {}
+    state._peer_update_semaphore = asyncio.Semaphore(32)
     state.config = SimpleNamespace(node_id="node")
-    state.backend = SimpleNamespace(
-        list_room=lambda _room: _records(),
-    )
+    state.backend = SimpleNamespace()
     state.linked_entries = _empty_links
 
     disconnected = asyncio.Event()
@@ -80,12 +80,37 @@ async def test_disconnect_peer_caps_websocket_close_at_one_second():
     state.release = _release_peer
     peer = PeerConnection(StalledSocket(), "127.0.0.1")
 
-    await relay_service._disconnect_peer(state, peer)
+    await asyncio.wait_for(relay_service._disconnect_peer(state, peer), timeout=2)
     assert closing.is_set()
 
 
-async def _records():
-    return [PeerRecord("a", "session-a", "node", "a")], []
+@pytest.mark.asyncio
+async def test_backend_health_keeps_its_ten_second_cadence(monkeypatch):
+    state = object.__new__(RelayState)
+    state.shutting_down = False
+    checks = 0
+    delays = []
+    real_sleep = asyncio.sleep
+
+    async def health():
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            state.shutting_down = True
+        return True
+
+    async def advance_clock(delay):
+        delays.append(delay)
+        await real_sleep(0)
+
+    state.backend = SimpleNamespace(health=health)
+    monkeypatch.setattr(relay_service.asyncio, "sleep", advance_clock)
+
+    await state._maintain_health()
+
+    assert checks == 2
+    assert len(delays) == 2
+    assert delays[0] == pytest.approx(10, abs=1e-3)
 
 
 async def _empty_links(_key: str, _room_keys: frozenset[str]):
