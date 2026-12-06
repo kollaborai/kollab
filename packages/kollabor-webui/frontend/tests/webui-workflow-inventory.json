@@ -480,9 +480,9 @@
       ]
     },
     {
-      "name": "What\u2019s New dialog",
+      "name": "What’s New dialog",
       "controls": [
-        "open What\u2019s New",
+        "open What’s New",
         "release links",
         "close"
       ],
