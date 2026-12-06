@@ -21,6 +21,19 @@ _MAX_TEXT_BYTES = 64 * 1024
 _RETAINED_VERSIONS = 20
 
 
+def _below(root: Path, name: str) -> Path:
+    """``<root>/<name>``, refused unless it is exactly one level below ``root``.
+
+    Slugs, section ids and providers are already validated; this lexical check is the second guard
+    (and the one CodeQL's path-injection query recognizes). Symlink checks run on the returned path.
+    """
+    base = os.path.join(os.path.abspath(root), "")
+    path = os.path.abspath(os.path.join(base, name))
+    if not path.startswith(base) or os.path.dirname(path) != base[:-1]:
+        raise ValueError(f"invalid agent type path name: {name!r}")
+    return Path(path)
+
+
 class AgentTypeConflictError(ValueError):
     """The requested base version is no longer current."""
 
@@ -52,7 +65,7 @@ class AgentTypeStore:
             raise ValueError("invalid agent type slug")
         if self.root.is_symlink():
             raise ValueError("agent type root cannot be a symlink")
-        path = self.root / slug
+        path = _below(self.root, slug)
         if path.is_symlink():
             raise ValueError("agent type path cannot be a symlink")
         resolved_root = self.root.resolve()
@@ -160,12 +173,12 @@ class AgentTypeStore:
             for section in normalized["sections"]:
                 section_dir = staging / "sections"
                 self._write_file(
-                    section_dir / f"{section['id']}.md",
+                    _below(section_dir, f"{section['id']}.md"),
                     self._section_text(section["title"], section["text"]).encode("utf-8"),
                 )
                 for provider, text in section["provider_variants"].items():
                     self._write_file(
-                        section_dir / f"{section['id']}@{provider}.md",
+                        _below(section_dir, f"{section['id']}@{provider}.md"),
                         self._section_text(section["title"], text).encode("utf-8"),
                     )
             self._fsync_dir(staging / "sections")
@@ -201,7 +214,7 @@ class AgentTypeStore:
             base = self.slugify(name)
             slug = base
             suffix = 2
-            while (self.root / slug).exists():
+            while _below(self.root, slug).exists():
                 slug = f"{base[: max(1, 64 - len(str(suffix)) - 1)]}-{suffix}"
                 suffix += 1
             folder = self._type_dir(slug, must_exist=False)
@@ -234,7 +247,7 @@ class AgentTypeStore:
         folder = self._type_dir(slug)
         if not isinstance(version, int) or version < 1:
             raise ValueError("invalid version")
-        snapshot = folder / "versions" / str(version)
+        snapshot = _below(folder / "versions", str(version))
         if (folder / "versions").is_symlink():
             raise ValueError("versions directory cannot be a symlink")
         if snapshot.is_symlink() or not snapshot.is_dir():
