@@ -58,6 +58,7 @@ def load_history_cursor_secret(path: Path | None = None) -> bytes:
             fd = os.open(key_path, os.O_RDONLY | nofollow)
         else:
             with os.fdopen(fd, "wb") as key_file:
+                fd = -1
                 key_file.write(secret)
                 key_file.flush()
                 os.fsync(key_file.fileno())
@@ -71,7 +72,9 @@ def load_history_cursor_secret(path: Path | None = None) -> bytes:
             os.fchmod(fd, 0o600)
         else:
             os.chmod(key_path, 0o600)
-        with os.fdopen(fd, "rb") as key_file:
+        key_file = os.fdopen(fd, "rb")
+        fd = -1
+        with key_file:
             secret = key_file.read(33)
         if len(secret) != 32:
             raise RuntimeError(
@@ -79,11 +82,9 @@ def load_history_cursor_secret(path: Path | None = None) -> bytes:
             )
         return secret
     finally:
-        # fdopen closes it on the successful read path; close on validation errors.
-        try:
+        # fdopen owns the descriptor after transfer; close only before transfer.
+        if fd >= 0:
             os.close(fd)
-        except OSError:
-            pass
 
 
 def _get_cursor_secret() -> bytes:
@@ -293,24 +294,35 @@ def _truncated_message(
     page-too-large error; ``resolve_history_output`` serves the original
     content for every role.
     """
-    message = _copy_for_page(history[index])
-    content = history[index].get("content", "")
+    source = history[index]
+    content = source.get("content", "")
     content_bytes = (
         content.encode("utf-8")
         if isinstance(content, str)
         else _canonical_bytes(content)
     )
-    preview = content_bytes[:HISTORY_TOOL_OUTPUT_PREVIEW_BYTES].decode(
-        "utf-8", "ignore"
+    preview = content_bytes[:HISTORY_TOOL_OUTPUT_PREVIEW_BYTES].decode("utf-8", "ignore")
+    shown = "tool output" if _is_tool_result_message(source) else "message"
+    message = copy.deepcopy(
+        {key: value for key, value in source.items() if key not in {"content", "metadata"}}
     )
-    shown = "tool output" if _is_tool_result_message(history[index]) else "message"
     message["content"] = (
         preview
         + f"\n\n[Showing the first {HISTORY_TOOL_OUTPUT_PREVIEW_BYTES // 1024} KB"
         f" of this {shown}.]"
     )
-    metadata = message.get("metadata")
-    metadata = dict(metadata) if isinstance(metadata, dict) else {}
+    source_metadata = source.get("metadata")
+    metadata = _metadata_without_diffs(source_metadata) if isinstance(source_metadata, dict) else {}
+    metadata = {
+        key: value
+        for key, value in metadata.items()
+        if key not in _HISTORY_HEAVY_METADATA_KEYS
+    }
+    for key in _HISTORY_HEAVY_METADATA_KEYS:
+        value = source_metadata.get(key) if isinstance(source_metadata, dict) else None
+        if isinstance(value, list) and value:
+            metadata[f"{key}_dropped"] = len(value)
+    metadata = copy.deepcopy(metadata)
     metadata["history_output_truncated"] = True
     metadata["history_output_bytes"] = len(content_bytes)
     metadata["history_output_ref"] = _encode_cursor(
@@ -327,6 +339,8 @@ def _response(
     start: int,
     end: int,
     base_payload: dict[str, Any],
+    older_cursor: str | None,
+    newer_cursor: str,
 ) -> dict[str, Any]:
     result = dict(base_payload)
     result.update(
@@ -337,10 +351,8 @@ def _response(
             "start_index": start,
             "end_index": end,
             "has_more_older": start > 0,
-            "older_cursor": (
-                _page_cursor(session_id, history, start) if start > 0 else None
-            ),
-            "newer_cursor": _page_cursor(session_id, history, end),
+            "older_cursor": older_cursor,
+            "newer_cursor": newer_cursor,
             "has_more_newer": end < len(history),
         }
     )
@@ -380,6 +392,31 @@ def build_history_page(
     original = history
     base = dict(base_payload or {})
 
+    def encoded_page_size(start: int, message_bytes: int, message_count: int) -> int:
+        older_cursor = (
+            _encode_cursor(session_id, "page", start, "0" * 64) if start > 0 else None
+        )
+        envelope = dict(base)
+        envelope.update(
+            {
+                "session_id": session_id,
+                "history": [],
+                "total_messages": len(original),
+                "start_index": start,
+                "end_index": page_end,
+                "has_more_older": start > 0,
+                "older_cursor": older_cursor,
+                "newer_cursor": newer_cursor,
+                "has_more_newer": page_end < len(original),
+            }
+        )
+        return (
+            len(_canonical_bytes(envelope))
+            - 2
+            + message_bytes
+            + max(0, message_count - 1)
+        )
+
     if after:
         start, _ = _decode_cursor(after, session_id, "page", original)
         # On cache refresh the caller needs the latest slice of new messages,
@@ -387,8 +424,10 @@ def build_history_page(
         # appended pages remain reachable through the returned before cursor.
         minimum_start = max(start, len(original) - page_limit)
         page_end = len(original)
+        newer_cursor = _page_cursor(session_id, original, page_end)
         page_start = page_end
         reversed_selected: list[dict[str, Any]] = []
+        selected_bytes = 0
         for index in range(len(original) - 1, minimum_start - 1, -1):
             if len(reversed_selected) >= page_limit:
                 break
@@ -396,21 +435,21 @@ def build_history_page(
                 session_id, original, index, tool_output_preview
             )
             next_start = index
-            proposed = list(reversed(reversed_selected + [candidate]))
-            body = _response(session_id, original, proposed, next_start, page_end, base)
-            if len(_canonical_bytes(body)) > byte_limit:
+            candidate_bytes = len(_canonical_bytes(candidate))
+            proposed_bytes = selected_bytes + candidate_bytes
+            proposed_count = len(reversed_selected) + 1
+            if encoded_page_size(next_start, proposed_bytes, proposed_count) > byte_limit:
                 if not reversed_selected:
                     candidate = _truncated_message(session_id, original, index)
-                    body = _response(
-                        session_id, original, [candidate], next_start, page_end, base
-                    )
-                if len(_canonical_bytes(body)) > byte_limit:
+                    candidate_bytes = len(_canonical_bytes(candidate))
+                if encoded_page_size(next_start, candidate_bytes, 1) > byte_limit:
                     if not reversed_selected:
                         raise HistoryPageTooLarge(
                             "One history message exceeds the page byte cap."
                         )
                     break
             reversed_selected.append(candidate)
+            selected_bytes += candidate_bytes
             page_start = next_start
         selected = list(reversed(reversed_selected))
     else:
@@ -419,8 +458,10 @@ def build_history_page(
             if before is None
             else _decode_cursor(before, session_id, "page", original)[0]
         )
+        newer_cursor = _page_cursor(session_id, original, page_end)
         indexes = range(page_end - 1, -1, -1)
         reversed_selected: list[dict[str, Any]] = []
+        selected_bytes = 0
         page_start = page_end
         for index in indexes:
             if len(reversed_selected) >= page_limit:
@@ -429,27 +470,21 @@ def build_history_page(
                 session_id, original, index, tool_output_preview
             )
             next_start = index
-            body = _response(
-                session_id,
-                original,
-                list(reversed(reversed_selected + [candidate])),
-                next_start,
-                page_end,
-                base,
-            )
-            if len(_canonical_bytes(body)) > byte_limit:
+            candidate_bytes = len(_canonical_bytes(candidate))
+            proposed_bytes = selected_bytes + candidate_bytes
+            proposed_count = len(reversed_selected) + 1
+            if encoded_page_size(next_start, proposed_bytes, proposed_count) > byte_limit:
                 if not reversed_selected:
                     candidate = _truncated_message(session_id, original, index)
-                    body = _response(
-                        session_id, original, [candidate], next_start, page_end, base
-                    )
-                if len(_canonical_bytes(body)) > byte_limit:
+                    candidate_bytes = len(_canonical_bytes(candidate))
+                if encoded_page_size(next_start, candidate_bytes, 1) > byte_limit:
                     if not reversed_selected:
                         raise HistoryPageTooLarge(
                             "One history message exceeds the page byte cap."
                         )
                     break
             reversed_selected.append(candidate)
+            selected_bytes += candidate_bytes
             page_start = next_start
         selected = list(reversed(reversed_selected))
 
@@ -457,7 +492,19 @@ def build_history_page(
         # An exhausted cursor is a valid empty page; the cursor itself has
         # already passed signature and snapshot validation.
         pass
-    result = _response(session_id, original, selected, page_start, page_end, base)
+    older_cursor = (
+        _page_cursor(session_id, original, page_start) if page_start > 0 else None
+    )
+    result = _response(
+        session_id,
+        original,
+        selected,
+        page_start,
+        page_end,
+        base,
+        older_cursor,
+        newer_cursor,
+    )
     if len(_canonical_bytes(result)) > byte_limit:
         raise HistoryPageTooLarge("History page metadata exceeds the byte cap.")
     return result
