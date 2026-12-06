@@ -161,30 +161,27 @@ def test_type_tool_and_skill_defaults_apply_only_when_agent_omits_fields(tmp_pat
     assert specs == [["type-skill"]]
 
 
-def test_cached_agent_picks_up_published_type_defaults(tmp_path, monkeypatch):
-    write_type(tmp_path)
+def test_cached_agent_picks_up_published_type_defaults(tmp_path):
+    write_type(tmp_path, skills=["code-review"])
     root = tmp_path / ".kollab" / "agents"
     write_agent(root, metadata={"type": "analyst"})
     manager = AgentManager(project_path=tmp_path)
     assert manager.set_active_agent("writer")
     initial = manager.get_active_agent()
     assert initial is not None and initial.tools == ["type-tool"]
+    assert list(initial.skills) == ["code-review"]
     assert (get_config_directory() / "agent_metadata.cache").is_file()
 
     store = AgentTypeStore(tmp_path / ".kollab" / "agent-types")
     current = store.get("analyst")
-    current.update(base_version=1, tools=["new-tool"], skills=["new-skill"])
+    current.update(base_version=1, tools=["new-tool"], skills=["debugging"])
     store.save("analyst", current)
 
     reloaded = AgentManager(project_path=tmp_path).get_agent("writer")
 
     assert reloaded is not None
     assert reloaded.tools == ["new-tool"]
-    resolved = []
-    monkeypatch.setattr(reloaded, "load_skill", lambda name: resolved.append(name))
-    # Skill names are resolved during Agent.from_directory; a cache reload must
-    # also carry the newly published assignment into its cached Skill objects.
-    assert reloaded.skills == {}
+    assert list(reloaded.skills) == ["debugging"]
     assert reloaded.agent_type == "analyst"
 
 
@@ -203,19 +200,31 @@ def test_typed_agent_gets_second_render_and_keeps_section_bodies_raw(tmp_path):
             self.active = active
 
         def get_system_prompt(self, **kwargs):
-            return self.typed_prompt
+            prompt = self.typed_prompt
+            prefix = kwargs.get("type_section_placeholder_prefix")
+            if prefix:
+                for index, body in enumerate(
+                    getattr(self.active, "type_section_bodies", [])
+                ):
+                    prompt = prompt.replace(body, f"{prefix}{index}__")
+            return prompt
 
         def get_active_agent(self):
             return self.active
 
     def render(prompt, **kwargs):
         active_profile = kwargs["profile_manager"].get_active_profile()
-        return prompt.replace('<trender type="active_llm" />', active_profile.name)
+        return prompt.replace('<trender type="active_llm" />', active_profile.name).replace(
+            '<trender type="include" path="x" />', "EXPANDED INCLUDE"
+        )
 
     config = SimpleNamespace(get=lambda key, default=None: False)
     active = SimpleNamespace(directory=tmp_path, type_snapshot_loaded=True, type_section_bodies=[])
     typed_no_sections = Agents('ROLE\n<trender type="active_llm" />\n', active)
-    untyped = Agents('ROLE\n<trender type="active_llm" />\n', SimpleNamespace(directory=tmp_path, type_snapshot_loaded=False))
+    untyped = Agents(
+        'ROLE\n<trender type="active_llm" />\n',
+        SimpleNamespace(directory=tmp_path, type_snapshot_loaded=False),
+    )
     utils = {"render_system_prompt": render}
 
     typed_prompt = SystemPromptBuilder(config, typed_no_sections, utils, Profiles()).build()
