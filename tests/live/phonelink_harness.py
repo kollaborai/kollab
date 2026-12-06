@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import web
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from kollabor_engine import phone_link
 from kollabor_engine.phone_link import PhoneLink
@@ -48,6 +48,8 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
 
     engine = FastAPI()
     synthetic_session_id = "synthetic-phone-history"
+    terminal_token = secrets.token_urlsafe(32)
+    phone_link.get_token = lambda: terminal_token
     tool_output = (
         "SYNTHETIC_TOOL_OUTPUT_START"
         + "x" * 90_000
@@ -99,6 +101,8 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
         "chat_stream_starts": [],
         "row_reads": [],
         "tool_output_reads": [],
+        "terminal_opens": 0,
+        "terminal_active": 0,
     }
     @engine.get("/sessions")
     async def sessions():
@@ -109,6 +113,7 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
                 "history_length": len(synthetic_rows),
                 "updated_at": "2026-01-01T00:00:00Z",
                 "active": False,
+                "workspace": str(scratch),
             }],
             "network": {"device": "scratch", "remote": []},
             "offline": [],
@@ -228,6 +233,40 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
                 yield ": keepalive\n\n"
                 await asyncio.sleep(1)
         return StreamingResponse(events(), media_type="text/event-stream")
+
+    @engine.get("/sessions/{session_id}/code/terminal/env")
+    async def terminal_env(session_id: str):
+        return {
+            "success": True,
+            "data": {"count": 0, "shell": "zsh", "hidden": {"secret": [], "kollab": [], "denied": []}},
+        }
+
+    @engine.websocket("/sessions/{session_id}/code/terminal")
+    async def terminal(ws: WebSocket, session_id: str):
+        await ws.accept()
+        auth = await ws.receive_json()
+        if session_id != synthetic_session_id or auth != {"type": "auth", "token": terminal_token}:
+            await ws.close(code=4401)
+            return
+        opened = False
+        try:
+            while True:
+                request = await ws.receive_json()
+                if request.get("type") == "open" and not opened:
+                    opened = True
+                    metrics["terminal_opens"] += 1
+                    metrics["terminal_active"] += 1
+                    label = f"phone-terminal-{metrics['terminal_opens']}"
+                    await ws.send_json({"type": "ready", "sessionId": label})
+                    await ws.send_json({"type": "output", "seq": 0, "data": f"{label} ready\r\n"})
+                elif request.get("type") == "close":
+                    await ws.close()
+                    return
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if opened:
+                metrics["terminal_active"] -= 1
 
     class ScratchVoiceBridge:
         async def send_mic(self, n, pcm):
