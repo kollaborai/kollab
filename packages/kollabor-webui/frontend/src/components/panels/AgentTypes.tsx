@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowCircleLeftFilled, ArrowDown1Filled, ArrowUp3Filled, BriefcaseFilled, Edit2Filled, LampChargeFilled, MagicStarFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { AgentType, AgentTypeEntry, AgentTypeSection, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -110,6 +110,8 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   const [newType, setNewType] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const restoreInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
 
@@ -126,7 +128,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     try {
       const [loaded, history, profileResult] = await Promise.all([
         api.getAgentType(slug, workspace), api.listAgentTypeVersions(slug),
-        api.listProfiles(workspace).catch(() => ({ profiles: [] })),
+        api.listProfiles(workspace),
       ]);
       setSelected(loaded); setDraft(editable(loaded)); setVersions(history.versions); setNewType(false);
       setProfileProviders([...new Set(profileResult.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
@@ -142,7 +144,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     setSelected(null); setDraft(null); setNewType(true); setError(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setLoading(true);
     try {
       const [result, catalog, library] = await Promise.all([
-        api.listProfiles(workspace).catch(() => ({ profiles: [] })), api.listTools(), api.listSkills(workspace),
+        api.listProfiles(workspace), api.listTools(), api.listSkills(workspace),
       ]);
       setProfileProviders([...new Set(result.profiles.map((profile) => profile.provider ? normalizeProvider(profile.provider) : "").filter(Boolean))]);
       setTools(catalog.tools.map((item) => ({ id: item.name, title: item.name, detail: item.description, icon: BriefcaseFilled })));
@@ -178,7 +180,9 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   };
 
   const restore = async (version: number) => {
-    if (!selected) return;
+    if (!selected || restoreInFlight.current) return;
+    restoreInFlight.current = true;
+    setRestoring(true);
     setError(null); setConflict(false);
     try {
       const restored = await api.restoreAgentTypeVersion(selected.slug, version, { base_version: selected.version });
@@ -187,6 +191,9 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     } catch (reason) {
       if (isConflict(reason)) setConflict(true);
       else setError(messageOf(reason));
+    } finally {
+      restoreInFlight.current = false;
+      setRestoring(false);
     }
   };
 
@@ -233,7 +240,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         </div>} />
       </section>
       {!newType ? <section className="pt-4"><div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Version History</h2><p className="text-muted-foreground mt-1 text-xs">Restore a saved version to this editor.</p></div><span className="text-muted-foreground text-xs">{versions.length} version{versions.length === 1 ? "" : "s"}</span></div>
-        {versions.map((item) => <div key={item.version} className="bg-background/70 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 last:mb-0"><span className="text-sm font-medium">Version {item.version}{item.version === selected?.version ? " · Current" : ""}</span>{item.version !== selected?.version ? <Button type="button" size="xs" variant="secondary" onClick={() => void restore(item.version)}><RotateLeftFilled className="size-3" /> Restore</Button> : null}</div>)}
+        {versions.map((item) => <div key={item.version} className="bg-background/70 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 last:mb-0"><span className="text-sm font-medium">Version {item.version}{item.version === selected?.version ? " · Current" : ""}</span>{item.version !== selected?.version ? <Button type="button" size="xs" variant="secondary" disabled={restoring} onClick={() => void restore(item.version)}><RotateLeftFilled className="size-3" /> Restore</Button> : null}</div>)}
       </section> : null}
     </div>
   );
