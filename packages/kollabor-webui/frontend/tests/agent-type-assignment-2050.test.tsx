@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
 import { AGENT_SETTINGS_TABS } from "@/components/panels/AgentSettings";
 import { AgentTypeAssignment } from "@/components/panels/AgentTypeAssignment";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 
 const oldType = {
   slug: "reviewer", name: "Reviewer", description: "Reviews changes", version: 2,
@@ -98,6 +99,16 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(host.textContent).toContain("Version 2 · Last Updated");
     expect(host.textContent).not.toContain("Last Updated Today");
     expect(host.textContent).toContain("2026");
+  });
+
+  it("draws the provider switch as the design's segmented control", async () => {
+    await render();
+    const group = host.querySelector<HTMLElement>('[role="group"][aria-label="Prompt provider variant"]');
+    expect(group).toBeTruthy();
+    for (const name of segmentedTrack.split(/\s+/).filter(Boolean)) expect(group!.classList).toContain(name);
+    const selected = [...group!.querySelectorAll("button")].find((item) => item.getAttribute("aria-pressed") === "true");
+    expect(selected?.textContent).toBe("All Providers");
+    for (const name of segmentedItem(true).split(/\s+/).filter(Boolean)) expect(selected!.classList).toContain(name);
   });
 
   it("says Today only for a type updated today", async () => {
