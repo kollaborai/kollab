@@ -89,11 +89,11 @@ async def test_installed_prompt_survives_rebuild_and_finalizes_once():
 async def test_switching_agent_clears_installed_prompt():
     old_agent = SimpleNamespace(
         name="old", description="", profile="", source="", default_skills=[],
-        active_skills=[], skills={}, system_prompt="old prompt",
+        active_skills=[], skills={}, system_prompt="old prompt", directory=Path("/tmp/old"),
     )
     new_agent = SimpleNamespace(
         name="new", description="", profile="", source="", default_skills=[],
-        active_skills=[], skills={}, system_prompt="new agent prompt",
+        active_skills=[], skills={}, system_prompt="new agent prompt", directory=Path("/tmp/new"),
     )
     manager = MagicMock()
     manager.get_active_agent.return_value = old_agent
