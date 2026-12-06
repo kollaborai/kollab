@@ -49,8 +49,9 @@ absent rather than listed as not connected. The fixed sentence **MCP server
 status is unavailable.** is for a failed HTTP or transport request, including
 a non-2xx response, network error, or malformed reply. A reply is well formed
 only when it is a JSON object whose `servers` value is an object of rows, each
-with a boolean `connected` and, when present, an integer tool count; the tab
-checks this at runtime instead of trusting the TypeScript cast in `api.ts`.
+with a `status` of `connected` or `disconnected` and, on a connected row, an
+integer `tool_count` (`sessions.py` `get_session_mcp`); the tab checks this at
+runtime instead of trusting the TypeScript cast in `api.ts`.
 Malformed daemon data that the daemon already normalizes to an empty snapshot
 arrives as a well-formed empty reply and follows the empty state. The page
 never inserts response error detail into its content.
@@ -228,8 +229,9 @@ per-agent-choice note and that neither tab exposes selection or write controls.
   Verify that a successful empty reply follows the empty state; the frontend
   cannot distinguish whether it came from no connections or an internal
   daemon read failure. Verify that invalid JSON and a 200 reply that is not a
-  well-formed envelope (no `servers`, `servers` of the wrong type, a row
-  without a boolean `connected`) show the unavailable sentence, never the
+  well-formed envelope (no `servers`, `servers` of the wrong type, a row whose
+  `status` is neither value, a connected row without an integer `tool_count`)
+  show the unavailable sentence, never the
   empty state, and never break the page.
 - **Per-agent-choice note:** verify the exact note appears on both tabs in all
   MCP states and is the only content of the Plugins tab.
