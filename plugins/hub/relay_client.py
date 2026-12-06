@@ -1151,18 +1151,16 @@ class RelayClient:
         if len(raw.encode()) > MAX_FRAME:
             raise RelayError("relay frame too large")
         async with self._send_lock:
-            for waited in (False, True):
+            while self._tokens < 1.0:
                 now = time.monotonic()
                 self._tokens = min(
                     SEND_BURST,
                     self._tokens + (now - self._token_time) * SEND_RATE_PER_SECOND,
                 )
                 self._token_time = now
-                if self._tokens >= 1:
+                if self._tokens >= 1.0:
                     break
-                if waited:
-                    raise RelayError("relay send rate limit reached")
-                # One wait, sized to refill a token: a burst is smoothed out, not dropped.
+                # Recheck after each wakeup; timers may return slightly early.
                 await asyncio.sleep((1 - self._tokens) / SEND_RATE_PER_SECOND)
             if self._ws is None or self._ws.closed:
                 raise RelayError("relay is not connected")
