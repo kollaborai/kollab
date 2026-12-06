@@ -34,10 +34,13 @@ def test_http_empty_and_non_ascii_bearer_tokens_are_unauthorized(monkeypatch, tm
 
     with TestClient(app) as client:
         empty = client.get("/sessions", headers={"Authorization": "Bearer "})
-        non_ascii = client.get("/sessions", headers={"Authorization": "Bearer café"})
+        non_ascii = client.get(
+            "/sessions", headers=[(b"authorization", b"Bearer caf\xc3\xa9")]
+        )
 
     assert empty.status_code == 401
     assert non_ascii.status_code == 401
+    assert auth.validate_token("café") is False
 
 
 def test_hub_and_terminal_websockets_reject_empty_token(monkeypatch, tmp_path):
@@ -49,13 +52,14 @@ def test_hub_and_terminal_websockets_reject_empty_token(monkeypatch, tmp_path):
     app.include_router(code.router)
 
     with TestClient(app) as client:
-        with pytest.raises(WebSocketDisconnect) as hub_error:
-            with client.websocket_connect("/ws/hub/feed"):
-                pass
+        with client.websocket_connect("/ws/hub/feed") as ws:
+            with pytest.raises(WebSocketDisconnect) as hub_error:
+                ws.receive_text()
         assert hub_error.value.code == 1008
-        with pytest.raises(WebSocketDisconnect) as terminal_error:
-            with client.websocket_connect("/sessions/s/code/terminal") as ws:
-                ws.send_json({"type": "auth", "token": ""})
+        with client.websocket_connect("/sessions/s/code/terminal") as ws:
+            ws.send_json({"type": "auth", "token": ""})
+            with pytest.raises(WebSocketDisconnect) as terminal_error:
+                ws.receive_text()
         assert terminal_error.value.code == 4401
 
 
@@ -92,3 +96,24 @@ def test_token_validation_handles_file_disappearing_after_stat(monkeypatch, tmp_
 
     monkeypatch.setattr(type(token_file), "read_bytes", original_read_bytes)
     assert os.path.exists(token_file)
+
+
+def test_invalid_tokens_reuse_disk_token_until_file_metadata_changes(
+    monkeypatch, tmp_path
+):
+    token_file = tmp_path / "engine.token"
+    token_file.write_text("valid")
+    monkeypatch.setattr(auth, "_token_file", lambda: token_file)
+    original_read_bytes = type(token_file).read_bytes
+    reads = 0
+
+    def count_reads(path):
+        nonlocal reads
+        reads += 1
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(type(token_file), "read_bytes", count_reads)
+
+    assert auth.validate_token("invalid-one") is False
+    assert auth.validate_token("invalid-two") is False
+    assert reads == 1
