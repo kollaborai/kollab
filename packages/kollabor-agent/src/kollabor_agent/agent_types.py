@@ -19,6 +19,8 @@ _FRONTMATTER_TITLE = re.compile(r"^title\s*:", re.MULTILINE)
 _MAX_SECTIONS = 100
 _MAX_TEXT_BYTES = 64 * 1024
 _RETAINED_VERSIONS = 20
+# A new type allows every tool until its tools list is narrowed (#2050).
+DEFAULT_TOOLS = ("*",)
 
 
 def _below(root: Path, name: str) -> Path:
@@ -145,7 +147,7 @@ class AgentTypeStore:
             "description": description,
             "section_order": order,
             "enabled_sections": enabled,
-            "tools": data.get("tools", []),
+            "tools": data.get("tools", list(DEFAULT_TOOLS)),
             "skills": data.get("skills", []),
             "sections": [found[key] for key in order],
         }

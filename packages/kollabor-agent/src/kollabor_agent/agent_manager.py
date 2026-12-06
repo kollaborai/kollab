@@ -713,7 +713,7 @@ class Agent:
             if type_data is not None:
                 type_version = type_data.get("version")
                 if "tools" not in config:
-                    tools = type_data.get("tools") or None
+                    tools = type_data.get("tools")
                 if "skills" not in config:
                     skill_spec = type_data.get("skills", [])
 

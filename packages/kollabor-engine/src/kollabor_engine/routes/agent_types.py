@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Query
 
 from kollabor_agent.agent_types import (
+    DEFAULT_TOOLS,
     AgentTypeConflictError,
     AgentTypeStore,
     AgentTypeValidationError,
@@ -132,7 +133,13 @@ async def create_agent_type(body: Any = Body(...)) -> dict[str, Any]:
     fields = {
         key: body[key] for key in ("section_order", "enabled_sections", "tools", "skills", "sections") if key in body
     }
-    base = source or {"section_order": [], "enabled_sections": [], "tools": [], "skills": [], "sections": []}
+    base = source or {
+        "section_order": [],
+        "enabled_sections": [],
+        "tools": list(DEFAULT_TOOLS),
+        "skills": [],
+        "sections": [],
+    }
     data = {
         key: fields.get(key, base[key]) for key in ("section_order", "enabled_sections", "tools", "skills", "sections")
     }
