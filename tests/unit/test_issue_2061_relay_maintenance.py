@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from plugins.hub import relay_service
 from plugins.hub.relay_backend import PeerRecord
 from plugins.hub.relay_service import PeerConnection, RelayState
-from tests.unit.test_relay_links import Device, NODE_ID, ORIGIN, link
+from tests.unit.test_relay_links import NODE_ID, ORIGIN, Device, link
 
 
 class _Socket:
