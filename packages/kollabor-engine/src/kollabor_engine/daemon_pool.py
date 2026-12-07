@@ -1013,6 +1013,41 @@ class DaemonPool:
         webui_owned: bool = False,
         resume_conversation_id: Optional[str] = None,
     ) -> DaemonHandle:
+        """Start a daemon while serializing lifecycle changes for its session."""
+        async with self._session_operation(session_id):
+            return await self._spawn(
+                session_id,
+                profile=profile,
+                agent=agent,
+                identity=identity,
+                workspace=workspace,
+                system_prompt=system_prompt,
+                launch_brief=launch_brief,
+                user_token=user_token,
+                solo=solo,
+                profile_env=profile_env,
+                stop_on_owner_exit=stop_on_owner_exit,
+                webui_owned=webui_owned,
+                resume_conversation_id=resume_conversation_id,
+            )
+
+    async def _spawn(
+        self,
+        session_id: str,
+        *,
+        profile: Optional[str] = None,
+        agent: Optional[str] = None,
+        identity: Optional[str] = None,
+        workspace: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        launch_brief: Optional[str] = None,
+        user_token: Optional[str] = None,
+        solo: bool = False,
+        profile_env: Optional[Dict[str, str]] = None,
+        stop_on_owner_exit: bool = False,
+        webui_owned: bool = False,
+        resume_conversation_id: Optional[str] = None,
+    ) -> DaemonHandle:
         """Start a daemon and reserve its identity only while startup is pending."""
         existing = await self._live_handle(session_id)
         if existing is not None:
