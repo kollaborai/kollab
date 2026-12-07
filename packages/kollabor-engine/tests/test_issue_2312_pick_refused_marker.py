@@ -4,8 +4,11 @@ client retries on the profile's own only for that, never for an unrelated or amb
 # ruff: noqa: F811  (the engine fixture is imported, then named as a test argument)
 import pytest
 from kollabor_engine import server  # type: ignore[import-not-found]
+from kollabor_engine.routes import sessions as sessions_routes  # type: ignore[import-not-found]
 from kollabor_engine.session import EngineSession  # type: ignore[import-not-found]
-from test_issue_2312_agent_model_persistence import FakeState, engine, start  # noqa: F401  (the fixture and helper)
+from test_issue_2312_agent_model_persistence import PROFILES, FakeState, engine, start  # noqa: F401  (the fixture and helper)
+
+from kollabor_ai import model_registry  # type: ignore[import-not-found]
 
 
 def failing(monkeypatch, exc):
@@ -25,12 +28,20 @@ async def test_a_generic_failure_with_a_chosen_pick_is_not_marked(engine, monkey
     assert server.get_session_registry() == {}
 
 
+@pytest.fixture
+def catalog(monkeypatch):
+    """The catalog facts these tests rely on, stated here so a catalog update cannot change them."""
+    monkeypatch.setattr(sessions_routes, "_retired_model", lambda profile, model: model == "retired-model")
+    levels = {"no-effort-model": [], "leveled-model": ["low", "high"]}
+    monkeypatch.setattr(model_registry, "effort_levels", lambda model: levels.get(model))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("model", "effort", "why"),
-    [("gpt-4.1", "", "retired"), ("claude-haiku-4-5", "high", "takes no")],
+    [("retired-model", "", "retired"), ("no-effort-model", "high", "takes no"), ("leveled-model", "max", "takes no")],
 )
-async def test_a_pick_the_engine_names_unlaunchable_is_marked_before_any_daemon(engine, model, effort, why):
+async def test_a_pick_the_engine_names_unlaunchable_is_marked_before_any_daemon(engine, catalog, model, effort, why):
     resp = await start(engine, profile="oai", model=model, effort=effort)
     assert resp.status_code == 409
     assert resp.json()["pick_refused"] is True and why in resp.json()["detail"]
@@ -38,8 +49,37 @@ async def test_a_pick_the_engine_names_unlaunchable_is_marked_before_any_daemon(
 
 
 @pytest.mark.asyncio
-async def test_after_a_true_refusal_one_start_on_the_profiles_own_gives_the_agent(engine):
-    refused = await start(engine, profile="oai", model="gpt-4.1")
+async def test_a_known_good_pick_is_not_refused(engine, catalog):
+    resp = await start(engine, profile="oai", model="leveled-model", effort="high")
+    assert resp.status_code == 200 and "pick_refused" not in resp.json()
+
+
+@pytest.fixture
+def no_effort_profile(monkeypatch):
+    monkeypatch.setitem(PROFILES, "noeffort", {**PROFILES["alpha"], "model": "no-effort-model"})
+
+
+@pytest.mark.asyncio
+async def test_an_effort_only_pick_is_not_checked_against_the_profiles_model(no_effort_profile, engine, catalog):
+    """With no model named, the launch model may not be the profile's (a loadout can change it), so the engine
+    cannot tell the effort is unlaunchable and does not refuse it."""
+    resp = await start(engine, profile="noeffort", effort="high")
+    assert resp.status_code == 200 and "pick_refused" not in resp.json()
+    assert engine.spawned[-1]["effort"] == "high"
+
+
+@pytest.mark.asyncio
+async def test_a_harness_that_fails_to_start_on_a_pick_is_not_marked(engine, monkeypatch):
+    """Tradeoff, on purpose: a harness takes its pick from the environment and the engine cannot judge it, so a
+    failed harness start is raised as it was. There is no fallback create for a harness."""
+    failing(monkeypatch, RuntimeError("harness exited"))
+    resp = await start(engine, profile="harness", model="opus-x", effort="max", remember=True)
+    assert resp.status_code == 503 and "pick_refused" not in resp.json()
+
+
+@pytest.mark.asyncio
+async def test_after_a_true_refusal_one_start_on_the_profiles_own_gives_the_agent(engine, catalog):
+    refused = await start(engine, profile="oai", model="retired-model")
     assert refused.json()["pick_refused"] is True
     plain = await start(engine, profile="oai")  # what the client sends once, without the pick
     assert plain.status_code == 200
