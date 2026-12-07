@@ -71,4 +71,3 @@ export function readLearnRoute(location: { pathname: string; search: string }): 
     ? { kind: "topic", topicId: requestedTopic }
     : { kind: "invalid", requestedTopic };
 }
-
