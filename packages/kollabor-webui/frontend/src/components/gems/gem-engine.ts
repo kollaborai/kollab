@@ -37,7 +37,7 @@ import {
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur";
 import { drawn } from "./gem-look";
-import { HOLDS, drawHeld, drawProps } from "./gem-props";
+import { HOLDS, drawHeld, drawKeyHands, drawProps } from "./gem-props";
 import { MODE_OF, ROUTINES, pickRoutine, routineSpan, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
 import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
 import {
@@ -167,8 +167,6 @@ type Avatar = {
   /** The working moves (frenzy, peer, ponder) as last drawn, and as they were when the activity changed, to blend from. */
   moves: Moves;
   carry: Moves;
-  /** The routine's fx drew hands last frame (they come after the laptop, so its typing hands go by this). */
-  fxHands: boolean;
   /** When the current stretch of work began. */
   busySince: number;
   /** When the dance after a long stretch of work started. */
@@ -716,7 +714,6 @@ class GemEngine {
       queuedAt: 0,
       moves: { ...NO_MOVES },
       carry: { ...NO_MOVES },
-      fxHands: false,
       busySince: now,
       danceAt: -Infinity,
       atDesk: false,
@@ -1585,18 +1582,16 @@ class GemEngine {
       drawHeld({ ...local, activity: avatar.prev, since: 10, leave: away / 0.3 });
     }
     ctx.restore();
-    // A routine drawing its own hands (a mug, a jabbing finger) puts the laptop's typing hands away, frame by frame.
-    const hands = frame.hands ?? { drawn: 0 };
-    if (hands.drawn > 0 || avatar.fxHands) frame.keyHands = false;
     drawProps(frame);
     drawEffects(frame);
-    const before = hands.drawn;
     if (play?.r.fx) {
       ctx.save();
       play.r.fx(frame, play.c);
       ctx.restore();
     }
-    avatar.fxHands = hands.drawn > before;
+    // The typing hands come last: on a frame the routine drew its own (a mug, a jabbing finger), the laptop keeps none.
+    if ((frame.hands?.drawn ?? 0) > 0) frame.keyHands = false;
+    drawKeyHands(frame);
     // What the last activity put around the gem fades out instead of vanishing.
     if (leaving && away < 0.4) drawActivityEffects({ ...frame, activity: avatar.prev, since: 10 }, 1 - away / 0.4);
     if (aura) this.auraFront(aura, avatar);

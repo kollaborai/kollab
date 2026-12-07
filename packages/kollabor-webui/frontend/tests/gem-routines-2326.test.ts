@@ -65,3 +65,33 @@ describe("a routine's hands count on its frame (#2326)", () => {
     expect(hands.drawn).toBe(2);
   });
 });
+
+describe("the laptop's typing hands (#2326)", () => {
+  it("come in their own pass, after the routine, and step aside when a routine drew hands", async () => {
+    const { drawKeyHands, drawProps } = await import("../src/components/gems/gem-props");
+    let hands = 0;
+    let handPath = false;
+    const ctx = new Proxy({ globalAlpha: 1 } as Record<string | symbol, unknown>, {
+      get: (s, k) => {
+        if (k in s) return s[k];
+        if (k === "beginPath") return () => void (handPath = false);
+        if (k === "ellipse") return (_x: number, _y: number, rx: number, ry: number) => void (handPath ||= Math.abs(rx / ry - 0.042 / 0.027) < 1e-9);
+        if (k === "fill") return () => void (handPath && (hands += 1));
+        return () => ({ addColorStop() {} });
+      },
+      set: (s, k, v) => ((s[k] = v), true),
+    });
+    const frame = (extra: object) =>
+      ({ ctx, t: 5, since: 2, seed: 1, box: { x: 0, y: 0, s: 120 }, rgb: [120, 80, 200], desk: 1, deskSide: 1, dual: 0, activity: "typing", still: false, ...extra }) as never;
+    const count = (draw: (f: never) => void, extra: object = {}) => {
+      hands = 0;
+      draw(frame(extra));
+      return hands;
+    };
+    expect(count(drawProps)).toBe(0);
+    expect(count(drawKeyHands)).toBe(2);
+    expect(count(drawKeyHands, { keyHands: false })).toBe(0);
+    // Two laptops (Super Mode): only the faced one gets hands.
+    expect(count(drawKeyHands, { dual: 1 })).toBe(2);
+  });
+});

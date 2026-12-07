@@ -253,20 +253,37 @@ function clipboard(f: FaceFrame) {
  * bounces with the typing. `desk` slides it in as the gem turns.
  */
 export function drawProps(f: FaceFrame) {
+  laptops(f, false);
+}
+
+/**
+ * The typing hands on the laptop keys. Drawn after a routine's own drawing,
+ * so a frame where the routine drew hands (a mug, a jabbing finger) skips
+ * them (`keyHands` false) and the gem never shows more than two.
+ */
+export function drawKeyHands(f: FaceFrame) {
+  laptops(f, true);
+}
+
+function laptops(f: FaceFrame, hands: boolean) {
   if (f.desk < 0.02) return;
   const side = f.deskSide ?? 1;
   const dual = f.dual ?? 0;
   if (dual < 0.02) {
-    laptop(f, side >= 0 ? 1 : -1, true, 0);
+    laptop(f, side >= 0 ? 1 : -1, true, 0, hands);
     return;
   }
   // Super mode: a laptop each side, the one it faces gets the hands.
-  laptop(f, 1, side >= 0, dual);
-  laptop(f, -1, side < 0, dual);
+  laptop(f, 1, side >= 0, dual, hands);
+  laptop(f, -1, side < 0, dual, hands);
 }
 
-/** One laptop: on the gem's right (`dir` 1) or mirrored onto its left (-1); `active` when the gem is at it; `dual` pushes it out to make room for a second. */
-function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number) {
+/**
+ * One laptop: on the gem's right (`dir` 1) or mirrored onto its left (-1);
+ * `active` when the gem is at it; `dual` pushes it out to make room for a
+ * second. `hands` draws only its typing hands (drawKeyHands), else only the laptop.
+ */
+function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number, hands: boolean) {
   const { ctx, box, t } = f;
   const s = box.s;
   const enter = (1 - f.desk) * s * 0.3 + dual * s * 0.12;
@@ -300,6 +317,20 @@ function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number) {
   if (m) ctx.translate(0, m.squash * s * 0.12);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+
+  if (hands) {
+    // Hands on the keys, fading with the laptop, tapping out of step while it
+    // types: pecking while it reads the screen, thrown up when it jerks back,
+    // then hammering.
+    if (active && f.keyHands !== false) [0.72, 0.88].forEach((u, i) => {
+      const rate = 11 + 17 * fury;
+      const lift = typing ? Math.max(0, Math.sin(t * rate + i * Math.PI)) * s * (0.02 + 0.03 * fury) : 0;
+      const raise = (m?.raise ?? 0) * s * (0.09 + 0.02 * i);
+      handAt(ctx, X(u) - raise * 0.4, baseTop - s * 0.026 - lift - raise, s, hand, -0.5 * (m?.raise ?? 0));
+    });
+    ctx.restore();
+    return;
+  }
 
   // The screen's light falling on the gem.
   const beam = ctx.createLinearGradient(hingeX, 0, X(0.45), 0);
@@ -349,16 +380,6 @@ function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number) {
   ctx.roundRect(-lt - s * 0.013, -lidLen + s * 0.03, s * 0.013, lidLen - s * 0.06, s * 0.006);
   ctx.fill();
   ctx.restore();
-
-  // Hands on the keys, fading with the laptop, tapping out of step while it
-  // types: pecking while it reads the screen, thrown up when it jerks back,
-  // then hammering.
-  if (active && f.keyHands !== false) [0.72, 0.88].forEach((u, i) => {
-    const rate = 11 + 17 * fury;
-    const lift = typing ? Math.max(0, Math.sin(t * rate + i * Math.PI)) * s * (0.02 + 0.03 * fury) : 0;
-    const raise = (m?.raise ?? 0) * s * (0.09 + 0.02 * i);
-    handAt(ctx, X(u) - raise * 0.4, baseTop - s * 0.026 - lift - raise, s, hand, -0.5 * (m?.raise ?? 0));
-  });
 
   if (typing && s >= 40) {
     // Keystrokes: code glyphs float up off the keys.
