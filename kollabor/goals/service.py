@@ -318,6 +318,7 @@ class GoalService:
             )
         if (
             auto_time_limit_s is None
+            and record.auto_time_limit_s
             and record.time_used_seconds >= record.auto_time_limit_s
         ):
             raise GoalError(
@@ -343,14 +344,18 @@ class GoalService:
                 )
             updates["token_budget"] = token_budget
         if auto_turn_limit is not None:
-            if auto_turn_limit <= record.turn_count:
+            if auto_turn_limit < 0:
+                raise GoalError("turn limit must be 0 (no limit) or positive")
+            if auto_turn_limit and auto_turn_limit <= record.turn_count:
                 raise GoalError(
                     f"turn limit {auto_turn_limit} must exceed turns "
                     f"already used ({record.turn_count})"
                 )
             updates["auto_turn_limit"] = auto_turn_limit
         if auto_time_limit_s is not None:
-            if auto_time_limit_s <= record.time_used_seconds:
+            if auto_time_limit_s < 0:
+                raise GoalError("time limit must be 0 (no limit) or positive")
+            if auto_time_limit_s and auto_time_limit_s <= record.time_used_seconds:
                 raise GoalError(
                     f"time limit {auto_time_limit_s}s must exceed active time "
                     f"already used ({record.time_used_seconds:g}s); choose a "
