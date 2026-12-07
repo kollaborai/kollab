@@ -7,6 +7,7 @@ const NOT_PHONELINK = "This is not a PhoneLink link. Copy it from Settings\u00a0
 
 const root = document.getElementById("app");
 const scanner = (command, args) => window.__TAURI_INTERNALS__.invoke("plugin:barcode-scanner|" + command, args);
+const storeBuild = document.documentElement.dataset.storeBuild === "true";
 
 let scanning = false;
 
@@ -132,7 +133,16 @@ async function openInvite(text) {
   if (!invite) return pasteScreen(String(text ?? "").trim(), NOT_PHONELINK);
   if (!(await reachable(invite.directory))) return pasteScreen(String(text).trim(), cantReach(invite.directory));
   try { localStorage.setItem(DIRECTORY, invite.directory); } catch { /* the link still opens now */ }
+  if (storeBuild) return location.replace("./index.html" + new URL(invite.url).hash);
   location.replace(invite.url);
+}
+
+function startStoreLoader() {
+  root.replaceChildren();
+  const script = document.createElement("script");
+  script.src = "./loader.js";
+  script.onerror = () => linkScreen();
+  document.head.append(script);
 }
 
 async function resume(directory) {
@@ -148,5 +158,6 @@ async function resume(directory) {
 let saved = null;
 try { saved = localStorage.getItem(DIRECTORY); } catch { /* no saved directory */ }
 const directory = launchDirectory(saved, location.search);
-if (directory) resume(directory);
+if (storeBuild && (directory || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
+else if (directory) resume(directory);
 else linkScreen();

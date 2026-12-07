@@ -1562,7 +1562,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => startPluginRuntime(api), []);
+  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
   useEffect(() =>
     setPluginHost({
       // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
