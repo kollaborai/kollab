@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ElementType } f
 import {
   ArrowCircleLeftFilled,
   CalendarFilled,
+  FlagFilled,
   ComponentFilled,
   CpuFilled,
   DocumentTextFilled,
@@ -59,6 +60,7 @@ import {
   sessionlessPanelName,
   sessionlessTabs,
 } from "./panel-model";
+import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { CronJobsPanel } from "./CronJobsPanel";
 import { WizardSteps, wizardValues } from "./WizardSteps";
@@ -88,6 +90,7 @@ const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }
   component: ComponentFilled,
   "document-text": DocumentTextFilled,
   calendar: CalendarFilled,
+  flag: FlagFilled,
 };
 
 type Message = { ok: boolean; text: string };
@@ -342,6 +345,7 @@ export function PanelHost({
       tab !== "prompts" &&
       tab !== "phonelink" &&
       tab !== "cron" &&
+      tab !== "goals" &&
       tab !== "plugins" &&
       tabs[tab].status === "idle"
     ) {
@@ -586,7 +590,8 @@ export function PanelHost({
     tab === "prompts" ||
     tab === "phonelink" ||
     tab === "plugins" ||
-    tab === "cron"
+    tab === "cron" ||
+    tab === "goals"
       ? null
       : tabs[tab];
   const top = state?.views[state.views.length - 1];
@@ -598,7 +603,8 @@ export function PanelHost({
       tab === "prompts" ||
       tab === "phonelink" ||
       tab === "plugins" ||
-      tab === "cron"
+      tab === "cron" ||
+      tab === "goals"
     ) return;
     if (tab === "network" && top?.panel.panel === "connect-knocks") {
       const mine = epoch.current;
@@ -637,7 +643,8 @@ export function PanelHost({
       tab === "prompts" ||
       tab === "phonelink" ||
       tab === "plugins" ||
-      tab === "cron"
+      tab === "cron" ||
+      tab === "goals"
     ) return;
     setReveal(null);
     patchTab(tab, (current) => ({
@@ -673,7 +680,8 @@ export function PanelHost({
       tab === "prompts" ||
       tab === "phonelink" ||
       tab === "plugins" ||
-      tab === "cron"
+      tab === "cron" ||
+      tab === "goals"
     ) return null;
     if (state.status === "error") {
       return (
@@ -950,6 +958,8 @@ export function PanelHost({
     </section>
   ) : selectedAppArea === "phonelink" ? (
     open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
+  ) : selectedAppArea === "goals" ? (
+    open ? <GoalsSettings api={api} sessionId={sessionId} profiles={profiles} /> : null
   ) : selectedAppArea === "cron" ? (
     open ? <CronJobsPanel api={api} /> : null
   ) : (
