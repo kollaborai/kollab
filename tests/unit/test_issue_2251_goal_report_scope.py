@@ -3,9 +3,8 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 
-from kollabor_agent.tool_executor import ToolExecutor, ToolExecutionResult
-
 from kollabor.goals.tooling import register_goal_tools
+from kollabor_agent.tool_executor import ToolExecutionResult, ToolExecutor
 
 
 def _executor() -> ToolExecutor:
