@@ -26,8 +26,8 @@ async def test_agent_definition_folder_validation_keeps_loop_responsive(
     (source / "system_prompt.md").write_text("source", encoding="utf-8")
 
     def slow_presence(*_args, **_kwargs):
-        observed.append(canary.is_set())
         threading.Event().wait(0.08)
+        observed.append(canary.is_set())
         return str(tmp_path)
 
     monkeypatch.setattr(agents, "folder_or_400", slow_presence)
