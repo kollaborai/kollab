@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ElementType } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ElementType } from "react";
 import {
   ArrowCircleLeftFilled,
   CalendarFilled,
@@ -50,7 +50,7 @@ import { PromptsPage } from "@/components/prompts/PromptsPage";
 import { PromptsApi } from "@/prompts-api";
 import { PluginsSettings } from "@/plugins/settings";
 import { SessionSettings } from "./SessionSettings";
-import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
+import type { StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTools } from "./AgentTools";
@@ -77,6 +77,10 @@ import {
   type SettingsIconKey,
   type SettingsTab,
 } from "./panel-model";
+
+const AgentAppearance = lazy(() =>
+  import("@/components/gems/GemStudio").then((module) => ({ default: module.AgentAppearance })),
+);
 
 const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
   "agent-types": UserTagFilled,
@@ -938,7 +942,7 @@ export function PanelHost({
           <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
       ) : (
         <div role="tabpanel" aria-label="Session" className="flex min-h-0 flex-1 flex-col">
           {sessionId ? <SessionSettings api={api} session={session} displayName={displayName} profiles={profiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
