@@ -104,7 +104,7 @@ def dismiss_notices(page: Page) -> None:
                    if dismiss.nth(index).is_visible()]
         if not visible:
             return
-        visible[0].click(timeout=3000)
+        visible[0].click(timeout=10000)
 
 
 def capture(out: Path, port: int) -> None:

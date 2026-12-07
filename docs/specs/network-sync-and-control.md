@@ -329,10 +329,13 @@ counting machines:
     more than one it asks for a name. Accepting a founder drops every stored
     bootstrap pick whose admitter is not that founder, and one admitter keeps at
     most two picks.
-  - An opt-out that would take the network from two counting machines to one
-    is ignored by the count (opt-outs are applied in machine-key order, so every
-    machine agrees), and `Do Not Count Here` refuses with `This network needs a
-    second machine that counts before this one can stop counting.`
+  - An opt-out that would take the network from two counting machines to one,
+    or from one to none, is ignored by the count (opt-outs are applied in
+    machine-key order, so every machine agrees), and `Do Not Count Here` refuses
+    with `This network needs a second machine that counts before this one can
+    stop counting.` With no counting machine no machine may add a device, so a
+    network whose only counting machine opted out under an older kollab counts
+    it again (#2238).
   - A `halt.json` scope that is not `"machine"` or a list of folder strings
     holds the whole machine (the file reads as unreadable).
   - The sweep also walks the process tree from the stopped agents (parent pid, then
