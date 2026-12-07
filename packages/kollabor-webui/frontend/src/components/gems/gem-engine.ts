@@ -901,7 +901,7 @@ class GemEngine {
       rt.index = pin ?? pickRoutine(mode, rt.mode === mode ? rt.index : -1);
       rt.mode = mode;
       rt.since = start;
-      rt.until = t + routineSpan(mode);
+      rt.until = t + routineSpan(mode, Math.random, rt.index);
     }
     if (pin != null) rt.index = ((pin % count) + count) % count;
     return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
@@ -1065,7 +1065,7 @@ class GemEngine {
 
     // Turning side-on to the laptop and back, and the thought bubble, ease.
     const work = workPhase(activity, avatar.atDesk);
-    avatar.desk = ease(avatar.desk, work.laptop && play?.r.laptop !== false ? 1 : 0, 6);
+    avatar.desk = ease(avatar.desk, (play?.r.laptop ?? work.laptop) ? 1 : 0, 6);
     avatar.bubble = ease(avatar.bubble, work.bubble && play?.r.bubble !== false ? 1 : 0, 6);
     avatar.dual = ease(avatar.dual, play?.r.dual ? 1 : 0, 5);
     avatar.side = ease(avatar.side, play?.r.deskSide?.(play.c) ?? avatar.sideGoal, play?.r.dual ? 14 : 6);

@@ -43,8 +43,12 @@ export type Routine = {
   idea: string;
   /** Replace the mode's built-in moves (typing frenzy, reading peer, thinking ponder, the dance) instead of adding to them. */
   replace?: boolean;
-  /** False puts the laptop away for this routine (a book, a phone call...). */
+  /** False puts the laptop away for this routine (a book, a phone call...); true brings it out in a mode that has none (an error). */
   laptop?: boolean;
+  /** How often the shuffle picks it against the mode's others (default 1). */
+  weight?: number;
+  /** Seconds it runs before the shuffle may move on, when its gag needs longer than the mode's ROTATE. */
+  span?: number;
   /** False closes the thinking bubble for this routine. */
   bubble?: boolean;
   /** True hides the mode's own effects (the zzz, the "?" badge, the dance notes). */
@@ -159,4 +163,39 @@ export function bubble(f: FaceFrame, x: number, y: number, r: number, alpha = 1,
 export function deskX(f: FaceFrame, u: number): number {
   const side = (f.deskSide ?? 1) >= 0 ? 1 : -1;
   return f.box.x + (0.5 + (u - 0.5) * side) * f.box.s;
+}
+
+/** A loose keycap at (x, y), spun `angle`, with `label` on it (blank under 40 px). */
+export function keycap(f: FaceFrame, x: number, y: number, angle: number, alpha = 1, label = "?") {
+  const { ctx } = f;
+  const k = f.box.s * 0.032;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = "#e9e9f0";
+  ctx.strokeStyle = "rgba(30,30,40,0.7)";
+  ctx.lineWidth = Math.max(0.8, k * 0.18);
+  ctx.beginPath();
+  ctx.roundRect(-k, -k, 2 * k, 2 * k, k * 0.35);
+  ctx.fill();
+  ctx.stroke();
+  if (f.box.s >= 40) {
+    ctx.fillStyle = "#3a3a48";
+    ctx.font = `bold ${Math.max(6, k * 1.3)}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 0, k * 0.08);
+  }
+  ctx.restore();
+}
+
+/** A soft grey puff of steam or smoke at (x, y), `p` 0..1 of its life, `size` in body units. */
+export function puff(f: FaceFrame, x: number, y: number, p: number, size = 0.035, grey = 228) {
+  if (p <= 0 || p >= 1) return;
+  const { ctx } = f;
+  ctx.fillStyle = `rgba(${grey - 3},${grey},${Math.min(255, grey + 8)},${(0.7 * (1 - p)).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(x, y, f.box.s * size * (0.5 + p), 0, TAU);
+  ctx.fill();
 }

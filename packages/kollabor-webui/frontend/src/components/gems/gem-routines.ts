@@ -15,18 +15,19 @@ import type { Routine } from "./routines/kit";
 import { BUSY_ROUTINES } from "./routines/busy";
 import { DONE_ROUTINES } from "./routines/done";
 import { DREAMING_ROUTINES } from "./routines/dreaming";
+import { ERROR_ROUTINES } from "./routines/error";
 import { READING_ROUTINES } from "./routines/reading";
 import { RESTING_ROUTINES } from "./routines/resting";
 import { STUCK_ROUTINES } from "./routines/stuck";
 import { TALKING_ROUTINES } from "./routines/talking";
 import { THINKING_ROUTINES } from "./routines/thinking";
 
-export type RoutineMode = "resting" | "thinking" | "busy" | "reading" | "talking" | "done" | "dreaming" | "stuck";
+export type RoutineMode = "resting" | "thinking" | "busy" | "reading" | "talking" | "done" | "dreaming" | "stuck" | "error";
 export const ROUTINE_MODES: readonly RoutineMode[] = [
-  "resting", "thinking", "busy", "reading", "talking", "done", "dreaming", "stuck",
+  "resting", "thinking", "busy", "reading", "talking", "done", "dreaming", "stuck", "error",
 ];
 
-/** The mode an activity plays. Activities without one (errors, booting, offline, tools in hand) keep their single look. */
+/** The mode an activity plays. Activities without one (booting, offline, tools in hand) keep their single look. */
 export const MODE_OF: Partial<Record<Activity, RoutineMode>> = {
   idle: "resting",
   thinking: "thinking",
@@ -37,6 +38,7 @@ export const MODE_OF: Partial<Record<Activity, RoutineMode>> = {
   dance: "done",
   dreaming: "dreaming",
   waiting: "stuck",
+  error: "error",
 };
 
 /** The activity that shows a mode on its own (Gem Lab). */
@@ -49,6 +51,7 @@ export const ACTIVITY_OF: Record<RoutineMode, Activity> = {
   done: "dance",
   dreaming: "dreaming",
   stuck: "waiting",
+  error: "error",
 };
 
 /** Seconds a routine runs before the next is picked, [least, most]. Done plays one routine per celebration. */
@@ -61,6 +64,7 @@ export const ROTATE: Record<RoutineMode, readonly [number, number]> = {
   done: [Infinity, Infinity],
   dreaming: [9, 15],
   stuck: [6, 10],
+  error: [5, 9],
 };
 
 export type { EyeMix, MouthPose, Routine, RoutineClock, RoutineMoves } from "./routines/kit";
@@ -74,19 +78,24 @@ export const ROUTINES: Record<RoutineMode, readonly Routine[]> = {
   done: DONE_ROUTINES,
   dreaming: DREAMING_ROUTINES,
   stuck: STUCK_ROUTINES,
+  error: ERROR_ROUTINES,
 };
 
-/** A random routine of `mode` other than `last` (when there is another). */
+/** A random routine of `mode` other than `last` (when there is another), each as likely as its weight. */
 export function pickRoutine(mode: RoutineMode, last: number, random = Math.random): number {
-  const n = ROUTINES[mode].length;
-  if (n <= 1) return 0;
-  const pick = Math.floor(random() * (n - 1));
-  return last >= 0 && last < n && pick >= last ? pick + 1 : pick;
+  const list = ROUTINES[mode];
+  const weights = list.map((r, i) => (i === last && list.length > 1 ? 0 : Math.max(0, r.weight ?? 1)));
+  let roll = random() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < list.length; i += 1) {
+    roll -= weights[i];
+    if (roll < 0) return i;
+  }
+  return 0; // float rounding at the very top of the roll
 }
 
-/** Seconds the next routine of `mode` runs. */
-export function routineSpan(mode: RoutineMode, random = Math.random): number {
+/** Seconds the next routine of `mode` runs: the mode's ROTATE, or longer when routine `index` needs it. */
+export function routineSpan(mode: RoutineMode, random = Math.random, index = -1): number {
   const [lo, hi] = ROTATE[mode];
-  return lo + (hi - lo) * random();
+  return Math.max(lo + (hi - lo) * random(), ROUTINES[mode][index]?.span ?? 0);
 }
 

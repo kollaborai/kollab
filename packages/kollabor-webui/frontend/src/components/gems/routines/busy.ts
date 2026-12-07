@@ -1,5 +1,5 @@
 import { BLACK, WHITE, mix, rgba, star, type FaceFrame } from "../gem-face";
-import { TAU, bump, deskX, enter, glyph, hand, hash01, smooth, type Routine, type RoutineClock } from "./kit";
+import { TAU, bump, deskX, enter, glyph, hand, hash01, keycap, puff, smooth, type Routine, type RoutineClock } from "./kit";
 
 /**
  * Where the laptop is this frame (gem-props.ts drawProps): `X`/`Y` map box
@@ -496,13 +496,99 @@ export const BUSY_ROUTINES: readonly Routine[] = [
     },
   },
   {
-    id: "super-mode", label: "Super Mode", idea: "Whips between two laptops at impossible speed, then pauses in triumph.",
-    dual: true, keyHands: false, replace: true,
-    deskSide: ({ u }) => { const t = u % 10; return t >= 8 ? 0 : Math.floor(t < 2.4 ? t / 1.2 : t < 4.8 ? 2 + (t - 2.4) / 0.6 : t < 6 ? 6 + (t - 4.8) / 0.3 : 10 + (t - 6) / 0.12) % 2 ? -1 : 1; },
-    body: ({ u }) => { const t = u % 10; const go = t < 8 ? enter(u) : 0; return { roll: go * 0.09 * Math.sin(u * 27), squash: go * 0.06 * Math.sin(u * 23), lift: go * 0.012 * Math.abs(Math.sin(u * 32)), pitch: go * 0.09 }; },
-    eyes: ({ u }) => u % 10 < 8 ? [0, 1, 0, 0] : [0, 0, 1, 0],
-    mouth: ({ u }) => ({ mix: [0, 1, 0, 0, 0], open: u % 10 < 8 ? 0.55 : 0.15 }),
-    fx: (f, c) => { if (c.u % 10 >= 8) return; const { ctx, box: { x, y, s } } = f; const side = (f.deskSide ?? 1) >= 0 ? 1 : -1; ctx.globalAlpha *= enter(c.u) * c.desk; for (let i = 0; i < 2; i++) hand(f, x + (0.5 + side * (0.3 + 0.12 * i)) * s, y + (0.85 - 0.025 * Math.abs(Math.sin(c.u * 28 + i))) * s, side * 0.3); if (s < 40) return; const sweat = (c.u * 1.7) % 1; ctx.fillStyle = "rgba(170,215,255,0.9)"; ctx.beginPath(); ctx.ellipse(x + (0.5 - side * (0.3 + 0.23 * sweat)) * s, y + (0.2 - 0.1 * Math.sin(sweat * Math.PI) + 0.1 * sweat) * s, s * 0.025, s * 0.04, side * 0.6, 0, TAU); ctx.fill(); for (let i = 0; i < 5; i++) { const p = (c.u * 2 + i / 5) % 1; const side = i % 2 ? 1 : -1; glyph(f, ["<", ">", "*", "/", "+"][i], x + (0.5 + side * (0.28 + 0.36 * p)) * s, y + (0.18 + 0.4 * ((i * 0.29 + p * 0.5) % 1)) * s, 0.1, Math.sin(p * Math.PI), i % 2 ? "#ffc021" : "#e8efff"); ctx.strokeStyle = "rgba(220,235,255,0.7)"; ctx.lineWidth = Math.max(1, s * 0.01); ctx.beginPath(); ctx.moveTo(x + (0.5 + side * 0.42) * s, y + (0.3 + i * 0.08) * s); ctx.lineTo(x + (0.5 + side * 0.57) * s, y + (0.3 + i * 0.08) * s); ctx.stroke(); } },
+    id: "super-mode",
+    label: "Super Mode",
+    idea: "Whips between two laptops faster and faster until they steam and spit keys, strikes a victory pose, then a falling key bonks it.",
+    dual: true,
+    keyHands: false,
+    replace: true,
+    weight: 3,
+    span: 10.4,
+    // 0-8 s the whip, switching every 1.2 s, then 0.6, 0.3, then a 0.12 s blur; 8-10 s the pose and the bonk.
+    deskSide: ({ u }) => {
+      const t = u % 10;
+      if (t >= 8) return 0;
+      const n = t < 2.4 ? t / 1.2 : t < 4.8 ? 2 + (t - 2.4) / 0.6 : t < 6 ? 6 + (t - 4.8) / 0.3 : 10 + (t - 6) / 0.12;
+      return Math.floor(n) % 2 ? -1 : 1;
+    },
+    body: ({ u }) => {
+      const t = u % 10;
+      if (t >= 8) {
+        // Arms-up pose, then the bonk squashes it flat and it wobbles back up.
+        const bonk = bump(t, 9.15, 9.75);
+        return { lift: 0.03 * bump(t, 8, 9.1) - 0.02 * bonk, squash: 0.2 * bonk, roll: 0.12 * bonk * Math.sin(t * 30), pitch: -0.06 * bump(t, 8, 9.1) };
+      }
+      const go = enter(u);
+      const heat = smooth((t - 4.5) / 2.5);
+      return {
+        roll: go * (0.09 + 0.07 * heat) * Math.sin(u * 27),
+        squash: go * (0.06 + 0.04 * heat) * Math.sin(u * 23),
+        lift: go * (0.012 + 0.02 * heat) * Math.abs(Math.sin(u * 32)),
+        pitch: go * 0.09,
+      };
+    },
+    eyes: ({ u }) => {
+      const t = u % 10;
+      return t < 8 ? [0, 1, 0, 0] : t < 9.15 ? [0, 0, 1, 0] : t < 9.6 ? [0, 0, 0, 1] : [0, 1, 0, 0];
+    },
+    mouth: ({ u }) => {
+      const t = u % 10;
+      return t < 8 ? { mix: [0, 1, 0, 0, 0], open: 0.55 } : t < 9.15 ? { mix: [0.4, 0.6, 0, 0, 0], open: 0.3 } : { mix: [0, 0, 1, 0, 0], open: 0.45 };
+    },
+    fx: (f, c) => {
+      const { ctx, box: { x, y, s } } = f;
+      const t = c.u % 10;
+      const big = s >= 40;
+      // Both laptops' keyboards, frame pixels.
+      const pads = [-1, 1].map((d) => [x + (0.5 + d * 0.62) * s, y + 0.84 * s] as const);
+      if (t >= 8) {
+        // Smoke pours off both laptops; a keycap drops out of the sky onto its head.
+        const smoke = (t - 8) / 1.6;
+        for (const [px, py] of pads) for (let i = 0; i < 3; i += 1) puff(f, px + (i - 1) * s * 0.05, py - s * (0.12 + 0.35 * smoke + 0.06 * i), smoke + i * 0.12, 0.05, 150);
+        const fall = smooth((t - 8.75) / 0.4);
+        const bounce = Math.max(0, t - 9.15);
+        if (t > 8.75) keycap(f, x + 0.5 * s + bounce * s * 0.5, y + (-0.15 + 0.29 * fall) * s - Math.sin(Math.min(1, bounce / 0.5) * Math.PI) * s * 0.18 + bounce * bounce * s * 0.9, bounce * 9, 1 - smooth((t - 9.7) / 0.3), "Z");
+        if (big && t > 9.15) glyph(f, "!", x + 0.78 * s, y + 0.05 * s, 0.12, bump(t, 9.15, 9.9), "#ffd23f");
+        return;
+      }
+      ctx.save();
+      ctx.globalAlpha *= enter(c.u) * c.desk;
+      const side = (f.deskSide ?? 1) >= 0 ? 1 : -1;
+      for (let i = 0; i < 2; i += 1) hand(f, x + (0.5 + side * (0.3 + 0.12 * i)) * s, y + (0.85 - 0.025 * Math.abs(Math.sin(c.u * 28 + i))) * s, side * 0.3);
+      const heat = smooth((t - 4.5) / 2.5);
+      if (heat > 0) {
+        // Steam off both laptops, keys spitting loose, the gem shaking with it.
+        for (const [d, [px, py]] of pads.entries()) {
+          for (let i = 0; i < 3; i += 1) puff(f, px + (i - 1) * s * 0.04, py - s * (0.1 + 0.3 * ((c.u * 1.3 + i / 3 + d * 0.5) % 1)), (c.u * 1.3 + i / 3 + d * 0.5) % 1, 0.045 * (0.6 + heat), 240);
+          for (let i = 0; i < 2; i += 1) {
+            const p = (c.u * 1.8 + i * 0.5 + d * 0.25) % 1;
+            const out = d ? 1 : -1;
+            keycap(f, px + out * s * 0.3 * p, py - s * (0.5 * p - 0.55 * p * p) * (0.7 + 0.3 * heat), out * p * 8, heat * (1 - smooth((p - 0.75) / 0.25)), ["A", "Q", "Z", "K"][(i + d * 2) % 4]);
+          }
+        }
+      }
+      if (!big) {
+        ctx.restore();
+        return;
+      }
+      const sweat = (c.u * 1.7) % 1;
+      ctx.fillStyle = "rgba(170,215,255,0.9)";
+      ctx.beginPath();
+      ctx.ellipse(x + (0.5 - side * (0.3 + 0.23 * sweat)) * s, y + (0.2 - 0.1 * Math.sin(sweat * Math.PI) + 0.1 * sweat) * s, s * 0.025, s * 0.04, side * 0.6, 0, TAU);
+      ctx.fill();
+      for (let i = 0; i < 5; i += 1) {
+        const p = (c.u * 2 + i / 5) % 1;
+        const d = i % 2 ? 1 : -1;
+        glyph(f, ["<", ">", "*", "/", "+"][i], x + (0.5 + d * (0.28 + 0.36 * p)) * s, y + (0.18 + 0.4 * ((i * 0.29 + p * 0.5) % 1)) * s, 0.1, Math.sin(p * Math.PI), i % 2 ? "#ffc021" : "#e8efff");
+        ctx.strokeStyle = "rgba(220,235,255,0.7)";
+        ctx.lineWidth = Math.max(1, s * 0.01);
+        ctx.beginPath();
+        ctx.moveTo(x + (0.5 + d * 0.42) * s, y + (0.3 + i * 0.08) * s);
+        ctx.lineTo(x + (0.5 + d * 0.57) * s, y + (0.3 + i * 0.08) * s);
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
   },
   {
     id: "dual-wield", label: "Dual Wield", idea: "Types on both laptops at once, checking each screen in turn.",

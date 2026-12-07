@@ -1,5 +1,5 @@
 import { WHITE, mix, rgba, type FaceFrame } from "../gem-face";
-import { TAU, bump, enter, glyph, hand, hash01, smooth, type Routine, type RoutineClock } from "./kit";
+import { TAU, bump, enter, glyph, hand, hash01, puff, smooth, type Routine, type RoutineClock } from "./kit";
 
 /** Seconds into a `period`-second loop, offset per gem so two gems stay out of step. */
 const loop = (c: RoutineClock, period: number) => (c.u + (c.seed / TAU) * period) % period;
@@ -7,16 +7,6 @@ const loop = (c: RoutineClock, period: number) => (c.u + (c.seed / TAU) * period
 const at = (f: FaceFrame, x: number, y: number) => [f.box.x + x * f.box.s, f.box.y + y * f.box.s] as const;
 /** Where the gem stands, in box fractions. */
 const GROUND = 0.94;
-
-/** A soft grey puff of dust or breath at (x, y), `p` 0..1 of its life. */
-function puff(f: FaceFrame, x: number, y: number, p: number, size = 0.035) {
-  if (p <= 0 || p >= 1) return;
-  const { ctx } = f;
-  ctx.fillStyle = `rgba(225,228,236,${(0.7 * (1 - p)).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.arc(x, y, f.box.s * size * (0.5 + p), 0, TAU);
-  ctx.fill();
-}
 
 /** A sweat drop at (x, y), r pixels. */
 function drop(f: FaceFrame, x: number, y: number, r: number, alpha: number) {
