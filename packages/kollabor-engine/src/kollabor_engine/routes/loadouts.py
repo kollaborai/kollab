@@ -84,6 +84,17 @@ def _validate_provider_profile(profile_manager: Any, field: str, value: Any) -> 
     return name
 
 
+def _validate_numbers(data: dict[str, Any]) -> None:
+    """Reject a non-numeric temperature, and a max_tokens or compaction_threshold_k below 1."""
+    temperature = data.get("temperature")
+    if temperature is not None and (isinstance(temperature, bool) or not isinstance(temperature, (int, float))):
+        raise _field_error("temperature", "Must be a number")
+    for field in ("max_tokens", "compaction_threshold_k"):
+        value = data.get(field)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            raise _field_error(field, "Must be a positive integer")
+
+
 @router.get("/loadouts")
 async def list_loadouts() -> dict[str, Any]:
     _config, _profile_manager, manager = _services()
@@ -117,19 +128,10 @@ async def create_loadout(body: Any = Body(...)) -> dict[str, Any]:
         field = sorted(unknown)[0]
         raise _field_error(field, "Unknown field")
     try:
+        _validate_numbers(data)
         temperature = data.get("temperature")
         max_tokens = data.get("max_tokens")
         threshold = data.get("compaction_threshold_k")
-        if temperature is not None and (isinstance(temperature, bool) or not isinstance(temperature, (int, float))):
-            raise _field_error("temperature", "Must be a number")
-        if max_tokens is not None and (
-            isinstance(max_tokens, bool)
-            or not isinstance(max_tokens, int)
-            or max_tokens < 1
-        ):
-            raise _field_error("max_tokens", "Must be a positive integer")
-        if threshold is not None and (isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 1):
-            raise _field_error("compaction_threshold_k", "Must be a positive integer")
         created = manager.create(
             name=name,
             provider_profile=provider_profile,
@@ -179,6 +181,7 @@ async def update_loadout(name: str, body: Any = Body(...)) -> dict[str, Any]:
     for field in ("effort", "description"):
         if field in fields and fields[field] is not None and not isinstance(fields[field], str):
             raise _field_error(field, "Must be text")
+    _validate_numbers(fields)
     if not manager.update(name, **fields):
         raise HTTPException(status_code=500, detail="Could not save Profile")
     updated = manager.get(name)
