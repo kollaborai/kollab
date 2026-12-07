@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { EngineApi } from "@/api";
+import { APP_SETTINGS_TABS, SETTINGS_TABS } from "@/components/panels/panel-model";
+import { Providers } from "@/components/panels/Providers";
+
+const profiles = [
+  { name: "Codex", provider: "acp", model: "", acp_adapter: "codex-acp", env_keys: ["CODEX_HOME"] },
+  { name: "Anthropic API", provider: "anthropic", model: "claude-sonnet-5-5" },
+  { name: "Local Models", provider: "openai-compatible", model: "qwen3-32b", base_url: "http://localhost:1234/v1" },
+];
+const loadouts = [
+  { name: "Sonnet High", provider_profile: "Anthropic API", model: "claude-sonnet-5-5", effort: "high" },
+  { name: "Local Medium", provider_profile: "Local Models", model: "qwen3-32b", effort: "medium" },
+];
+const emptyJobs = {
+  default: { use: "", fallback: "" },
+  voice: { use: "", fallback: "" },
+  utility: { use: "", fallback: "" },
+};
+
+let host: HTMLDivElement;
+let root: Root;
+let api: {
+  listProfiles: ReturnType<typeof vi.fn>;
+  listModelChoices: ReturnType<typeof vi.fn>;
+  testProfile: ReturnType<typeof vi.fn>;
+  deleteProfile: ReturnType<typeof vi.fn>;
+  listLoadouts: ReturnType<typeof vi.fn>;
+  createLoadout: ReturnType<typeof vi.fn>;
+  updateLoadout: ReturnType<typeof vi.fn>;
+  deleteLoadout: ReturnType<typeof vi.fn>;
+  getJobs: ReturnType<typeof vi.fn>;
+  putJobs: ReturnType<typeof vi.fn>;
+};
+
+async function render(propsApi = api) {
+  await act(async () => { root.render(<Providers api={propsApi as unknown as EngineApi} />); });
+  await act(async () => {});
+}
+function button(label: string) {
+  return [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+    item.getAttribute("aria-label") === label || item.textContent?.trim() === label,
+  );
+}
+async function click(label: string) {
+  const item = button(label);
+  if (!item) throw new Error(`Missing button: ${label}`);
+  await act(async () => item.click());
+}
+function input(label: string) {
+  const element = host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  if (!element) throw new Error(`Missing input: ${label}`);
+  return element;
+}
+async function change(label: string, value: string) {
+  const element = input(label);
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  api = {
+    listProfiles: vi.fn().mockResolvedValue({ profiles, providers: [] }),
+    listModelChoices: vi.fn().mockResolvedValue({ choices: [
+      { profile: "Anthropic API", provider: "anthropic", model: "claude-sonnet-5-5", effort: "" },
+      { profile: "Anthropic API", provider: "anthropic", model: "claude-opus-5-5", effort: "" },
+      { profile: "Codex", provider: "acp", model: "gpt-5", effort: "" },
+    ] }),
+    testProfile: vi.fn().mockResolvedValue({ success: true, message: "Connected" }),
+    deleteProfile: vi.fn().mockResolvedValue({ deleted: true }),
+    listLoadouts: vi.fn().mockResolvedValue({ loadouts, count: loadouts.length }),
+    createLoadout: vi.fn().mockResolvedValue(loadouts[0]),
+    updateLoadout: vi.fn().mockResolvedValue(loadouts[0]),
+    deleteLoadout: vi.fn().mockResolvedValue({ deleted: "Sonnet High", cleared: [] }),
+    getJobs: vi.fn().mockResolvedValue(emptyJobs),
+    putJobs: vi.fn().mockImplementation(async (body) => ({ ...emptyJobs, ...body })),
+  };
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+
+describe("Settings Providers area (#2330)", () => {
+  it("adds Providers immediately after Agent Types in Settings", () => {
+    expect(SETTINGS_TABS.findIndex(({ id }) => id === "providers")).toBe(SETTINGS_TABS.findIndex(({ id }) => id === "agent-types") + 1);
+    expect(SETTINGS_TABS.find(({ id }) => id === "providers")?.label).toBe("Providers");
+    expect(APP_SETTINGS_TABS.some(({ id }) => id === "loadouts")).toBe(true);
+  });
+
+  it("groups harnesses and direct connections and shows their details", async () => {
+    await render();
+    expect(host.textContent).toContain("Harnesses");
+    expect(host.textContent).toContain("Direct Connections");
+    expect(host.textContent).toContain("Codex");
+    expect(host.textContent).toContain("Anthropic API");
+    expect(host.textContent).toContain("ACP Command");
+    expect(host.textContent).toContain("Environment Variables");
+    expect(host.textContent).toContain("••••••••");
+    expect(host.textContent).not.toContain("super-secret");
+  });
+
+  it("shows direct and custom endpoint details", async () => {
+    await render();
+    await click("Local Models");
+    expect(host.textContent).toContain("API Format");
+    expect(host.textContent).toContain("Base URL");
+    expect(host.textContent).toContain("http://localhost:1234/v1");
+    await click("Anthropic API");
+    expect(host.textContent).toContain("Direct Connection");
+    expect(host.textContent).toContain("claude-sonnet-5-5");
+  });
+
+  it("shows the empty state and Add Provider action", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [], providers: [] });
+    await render();
+    expect(host.textContent).toContain("No Providers Yet");
+    expect(button("Add Provider")).toBeTruthy();
+  });
+
+  it("steps a job cell through Use, Fallback and off, re-reading after each write", async () => {
+    await render();
+    await click("Sonnet High Default off");
+    expect(api.putJobs).toHaveBeenLastCalledWith({ default: { use: "Sonnet High" } });
+    expect(api.getJobs).toHaveBeenCalledTimes(2);
+    await click("Sonnet High Default Use");
+    expect(api.putJobs).toHaveBeenLastCalledWith({ default: { fallback: "Sonnet High" } });
+    await click("Sonnet High Default Fallback");
+    expect(api.putJobs).toHaveBeenLastCalledWith({ default: { fallback: "" } });
+    expect(api.getJobs).toHaveBeenCalledTimes(4);
+  });
+
+  it("shows the server error when a job update is refused", async () => {
+    api.putJobs.mockRejectedValueOnce(new Error("Voice needs a direct connection"));
+    await render();
+    await click("Sonnet High Voice off");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Voice needs a direct connection");
+  });
+
+  it("creates a Profile from the form", async () => {
+    await render();
+    await click("New Profile");
+    await change("Profile Name", "New Local");
+    await change("Model", "qwen3-coder-30b");
+    await click("Save Profile");
+    expect(api.createLoadout).toHaveBeenCalledWith(expect.objectContaining({
+      name: "New Local", provider_profile: "Anthropic API", model: "qwen3-coder-30b",
+    }));
+  });
+
+  it("never renders the internal loadout term", async () => {
+    await render();
+    expect(host.textContent?.toLowerCase()).not.toContain("loadout");
+  });
+});
