@@ -66,6 +66,7 @@ export async function applyModelChoice(
   api: EngineApi,
   session: Pick<Session, "session_id" | "profile" | "model" | "effort">,
   choice: ModelChoice,
+  remember = true, // false for a default or a retry: only a user's own pick is kept for the agent (#2312)
 ): Promise<Session> {
   if (choice.provider !== "acp") {
     const next = await switchProfile(
@@ -74,6 +75,7 @@ export async function applyModelChoice(
       choice.profile,
       choice.model || undefined,
       choice.effort || "", // "" is the model's own default: it clears an earlier pick
+      ...(remember ? [] : [false]),
     );
     // The daemon reports the effective state; only attribute a mismatch to an
     // environment variable when the daemon names the variable that supplied it.
@@ -102,7 +104,7 @@ export async function applyModelChoice(
     // One action: the agent takes the model and level as one change, one change at a time, and puts the
     // model back when it refuses the level, so a pick never half-applies or mixes with one made in
     // another window. It names its profile: the agent refuses it once a switch elsewhere moved the session.
-    const pick = { model: choice.model, level: choice.effort, profile: choice.profile };
+    const pick = { model: choice.model, level: choice.effort, profile: choice.profile, ...(remember ? {} : { _remember: false }) };
     const result: { ok: boolean; message?: string } = await api
       .panelAction(session.session_id, "model", "pick", pick)
       .catch((error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }));

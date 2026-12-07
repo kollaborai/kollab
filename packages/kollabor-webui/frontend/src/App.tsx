@@ -1297,7 +1297,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (start.model || start.effort) {
         // A session starts on a profile; the picked model and effort go on next.
         const pick = { ...start };
-        await applyModelChoice(api, session, pick).catch((reason) =>
+        await applyModelChoice(api, session, pick, false).catch((reason) =>
           setPickFailure({
             sessionId: session.session_id,
             pick,
@@ -1566,7 +1566,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const trying = { ...failed, retrying: true };
     setPickFailure(trying);
     try {
-      handleSessionUpdated(await applyModelChoice(api, session, failed.pick));
+      handleSessionUpdated(await applyModelChoice(api, session, failed.pick, false));
       setPickFailure((current) => (current === trying ? null : current)); // applied: the notice goes
     } catch (reason) {
       // Only the notice this retry started takes its failure: one dismissed meanwhile stays gone, and a newer

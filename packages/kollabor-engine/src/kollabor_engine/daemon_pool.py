@@ -1078,6 +1078,8 @@ class DaemonPool:
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
         resume_conversation_id: Optional[str] = None,
+        model: Optional[str] = None,
+        effort: Optional[str] = None,
     ) -> DaemonHandle:
         """Start a daemon for `session_id` and attach to it.
 
@@ -1102,6 +1104,11 @@ class DaemonPool:
                 argv += ["--agent", agent]
             if profile:
                 argv += ["--llm", profile]
+            # A saved pick goes on the command line, so the agent's first turn already runs on it (#2312).
+            if model:
+                argv += ["--model", model]
+            if effort:
+                argv += ["--effort", effort]
 
             env = dict(os.environ)
             if system_prompt:

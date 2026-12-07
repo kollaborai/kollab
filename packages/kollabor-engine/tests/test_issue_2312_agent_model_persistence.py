@@ -1,133 +1,208 @@
-"""A model and effort picked for an agent survive a restart and a sidebar Start, and a pick that cannot be
-restored says so (#2312). The store is ``agent_models`` (the conftest points HOME at a temp dir);
-``POST /sessions`` with ``restore_pick`` reads it."""
+"""A model and effort an agent was picked onto survive a restart and a sidebar Start (#2312).
 
+Driven through the real routes (POST /sessions, POST /sessions/{id}/profile) with a fake daemon, so what is
+pinned is the route behavior: the pick is recorded from the daemon's answer, Start puts it on the daemon's
+command line before any turn, and a pick that cannot be honored stops the start with a reason."""
+
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
-from kollabor_engine import agent_models  # type: ignore[import-not-found]
-from kollabor_engine.routes import sessions as sessions_route  # type: ignore[import-not-found]
+import pytest_asyncio
+from kollabor_engine import agent_models, daemon_pool, server  # type: ignore[import-not-found]
+from kollabor_engine.auth import generate_token  # type: ignore[import-not-found]
+from kollabor_engine.session import EngineSession  # type: ignore[import-not-found]
+
+PROFILES = {
+    name: {"provider": "custom", "model": f"{name}-default", "base_url": "http://127.0.0.1:9/v1", "api_key": "sk-x"}
+    for name in ("alpha", "beta")
+}
+
+
+def write_config(home: Path, profiles: dict) -> None:
+    (home / ".kollab").mkdir(exist_ok=True)
+    (home / ".kollab" / "config.json").write_text(json.dumps({"kollabor": {"llm": {"profiles": profiles}}}))
 
 
 class FakeState:
-    def __init__(self, profiles, kept_model=None):
-        self.profiles = profiles  # name -> default model
-        self.kept_model = kept_model
-        self.calls = []
+    """The daemon's side: what it runs, answering as the real one does."""
 
-    async def set_active_profile(self, name, model=None, effort=None):
-        self.calls.append((name, model, effort))
-        if name not in self.profiles:
-            raise ValueError(f"Profile '{name}' not found")
-        shown = self.kept_model or model or self.profiles[name]
-        return SimpleNamespace(name=name, model=shown, effort=effort, provider="x")
+    def __init__(self, profile: str, model: str, effort: str = ""):
+        self.profile, self.model, self.effort = profile, model, effort
 
+    def snapshot(self):
+        return SimpleNamespace(name=self.profile, model=self.model, effort=self.effort, provider="custom")
 
-def session(state, workspace="/w/one", identity="lapis"):
-    profile = SimpleNamespace(name="openai-oauth", model="gpt-5.6-luna", effort="")
-    return SimpleNamespace(
-        session_id="s1", state=state, profile=profile, workspace=workspace, requested_identity=identity,
-        daemon=None, _profile_revision=0,
-    )
+    async def get_active_profile(self):
+        return self.snapshot()
 
-
-def test_pick_survives_a_new_process():
-    agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
-    # a fresh read, as after an app restart: nothing but the file carries it
-    picked = {"profile": "openai-oauth", "model": "gpt-6-luna", "effort": "high"}
-    assert agent_models.recall("lapis", "/w/one") == picked
-    assert agent_models.recall("lapis", "/w/two") is None
-    assert agent_models.recall("other", "/w/one") is None
+    async def set_active_profile(self, name, model=None, effort=None, **_):
+        if name not in PROFILES:
+            raise ValueError(f"profile not found: {name!r}")
+        self.profile = name
+        self.model = model or PROFILES[name]["model"]
+        self.effort = effort or ""
+        return self.snapshot()
 
 
-def test_explicit_pick_is_recorded_and_later_one_wins():
-    s = session(FakeState({"openai-oauth": "m"}))
-    s.profile.model, s.profile.effort = "gpt-6-luna", "high"
-    sessions_route.remember_pick(s)
-    s.profile.model, s.profile.effort = "gpt-6-sol", ""
-    sessions_route.remember_pick(s)
-    assert agent_models.recall("lapis", "/w/one")["model"] == "gpt-6-sol"
+@pytest_asyncio.fixture
+async def engine(tmp_path, monkeypatch):
+    write_config(tmp_path, PROFILES)
+    spawned = []
+
+    async def fake_initialize(self, on_spawned=None, **_):
+        # the daemon starts on the profile, then on whatever --model/--effort the engine put on its command line
+        spawned.append({"profile": self.profile.name, **self.launch_pick})
+        state = FakeState(
+            self.profile.name, self.launch_pick.get("model") or self.profile.model, self.launch_pick.get("effort", "")
+        )
+        self.daemon = SimpleNamespace(identity=self.requested_identity, state=state, alive=True, pid=1, socket_path="")
+
+    monkeypatch.setattr(EngineSession, "initialize", fake_initialize)
+    monkeypatch.setattr(EngineSession, "_notify_persistence_changed", lambda self: None)
+    app = server.create_app()
+    headers = {"Authorization": f"Bearer {generate_token()}", "X-Kollab-Session-Source": "webui"}
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
+            client.spawned, client.workspace, client.home = spawned, str(workspace), tmp_path
+            yield client
+        server.get_session_registry().clear()
 
 
-@pytest.mark.asyncio
-async def test_start_restores_model_and_effort():
-    agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
-    state = FakeState({"openai-oauth": "gpt-5.6-luna"})
-    result = await sessions_route._restore_pick(session(state))
-    assert state.calls == [("openai-oauth", "gpt-6-luna", "high")]
-    assert result == {"profile": "openai-oauth", "model": "gpt-6-luna", "effort": "high"}
+async def start(client, **extra):
+    body = {"identity": "lapis", "profile": "alpha", "workspace": client.workspace, **extra}
+    return await client.post("/sessions", json=body)
 
 
-@pytest.mark.asyncio
-async def test_no_record_changes_nothing():
-    state = FakeState({"openai-oauth": "m"})
-    assert await sessions_route._restore_pick(session(state)) is None
-    assert state.calls == []
+async def pick(client, session_id, model, effort="", **extra):
+    body = {"name": "beta", "model": model, "effort": effort, **extra}
+    return await client.post(f"/sessions/{session_id}/profile", json=body)
 
 
-@pytest.mark.asyncio
-async def test_missing_profile_is_an_explicit_failure_not_a_fallback():
-    agent_models.remember("lapis", "/w/one", "gone-profile", "gpt-6-luna", "high")
-    result = await sessions_route._restore_pick(session(FakeState({"openai-oauth": "m"})))
-    assert result["profile"] == "gone-profile"
-    assert "not found" in result["error"]
+def stored():
+    return json.loads(agent_models.store_path().read_text())
 
 
 @pytest.mark.asyncio
-async def test_model_the_daemon_will_not_run_is_reported():
-    agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
-    result = await sessions_route._restore_pick(session(FakeState({"openai-oauth": "m"}, kept_model="gpt-5.6-luna")))
-    assert "kept" in result["error"] and "gpt-5.6-luna" in result["error"]
-
-
-def test_store_keeps_only_the_pick_never_endpoints_or_credentials():
-    import json
-
-    s = session(FakeState({"openai-oauth": "m"}))
-    s.profile.api_key, s.profile.base_url = "sk-secret", "https://example.invalid/v1"
-    sessions_route.remember_pick(s)
-    text = agent_models.store_path().read_text()
-    assert "sk-secret" not in text and "example.invalid" not in text
-    assert set(next(iter(json.loads(text).values()))) == {"profile", "model", "effort"}
+async def test_pick_survives_restart_and_sidebar_start(engine):
+    first = (await start(engine)).json()
+    assert (await pick(engine, first["session_id"], "m-two", "high")).status_code == 200
+    server.get_session_registry().clear()  # the app restarted: no session is left, the store is on disk
+    again = await start(engine, profile="default", restore_pick=True)
+    assert again.status_code == 200, again.text
+    body = again.json()
+    assert (body["profile"], body["model"], body["effort"]) == ("beta", "m-two", "high")
+    assert body["pick_restore"] == {"profile": "beta", "model": "m-two", "effort": "high"}
+    # restored before the daemon existed: its first turn is on the pick, not a default
+    assert engine.spawned[-1] == {"profile": "beta", "model": "m-two", "effort": "high"}
 
 
 @pytest.mark.asyncio
-async def test_restore_never_saves_a_global_default():
-    agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
-    state = FakeState({"openai-oauth": "m"})
-    await sessions_route._restore_pick(session(state))
-    # only the session's own switch: no persist flags, so config.json defaults stay as they were
-    assert all(len(call) == 3 for call in state.calls)
+async def test_empty_effort_is_not_compared(engine):
+    first = (await start(engine)).json()
+    await pick(engine, first["session_id"], "m-two", "")
+    server.get_session_registry().clear()
+    body = (await start(engine, profile="default", restore_pick=True)).json()
+    assert body["pick_restore"] == {"profile": "beta", "model": "m-two", "effort": ""}
+    assert "error" not in body["pick_restore"]
 
 
-def test_damaged_store_is_not_a_missing_record():
+@pytest.mark.asyncio
+async def test_first_start_without_a_saved_pick_is_unchanged(engine):
+    body = (await start(engine, restore_pick=True)).json()
+    assert body["profile"] == "alpha" and "pick_restore" not in body
+    assert engine.spawned[-1] == {"profile": "alpha"}
+    assert not agent_models.store_path().exists()
+
+
+@pytest.mark.asyncio
+async def test_a_default_or_retry_does_not_pin_the_agent(engine):
+    first = (await start(engine)).json()
+    assert (await pick(engine, first["session_id"], "m-auto", "low", remember=False)).status_code == 200
+    assert not agent_models.store_path().exists()
+    await pick(engine, first["session_id"], "m-mine", "")  # a user's own pick
+    assert stored()[f"{Path(engine.workspace).resolve()}\nlapis"]["model"] == "m-mine"
+
+
+@pytest.mark.asyncio
+async def test_failed_switch_records_nothing(engine):
+    first = (await start(engine)).json()
+    bad = await engine.post(f"/sessions/{first['session_id']}/profile", json={"name": "gone", "model": "m"})
+    assert bad.status_code == 400
+    assert not agent_models.store_path().exists()
+
+
+@pytest.mark.asyncio
+async def test_missing_profile_stops_the_start_with_a_reason(engine):
+    first = (await start(engine)).json()
+    await pick(engine, first["session_id"], "m-two", "high")
+    server.get_session_registry().clear()
+    write_config(engine.home, {"alpha": PROFILES["alpha"]})  # beta was removed
+    before = len(engine.spawned)
+    response = await start(engine, profile="default", restore_pick=True)
+    assert response.status_code == 409
+    assert "beta" in response.json()["detail"] and "no longer exists" in response.json()["detail"]
+    assert len(engine.spawned) == before  # no daemon, so no turn on a default model
+
+
+@pytest.mark.asyncio
+async def test_damaged_store_stops_the_start_and_is_not_overwritten(engine):
     path = agent_models.store_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{not json")
-    with pytest.raises(agent_models.StoreUnreadable):
-        agent_models.recall("lapis", "/w/one")
-    # a fresh install has no file at all: that is the normal first start
-    path.unlink()
-    assert agent_models.recall("lapis", "/w/one") is None
-
-
-@pytest.mark.asyncio
-async def test_start_reports_a_damaged_store_instead_of_a_silent_default():
-    path = agent_models.store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("[]")
-    state = FakeState({"openai-oauth": "m"})
-    result = await sessions_route._restore_pick(session(state))
-    assert "could not be read" in result["error"]
-    assert state.calls == []
-
-
-def test_failed_save_is_reported_and_a_damaged_store_is_left_alone():
-    path = agent_models.store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{not json")
-    warning = agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
-    assert warning and "could not be saved" in warning
+    response = await start(engine, restore_pick=True)
+    assert response.status_code == 409 and "could not be read" in response.json()["detail"]
     assert path.read_text() == "{not json"
-    path.unlink()
-    assert agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high") is None
+    first = (await start(engine)).json()  # a plain New Session still works
+    saved = await pick(engine, first["session_id"], "m-two")
+    assert "could not be saved" in saved.json()["pick_save_warning"]
+    assert path.read_text() == "{not json"
+
+
+@pytest.mark.asyncio
+async def test_daemon_that_ignores_the_saved_pick_is_reported(engine, monkeypatch):
+    first = (await start(engine)).json()
+    await pick(engine, first["session_id"], "m-two", "high")
+    server.get_session_registry().clear()
+
+    async def stubborn(self, on_spawned=None, **_):  # an env override keeps the daemon on its own model
+        self.daemon = SimpleNamespace(
+            identity="lapis", state=FakeState("beta", "env-model", ""), alive=True, pid=1, socket_path=""
+        )
+
+    monkeypatch.setattr(EngineSession, "initialize", stubborn)
+    body = (await start(engine, profile="default", restore_pick=True)).json()
+    assert "kept model env-model" in body["pick_restore"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_store_and_global_config_hold_no_secrets_or_defaults(engine):
+    first = (await start(engine)).json()
+    await pick(engine, first["session_id"], "m-two", "high")
+    text = agent_models.store_path().read_text()
+    assert "sk-x" not in text and "127.0.0.1" not in text
+    config = json.loads((engine.home / ".kollab" / "config.json").read_text())
+    assert "active_profile" not in config["kollabor"]["llm"]  # a pick never rewrites the global default
+
+
+@pytest.mark.asyncio
+async def test_pick_is_on_the_command_line_of_a_respawned_daemon(monkeypatch):
+    pool = daemon_pool.DaemonPool()
+    from unittest.mock import AsyncMock, patch
+
+    handle = SimpleNamespace(connect=AsyncMock(), identity="lapis")
+    with (
+        patch.object(daemon_pool.subprocess, "Popen", return_value=SimpleNamespace()) as popen,
+        patch.object(daemon_pool, "DaemonHandle", return_value=handle),
+        patch.object(pool, "_await_socket", AsyncMock(return_value="/tmp/k.sock")),
+    ):
+        await pool.spawn("s1", workspace="/tmp", profile="beta", model="m-two", effort="high")
+        await pool.spawn("s2", workspace="/tmp", profile="beta", model="m-two")
+    first, second = (c.args[0] for c in popen.call_args_list if "--detached" in c.args[0])
+    assert first[first.index("--model") + 1] == "m-two" and first[first.index("--effort") + 1] == "high"
+    assert "--effort" not in second

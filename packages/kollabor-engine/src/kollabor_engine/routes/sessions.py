@@ -221,6 +221,8 @@ class SetProfileRequest(BaseModel):
     name: str
     model: Optional[str] = None
     effort: Optional[str] = None
+    # False: the client applied a default or a retry, not a choice, so the agent is not pinned to it (#2312).
+    remember: bool = True
 
 
 def _sanitize_system_prompt(prompt: Optional[str]) -> Optional[str]:
@@ -360,6 +362,21 @@ async def create_session(body: CreateSessionRequest, request: Request):
     if agent_profile not in (None, "", "default") and body.profile in (None, "default"):
         effective_profile = agent_profile
 
+    # An agent started from the sidebar runs on what it last ran on. Resolved before the daemon exists, so
+    # its first turn is on that model; a pick that cannot be honored stops the start instead of running a default.
+    saved_pick = None
+    if body.restore_pick and body.identity:
+        try:
+            saved_pick = agent_models.recall(body.identity, workspace)
+        except agent_models.StoreUnreadable as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"The saved model choice for {body.identity} could not be read, so it was not started on a "
+                f"default: {exc}. Repair or remove that file, or pick a model in New Session.",
+            ) from exc
+        if saved_pick:
+            effective_profile = saved_pick["profile"]
+
     # Merge MCP servers: deduplicate, agent's list appended to caller's
     effective_mcp_servers = list(body.mcp_servers)
     if agent_data:
@@ -470,6 +487,12 @@ async def create_session(body: CreateSessionRequest, request: Request):
         pm = ProfileManager(local_folder=Path(workspace)) if workspace else ProfileManager()
         effective_profile = effective_profile or pm.active_profile_name
         profile = pm.get_profile(effective_profile)
+        if not profile and saved_pick:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{body.identity} last ran on profile '{effective_profile}', which no longer exists, so it "
+                "was not started on a default. Add that profile back, or pick a model for it in New Session.",
+            )
         if not profile:
             raise HTTPException(
                 status_code=404, detail=f"Profile '{effective_profile}' not found"
@@ -511,6 +534,8 @@ async def create_session(body: CreateSessionRequest, request: Request):
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        if saved_pick:
+            session.launch_pick = {"model": saved_pick["model"], "effort": saved_pick["effort"]}
 
         if handover_store is not None:
             session.on_persistence_changed = handover_store.register_session
@@ -557,41 +582,27 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
         logger.info("Session %s created", session_id)
         remember_workspace(getattr(session, "workspace", None))
-        restore = await _restore_pick(session) if body.restore_pick else None
+        restore = await _check_restored(session, saved_pick) if saved_pick else None
         return {**session.to_dict(), **({"pick_restore": restore} if restore else {})}
     finally:
         _release_session_id(session_id)
 
 
-def remember_pick(session: Any) -> Optional[str]:
-    """Keep what a session now runs as its agent's last pick (#2312). Call after an explicit pick only."""
+def remember_pick(session: Any, profile: str, model: str, effort: str) -> Optional[str]:
+    """Keep what a user picked as its agent's last pick (#2312). The values are the daemon's answer to the
+    switch, never the session's mirror. Returns why it was not saved, else None."""
     identity = getattr(getattr(session, "daemon", None), "identity", "") or session.requested_identity
-    profile = session.profile
-    return agent_models.remember(
-        identity or "",
-        session.workspace,
-        getattr(profile, "name", "") or "",
-        getattr(profile, "model", "") or "",
-        getattr(profile, "effort", "") or "",
-    )
+    session.launch_pick = {"model": model, "effort": effort}
+    return agent_models.remember(identity or "", session.workspace, profile, model, effort)
 
 
-async def _restore_pick(session: Any) -> Optional[Dict[str, str]]:
-    """Put a started agent back on its last pick. None: it never had one; else the pick, plus ``error``
-    when it did not apply, so the client says so instead of the agent quietly running a default."""
-    identity = getattr(getattr(session, "daemon", None), "identity", "") or session.requested_identity
+async def _check_restored(session: Any, pick: Dict[str, str]) -> Dict[str, str]:
+    """A daemon started on the saved pick: read back what it runs. ``error`` says where it does not match, so
+    the client shows it. Effort is compared only when one was saved: an empty one is the model's own default."""
     try:
-        pick = agent_models.recall(identity or "", session.workspace)
-    except agent_models.StoreUnreadable as exc:
-        return {"profile": "", "model": "", "effort": "", "error": f"The saved model choice could not be read: {exc}"}
-    if pick is None:
-        return None
-    try:
-        snapshot = await session.state.set_active_profile(
-            pick["profile"], model=pick["model"] or None, effort=pick["effort"]
-        )
+        snapshot = await session.state.get_active_profile()
     except Exception as exc:
-        return {**pick, "error": str(exc) or f"Profile '{pick['profile']}' is no longer available."}
+        return {**pick, "error": f"What {pick['profile']} runs could not be read back: {exc}"}
     apply_profile_mirror(
         session,
         getattr(snapshot, "name", None) or pick["profile"],
@@ -599,9 +610,15 @@ async def _restore_pick(session: Any) -> Optional[Dict[str, str]]:
         getattr(snapshot, "effort", None),
         snapshot=snapshot,
     )
-    now = (_live_model(snapshot) or "", getattr(snapshot, "effort", "") or "")
-    if (pick["model"] and now[0] != pick["model"]) or now[1] != pick["effort"]:
-        return {**pick, "error": f"{pick['profile']} kept {' · '.join(x for x in now if x) or 'its default'}."}
+    model = _live_model(snapshot) or ""
+    effort = getattr(snapshot, "effort", "") or ""
+    wrong = [
+        f"{name} {have}"
+        for name, saved, have in (("model", pick["model"], model), ("effort", pick["effort"], effort))
+        if saved and saved != have
+    ]
+    if wrong:
+        return {**pick, "error": f"{pick['profile']} kept " + " and ".join(wrong) + " instead of the saved pick."}
     return pick
 
 
@@ -1315,7 +1332,16 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         snapshot=snapshot,
     )
 
-    save_warning = remember_pick(session)
+    save_warning = (
+        remember_pick(
+            session,
+            getattr(snapshot, "name", None) or body.name,
+            _live_model(snapshot, body.model) or "",
+            getattr(snapshot, "effort", None) or "",
+        )
+        if body.remember
+        else None
+    )
     result = getattr(snapshot, "to_dict", None)
     return {
         **({"pick_save_warning": save_warning} if save_warning else {}),

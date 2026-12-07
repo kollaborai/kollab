@@ -1433,12 +1433,13 @@ export class EngineApi {
     name: string,
     model?: string,
     effort?: string,
+    remember = true, // false: a default or a retry, not a choice the agent should keep (#2312)
   ) {
     return this.json<Session>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       {
         method: "POST",
-        body: JSON.stringify({ name, model, effort }),
+        body: JSON.stringify({ name, model, effort, ...(remember ? {} : { remember: false }) }),
       },
     );
   }
