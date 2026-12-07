@@ -100,7 +100,7 @@ def _save_secret(plugin_id: str, name: str, replace: bool) -> int:
     import warnings
     from getpass import GetPassWarning, getpass
 
-    from kollabor_ai.profile_manager import _keyring_get, _keyring_set
+    from kollabor_ai.profile_manager import _keyring_get, _keyring_set, _vault_op
 
     from .services import _approved_service_root
 
@@ -109,6 +109,13 @@ def _save_secret(plugin_id: str, name: str, replace: bool) -> int:
     if f"secret:{name}" not in record.get("granted", []):
         raise ValueError(f"{plugin_id} was not granted a secret named {name}")
     # Names are shared by every credential kollab stores, a model profile's key included.
+    config_path = home / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+    profiles = config.get("kollabor", {}).get("llm", {}).get("profiles", {})
+    if name.lower() in {str(profile).lower() for profile in profiles}:
+        raise ValueError(f"{name} is the name of a model profile; its key lives under that name")
+    if _vault_op(name)[1]:
+        raise ValueError("The secret vault cannot be opened; nothing saved")
     if not replace and _keyring_get(name) is not None:
         raise ValueError(f"A value named {name} is already stored; add --replace to overwrite it")
     with warnings.catch_warnings():
