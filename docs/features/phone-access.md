@@ -224,6 +224,8 @@ the bundled UI after the connection is ready. If the computer is offline, the
 loader shows one offline screen with retry and relink actions instead of a
 partially initialized session UI. Browser Home Screen installs continue to use
 the signed app files served by the computer as described above.
+Store builds rely on their distribution channel for app updates and do not run
+the in-app update check.
 
 Store builds do not load web plugin parts (#1203), since those are executable
 code served by the computer. Data available through the existing engine API
