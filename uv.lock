@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -214,15 +214,14 @@ wheels = [
 
 [[package]]
 name = "assistant-stream"
-version = "0.0.38"
+version = "0.0.34"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/52/a57dcf1797045fd3db19f8cb75a42799cd7e629c9e93af0ee7aef418cdef/assistant_stream-0.0.38.tar.gz", hash = "sha256:12af18cbdbda2702ea847b10e209d9f9a98673f5dc984cebc9d7d323962cf05f", size = 214576, upload-time = "2026-11-13T17:54:05.941Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/23/462e7711676c60cbf044525a8f262c08c7c017aeabae9a41e8a74d87d294/assistant_stream-0.0.34.tar.gz", hash = "sha256:82501cc41af7b9aa5454894fadce47f144fcdfa78dca7ba4bfa3a162a5737682", size = 108247, upload-time = "2026-06-17T18:11:34.7Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/cc/df0088c9c5a189fbb117d3c7e6f94325072e28d7868dbad8b58e4d190a2c/assistant_stream-0.0.38-py3-none-any.whl", hash = "sha256:58393b1d1c7cdcc4debdadfbf65cf5d7200bc8e52f1f29835277fcc4613a52b4", size = 56464, upload-time = "2026-11-13T17:54:04.734Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/fe/d8eaddc7365d606b888eb38cbfd311ae8eb0d6d0a1e6c64105698f47ad52/assistant_stream-0.0.34-py3-none-any.whl", hash = "sha256:4b847a37eedee3f8defaa4d69ac33b03381fe2edc812db9068a06161123c3c51", size = 22652, upload-time = "2026-06-17T18:11:33.441Z" },
 ]
 
 [[package]]
@@ -1346,7 +1345,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "assistant-stream", specifier = "==0.0.38" },
+    { name = "assistant-stream", specifier = "==0.0.34" },
     { name = "cryptography", specifier = ">=47" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.0" },
