@@ -591,9 +591,9 @@ async def create_session(body: CreateSessionRequest, request: Request):
 def remember_pick(session: Any, profile: str, model: str, effort: str) -> Optional[str]:
     """Keep what a user picked as its agent's last pick (#2312). The values are the daemon's answer to the
     switch, never the session's mirror. Returns why it was not saved, else None."""
-    identity = getattr(getattr(session, "daemon", None), "identity", "") or session.requested_identity
+    identity = getattr(getattr(session, "daemon", None), "identity", "") or getattr(session, "requested_identity", None)
     session.launch_pick = {"model": model, "effort": effort}
-    return agent_models.remember(identity or "", session.workspace, profile, model, effort)
+    return agent_models.remember(identity or "", getattr(session, "workspace", None), profile, model, effort)
 
 
 async def _check_restored(session: Any, pick: Dict[str, str]) -> Dict[str, str]:
