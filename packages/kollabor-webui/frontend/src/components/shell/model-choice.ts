@@ -75,12 +75,22 @@ export async function applyModelChoice(
       choice.model || undefined,
       choice.effort || "", // "" is the model's own default: it clears an earlier pick
     );
-    // An environment variable outranks a pick: say so rather than show it as applied.
-    if ((choice.model && next.model !== choice.model) || (next.effort || "") !== (choice.effort || "")) {
-      const env = choice.profile.trim().replace(/[^a-zA-Z0-9]/g, "_").toUpperCase();
+    // The daemon reports the effective state; only attribute a mismatch to an
+    // environment variable when the daemon names the variable that supplied it.
+    // The same test decides both: a model the pick left empty is not a mismatch.
+    const modelMismatch = Boolean(choice.model) && next.model !== choice.model;
+    const effortMismatch = (next.effort || "") !== (choice.effort || "");
+    if (modelMismatch || effortMismatch) {
+      const overrides = [
+        modelMismatch ? next.model_override_env : "",
+        effortMismatch ? next.effort_override_env : "",
+      ].filter((name): name is string => Boolean(name));
+      const reason = overrides.length
+        ? `${[...new Set(overrides)].join(" and ")} override the selection.`
+        : "The provider reported a different effective model or effort.";
       throw new PickError(
         `${choice.profile} kept ${[next.model, next.effort].filter(Boolean).join(" · ")}. ` +
-          `KOLLAB_${env}_MODEL / KOLLAB_${env}_EFFORT and KOLLAB_MODEL / KOLLAB_EFFORT in the agent's environment outrank a pick.`,
+          reason,
         next, // the switch applied: the panel shows what runs
       );
     }

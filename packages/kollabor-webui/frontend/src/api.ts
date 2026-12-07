@@ -28,6 +28,10 @@ export type Session = {
   profile?: string;
   model?: string;
   effort?: string;
+  /** Environment variable that supplied the effective model, when one overrides the pick. */
+  model_override_env?: string;
+  /** Environment variable that supplied the effective effort, when one overrides the pick. */
+  effort_override_env?: string;
   /** Whether the session's live model accepts image input. */
   supports_vision?: boolean;
   agent?: string;
@@ -486,7 +490,7 @@ export type AgentPoolResponse = {
   active?: string[];
   /** Every running agent in that scope, one per process (`agents` has one per name). */
   live?: LiveAgent[];
-  /** kollabor.updates.restart_agents: a chat whose agent is older offers Restart Agent (else it points at /restart). */
+  /** The configured kollabor.updates.restart_agents value; user-requested restart is allowed either way. */
   restart_agents?: boolean;
 };
 
@@ -495,6 +499,50 @@ export type AgentBundleEntry = {
   description?: string;
   profile?: string | null;
   skills?: string[];
+};
+
+export type AgentDefinition = {
+  name: string;
+  system_prompt: string;
+  description: string | null;
+  tools: string[] | null;
+  skills: string[];
+  layer: "project" | "global" | "bundled";
+};
+
+export type AgentDefinitionScope = "project" | "global";
+
+export type AgentTypeSection = {
+  id: string;
+  title: string;
+  text: string;
+  provider_variants: { provider: string; text: string }[];
+};
+export type AgentType = {
+  slug: string;
+  name: string;
+  description: string;
+  version: number;
+  updated_at: string;
+  section_order: string[];
+  enabled_sections: string[];
+  tools: string[];
+  skills: string[];
+  sections: AgentTypeSection[];
+};
+export type AgentTypeEntry = Pick<AgentType, "slug" | "name" | "description" | "version" | "updated_at"> & { agents: number };
+export type AgentTypeSave = Omit<AgentType, "slug" | "version" | "updated_at"> & { base_version: number };
+
+export type AgentSkill = {
+  name: string;
+  description: string;
+  layer: "project" | "global" | "bundled";
+};
+
+export type AgentTool = {
+  name: string;
+  description: string;
+  category: string;
 };
 
 
@@ -710,6 +758,56 @@ export type HubAgent = {
   [key: string]: unknown;
 };
 
+export type HubCronJob = {
+  agent: string;
+  id: string;
+  target: string;
+  message: string;
+  interval_seconds: number;
+  interval: string;
+  next_fire: number;
+  next_in_seconds: number;
+  recurring: boolean;
+  mode: "recurring" | "one-shot";
+  created_at: number;
+  last_error: string | null;
+};
+
+export type HubCronJobsView = {
+  jobs: HubCronJob[];
+  count: number;
+  agents_responded: string[];
+  agents_unavailable: string[];
+  agents_errors: Record<string, string>;
+};
+
+/** One row of ~/.kollab/schedules.json plus its last run (#612). */
+export type HubSchedule = {
+  id: string;
+  agents: string[];
+  prompt: string;
+  interval_seconds: number;
+  anchor: number;
+  active: boolean;
+  when_busy: "queue" | "new_instance";
+  skill: string;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+  revision: number;
+  last_run?: {
+    agent?: string;
+    due?: number;
+    fired_at?: number;
+    result?: "ok" | "error";
+    error?: string;
+  } | null;
+};
+
+export type HubScheduleFields = Partial<
+  Pick<HubSchedule, "agents" | "prompt" | "interval_seconds" | "active" | "when_busy" | "skill">
+>;
+
 export type SessionState = {
   profile?: Record<string, unknown> | null;
   agent?: Record<string, unknown> | null;
@@ -717,6 +815,20 @@ export type SessionState = {
   hub?: Record<string, unknown> | null;
   processing?: Record<string, unknown> | null;
 };
+
+export type SessionContext = {
+  used: number | null;
+  window: number | null;
+  hard_cap: number | null;
+  threshold: number | null;
+  threshold_source: string | null;
+  enabled: boolean | null;
+  estimated: boolean | null;
+  status: string | null;
+  source: "daemon" | "acp";
+};
+
+export type CompactSessionResponse = { result: string };
 
 export type EngineConfig = {
   engine_url?: string;
@@ -765,6 +877,8 @@ export type PanelField = {
   /** Dropdown only: option -> the text to show; the option is still what is saved. */
   option_labels?: Record<string, string> | null;
   save_path?: string | null;
+  /** Named sub-area in long sections; omitted by older or simpler panels. */
+  group?: string | null;
   placeholder?: string | null;
   editable: boolean;
   managed_by?: string | null;
@@ -857,35 +971,6 @@ export type AppsPicker = Omit<PanelPicker, "rows"> & {
   rows: AppRow[];
   sections?: AppsSection[] | null;
 };
-
-export type PrChainItem = {
-  kind: "pr" | "issue";
-  number: number;
-  status?: string;
-  started?: string;
-  updated?: string;
-  round?: number;
-  head?: string;
-  last_verdict?: string;
-  why?: string;
-  branch?: string;
-  pr?: number;
-  claimed: boolean;
-};
-
-export type PrChainEvent = {
-  ts?: string;
-  pr?: number | string;
-  issue?: number;
-  stage?: string;
-  status?: string;
-  verdict?: string;
-  why?: string;
-  round?: number;
-  n?: number;
-};
-
-export type PrChainSnapshot = { root_found: boolean; items: PrChainItem[]; events: PrChainEvent[]; truncated?: boolean };
 
 export type AppsRegistryResult = AppsPicker & {
   query?: string | null;
@@ -1131,7 +1216,7 @@ export class EngineApi {
     return this.config;
   }
 
-  listSessions() {
+  listSessions(signal?: AbortSignal) {
     return this.json<{
       sessions: Session[];
       offline?: OfflineAgent[];
@@ -1140,7 +1225,7 @@ export class EngineApi {
       order?: string[];
       order_revision?: number;
       order_warning?: string | null;
-    }>("/sessions");
+    }>("/sessions", signal ? { signal } : undefined);
   }
 
   phoneLinkState(refresh = false) {
@@ -1191,11 +1276,6 @@ export class EngineApi {
     return this.json<{ hidden: HiddenAgent[] }>("/sidebar/hide", { method: "POST", body: JSON.stringify(entry) });
   }
 
-  /** Read the pr-chain workflow's state: every PR and issue it tracks, plus its latest ledger events. */
-  getPrChain(signal?: AbortSignal) {
-    return this.json<PrChainSnapshot>("/pr-chain", { cache: "no-store", signal });
-  }
-
   /** Read the engine-owned sidebar order and any recovery warning. */
   getSidebarOrder() {
     return this.json<{ order: string[]; revision: number; warning: string | null }>("/sidebar/order");
@@ -1239,6 +1319,26 @@ export class EngineApi {
   getSessionState(sessionId: string) {
     return this.json<SessionState>(
       `/sessions/${encodeURIComponent(sessionId)}/state`,
+    );
+  }
+
+  getSessionContext(sessionId: string) {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context`,
+    );
+  }
+
+  setContextThreshold(sessionId: string, tokens: number | null, scope: "session" | "loadout") {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context/threshold`,
+      { method: "PUT", body: JSON.stringify({ tokens, scope }) },
+    );
+  }
+
+  compactSession(sessionId: string) {
+    return this.json<CompactSessionResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/compact`,
+      { method: "POST" },
     );
   }
 
@@ -1778,16 +1878,16 @@ export class EngineApi {
   }
 
   /** Every gem's live state on this computer, whatever folder it runs in: the sidebar's view. */
-  listAgentPool(refresh = false) {
-    return this.json<AgentPoolResponse>(`/agents?scope=computer${refresh ? "&refresh=true" : ""}`);
+  listAgentPool(refresh = false, signal?: AbortSignal) {
+    return this.json<AgentPoolResponse>(`/agents?scope=computer${refresh ? "&refresh=true" : ""}`, signal ? { signal } : undefined);
   }
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "") {
+  listLaunchPool(workspace = "", signal?: AbortSignal) {
     const query = new URLSearchParams({ refresh: "true" });
     if (workspace) query.set("workspace", workspace);
-    return this.json<AgentPoolResponse>(`/agents?${query}`);
+    return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */
@@ -1867,6 +1967,80 @@ export class EngineApi {
     );
   }
 
+  getAgentDefinition(name: string, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<AgentDefinition>(
+      `/agents/bundles/${encodeURIComponent(name)}${query}`,
+    );
+  }
+
+  updateAgentPrompt(
+    name: string,
+    body: { text: string; scope: AgentDefinitionScope; workspace?: string },
+  ) {
+    return this.json<{ name: string; system_prompt: string; layer: AgentDefinitionScope }>(
+      `/agents/bundles/${encodeURIComponent(name)}/prompt`,
+      { method: "PUT", body: JSON.stringify(body) },
+    );
+  }
+
+  updateAgentDefinition(
+    name: string,
+    body: {
+      description?: string;
+      tools?: string[];
+      skills?: string[];
+      scope: AgentDefinitionScope;
+      workspace?: string;
+    },
+  ) {
+    return this.json<{
+      name: string;
+      description?: string;
+      tools?: string[];
+      skills?: string[];
+      layer: AgentDefinitionScope;
+    }>(
+      `/agents/bundles/${encodeURIComponent(name)}/definition`,
+      { method: "PUT", body: JSON.stringify(body) },
+    );
+  }
+
+  listSkills(workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<{ skills: AgentSkill[]; count: number }>(`/skills${query}`);
+  }
+
+  listTools() {
+    return this.json<{ tools: AgentTool[]; count: number }>("/tools");
+  }
+
+  listAgentTypes(workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<{ types: AgentTypeEntry[]; count: number }>(`/agent-types${query}`);
+  }
+
+  createAgentType(body: { name: string; description: string; section_order?: string[]; enabled_sections?: string[]; tools?: string[]; skills?: string[]; sections?: AgentTypeSection[] }) {
+    return this.json<AgentType>("/agent-types", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  getAgentType(slug: string, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}${query}`);
+  }
+
+  updateAgentType(slug: string, body: AgentTypeSave) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}`, { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  listAgentTypeVersions(slug: string) {
+    return this.json<{ versions: { version: number; updated_at: string }[]; count: number }>(`/agent-types/${encodeURIComponent(slug)}/versions`);
+  }
+
+  restoreAgentTypeVersion(slug: string, version: number, body: { base_version: number }) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}/versions/${version}/restore`, { method: "POST", body: JSON.stringify(body) });
+  }
+
 
   createMcpServer(body: McpServerConfig & { name: string }) {
     return this.json<McpServerConfig>("/mcp/servers", {
@@ -1932,5 +2106,36 @@ export class EngineApi {
       method: "POST",
       body: JSON.stringify({ target, content, from_identity: fromIdentity, agent_id: agentId }),
     });
+  }
+
+  listHubCronJobs(refresh = false) {
+    return this.json<HubCronJobsView>(
+      `/hub/cron-jobs${refresh ? "?refresh=true" : ""}`,
+    );
+  }
+
+  listSchedules() {
+    return this.json<{ schedules: HubSchedule[]; file: string }>("/hub/schedules");
+  }
+
+  createSchedule(fields: HubScheduleFields) {
+    return this.json<{ schedule: HubSchedule; via: string }>("/hub/schedules", {
+      method: "POST",
+      body: JSON.stringify(fields),
+    });
+  }
+
+  updateSchedule(id: string, fields: HubScheduleFields) {
+    return this.json<{ schedule: HubSchedule; via: string }>(
+      `/hub/schedules/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(fields) },
+    );
+  }
+
+  deleteSchedule(id: string) {
+    return this.json<{ ok: boolean; via: string }>(
+      `/hub/schedules/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
   }
 }

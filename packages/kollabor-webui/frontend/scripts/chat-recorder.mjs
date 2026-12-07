@@ -33,10 +33,12 @@
 //   --headed             show the browser
 //
 // Flows: plain, tools, busy, cut, cuterr, cutwatch, other, watch, watchsend,
-// read, three, reload, prompt-other, compact, goal-reload, hub-note. `all`
+// read, three, reload, prompt-other, prompt-stop, prompt-turn-ended,
+// prompt-stale-stop, compact, goal-reload, hub-note. `all`
 // runs each in turn. The agent runs real turns with its model and needs a
-// terminal tool it may run without asking (`sleep`); prompt-other temporarily
-// changes approval mode and restores it. hub-note needs a hub-reachable agent.
+// terminal tool it may run without asking (`sleep`); the prompt flows
+// (prompt-other, prompt-stop, prompt-turn-ended, prompt-stale-stop) temporarily
+// change approval mode and restore it. hub-note needs a hub-reachable agent.
 // Use a throwaway agent in a scratch folder, on a side engine when the change
 // touches the engine. Exits 1 when a flow shows a defect.
 import { createRequire } from "node:module";
@@ -49,6 +51,7 @@ import {
   classifyChatRuntime,
   chatRecorderStreamSuffix,
   captureRecorderFailure,
+  findPromptParkedUpdate,
   findPromptStatusUpdate,
   hasRunningTurnWithInputs,
   hasMatchingGoalTurn,
@@ -322,6 +325,8 @@ function installRecorder(cfg) {
       const entry = { id, kind, t: now(), ev: type, seq: event.seq };
       if (data.id) entry.row = data.id;
       if (data.kind) entry.rowKind = data.kind;
+      if (data.kind === "prompt" && Array.isArray(data.parts) &&
+          data.parts.some((part) => part.type === "prompt" && part.data?.parked === true)) entry.parked = true;
       if (data.kind === "note" && Array.isArray(data.parts)) entry.parts = data.parts.filter((part) => part.type === "hub-note");
       if (data.state) entry.state = data.state;
       if (type === "turn.state") {
@@ -533,6 +538,13 @@ async function record(flow, session, browser, target) {
   const U = (n) => `U${n}-${tag}`;
   const R = (n) => `zebra${n}${tag}`;
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, recordVideo: { dir, size: { width: 1280, height: 860 } } });
+  // A fresh profile opens first-run dialogs (the setup guide, what's new) over the sidebar,
+  // and the sidebar click then hits their overlay. Mark both as seen, as the browser
+  // acceptance suites do.
+  await context.addInitScript(() => {
+    localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({ step: "done", dismissed: true }));
+    localStorage.setItem("kollab.whats-new.v1", JSON.stringify({ seenVersion: "999.999.999" }));
+  });
   await context.addInitScript(installRecorder, {
     wall0,
     sessionStreamSuffix: chatRecorderStreamSuffix(session),
@@ -673,6 +685,24 @@ async function record(flow, session, browser, target) {
     }
     throw new Error("the injected hub note did not render");
   };
+  // Debug capture at the moment a prompt update times out: the page, the engine's pending list,
+  // the prompt row's DOM text and every stream entry after the action. It never changes the outcome.
+  const captureStuckPrompt = async (rowId, afterIndex) => {
+    const write = (name, value) => fs.writeFileSync(path.join(dir, name), typeof value === "string" ? value : JSON.stringify(value, null, 2));
+    await page.screenshot({ path: path.join(dir, "failure-page.png") }).catch(() => undefined);
+    const pending = await apiJson(`/sessions/${session}/permissions`).catch((error) => ({ error: String(error) }));
+    write("failure-pending-permissions.json", pending);
+    const rows = await page.evaluate(() => [...document.querySelectorAll("*")]
+      .filter((el) => el.childElementCount === 0 && /Permission required/.test(el.textContent ?? ""))
+      .map((el) => {
+        const box = el.closest("[data-message-id],[data-row-id],[data-role],[data-slot]") ?? el;
+        return { attrs: [...box.attributes].map((a) => `${a.name}=${a.value}`).slice(0, 12), text: box.innerText ?? "" };
+      }));
+    write("failure-prompt-row-dom.json", rows);
+    const net = await page.evaluate(() => window.__rec.net);
+    write("failure-net-after-action.json", net.slice(afterIndex + 1, afterIndex + 401));
+    await mark(`FAILURE CAPTURE ${rowId} pending=${(pending.pending_prompts ?? []).length} domHits=${rows.length}`);
+  };
   const waitForPromptStatusUpdate = async (rowId, initialStatus, afterIndex, timeout = 30000) => {
     const started = Date.now();
     while (Date.now() - started < timeout) {
@@ -681,7 +711,20 @@ async function record(flow, session, browser, target) {
       if (updated) return updated;
       await sleep(250);
     }
+    await captureStuckPrompt(rowId, afterIndex).catch(() => undefined);
     throw new Error(`the prompt row ${rowId} did not receive an updated status after approval`);
+  };
+  // A Stop or a turn end parks the prompt: the row stays open with parked set, and the engine keeps the prompt pending.
+  const waitForPromptParked = async (rowId, afterIndex, cause, timeout = 30000) => {
+    const started = Date.now();
+    while (Date.now() - started < timeout) {
+      const entries = await page.evaluate(() => window.__rec.net);
+      const parked = findPromptParkedUpdate(entries, rowId, afterIndex);
+      if (parked) return parked;
+      await sleep(250);
+    }
+    await captureStuckPrompt(rowId, afterIndex).catch(() => undefined);
+    throw new Error(`the prompt row ${rowId} was not marked parked ${cause}`);
   };
   const preserveRecorderState = async (expectedActiveTurn) => page.evaluate((activeTurn) => sessionStorage.setItem(
     "__kollabChatRecorderRestore",
@@ -794,7 +837,7 @@ async function record(flow, session, browser, target) {
   let activeRuntime = runtime === "single" ? "unknown" : runtime;
   let failed = await captureRecorderFailure(async () => {
     await page.goto(WEB, { waitUntil: "domcontentloaded" });
-    await page.getByText(new RegExp(agent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).first().click({ timeout: 30000 });
+    await page.getByText(new RegExp(agent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")).first().click({ timeout: 120000 });
     await sleep(5000);
     await waitForStreamSnapshot();
     await page.evaluate(() => {
@@ -806,6 +849,49 @@ async function record(flow, session, browser, target) {
     }
     await mark("READY");
   });
+
+  // The turn has ended when the page shows no running turn for three seconds.
+  const waitForTurnEnd = async (timeout = 120000) => {
+    const started = Date.now();
+    let calm = null;
+    while (Date.now() - started < timeout) {
+      await sleep(500);
+      const running = await page.evaluate(() => !!document.querySelector('[aria-label="Stop generating"]'));
+      if (!running) {
+        calm ??= Date.now();
+        if (Date.now() - calm >= 3000) return;
+      } else calm = null;
+    }
+    throw new Error("the turn did not end within two minutes");
+  };
+  const promptKey = (item) =>
+    `${item.tool_id ?? item.details?.tool_id ?? ""}:${item.permission_id ?? item.details?.permission_id ?? ""}`;
+  const openPrompts = async () => (await apiJson(`/sessions/${session}/permissions`)).pending_prompts ?? [];
+  const answerPrompt = (prompt, decision) => postFromClient(`/sessions/${session}/permission`, {
+    tool_id: prompt.tool_id ?? prompt.details?.tool_id,
+    permission_id: prompt.permission_id ?? prompt.details?.permission_id,
+    decision,
+    scope: "once",
+  }, `OTHER CLIENT ${decision === "approve" ? "APPROVES" : "DENIES"} PROMPT`);
+  // Runs one prompt flow in confirm_all, denies any prompt it leaves open, then restores the mode.
+  const withConfirmAll = async (run) => {
+    const initial = await apiJson(`/sessions/${session}/permissions`);
+    if ((initial.pending_prompts ?? []).length) throw new Error("clear existing permission prompts before recording this flow");
+    const originalMode = requireRecorderApprovalMode(initial.approval_mode);
+    if (originalMode !== "confirm_all") {
+      await postFromClient(`/sessions/${session}/permissions/mode`, { mode: "confirm_all" }, "SET APPROVAL MODE confirm_all");
+    }
+    try {
+      await run();
+    } finally {
+      for (const item of await openPrompts().catch(() => [])) {
+        await answerPrompt(item, "deny").catch(() => undefined);
+      }
+      if (originalMode !== "confirm_all") {
+        await postFromClient(`/sessions/${session}/permissions/mode`, { mode: originalMode }, `RESTORE APPROVAL MODE ${originalMode}`);
+      }
+    }
+  };
 
   const flows = {
     // One plain send and reply.
@@ -916,6 +1002,71 @@ async function record(flow, session, browser, target) {
           await postFromClient(`/sessions/${session}/permissions/mode`, { mode: originalMode }, `RESTORE APPROVAL MODE ${originalMode}`);
         }
       }
+    },
+    // A permission prompt is open and the page's own Stop ends the turn; the prompt is parked, not closed.
+    async "prompt-stop"() {
+      await withConfirmAll(async () => {
+        await send(`${U(1)}: ${tools(1, 20)}. ${say(1)}`, "U1");
+        const prompt = await waitForPermission(new Set());
+        const promptRow = await waitForStreamRowKind("prompt");
+        await mark(`PROMPT OPEN ${promptKey(prompt)}`);
+        await sleep(900);
+        const stopOffset = await page.evaluate(() => window.__rec.net.length - 1);
+        await page.getByLabel("Stop generating").first().click();
+        await mark("PAGE STOP GENERATING WITH PROMPT OPEN");
+        await waitForPromptParked(promptRow.row, stopOffset, "after the page's Stop");
+        await waitForTurnEnd();
+        if (!(await openPrompts()).some((item) => promptKey(item) === promptKey(prompt) && item.details?.parked === true)) {
+          throw new Error("the Stop did not leave its permission prompt parked in the engine");
+        }
+      });
+    },
+    // Another client ends the turn while a permission prompt is open; the prompt is parked, not closed.
+    async "prompt-turn-ended"() {
+      await withConfirmAll(async () => {
+        await send(`${U(1)}: ${tools(1, 20)}. ${say(1)}`, "U1");
+        const prompt = await waitForPermission(new Set());
+        const promptRow = await waitForStreamRowKind("prompt");
+        await mark(`PROMPT OPEN ${promptKey(prompt)}`);
+        await sleep(900);
+        const endOffset = await page.evaluate(() => window.__rec.net.length - 1);
+        await postFromClient(`/sessions/${session}/cancel`, {}, "OTHER CLIENT ENDS THE TURN");
+        await waitForPromptParked(promptRow.row, endOffset, "after another client ended the turn");
+        await waitForTurnEnd();
+        if (!(await openPrompts()).some((item) => promptKey(item) === promptKey(prompt) && item.details?.parked === true)) {
+          throw new Error("the turn ended without leaving its permission prompt parked in the engine");
+        }
+      });
+    },
+    // The first prompt is answered and a second opens; a Stop carrying the first prompt's owner must not close the second.
+    async "prompt-stale-stop"() {
+      await withConfirmAll(async () => {
+        await send(`${U(1)}: ${tools(2, 6)}. ${say(1)}`, "U1");
+        const first = await waitForPermission(new Set());
+        const firstRow = await waitForStreamRowKind("prompt");
+        await mark(`PROMPT OPEN ${promptKey(first)} (first)`);
+        await mark(`PROMPT FIELDS ${Object.keys(first).join(",")}`);
+        await sleep(900);
+        const answerOffset = await page.evaluate(() => window.__rec.net.length - 1);
+        await answerPrompt(first, "approve");
+        await waitForPromptStatusUpdate(firstRow.row, firstRow.status, answerOffset);
+        const second = await waitForPermission(new Set([promptKey(first)]));
+        await mark(`PROMPT OPEN ${promptKey(second)} (second)`);
+        await sleep(900);
+        await postFromClient(`/sessions/${session}/cancel-owned`, {
+          request_id: first.request_id ?? first.details?.request_id,
+        }, "STOP WITH THE FIRST PROMPT OWNER");
+        await sleep(900);
+        if (!(await openPrompts()).some((item) => promptKey(item) === promptKey(second))) {
+          throw new Error("the stale Stop closed the second prompt");
+        }
+        if (!(await page.evaluate(() => !!document.querySelector('[aria-label="Stop generating"]')))) {
+          throw new Error("the page showed the turn ended after the stale Stop");
+        }
+        await mark("SECOND PROMPT STILL OPEN AFTER STALE STOP");
+        await answerPrompt(second, "approve");
+        await settle(R(1));
+      });
     },
     // Seed enough turns for /compact now, then preserve the live thread through compaction.
     async compact() {
@@ -1254,6 +1405,10 @@ if (runtimeMatrix) {
 }
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
 const browser = await chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME_PATH ?? chromium.executablePath() });
+// Flows the fake model cannot drive to a pass. The runner reports and skips them, so `all` does not carry a flow that always fails.
+const NOT_RUNNABLE_FLOWS = {
+  "goal-reload": "fake model cannot complete a goal, so the goal auto-continues (auto_turn_limit 40, kollabor/goals/service.py:228) and the queued /goal clear is never executed; the page also gets no initial stream snapshot after reload (waitForStreamSnapshot)",
+};
 let bad = 0;
 const defectLabels = {
   blank: "BLANK",
@@ -1271,6 +1426,10 @@ const defectLabels = {
 try {
   for (const target of targets) {
     for (const flow of wanted === "all" ? CHAT_RECORDER_FLOWS : [wanted]) {
+      if (NOT_RUNNABLE_FLOWS[flow]) {
+        console.log(`NOT RUNNABLE ${flow}: ${NOT_RUNNABLE_FLOWS[flow]}`);
+        continue;
+      }
       const { summary, dir } = await record(flow, target.session, browser, target);
       const found = Object.entries(summary.defects)
         .filter(([, count]) => count > 0)

@@ -15,6 +15,8 @@ holding.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import re
 from typing import Any
@@ -149,14 +151,54 @@ class RemoteStateService(StateService):
         params = {} if since is None else {"since": since, "anchor": anchor or ""}
         if expected_conversation_uid is not None:
             params["expected_conversation_uid"] = expected_conversation_uid
-        result = await self._rpc.call(
-            "state.get_conversation", params, timeout=self._timeout
-        )
+        result = await self._rpc.call("state.get_conversation", params, timeout=self._timeout)
+        if isinstance(result, dict) and result.get("_rpc_paged") is True:
+            page_id = result.get("page_id")
+            page_count = result.get("page_count")
+            if (
+                not isinstance(page_id, str)
+                or isinstance(page_count, bool)
+                or not isinstance(page_count, int)
+                or page_count < 1
+            ):
+                raise TypeError("state.get_conversation returned invalid page metadata")
+            pages = [self._conversation_page_bytes(result, page_id, 0, page_count)]
+            for page_index in range(1, page_count):
+                page = await self._rpc.call(
+                    "state.get_conversation",
+                    {"_rpc_page_id": page_id, "_rpc_page_index": page_index},
+                    timeout=self._timeout,
+                )
+                pages.append(
+                    self._conversation_page_bytes(page, page_id, page_index, page_count)
+                )
+            try:
+                result = json.loads(b"".join(pages))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise TypeError("state.get_conversation returned invalid pages") from error
         if not isinstance(result, dict):
             raise TypeError(
                 f"state.get_conversation expected dict, got {type(result).__name__}"
             )
         return ConversationSnapshot.from_dict(result)
+
+    @staticmethod
+    def _conversation_page_bytes(
+        page: Any, page_id: str, page_index: int, page_count: int
+    ) -> bytes:
+        if (
+            not isinstance(page, dict)
+            or page.get("_rpc_paged") is not True
+            or page.get("page_id") != page_id
+            or page.get("page_index") != page_index
+            or page.get("page_count") != page_count
+            or not isinstance(page.get("page"), str)
+        ):
+            raise TypeError("state.get_conversation returned invalid page metadata")
+        try:
+            return base64.b64decode(page["page"], validate=True)
+        except (ValueError, base64.binascii.Error) as error:
+            raise TypeError("state.get_conversation returned invalid page data") from error
 
     async def get_goal_state(self) -> dict:
         result = await self._rpc.call("state.get_goal_state", {}, timeout=self._timeout)
@@ -240,6 +282,22 @@ class RemoteStateService(StateService):
                 "state.get_context_compaction_snapshot expected dict, "
                 f"got {type(result).__name__}"
             )
+        return ContextCompactionSnapshot.from_dict(result)
+
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        result = await self._rpc.call(
+            "state.set_context_threshold",
+            {"tokens": tokens, "scope": scope},
+            timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("state.set_context_threshold expected dict")
+        if result.get("error_code") == "context_threshold_save_failed":
+            raise RuntimeError(str(result.get("error") or "Loadout threshold save failed"))
+        if result.get("error"):
+            _raise_for_error(result)
         return ContextCompactionSnapshot.from_dict(result)
 
 
@@ -502,6 +560,19 @@ class RemoteStateService(StateService):
                 f"state.set_agent expected dict, got {type(result).__name__}"
             )
         if "error" in result and result.get("error"):
+            _raise_for_error(result)
+        return AgentSnapshot.from_dict(result)
+
+    async def reload_agent(self, name: str) -> AgentSnapshot:
+        """Ask the daemon to reload the active agent's definition."""
+        result = await self._rpc.call(
+            "state.reload_agent", {"name": name}, timeout=self._timeout
+        )
+        if not isinstance(result, dict):
+            raise TypeError(
+                f"state.reload_agent expected dict, got {type(result).__name__}"
+            )
+        if result.get("error"):
             _raise_for_error(result)
         return AgentSnapshot.from_dict(result)
 
@@ -1080,12 +1151,18 @@ class RemoteStateService(StateService):
             raise ValueError(detail)
         return str(result.get("text", ""))
 
-    async def hub_send_msg(self, target: str, content: str) -> str:
+    async def hub_send_msg(
+        self, target: str, content: str, *, input_source: str | None = None
+    ) -> str:
         """Ask the daemon to send a hub message to a specific agent."""
         logger.debug("state rpc: hub_send_msg target=%r", target)
         result = await self._rpc.call(
             "state.hub_send_msg",
-            {"target": target, "content": content},
+            {
+                "target": target,
+                "content": content,
+                **({"input_source": input_source} if input_source is not None else {}),
+            },
             timeout=self._timeout,
         )
         if not isinstance(result, dict):
@@ -1152,6 +1229,7 @@ class RemoteStateService(StateService):
         request_id: str | None = None,
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
+        input_source: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -1170,6 +1248,7 @@ class RemoteStateService(StateService):
                 "origin_context": origin_context,
                 **({"private_goal_reply": True, "private_goal_reply_id": private_goal_reply_id,
                     "goal_conversation_uid": goal_conversation_uid} if private_goal_reply else {}),
+                **({"input_source": input_source} if input_source is not None else {}),
             },
             timeout=self._timeout,
         )
@@ -1179,6 +1258,49 @@ class RemoteStateService(StateService):
             )
         if "error" in result and result.get("error"):
             _raise_for_error(result)
+        return result
+
+    async def send_message_batch(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        expected_active_request_ids: tuple[str, ...],
+        on_attempt: Any = None,
+        on_admission: Any = None,
+    ) -> dict[str, Any]:
+        """Admit a forced message batch through the daemon's queue gate."""
+        if not isinstance(messages, list) or not messages:
+            return {
+                "accepted": False,
+                "complete": False,
+                "accepted_count": 0,
+                "reason": "invalid_force_batch",
+                "results": [],
+            }
+        # The daemon performs admission atomically; conservatively mark every
+        # member as attempted so cancellation of this RPC retains each request
+        # ID for event handover and avoids resubmission.
+        if on_attempt is not None:
+            for index in range(len(messages)):
+                on_attempt(index)
+        result = await self._rpc.call(
+            "state.send_message_batch",
+            {
+                "messages": messages,
+                "expected_active_request_ids": list(expected_active_request_ids),
+            },
+            # The daemon's forced native stop may take up to 35 seconds.
+            timeout=max(self._timeout, 45.0),
+        )
+        if not isinstance(result, dict):
+            raise TypeError("state.send_message_batch expected a result dict")
+        if result.get("error"):
+            _raise_for_error(result)
+        raw_results = result.get("results")
+        if on_admission is not None and isinstance(raw_results, list):
+            for index, item in enumerate(raw_results[: len(messages)]):
+                if isinstance(item, dict):
+                    on_admission(index, item)
         return result
 
     async def cancel_current_request(self, voice_turn_id: str | None = None) -> dict[str, Any]:

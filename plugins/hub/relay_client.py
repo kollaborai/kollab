@@ -119,15 +119,20 @@ def _application_payload_limit(method: str) -> int:
         else MAX_APPLICATION_PAYLOAD
     )
 MAX_PEER_PENDING = 4
-MAX_DISPATCH = 16
-# PhoneLink reserves two app requests plus three media packets and one close.
-# The global dispatch cap still bounds competing approved peers.
-MAX_PEER_DISPATCH = 6
+MAX_DISPATCH = 64
+MAX_KNOCK_DISPATCH = 16
+MAX_REPLY_QUEUE = 64
+# PhoneLink holds at once up to twelve reads that wait on event streams, four app
+# requests, three media packets and one close (#2021; the lanes are named in
+# phone_link.PHONE_REQUEST_LANES). The global dispatch cap still bounds competing
+# approved peers.
+MAX_PEER_DISPATCH = 20
 MAX_REQUEST_TIMEOUT = 300
 APPLICATION_ERRORS = frozenset(
     {"busy", "not_supported", "failed", "deadline", "cancelled"}
 )
 RequestHandler = Callable[[str, str, dict], Awaitable[dict]]
+RawMessageHandler = Callable[[str, str, str, bytes], Awaitable[None] | None]
 LINK_BINDING_DOMAIN = b"kollab-relay-link/1\x00"
 
 
@@ -263,7 +268,11 @@ RelayConnectionListener = Callable[[RelayConnectionEvent], None]
 
 class RelayClient:
     def __init__(
-        self, workspace: Path, state_dir: Path | None = None, label: str | None = None
+        self,
+        workspace: Path,
+        state_dir: Path | None = None,
+        label: str | None = None,
+        resolver: dns.asyncresolver.Resolver | None = None,
     ):
         self.workspace = Path(workspace).resolve()
         self._store = RelayStateStore(self.workspace, state_dir)
@@ -289,6 +298,7 @@ class RelayClient:
         self._pending: dict[str, tuple[str, asyncio.Future]] = {}
         self._application_pending: dict[str, _ApplicationPending] = {}
         self._request_handler: RequestHandler | None = None
+        self._raw_message_handler: RawMessageHandler | None = None
         self._dispatch: dict[tuple[str, str, str, str], asyncio.Task] = {}
         self._replay: dict[tuple[str, str], int] = {}
         self._state = "disconnected"
@@ -302,8 +312,11 @@ class RelayClient:
         self._ws_url = ""
         self._ca = ""
         self._private_cidrs: tuple[str, ...] = ()
+        self._resolver = resolver
         self._knock_handler: Callable[[dict], Awaitable[None]] | None = None
         self._knock_tasks: set[asyncio.Task] = set()
+        self._reply_queue: asyncio.Queue | None = None
+        self._reply_task: asyncio.Task | None = None
         # One id-less request (a lookup or a links declaration) at a time:
         # (the reply type, what it must echo, its future).
         self._control_lock = asyncio.Lock()
@@ -351,6 +364,16 @@ class RelayClient:
         # An old handler must not continue under a replacement's policy.
         for task in self._dispatch.values():
             task.cancel()
+
+    def set_raw_message_handler(self, handler: RawMessageHandler | None) -> None:
+        """Install a fast-path handler for session-encrypted binary payloads (e.g. PhoneLink KMX1).
+
+        Only frames from approved peers on their active relay session with valid
+        canonical base64 ciphertext reach this callback.
+        """
+        if handler is not None and not callable(handler):
+            raise TypeError("raw message handler must be callable or None")
+        self._raw_message_handler = handler
 
     def add_peer_session_listener(
         self, listener: PeerSessionListener
@@ -834,6 +857,8 @@ class RelayClient:
             except asyncio.CancelledError:
                 pass
         self._clear_connection()
+        await self._stop_reply_worker()
+        await self._drain_knock_tasks()
         if self._dispatch:
             await asyncio.gather(
                 *tuple(self._dispatch.values()), return_exceptions=True
@@ -864,6 +889,11 @@ class RelayClient:
             self._control[2].set_exception(RelayError("relay disconnected"))
         for task in tuple(self._dispatch.values()):
             task.cancel()
+        for task in tuple(self._knock_tasks):
+            task.cancel()
+        self._reply_queue = None
+        if self._reply_task is not None:
+            self._reply_task.cancel()
         for key in sorted(previous_peers):
             if key in approved:
                 self._notify_peer_session_listeners(
@@ -937,6 +967,8 @@ class RelayClient:
             finally:
                 was_online = self._state == "online"
                 self._clear_connection()
+                await self._stop_reply_worker()
+                await self._drain_knock_tasks()
                 self._first_attempt.set()
             if self._closed:
                 break
@@ -961,7 +993,13 @@ class RelayClient:
         context = ssl.create_default_context(cafile=self._ca or None)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         connector = aiohttp.TCPConnector(
-            resolver=_PublicResolver(dns.asyncresolver.Resolver(), self._private_cidrs),
+            resolver=(
+                _PublicResolver(self._resolver, self._private_cidrs)
+                if self._resolver is not None
+                else _PublicResolver(
+                    dns.asyncresolver.Resolver(), self._private_cidrs
+                )
+            ),
             use_dns_cache=False,
             ssl=context,
             limit=1,
@@ -1423,6 +1461,37 @@ class RelayClient:
             **guard,
         )
 
+    async def send_raw_ciphertext(
+        self,
+        key: str,
+        ciphertext: str,
+        message_id: str | None = None,
+        *,
+        expected_local_session: str | None = None,
+        expected_peer_session: str | None = None,
+    ) -> None:
+        """Send a pre-sealed canonical base64 ciphertext directly to an approved peer."""
+        validate_key(key)
+        if not isinstance(ciphertext, str) or len(ciphertext) > MAX_CIPHERTEXT:
+            raise RelayError("ciphertext size limit exceeded")
+        msg_id = message_id if message_id is not None else secrets.token_hex(16)
+        if not isinstance(msg_id, str) or not ID.fullmatch(msg_id):
+            raise RelayError("invalid relay message id")
+        async def check_session() -> None:
+            if (
+                self._state != "online"
+                or key not in self.state.approvals
+                or key not in self._peers
+                or (expected_local_session is not None and self._session_id != expected_local_session)
+                or (expected_peer_session is not None and self._peers.get(key) != expected_peer_session)
+            ):
+                raise RelayError("peer approval or relay session changed before send")
+
+        await self._send_frame(
+            {"type": "send", "to": key, "id": msg_id, "ciphertext": ciphertext},
+            before_send=check_session,
+        )
+
     async def _apply_frame(self, frame):
         if frame.get("type") == "peers":
             self._set_peers(frame)
@@ -1533,9 +1602,55 @@ class RelayClient:
                     "knock handling failed: %s", type(task.exception()).__name__
                 )
 
+        if len(self._knock_tasks) >= MAX_KNOCK_DISPATCH:
+            self._counts["dropped_knocks"] += 1
+            return
         task = asyncio.create_task(handler(frame), context=contextvars.Context())
         self._knock_tasks.add(task)
         task.add_done_callback(done)
+
+    async def _drain_knock_tasks(self) -> None:
+        tasks = tuple(self._knock_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _schedule_reply(self, callback: Callable, *args, **kwargs) -> None:
+        if self._reply_queue is None:
+            self._reply_queue = asyncio.Queue(maxsize=MAX_REPLY_QUEUE)
+        if self._reply_queue.full():
+            self._counts["dropped_replies"] += 1
+            return
+        self._reply_queue.put_nowait((callback, args, kwargs))
+        if self._reply_task is None or self._reply_task.done():
+            self._reply_task = asyncio.create_task(
+                self._run_reply_queue(self._reply_queue),
+                name="kollab-relay-replies",
+            )
+
+    async def _run_reply_queue(self, queue: asyncio.Queue) -> None:
+        while True:
+            callback, args, kwargs = await queue.get()
+            try:
+                await callback(*args, **kwargs)
+            except asyncio.CancelledError:
+                raise
+            except (RelayError, aiohttp.ClientError, OSError, TimeoutError) as exc:
+                self._counts["reply_send_failures"] += 1
+                _LOGGER.debug("relay reply send failed: %s", type(exc).__name__)
+            except Exception as exc:
+                self._counts["reply_send_failures"] += 1
+                _LOGGER.warning("relay reply task failed: %s", type(exc).__name__)
+            finally:
+                queue.task_done()
+
+    async def _stop_reply_worker(self) -> None:
+        task, self._reply_task = self._reply_task, None
+        self._reply_queue = None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def _control_request(
         self, frame: dict, reply: str, echo: tuple[str, object]
@@ -1633,6 +1748,13 @@ class RelayClient:
         encrypted = base64.b64decode(ciphertext, validate=True)
         if base64.b64encode(encrypted).decode() != ciphertext:
             raise RelayError("noncanonical ciphertext encoding")
+        if self._raw_message_handler is not None and encrypted.startswith(b"KMX1"):
+            result = self._raw_message_handler(
+                key, frame["session"], self._session_id, encrypted
+            )
+            if inspect.isawaitable(result):
+                await result
+            return
         box = Box(
             self._store.key.to_curve25519_private_key(),
             VerifyKey(bytes.fromhex(key)).to_curve25519_public_key(),
@@ -1682,7 +1804,8 @@ class RelayClient:
         self._replay[replay_key] = expires
         payload = body["payload"]
         if body["kind"] == "ping" and payload == {}:
-            await self._send_encrypted(
+            self._schedule_reply(
+                self._send_encrypted,
                 key,
                 "pong",
                 {
@@ -1745,7 +1868,8 @@ class RelayClient:
             ):
                 error = "busy"
             if error:
-                await self._application_response(
+                self._schedule_reply(
+                    self._application_response,
                     key,
                     frame["session"],
                     self._session_id,

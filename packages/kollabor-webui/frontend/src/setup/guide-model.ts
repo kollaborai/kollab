@@ -74,10 +74,7 @@ export function loadGuideState(raw: string | null): GuideState {
       typeof step === "string" &&
       Object.prototype.hasOwnProperty.call(STEP_INDEX, step);
     if (!validStep) {
-      if (typeof step === "string") {
-        return { step: "welcome", dismissed: parsed.dismissed === true };
-      }
-      return initialGuideState();
+      return { step: "welcome", dismissed: parsed.dismissed === true };
     }
     return {
       step: step as SetupStepId,

@@ -13,9 +13,12 @@ interface, only the transport differs.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
+import secrets
+import time
 from typing import Any
 
 from .chat_stream import register_chat_stream_handlers
@@ -23,6 +26,11 @@ from .interface import ProfileActivationError, enrollment_result, offer_failure
 from .local import LocalStateService
 
 logger = logging.getLogger(__name__)
+
+CONVERSATION_RPC_PAGE_THRESHOLD_BYTES = 8 * 1024 * 1024
+CONVERSATION_RPC_PAGE_BYTES = 8 * 1024 * 1024
+_CONVERSATION_RPC_PAGE_TTL_SECONDS = 60.0
+_CONVERSATION_RPC_PAGE_CACHE_BYTES = 512 * 1024 * 1024
 
 
 def _error_result(exc: Exception) -> dict[str, Any]:
@@ -78,6 +86,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.get_active_agent        (phase 4.5 read)
         state.list_agents             (phase 4.5 read)
         state.set_agent               (phase 4.5 write)
+        state.reload_agent            (definition hot-reload)
         state.clear_agent             (phase 4.5 write)
         state.list_skills             (phase 4.5 read)
         state.activate_skill          (phase 4.5 write)
@@ -111,12 +120,61 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.code_call               (code editor files, git and terminal, #987)
     """
 
+    conversation_pages: dict[str, tuple[float, bytes]] = {}
+
+    def _conversation_page(page_id: str, index: int) -> dict[str, Any]:
+        entry = conversation_pages.get(page_id)
+        if entry is None:
+            raise ValueError("conversation RPC page expired")
+        _, payload = entry
+        page_count = (len(payload) + CONVERSATION_RPC_PAGE_BYTES - 1) // CONVERSATION_RPC_PAGE_BYTES
+        if index < 0 or index >= page_count:
+            raise ValueError("invalid conversation RPC page")
+        start = index * CONVERSATION_RPC_PAGE_BYTES
+        chunk = payload[start : start + CONVERSATION_RPC_PAGE_BYTES]
+        if index == page_count - 1:
+            conversation_pages.pop(page_id, None)
+        else:
+            conversation_pages[page_id] = (time.monotonic(), payload)
+        return {
+            "_rpc_paged": True,
+            "page_id": page_id,
+            "page_index": index,
+            "page_count": page_count,
+            "page": base64.b64encode(chunk).decode("ascii"),
+        }
+
     async def _get_conversation(params: dict[str, Any]) -> dict[str, Any]:
+        page_id = params.get("_rpc_page_id")
+        if page_id is not None:
+            if not isinstance(page_id, str):
+                raise ValueError("invalid conversation RPC page id")
+            index = params.get("_rpc_page_index")
+            if isinstance(index, bool) or not isinstance(index, int):
+                raise ValueError("invalid conversation RPC page index")
+            return _conversation_page(page_id, index)
+
+        now = time.monotonic()
+        for key, (created, _) in list(conversation_pages.items()):
+            if now - created > _CONVERSATION_RPC_PAGE_TTL_SECONDS:
+                conversation_pages.pop(key, None)
         kwargs = {"since": params.get("since"), "anchor": params.get("anchor")}
         if params.get("expected_conversation_uid") is not None:
             kwargs["expected_conversation_uid"] = params["expected_conversation_uid"]
         snapshot = await state_service.get_conversation(**kwargs)
-        return snapshot.to_dict()
+        result = snapshot.to_dict()
+        payload = json.dumps(result, default=str, separators=(",", ":")).encode("utf-8")
+        if len(payload) <= CONVERSATION_RPC_PAGE_THRESHOLD_BYTES:
+            return result
+        cached_bytes = sum(len(value) for _, value in conversation_pages.values())
+        if (
+            len(payload) > _CONVERSATION_RPC_PAGE_CACHE_BYTES
+            or cached_bytes + len(payload) > _CONVERSATION_RPC_PAGE_CACHE_BYTES
+        ):
+            raise ValueError("conversation is too large for RPC paging")
+        page_id = secrets.token_urlsafe(24)
+        conversation_pages[page_id] = (now, payload)
+        return _conversation_page(page_id, 0)
 
     async def _save_conversation(params: dict[str, Any]) -> dict[str, Any]:
         format_name = params.get("format", "transcript")
@@ -142,6 +200,24 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         params: dict[str, Any],
     ) -> dict[str, Any]:
         snapshot = await state_service.get_context_compaction_snapshot()
+        return snapshot.to_dict()
+
+    async def _set_context_threshold(params: dict[str, Any]) -> dict[str, Any]:
+        tokens = params.get("tokens")
+        scope = params.get("scope")
+        if tokens is not None and (isinstance(tokens, bool) or not isinstance(tokens, int)):
+            return {"error": "tokens must be an integer or null"}
+        if not isinstance(scope, str):
+            return {"error": "scope must be session or loadout"}
+        try:
+            snapshot = await state_service.set_context_threshold(tokens, scope)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        except RuntimeError as exc:
+            return {
+                "error": str(exc),
+                "error_code": "context_threshold_save_failed",
+            }
         return snapshot.to_dict()
 
     async def _get_active_profile(params: dict[str, Any]) -> dict[str, Any]:
@@ -256,6 +332,16 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": "agent name is required"}
         try:
             snapshot = await state_service.set_agent(name.strip())
+        except ValueError as e:
+            return {"error": str(e)}
+        return snapshot.to_dict()
+
+    async def _reload_agent(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name", "")
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "agent name is required"}
+        try:
+            snapshot = await state_service.reload_agent(name.strip())
         except ValueError as e:
             return {"error": str(e)}
         return snapshot.to_dict()
@@ -650,7 +736,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         if not target or not content:
             return {"error": "target and content are required"}
         try:
-            text = await state_service.hub_send_msg(target, content)
+            input_source = params.get("input_source")
+            kwargs = {"input_source": input_source} if input_source is not None else {}
+            text = await state_service.hub_send_msg(target, content, **kwargs)
         except (ValueError, Exception) as e:
             return _error_result(e)
         return {"text": text}
@@ -709,11 +797,38 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
                 "thread_id": params.get("thread_id"),
                 "origin_context": params.get("origin_context"),
             }
+            if params.get("input_source") is not None:
+                kwargs["input_source"] = params["input_source"]
             if params.get("private_goal_reply") is True:
                 kwargs["private_goal_reply"] = True
                 kwargs["private_goal_reply_id"] = params.get("private_goal_reply_id")
                 kwargs["goal_conversation_uid"] = params.get("goal_conversation_uid")
             return await state_service.send_message(params.get("message", ""), **kwargs)
+        except Exception as e:
+            return _error_result(e)
+
+    async def _send_message_batch(params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            messages = params.get("messages")
+            expected_ids = params.get("expected_active_request_ids")
+            if (
+                not isinstance(messages, list)
+                or not isinstance(expected_ids, list)
+                or any(not isinstance(request_id, str) for request_id in expected_ids)
+            ):
+                return {
+                    "accepted": False,
+                    "complete": False,
+                    "accepted_count": 0,
+                    "reason": "invalid_force_batch",
+                    "results": [],
+                }
+            return await state_service.send_message_batch(
+                messages,
+                expected_active_request_ids=tuple(expected_ids),
+                on_attempt=None,
+                on_admission=None,
+            )
         except Exception as e:
             return _error_result(e)
 
@@ -826,6 +941,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.save_conversation": _save_conversation,
         "state.get_session_stats": _get_session_stats,
         "state.get_context_compaction_snapshot": _get_context_compaction_snapshot,
+        "state.set_context_threshold": _set_context_threshold,
         "state.get_active_profile": _get_active_profile,
         "state.list_profiles": _list_profiles,
         "state.get_permission_state": _get_permission_state,
@@ -849,6 +965,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.get_active_agent": _get_active_agent,
         "state.list_agents": _list_agents,
         "state.set_agent": _set_agent,
+        "state.reload_agent": _reload_agent,
         "state.clear_agent": _clear_agent,
         "state.list_skills": _list_skills,
         "state.activate_skill": _activate_skill,
@@ -900,6 +1017,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.cancel_current_request": _cancel_current_request,
         # Input: submit a user turn (engine / web UI clients)
         "state.send_message": _send_message,
+        "state.send_message_batch": _send_message_batch,
     }
 
     async def _acp_submit(params):

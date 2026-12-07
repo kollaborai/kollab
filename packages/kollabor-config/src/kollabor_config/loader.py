@@ -127,7 +127,7 @@ def validate_openai_config(config: Dict[str, Any]) -> None:
     # Validate max_tokens if present
     if "max_tokens" in config:
         max_tokens = config["max_tokens"]
-        if not isinstance(max_tokens, int):
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
             raise ConfigurationValidationError("max_tokens must be an integer")
         if max_tokens < 1:
             raise ConfigurationValidationError(
@@ -613,11 +613,12 @@ class ConfigLoader:
                 "validation_timeout_seconds": 600,
                 "audit_log": "",
             },
-            # Agent terminal policy (#1147): Kollab commands run freely by
-            # default; this opt-in refuses agent launches and background
-            # Kollab commands from agent terminals.
+            # Agent terminal policies: the OS sandbox is opt-in (#1947); when it
+            # is on, network is denied inside it by default. Kollab-command
+            # blocking is opt-in.
             "tools": {
                 "block_kollab_terminal_spawn": False,
+                "agent_shell_sandbox": {"enabled": False, "network": False},
             },
             "terminal": {
                 "render_fps": 20,

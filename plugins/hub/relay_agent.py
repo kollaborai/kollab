@@ -35,6 +35,7 @@ from .device_names import (
     validate_network_name,
     validate_trust,
 )
+from .device_record import computer_keys
 from .local_directory import LocalAgentDirectory
 from .membership_runtime import MembershipContext, Memberships
 from .models import HubMessage, MessageScope
@@ -56,6 +57,7 @@ from .relay_conversations import (
 from .relay_owner import WorkspaceRelayOwner, local_relay_rpc
 from .relay_state import (
     ID,
+    KEY,
     MAX_APPROVALS,
     RelayError,
     RelayStateStore,
@@ -169,6 +171,10 @@ def _receipt_line(label: str, receipt: dict) -> str:
     """One human line for a receipt: the state and why, never the receipt itself."""
     extra = receipt.get("reason") or receipt.get("detail")
     return f"{label}: {receipt.get('state', 'unknown')}" + (f" ({extra})" if extra else "")
+
+
+def _folder_name_ok(name) -> bool:
+    return isinstance(name, str) and 1 <= len(name) <= 63 and name.isprintable()
 
 
 @dataclass
@@ -690,6 +696,8 @@ class RelayAgentBridge:
                         # The kollab it runs ("" from a peer that does not say, #968).
                         "version": row.get("version") or "",
                         "build": row.get("build") or "",
+                        # The computer it joined through, by this device's name (#1844).
+                        **{key: row[key] for key in ("computer", "workspace") if row.get(key)},
                     }
                 )
             except (KeyError, TypeError):
@@ -2236,6 +2244,8 @@ class RelayAgentBridge:
                     if row["peer"] == peer
                 }
                 agents = [row for row in agents if row.get("name") in granted]
+            else:
+                agents = self._with_computer(agents, client)
             return {
                 "agents": agents[:MAX_DIRECTORY],
                 "truncated": len(agents) > MAX_DIRECTORY or self.directory.truncated,
@@ -2915,6 +2925,45 @@ class RelayAgentBridge:
         commands = await self._membership_commands(params.get("network") or None)
         return commands.client.status()
 
+    def _with_computer(self, agents, client):
+        """Name the computer this folder joined through, when it did (#1844).
+
+        The inviter's key is sent only when it is another folder's key on this
+        computer; a receiver turns it into its own name for that member, or
+        drops it. docs/specs/computer-network-membership.md.
+        """
+        inviter = client.state.inviter
+        folder = self.workspace.name
+        if (
+            not inviter
+            or inviter == client.public_key
+            or not _folder_name_ok(folder)
+            or inviter not in computer_keys()
+        ):
+            return agents
+        return [{**row, "computer": inviter, "folder": folder} for row in agents]
+
+    @staticmethod
+    def _honored_computer(row, peer_key, state, own_key):
+        """{"computer", "workspace"} for a claim a member vouched for, else {}.
+
+        Only the member that brought this folder in (it lists the folder
+        first-hand, so ``vouched_by`` names it) can be its computer. The key
+        never leaves: the row carries this device's name for that member.
+        """
+        claim, folder = row.get("computer"), row.get("folder")
+        if (
+            not isinstance(claim, str)
+            or not KEY.fullmatch(claim)
+            or not _folder_name_ok(folder)
+            or claim == own_key
+            or claim not in state.approvals
+            or claim not in state.vouched_by.get(peer_key, ())
+        ):
+            return {}
+        name = state.peer_devices.get(claim)
+        return {"computer": name, "workspace": folder} if name else {}
+
     def _log_directory_warning(self, peer_key: str, reason: str) -> None:
         key = (peer_key, reason)
         now = time.monotonic()
@@ -2987,7 +3036,7 @@ class RelayAgentBridge:
                         raise RelayError("secure directory transport is unavailable")
                     try:
                         result = await self.secure_transport.request(
-                            peer_key, "directory", {"agent_type": True}, timeout=3
+                            peer_key, "directory", {"agent_type": True}, timeout=10
                         )
                     except RelayError as exc:
                         # Older peers reject the extended shape at their
@@ -2999,7 +3048,7 @@ class RelayAgentBridge:
                         ) != "peer_application":
                             raise
                         result = await self.secure_transport.request(
-                            peer_key, "directory", {}, timeout=3
+                            peer_key, "directory", {}, timeout=10
                         )
                     agents = result.get("agents")
                     if not isinstance(agents, list) or len(agents) > MAX_DIRECTORY:
@@ -3154,6 +3203,9 @@ class RelayAgentBridge:
                                     for key, value in row.items()
                                     if key in fields | optional_fields
                                 },
+                                **self._honored_computer(
+                                    row, peer_key, client.state, client.public_key
+                                ),
                                 "address": address,
                                 "device": device,
                                 "handle": format_handle(row["name"], device),
@@ -3163,6 +3215,10 @@ class RelayAgentBridge:
                     self._cache[cache_key] = cached
                 rows.extend(cached[1])
             except (RelayError, TimeoutError) as exc:
+                if requested == peer_key:
+                    # A targeted lookup is incomplete when its peer cannot be
+                    # reached; do not report that as an authoritative absence.
+                    raise
                 # Cached reads never refresh, so a device that stopped answering
                 # would be listed for as long as the mesh remembers its key.
                 if cached and time.monotonic() - cached[0] > DIRECTORY_STALE_SECONDS:
@@ -3353,6 +3409,12 @@ class RelayAgentBridge:
         config = getattr(self.plugin, "config", None)
         if applied.config_changed and hasattr(config, "reload"):
             config.reload()
+        if applied.schedules_changed:
+            # The schedules file changed under the sleeping grid timer: wake
+            # it so the next due time is recomputed at once (#612).
+            timer = getattr(self.plugin, "_schedule_timer", None)
+            if timer is not None:
+                timer.wake()
         bus = self.plugin.event_bus
         state_service = bus.get_service("state_service") if bus else None
         if state_service is None:

@@ -36,22 +36,22 @@ async def test_image_request_is_rejected_before_provider_io(tmp_path: Path):
     }.get(key, default)
 
     profile = MagicMock()
-    profile.provider = "openai"
+    profile.provider = "custom"
     profile.name = "vision-gate-test"
-    profile.get_model.return_value = "model-not-in-catalog"
+    profile.get_model.return_value = "glm-5.2"
     profile.get_temperature.return_value = 0.7
     profile.get_max_tokens.return_value = 4096
     profile.get_timeout.return_value = 30
     profile.to_dict.return_value = {
-        "provider": "openai",
-        "model": "model-not-in-catalog",
+        "provider": "custom",
+        "model": "glm-5.2",
         "api_key": "sk-test",
     }
 
     service = APICommunicationService(config, tmp_path, profile)
     provider = MagicMock()
-    provider.provider_name = "openai"
-    provider.model = "model-not-in-catalog"
+    provider.provider_name = "custom"
+    provider.model = "glm-5.2"
     provider.supports_vision = False
     provider.call = AsyncMock()
     service._provider = provider

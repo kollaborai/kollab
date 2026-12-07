@@ -1,7 +1,7 @@
 ---
 title: "Built-in Tools"
 created: 2026-02-24
-modified: 2026-11-27
+modified: 2026-11-28
 status: active
 ---
 ## Built-in Tools
@@ -11,14 +11,22 @@ note: these are XML tags parsed by kollabor_ai.response_parser, not tools/
 
 ### Web Fetch
 
-`web-fetch` compares supported JSON-LD article bodies with semantic HTML and
-readable page text before selecting the fullest candidate. It uses a JSON-LD
-description only when that description is longer than the extracted page text,
-so metadata does not mask fuller article content. Fallback text extraction
-removes script, style, `pre`, and `code` bodies. The agent package installs
-Beautiful Soup and uses Python's built-in HTML parser; lxml is not required. If
-Beautiful Soup is unavailable, the regex fallback strips script, style, `pre`,
-and `code` contents but does not extract JSON-LD.
+`web-fetch` reads JSON-LD scripts whose media type is
+`application/ld+json`, including types with MIME parameters. A standard, Open
+Graph, or Twitter meta description is returned ahead of semantic content when no
+JSON-LD article body is available, even when the page text is longer. The longest
+meta description competes with the JSON-LD description, and a tie keeps the
+JSON-LD description. When a JSON-LD article body is available, it and the meta
+description are compared with semantic HTML and readable page text, and the
+fullest candidate is used. A JSON-LD description is used only when it is longer
+than the extracted page text, so metadata does not mask fuller article content.
+Fallback text extraction removes script, style, `pre`, and `code` bodies. The
+agent package installs Beautiful Soup and uses Python's built-in HTML parser;
+lxml is not required. If Beautiful Soup is unavailable, the regex fallback
+returns the longest meta description ahead of semantic content and strips
+script, style, `pre`, and `code` contents, but does not extract JSON-LD.
+Self-closing non-content tags such as SVG icons do not remove text that follows
+them.
 
 ### Terminal Commands
 
@@ -55,9 +63,19 @@ without safe directory descriptor traversal refuse the search.
 
 Ask the user before searching another folder and switch workspaces only after
 they grant that folder. Do not start exploratory terminal searches at home,
-`/Users`, `/`, or a parent directory. General `terminal` commands and
-`terminal-send` input run with the user's filesystem access and do not enforce
-a workspace sandbox. This includes commands wrapped in interpreters or scripts.
+`/Users`, `/`, or a parent directory. Agent terminal commands run as the owner by
+default, with the owner's files, logins and network. The owner can turn on an OS
+sandbox with `tools.agent_shell_sandbox.enabled` (off by default); Trust All
+always runs without it. With the sandbox on, commands run inside bubblewrap
+(Linux) or Seatbelt (macOS): the run folder and, on macOS, a private
+temp folder are writable, host files are read-only, credential stores are hidden
+(tools such as `gh` cannot sign in from an agent shell, and git runs without
+the global `~/.gitconfig`), and network access is
+off by default. Set `tools.agent_shell_sandbox.network` to `true` to allow
+network access. If the sandbox is on and cannot start, the command is refused
+rather than run without confinement. This applies to foreground commands,
+background sessions, and session input. The owner's interactive `!` shell is
+not an agent shell and remains outside this sandbox.
 
 With working directory:
 ```
@@ -92,16 +110,20 @@ examples are treated as literal text; shell-executed substitutions remain
 checked for blocked launches. This guard is a shell-text heuristic, not an OS
 sandbox.
 
+The terminal session list and `terminal-status` report whether each background
+agent session has the OS sandbox active and whether network access is on.
+
 Execution methods:
-- tmux sessions (preferred, supports background jobs)
-- direct subprocess (fallback)
+- OS-sandboxed subprocesses for agent foreground and background commands
+- direct subprocess fallback when the terminal session plugin is unavailable
 
 The `timeout` attribute sets a foreground command's maximum runtime. It can
 shorten but cannot exceed the configured terminal timeout; excessive and invalid
 values are rejected before execution. Voice-origin commands may have a stricter
 policy limit. Durations use seconds, minutes, or hours (`30s`, `5m`, `1h`). For a
 background session, `timeout` schedules an auto-kill. Without it, the session has
-no automatic timeout.
+no automatic timeout. When a foreground command times out, its process group is
+terminated, including background children that the shell started.
 
 Agent bundles that need terminal inspection without shell writes can grant the
 `terminal-read` tool alongside `file-read` and `file-grep`:
@@ -124,12 +146,19 @@ A bundle that needs Git inspection without general terminal access can grant
 {"tools": ["file-read", "file-grep", "git"]}
 ```
 
-This permits one read-only Git command at a time, such as `git status --short`,
-including through XML `<terminal>` requests. The command uses the same
-parsed-argv policy; aliases, shell syntax, pager or external-helper options,
-credential commands, Git writes (including commits that could run repository
-hooks), remote transports, and other terminal commands are refused. Grant
-`terminal` separately when the bundle needs shell commands or Git writes.
+The dedicated `<git><action>status</action></git>` tool accepts the actions
+`status`, `log`, `diff`, and `show`. Native calls use `git` with an `action`
+argument. It accepts no options, paths, or shell commands. It inspects the
+workspace repository root with isolated Git configuration and without a shell.
+It reads only a repository root with a real `.git` directory. Linked worktrees,
+submodules, and separate Git directories are refused, as are symbolic links in
+the Git metadata, a `commondir` file in a repository directory, and alternate
+object stores. The metadata is then copied through
+descriptors opened without following links, so a link that appears after that check
+refuses the call too, and platforms without that traversal refuse every call. Status
+honors the repository’s `.git/info/exclude` as well as `.gitignore`.
+The output is bounded. Grant `terminal` separately for arbitrary commands or
+Git writes. An empty repository has no history for `log` or `show`.
 
 ### Workspace Switching
 

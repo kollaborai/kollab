@@ -83,7 +83,13 @@ from .models import (
 from .notifier import HubNotifier, NtfyNotifier, load_ntfy_settings
 from .nudge_engine import NudgeEngine
 from .presence import PresenceManager, get_messages_dir, pid_alive, wait_until_socket_answers
-from .recurring_jobs import RecurringJobs, default_job_config
+from .recurring_jobs import (
+    SEND_TIMEOUT_SECONDS as SCHEDULE_SEND_TIMEOUT_SECONDS,
+)
+from .recurring_jobs import (
+    RecurringJobs,
+    default_job_config,
+)
 from .rosters import (
     DEFAULT_ROSTER,
     attach_persona_skills,
@@ -95,6 +101,7 @@ from .rosters import (
     roster_personas,
     split_ref,
 )
+from .schedules import RunLog, ScheduleRow, ScheduleStore, ScheduleTimer
 from .scratchpad import Scratchpad
 from .session_state import SessionState, SessionStateError, SessionStateManager
 from .startup_messages import HUB_NEW_FEATURES, choose_startup_tip
@@ -660,6 +667,7 @@ class HubPlugin(BasePlugin):
         self._cli_waiter_acp_outcomes: Dict[str, bool] = {}
         # The inbound remote request whose turn this agent is running.
         self._net_turn: Optional[_NetworkTurn] = None
+        self._detached_result_reported = False
         self._rpc_server: Optional[Any] = None  # kollabor_rpc.RpcServer; see _start_hub
         # Daemon-owned WebUI queue intake and attachment custody. Provider
         # dispatch remains disabled until its atomic adapter is composed.
@@ -743,6 +751,10 @@ class HubPlugin(BasePlugin):
         self._bridge_polling: bool = False
         self._hub_cron_jobs: List[HubCronJob] = []
         self._recurring_jobs: Optional[RecurringJobs] = None
+        # Persistent schedules (#612): the coordinator process runs the grid
+        # timer; agents never run schedule timers of their own.
+        self._schedule_timer: Optional["ScheduleTimer"] = None
+        self._schedule_timer_task: Optional[asyncio.Task] = None
         self._recent_hub_msgs: Dict[str, float] = {}  # hash -> timestamp
         self._hub_wake_seen_ids: collections.OrderedDict[str, float] = (
             collections.OrderedDict()
@@ -4520,8 +4532,9 @@ class HubPlugin(BasePlugin):
         reconnects automatically once the new process registers on the
         hub socket.
 
-        Strips --detached from argv before re-exec so we don't fork
-        again (the detach was already consumed at original boot).
+        Detached agents use restart_in_place() so the daemon remains detached
+        and resumes its current conversation after the turn ends. Interactive
+        windows keep the original direct restart path.
         """
         from kollabor_agent.tool_executor import ToolExecutionResult
 
@@ -4536,10 +4549,21 @@ class HubPlugin(BasePlugin):
         identity = self._identity
         logger.info(f"{identity.identity} requested self-restart via hub_restart")
 
-        # Build the re-exec command. sys.argv[0] is main.py or the kollab
-        # entry point; anything after is user-supplied flags. Drop --detached
-        # so we don't fork a second daemon layer.
         import sys
+
+        from kollabor.daemon import DETACHED_CHILD_ENV
+
+        if {"--detached", "-d"} & set(sys.argv) or os.environ.get(DETACHED_CHILD_ENV) == "1":
+            await self.restart_in_place()
+            return ToolExecutionResult(
+                tool_id=tool_data.get("id", "unknown"),
+                tool_type="hub_restart",
+                success=True,
+                output=f"{self._identity.identity} restarting...",
+            )
+
+        # Build the re-exec command. sys.argv[0] is main.py or the kollab
+        # entry point; anything after is user-supplied flags.
 
         from kollabor.binary import own_launcher
 
@@ -4609,6 +4633,16 @@ class HubPlugin(BasePlugin):
             return
         conv = getattr(llm, "conversation_manager", None)
         session_id = str(getattr(conv, "current_session_id", "") or "")
+        profile = None
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        if state_service is not None:
+            try:
+                profile = await state_service.get_active_profile()
+            except Exception as e:
+                logger.warning("restart in place: could not read the active profile: %s", e)
+        if profile is None or not getattr(profile, "name", ""):
+            logger.warning("restart in place: active profile is unavailable; restarting with the launch flags")
+            profile = None
         try:
             if conv is not None and getattr(conv, "messages", None):
                 conv.save_conversation()
@@ -4630,7 +4664,7 @@ class HubPlugin(BasePlugin):
 
         publish_semantic(self.event_bus, "daemon_restarting", identity=self._identity.identity)
         await asyncio.sleep(0.25)
-        exec_argv = restart_command(sys.argv)
+        exec_argv = restart_command(sys.argv, profile)
         os.environ.update(restart_env(session_id))  # execvp hands the environment on
         self._self_restart_cmd = exec_argv
         self._self_stop_requested = True
@@ -4638,6 +4672,30 @@ class HubPlugin(BasePlugin):
             self._self_restart_watchdog(exec_argv, self._identity.identity)
         )
         await self._perform_self_restart()
+
+    async def resume_after_startup(self) -> bool:
+        """Restore a named conversation after the application starts its provider harness."""
+        from kollabor.daemon import (
+            RESUME_SESSION_ENV,
+            publish_restart_resume_failure,
+            resume_after_restart,
+        )
+
+        requested_session = os.environ.get(RESUME_SESSION_ENV, "")
+        state_service = self.event_bus.get_service("state_service") if self.event_bus else None
+        resumed = await resume_after_restart(state_service)
+        if resumed:
+            llm_service = self.event_bus.get_service("llm_service")
+            conversation_logger = getattr(llm_service, "conversation_logger", None)
+            session_file = getattr(conversation_logger, "session_file", None)
+            if session_file:
+                self._identity.session_log = str(session_file)
+                self._presence.publish()
+        if requested_session and not resumed:
+            publish_restart_resume_failure(
+                self.event_bus, self._identity.identity, requested_session
+            )
+        return resumed
 
     async def _self_restart_watchdog(self, exec_argv, identity: str) -> None:
         try:
@@ -5526,13 +5584,15 @@ class HubPlugin(BasePlugin):
         """Execute a hub_work tool."""
         from kollabor_agent.tool_executor import ToolExecutionResult
 
-        result, ledger_available = self._format_work_report()
+        result, ledger_complete = self._format_work_report()
         return ToolExecutionResult(
             tool_id=tool_data.get("id", "unknown"),
             tool_type="hub_work",
-            success=ledger_available,
+            success=ledger_complete,
             output=result,
-            error="" if ledger_available else "TaskLedger unavailable",
+            error=(
+                "" if ledger_complete else "TaskLedger unavailable or partially unreadable"
+            ),
         )
 
     async def _handle_hub_vault_tool(self, tool_data: dict):
@@ -6206,6 +6266,8 @@ class HubPlugin(BasePlugin):
                 on_connect_proxy=self._handle_connect_proxy,
                 on_acp_hub_status=self._handle_acp_hub_status,
                 on_acp_hub_call=self._handle_acp_hub_call,
+                on_cron_jobs=self._cron_jobs_payload,
+                on_schedules_save=self._schedules_save,
                 socket_name=self._identity.identity,
             )
             self._socket_server._display_tap = self._display_tap  # type: ignore[assignment]
@@ -6559,17 +6621,6 @@ class HubPlugin(BasePlugin):
                     from_agent=self._identity.identity,
                 )
 
-            # A restart in place (#968) names the conversation to pick back up. It runs before
-            # the session log path below is published, so peers read the resumed file.
-            try:
-                from kollabor.daemon import resume_after_restart
-
-                state_svc = self.event_bus.get_service("state_service") if self.event_bus else None
-                if state_svc is not None:
-                    await resume_after_restart(state_svc)
-            except Exception as e:
-                logger.warning(f"restart: could not resume the conversation: {e}")
-
             # Set session log path so other agents can find our conversation file
             llm_svc = (
                 self.event_bus.get_service("llm_service") if self.event_bus else None
@@ -6651,6 +6702,7 @@ class HubPlugin(BasePlugin):
             # Start presence sweep (coordinator only — cleans dead agent
             # presence files across ALL project dirs every 5 minutes)
             if is_coordinator:
+                self._start_schedule_timer()
                 self._presence_sweep_task = asyncio.create_task(
                     self._presence_sweep_loop()
                 )
@@ -6876,16 +6928,20 @@ class HubPlugin(BasePlugin):
                     # discover_agents, etc.) and attempt reconnection.
                     if self._socket_server and self._identity:
                         sock_path = str(self._socket_server.socket_path)
-                        if sock_path and not os.path.exists(sock_path):
+                        if sock_path and not self._socket_server.socket_path_matches_bound_socket():
                             logger.warning(
-                                f"Socket vanished: {sock_path}. "
+                                f"Socket path changed: {sock_path}. "
                                 "Attempting reconnection..."
                             )
                             try:
-                                await self._socket_server.stop()
-                                new_path = await self._socket_server.start()
-                                self._identity.socket_path = new_path
-                                logger.info(f"Socket reconnected: {new_path}")
+                                if await self._socket_server.reconnect_if_socket_path_changed():
+                                    self._identity.socket_path = str(
+                                        self._socket_server.socket_path
+                                    )
+                                    logger.info(
+                                        "Socket reconnected: %s",
+                                        self._identity.socket_path,
+                                    )
                             except Exception as e:
                                 logger.error(f"Socket reconnection failed: {e}")
 
@@ -7900,6 +7956,11 @@ class HubPlugin(BasePlugin):
                 self._record_supervisor_alert(decision.text)
                 await self._notify_supervisor_alert(decision.text)
                 outcomes.append(f"alert: handoff {decision.card_id} unacked")
+            elif decision.kind == "alert_handoff_unreadable":
+                logger.error("idle supervisor: %s", decision.text)
+                self._record_supervisor_alert(decision.text)
+                await self._notify_supervisor_alert(decision.text)
+                outcomes.append("alert: handoff status unknown")
             elif decision.kind == "alert_coordinator_stalled":
                 # Wake efficacy failed: the coordinator got the wakes and
                 # still produced no turn. Say it loudly — this is the
@@ -8320,6 +8381,129 @@ class HubPlugin(BasePlugin):
         job.last_error = ""
         logger.info(f"hub cron fired: {job.id}" f" -> {job.target}")
         return False
+
+    def _start_schedule_timer(self) -> None:
+        """Run the persistent schedules grid timer (coordinator only, #612).
+
+        Schedules live in ``~/.kollab/schedules.json`` and their fires are
+        recorded in ``~/.kollab/schedules-runs.jsonl``; the timer sleeps until
+        the next grid point (see schedules.py). Delivery (stage 2) starts a
+        stopped agent, queues behind a busy one or runs a second instance:
+        see schedule_delivery.py.
+        """
+        from kollabor_config.config_utils import get_config_directory
+
+        from .presence import get_hub_dir, live_agents_on_machine
+        from .schedule_delivery import (
+            ONLINE_TIMEOUT_SECONDS,
+            DeliveryProbes,
+            deliver,
+        )
+
+        def _local_record(name: str):
+            """The newest live agent ``name`` in THIS hub, or None.
+
+            live_agents_on_machine spans every project on the machine; a
+            same-named agent in another folder must not receive this
+            project's fire (or mask a start).
+            """
+            hub = get_hub_dir()
+            best = None
+            for hub_dir, record in live_agents_on_machine():
+                if hub_dir != hub or record.get("identity") != name:
+                    continue
+                started = record.get("started_at") or 0
+                if best is None or started > best.get("started_at", 0):
+                    best = record
+            return best
+
+        def find_socket(name: str):
+            record = _local_record(name)
+            socket = (record or {}).get("socket_path") or ""
+            return socket or None
+
+        def state_of(name: str) -> str:
+            return str((_local_record(name) or {}).get("state") or "idle")
+
+        def launch(spec) -> bool:
+            import subprocess
+
+            env = {**os.environ, **spec.env}
+            proc = subprocess.Popen(
+                [*spec.argv, spec.initial_message],
+                cwd=spec.cwd or None,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            logger.info(
+                "schedules: launched %s (pid %s, exit_after_turn=%s)",
+                spec.identity,
+                proc.pid,
+                spec.exit_after_turn,
+            )
+            deadline = time.monotonic() + ONLINE_TIMEOUT_SECONDS
+            while time.monotonic() < deadline:
+                record = _local_record(spec.identity)
+                if record and record.get("pid") == proc.pid:
+                    return True
+                time.sleep(0.5)
+            return False
+
+        async def send(name: str, socket, content: str, metadata: dict) -> bool:
+            msg = HubMessage(
+                action="message",
+                from_agent=self._identity.agent_id if self._identity else "",
+                from_identity="schedule",
+                to=name,
+                content=content,
+                scope=MessageScope.DIRECT.value,
+                metadata=metadata,
+            )
+            try:
+                rejections = await self._route_message(msg)
+            except Exception as exc:
+                logger.warning(
+                    "schedules: send to %s failed (%s)", name, type(exc).__name__
+                )
+                return False
+            if rejections:
+                logger.warning(
+                    "schedules: send to %s refused: %s", name, rejections[0][1]
+                )
+                return False
+            return True
+
+        probes = DeliveryProbes(
+            find_socket=find_socket, state_of=state_of, launch=launch, send=send
+        )
+
+        async def fire(row, agent: str, due: float, now: float):
+            # A start can wait for the agent to come online, so the fire is
+            # bounded by the online timeout, not the plain send timeout. A
+            # delivery that never returns must not wedge the timer.
+            try:
+                return await asyncio.wait_for(
+                    deliver(row, agent, due, now, probes),
+                    ONLINE_TIMEOUT_SECONDS + 2 * SCHEDULE_SEND_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                logger.warning("schedules: %s delivery timed out", row.id)
+                return False, "delivery timed out"
+
+        root = get_config_directory()
+        self._schedule_timer = ScheduleTimer(
+            ScheduleStore(root / "schedules.json"),
+            RunLog(root / "schedules-runs.jsonl"),
+            fire,
+            device_name=lambda: self._relay_device_name() or "",
+        )
+        self._schedule_timer_task = asyncio.create_task(
+            self._schedule_timer.run()
+        )
+        logger.info("schedule timer started (coordinator)")
 
     async def _run_hub_jobs(self, now: Optional[float] = None) -> None:
         """Send the configured recurring hub jobs that are due (coordinator only).
@@ -12180,18 +12364,28 @@ class HubPlugin(BasePlugin):
         ):
             return []
         state = self._supervisor_state
-        open_cards = self._task_ledger.get_open()
+        read_errors: List[str] = []
+        open_cards = self._task_ledger.get_open(read_errors=read_errors)
+        handoffs = unacked_handoffs(self._task_ledger, read_errors=read_errors)
         stalled = self._task_ledger.get_stalled(
             self.config.get(
                 "plugins.hub.supervisor_stall_threshold", DEFAULT_STALL_THRESHOLD
             )
             if self.config
-            else DEFAULT_STALL_THRESHOLD
+            else DEFAULT_STALL_THRESHOLD,
+            read_errors=read_errors,
         )
         lines = [
             f"supervisor: {len(open_cards)} open, {len(stalled)} stalled,"
             f" {len(self._supervisor_alerts)} alert(s)"
         ]
+        if read_errors:
+            unreadable_count = len(set(read_errors))
+            card_label = "card" if unreadable_count == 1 else "cards"
+            lines.append(
+                "  WARNING: Task ledger is incomplete; "
+                f"{unreadable_count} task {card_label} could not be read."
+            )
         if state.wakes_since_turn and state.last_turn_end:
             idle = max(0, int((time.time() - state.last_turn_end) // 60))
             lines.append(
@@ -12199,7 +12393,7 @@ class HubPlugin(BasePlugin):
                 f" turn; last completed turn {idle}m ago"
             )
         now = time.time()
-        for card in unacked_handoffs(self._task_ledger):
+        for card in handoffs:
             lines.append(
                 f"  handoff awaiting ack: {card.id} -> {card.assignee}"
             )
@@ -12584,19 +12778,66 @@ class HubPlugin(BasePlugin):
         # turns can include plain text plus pending tool calls; routing those
         # intermediate progress lines wakes the coordinator repeatedly.
         turn_completed = data.get("turn_completed")
+        if cleaned and not has_pending_tool_work and turn_completed is not False:
+            await self._report_detached_result(cleaned)
+
         if (
             not had_tags
             and cleaned
             and not has_pending_tool_work
             and turn_completed is not False
         ):
-            if not (getattr(self, "_relay_agent", None) and self._relay_agent.active):
+            if (
+                not self._detached_result_reported
+                and not (
+                    getattr(self, "_relay_agent", None)
+                    and self._relay_agent.active
+                )
+            ):
                 await self._maybe_route_to_coordinator(cleaned)
 
         if getattr(self, "_relay_agent", None):
             await self._relay_agent.finish_response(data)
 
         return data
+
+    async def _report_detached_result(self, result: str) -> bool:
+        """Queue a detached child's final result for its spawning Hub identity."""
+        identity = self._identity
+        parent = str(getattr(identity, "parent_identity", "") or "").strip()
+        child = str(getattr(identity, "identity", "") or "").strip()
+        if (
+            self._detached_result_reported
+            or not identity
+            or not parent
+            or parent == child
+        ):
+            return False
+
+        content = redact_secrets(result.strip())[:8000]
+        if not content:
+            return False
+
+        message = HubMessage(
+            action="message",
+            from_agent=identity.agent_id,
+            from_identity=child,
+            to=parent,
+            content=f"[detached agent result: {child}]\n{content}",
+            scope=MessageScope.DIRECT.value,
+            force=True,
+            metadata={"task_report": True, "detached_result": True},
+        )
+        try:
+            rejections = await self._route_message(message)
+        except Exception:
+            logger.warning("detached agent result delivery failed", exc_info=True)
+            return False
+        if rejections:
+            logger.warning("detached agent result rejected: %s", rejections)
+            return False
+        self._detached_result_reported = True
+        return True
 
     def _decide_sender_delivery(self, message: HubMessage):
         """Decide whether this local sender may route a hub message."""
@@ -12661,7 +12902,9 @@ class HubPlugin(BasePlugin):
         except Exception as e:
             logger.debug("hub delivery trace failed: %s", e)
 
-    async def _route_message(self, message: HubMessage) -> List[Tuple[str, str]]:
+    async def _route_message(
+        self, message: HubMessage, *, input_source: str | None = None
+    ) -> List[Tuple[str, str]]:
         """Route a message according to its explicit scope.
 
         Direct messages go only to ``message.to``. Project/team/broadcast
@@ -12723,7 +12966,14 @@ class HubPlugin(BasePlugin):
                     **({"waiting": True} if (message.metadata or {}).get("acp_waiting") else {}),
                 )
             except RelayError as exc:
-                return [(message.to, str(exc) or type(exc).__name__)]
+                detail = str(exc) or type(exc).__name__
+                if "run kollab --" in detail.casefold() or "in a terminal" in detail.casefold():
+                    detail = self._surface_copy(
+                        detail,
+                        "This engine version cannot connect to this relay. The message was not sent.",
+                        input_source=input_source,
+                    )
+                return [(message.to, detail)]
             refusal = _receipt_refusal(receipt)
             if refusal:
                 if receipt.get("reason") == "recipient_unavailable" or (
@@ -12874,6 +13124,18 @@ class HubPlugin(BasePlugin):
 
         for agent in agents:
             if agent.agent_id == my_id:
+                if message.scope == MessageScope.DIRECT.value and (
+                    message.metadata or {}
+                ).get("schedule_id"):
+                    # The schedule timer runs in the coordinator, so a fire for
+                    # this very agent is a message to ourselves: hand it to our
+                    # own receiver instead of dropping it (#2027).
+                    if await self._on_message_received(message) is False:
+                        rejections.append(
+                            (agent.identity, "the agent refused the scheduled message")
+                        )
+                    else:
+                        delivered_identities.add(agent.identity)
                 continue
             try:
                 delivered = await self._deliver_to_agent(agent, message)
@@ -14608,6 +14870,7 @@ class HubPlugin(BasePlugin):
             args_str = " ".join(command_or_args.args) if command_or_args.args else ""
         else:
             args_str = str(command_or_args)
+        input_source = getattr(command_or_args, "_input_source", None)
 
         parts = args_str.strip().split(maxsplit=1)
         subcmd = parts[0] if parts else "status"
@@ -14667,10 +14930,12 @@ class HubPlugin(BasePlugin):
                 return text
             return self._format_whoami()
         elif subcmd == "msg":
-            text = await self._write_hub_via_state_service("hub_send_msg", rest)
+            text = await self._write_hub_via_state_service(
+                "hub_send_msg", rest, input_source=input_source
+            )
             if text is not None:
                 return text
-            return await self._handle_msg_command(rest)
+            return await self._handle_msg_command(rest, input_source=input_source)
         elif subcmd == "broadcast":
             text = await self._write_hub_via_state_service("hub_broadcast", rest)
             if text is not None:
@@ -14690,7 +14955,7 @@ class HubPlugin(BasePlugin):
         elif subcmd == "vaults":
             return self._format_all_vaults()
         elif subcmd == "org":
-            return await self._handle_org_command(rest)
+            return await self._handle_org_command(rest, input_source=input_source)
         elif subcmd == "orgs":
             return self._format_orgs()
         elif subcmd == "feed":
@@ -14703,7 +14968,9 @@ class HubPlugin(BasePlugin):
             return await self._handle_capture_command(rest)
         elif subcmd == "stop":
             # Typed in this session's chat, so the operator (#1408).
-            return await self._handle_stop_command(rest, operator=True)
+            return await self._handle_stop_command(
+                rest, operator=True, input_source=input_source
+            )
         elif subcmd == "agents":
             return await self._handle_agents_command()
         elif subcmd == "cron":
@@ -14725,11 +14992,20 @@ class HubPlugin(BasePlugin):
         elif subcmd == "metrics":
             return self._format_metrics()
         elif subcmd == "dns":
-            return await self._handle_dns_command(rest)
+            return await self._handle_dns_command(rest, input_source=input_source)
         else:
             return self._format_status()
 
-    async def _handle_dns_command(self, args: str) -> str:
+    @staticmethod
+    def _surface_copy(
+        cli_text: str, webui_text: str, *, input_source: str | None = None
+    ) -> str:
+        """Choose guidance from the input request's surface."""
+        return webui_text if input_source == UserInputSource.WEBUI.value else cli_text
+
+    async def _handle_dns_command(
+        self, args: str, *, input_source: str | None = None
+    ) -> str:
         """Handle /hub dns subcommands: resolve, find, trust, leaderboard, endorse, keys, endpoint, connect."""
         parts = args.strip().split(maxsplit=1)
         if parts and parts[0] == "connect":
@@ -14737,7 +15013,12 @@ class HubPlugin(BasePlugin):
                 parts[1] if len(parts) > 1 else ""
             )
         if not _DNS_AVAILABLE:
-            return "dns: PyNaCl not installed\nrun: pip install pynacl"
+            return self._surface_copy(
+                "dns: PyNaCl not installed\nrun: pip install pynacl",
+                "Agent DNS is unavailable because this engine is missing a required "
+                "dependency. Other Hub controls remain available.",
+                input_source=input_source,
+            )
         if not self._dns_registry:
             return "dns: not initialized (hub not started as agent)"
 
@@ -15860,7 +16141,9 @@ class HubPlugin(BasePlugin):
 
         return {process.pid for process in psutil.Process().parents()}
 
-    async def _operator_stop_all(self) -> str:
+    async def _operator_stop_all(
+        self, *, input_source: str | None = None
+    ) -> str:
         """`/hub stop all` typed by the operator (#1408).
 
         Stops every live agent in this folder's hub through the same per-agent
@@ -15935,14 +16218,28 @@ class HubPlugin(BasePlugin):
             lines.append(f"\nstill running: {count} agent(s) in other folders")
             for folder, names in sorted(elsewhere.items()):
                 lines.append(f"  {folder}: {', '.join(sorted(names))}")
-                lines.append(
+                cli_instruction = (
                     "    stop those too: KOLLAB_PROJECT_ROOT={} kollab --hub stop all".format(
                         shlex.quote(folder)
                     )
                 )
+                lines.append(
+                    self._surface_copy(
+                        cli_instruction,
+                        f"    Agents in {folder} remain active. Review that folder "
+                        "in the sidebar to stop them.",
+                        input_source=input_source,
+                    )
+                )
         return "\n".join(lines)
 
-    async def _handle_stop_command(self, rest: str, operator: bool = False) -> str:
+    async def _handle_stop_command(
+        self,
+        rest: str,
+        operator: bool = False,
+        *,
+        input_source: str | None = None,
+    ) -> str:
         """Handle /hub stop <name|all>.
 
         Sends shutdown signals via hub sockets. ``operator`` is the person
@@ -15963,7 +16260,7 @@ class HubPlugin(BasePlugin):
             return "hub not active"
 
         if target.lower() == "all" and operator and not self._under_hub_agent():
-            return await self._operator_stop_all()
+            return await self._operator_stop_all(input_source=input_source)
 
         if target.lower() == "all":
             # Scan machine-wide so owned agents are found even if they're
@@ -16500,6 +16797,93 @@ class HubPlugin(BasePlugin):
         self._hub_cron_jobs.clear()
         logger.info(f"hub cron cleared: {count} job(s) removed")
         return f"hub cron cleared: {count} job(s) removed"
+
+    async def _schedules_save(self, rows: Any) -> Dict[str, Any]:
+        """Replace schedules.json with ``rows`` for the Web UI (#612, stage 4).
+
+        Only the coordinator takes it. A secondary on a network forwards the
+        whole list to the primary (the only writer; its push brings it back)
+        and wakes its own grid timer, since workspaces on one machine share
+        the file; a primary, or a device on no network, writes the file and
+        wakes the grid timer.
+        """
+        from kollabor_config.config_utils import get_config_directory
+
+        if not (self._identity and getattr(self._identity, "is_coordinator", False)):
+            return {"error": "not_coordinator"}
+        try:
+            if not isinstance(rows, list):
+                raise ValueError("rows must be a list")
+            clean = [ScheduleRow.from_dict(row) for row in rows]
+            # Bare names in the Settings form mean agents on this device.
+            # Persist that ownership before the primary syncs the row to its
+            # peers, or every device would treat the same bare name as local.
+            device = self._relay_device_name()
+            if device:
+                for row in clean:
+                    bound_agents = []
+                    for agent in row.agents:
+                        if parse_handle(agent) is not None:
+                            bound_agents.append(agent)
+                            continue
+                        if "@" in agent:
+                            raise ValueError(f"invalid agent handle: {agent}")
+                        bound = format_handle(agent, device)
+                        if parse_handle(bound) is None:
+                            raise ValueError(f"invalid agent name: {agent}")
+                        bound_agents.append(bound)
+                    row.agents = bound_agents
+            if len({row.id for row in clean}) != len(clean):
+                raise ValueError("duplicate schedule id")
+        except (TypeError, ValueError, AttributeError) as exc:
+            return {"error": f"invalid schedule: {exc}"}
+        relay = getattr(self, "_relay_agent", None)
+        sync = getattr(relay, "config_sync", None) if relay else None
+        if sync is not None:
+            reply = await sync.send_schedule_edit([row.to_dict() for row in clean])
+            if reply.get("error") != "is_primary":
+                if reply.get("error"):
+                    return {
+                        "error": "the network primary did not take the change "
+                        f"({reply['error']})"
+                    }
+                # A second workspace on this machine shares the file the
+                # primary just wrote, and its timer may own a row in it (#1923).
+                timer = getattr(self, "_schedule_timer", None)
+                if timer is not None:
+                    timer.wake()
+                return {"ok": True, "via": "primary"}
+        ScheduleStore(get_config_directory() / "schedules.json").save(clean)
+        timer = getattr(self, "_schedule_timer", None)
+        if timer is not None:
+            timer.wake()
+        return {"ok": True, "via": "local"}
+
+    def _cron_jobs_payload(self) -> List[Dict[str, Any]]:
+        """Cron jobs as plain dicts for the read-only socket view (#612).
+
+        Times are epoch seconds; the renderer formats them. Same data
+        `/hub cron list` shows, minus terminal formatting.
+        """
+        now = time.time()
+        jobs: List[Dict[str, Any]] = []
+        for job in self._hub_cron_jobs:
+            jobs.append(
+                {
+                    "id": job.id,
+                    "target": job.target,
+                    "message": job.message,
+                    "interval_seconds": job.interval_seconds,
+                    "interval": self._format_seconds(job.interval_seconds),
+                    "next_fire": job.next_fire,
+                    "next_in_seconds": max(0, job.next_fire - now),
+                    "recurring": job.recurring,
+                    "mode": "recurring" if job.recurring else "one-shot",
+                    "created_at": job.created_at,
+                    "last_error": job.last_error,
+                }
+            )
+        return jobs
 
     # -- Task commands --
 
@@ -17193,7 +17577,11 @@ class HubPlugin(BasePlugin):
         return str(result)
 
     async def _write_hub_via_state_service(
-        self, method_name: str, args_str: str
+        self,
+        method_name: str,
+        args_str: str,
+        *,
+        input_source: str | None = None,
     ) -> Optional[str]:
         """Try a state_service hub-write rpc; return None if unavailable.
 
@@ -17220,7 +17608,12 @@ class HubPlugin(BasePlugin):
                 parts = args_str.split(maxsplit=1)
                 if len(parts) < 2:
                     return "usage: /hub msg <agent> <message>"
-                result = await fn(parts[0], parts[1])
+                kwargs = (
+                    {"input_source": input_source}
+                    if input_source is not None
+                    else {}
+                )
+                result = await fn(parts[0], parts[1], **kwargs)
             elif method_name == "hub_broadcast":
                 if not args_str.strip():
                     return "usage: /hub broadcast <message>"
@@ -17522,7 +17915,9 @@ class HubPlugin(BasePlugin):
             f"error: agent '{target}' is not online and has no runnable pool identity"
         )
 
-    async def _handle_msg_command(self, args: str) -> str:
+    async def _handle_msg_command(
+        self, args: str, *, input_source: str | None = None
+    ) -> str:
         parts = args.split(maxsplit=1)
         if len(parts) < 2:
             return "usage: /hub msg <agent> <message>"
@@ -17535,7 +17930,7 @@ class HubPlugin(BasePlugin):
             content=content,
             scope=self._resolve_scope(target),
         )
-        rejections = await self._route_message(msg)
+        rejections = await self._route_message(msg, input_source=input_source)
         if rejections:
             parts = [f"{ident}: {reason}" for ident, reason in rejections]
             if parse_handle(target) is not None:
@@ -17641,10 +18036,13 @@ class HubPlugin(BasePlugin):
         lines: List[str] = []
         slots = self._work_queue.get_all() if self._work_queue else []
         ledger_available = self._task_ledger is not None
+        read_errors: List[str] = []
 
         if self._task_ledger is not None:
             try:
-                open_cards = self._task_ledger.get_open()
+                open_cards = self._task_ledger.get_open(read_errors=read_errors)
+                if read_errors:
+                    ledger_available = False
             except Exception:
                 logger.warning("TaskLedger read failed while formatting hub work")
                 open_cards = None
@@ -17663,10 +18061,24 @@ class HubPlugin(BasePlugin):
         elif not ledger_available:
             lines.append("in-memory queue: empty (partial; TaskLedger unavailable)")
 
-        if ledger_available and open_cards:
-            lines.append(f"open ledger cards: {len(open_cards)}")
+        unreadable_count = len(set(read_errors))
+        partial = unreadable_count > 0
+        if open_cards:
+            suffix = (
+                f" (partial; {unreadable_count} unreadable "
+                f"{'card' if unreadable_count == 1 else 'cards'})"
+                if partial
+                else ""
+            )
+            lines.append(f"open ledger cards: {len(open_cards)}{suffix}")
             for c in open_cards:
                 lines.append(f"  [{c.id}] open (p{c.priority}): {c.directive[:60]}")
+
+        if partial and not open_cards:
+            lines.append(
+                f"TaskLedger: partial ({unreadable_count} unreadable "
+                f"{'card' if unreadable_count == 1 else 'cards'}; counts may be incomplete)"
+            )
 
         if not ledger_available:
             reason = "read failed" if self._task_ledger is not None else "not configured"
@@ -17677,7 +18089,7 @@ class HubPlugin(BasePlugin):
 
         if not lines:
             return "work queue: empty", True
-        return "\n".join(lines), True
+        return "\n".join(lines), not partial
 
     def _handle_queue_command(
         self, task: str, upstream_refs: Optional[List[str]] = None
@@ -18009,7 +18421,9 @@ class HubPlugin(BasePlugin):
             )
         return "\n".join(lines)
 
-    async def _handle_org_command(self, args: str) -> str:
+    async def _handle_org_command(
+        self, args: str, *, input_source: str | None = None
+    ) -> str:
         """Open the roster picker and launch the selected effective team."""
         from .org_launcher import OrgLauncher, list_organizations, load_organization
         from .rosters import LibraryError, effective_team, team_launch_order
@@ -18043,7 +18457,12 @@ class HubPlugin(BasePlugin):
             picker = OrgPickerAltView(teams, team=selected_team, mission=mission)
             pushed = await stack_mgr.push(picker, "hub-org-picker", reuse=False)
         except AltViewUnavailable:
-            return "team picker requires an interactive terminal; use `kollab --hub org`"
+            return self._surface_copy(
+                "team picker requires an interactive terminal; use `kollab --hub org`",
+                "The team picker is unavailable here. Open Team Launch in the "
+                "sidebar to choose a team.",
+                input_source=input_source,
+            )
         except Exception as exc:
             logger.exception("Failed to open the team picker")
             return f"could not open team picker: {type(exc).__name__}: {exc}"
@@ -18092,7 +18511,24 @@ class HubPlugin(BasePlugin):
         if selection.mission:
             lines.append(f"\nmission: {selection.mission}")
 
-        lines.extend(launch.notes(team, selection.mission))
+        notes = launch.notes(team, selection.mission)
+        for index, note in enumerate(notes):
+            if note.startswith("mission not sent,"):
+                notes[index] = self._surface_copy(
+                    note,
+                    f"The mission was not sent because {team.lead} is already "
+                    f"online. Open {team.lead}'s chat to send it.",
+                    input_source=input_source,
+                )
+            elif "did not come online, so the launch stopped there" in note:
+                failed = note.split(" did not come online", 1)[0]
+                notes[index] = self._surface_copy(
+                    note,
+                    f"The team launch stopped because {failed} did not come online. "
+                    "Agents that started remain active.",
+                    input_source=input_source,
+                )
+        lines.extend(notes)
         return "\n".join(lines)
 
     def _format_orgs(self) -> str:
@@ -18307,16 +18743,31 @@ class HubPlugin(BasePlugin):
                 return ["(no recent output)"]
             return [str(e.get("rendered", "")) for e in rendered_events[-limit:]]
 
-        semantic = [
-            e for e in raw_events if isinstance(e, dict) and e.get("type") != "output"
-        ]
-        if not semantic:
-            semantic = [
+        semantic = []
+        for index, event in enumerate(raw_events):
+            if not isinstance(event, dict) or event.get("type") == "output":
+                continue
+            if event.get("type") == "message" and index > 0:
+                previous = raw_events[index - 1]
+                if isinstance(previous, dict) and previous.get("type") == "hub_display":
+                    hub_text = normalize_text(
+                        str(previous.get("text") or previous.get("content") or "")
+                    )
+                    message_text = normalize_text(
+                        str(event.get("text") or event.get("content") or "")
+                    )
+                    if hub_text == message_text:
+                        continue
+            semantic.append(event)
+        records = normalize_records(semantic)
+        if not records:
+            rendered = [
                 e
                 for e in raw_events
                 if isinstance(e, dict) and e.get("type") == "output"
             ]
-        records = group_transcript_records(normalize_records(semantic))
+            records = normalize_records(rendered)
+        records = group_transcript_records(records)
         ring_truncated = False
         first_seq = 0
         latest_seq = 0
@@ -18521,10 +18972,16 @@ class HubPlugin(BasePlugin):
                 self._presence.publish()
         turn = getattr(self, "_acp_network_turns", {}).get(request_id)
         if waiting and turn is not None:
-            line = (
-                f"{self._identity.identity} is waiting for your OK: "
-                f"{payload.get('title') or 'Tool permission'} · open it: "
-                f"kollab --attach {self._identity.identity}"
+            title = payload.get("title") or "Tool permission"
+            cli_line = (
+                f"{self._identity.identity} is waiting for your OK: {title} · "
+                f"open it: kollab --attach {self._identity.identity}"
+            )
+            line = self._surface_copy(
+                cli_line,
+                f"{self._identity.identity} is waiting for your approval: {title}. "
+                "Review the pending request in this chat.",
+                input_source=payload.get("_kollab_input_source"),
             )
             message = HubMessage(action="message", from_agent=self._identity.agent_id,
                 from_identity=self._identity.identity, to=turn.handle, content=line,
@@ -19122,6 +19579,15 @@ class HubPlugin(BasePlugin):
             self._cron_task.cancel()
             try:
                 await self._cron_task
+            except asyncio.CancelledError:
+                pass
+
+        # Skeleton plugins (tests) skip __init__, so read defensively.
+        schedule_task = getattr(self, "_schedule_timer_task", None)
+        if schedule_task:
+            schedule_task.cancel()
+            try:
+                await schedule_task
             except asyncio.CancelledError:
                 pass
 

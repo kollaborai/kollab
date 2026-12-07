@@ -261,7 +261,7 @@ kollab --as codex --llm codex-cli --detached      # Codex joins as "codex"
 kollab --attach claude                            # open a window on it
 ```
 
-Install the harness and its ACP adapter on that computer and sign in there first; `/llm` shows the exact install command. Both have been run through model, tool, permission, cancel, steering and resume checks, and Codex has answered a request across two devices.
+Install the harness and its ACP adapter on that computer and sign in there first; `/llm` shows the exact install command. The pinned Claude Code adapter has passed the model, tool, permission, cancel, steering and resume checks. As of the 2026-10-18 evidence snapshot, the pinned Codex adapter had a focused live multi-tool check, and its full qualification matrix was still open. Codex has answered a request across two devices.
 
 ### Use Kollab from Zed
 
@@ -560,9 +560,12 @@ state, and uses the Responses API with your OpenAI account.
 ```bash
 kollab "What is the capital of France?"
 echo "Explain this code" | kollab -p
+echo "say ok" | kollab -p --json  # Result, status, tools, usage and session
 cat document.txt | kollab "summarize this" -p
 git diff | kollab "write a concise commit message" -p --timeout 30s
 ```
+
+See [pipe mode](docs/features/pipe-mode.md) for JSON fields and exit codes.
 
 ### Launch Agents
 
@@ -734,6 +737,10 @@ uv run python -m pytest \
 uv run python -m ruff check --select E9,F63,F7,F82 kollabor packages plugins tests
 uv run python -m py_compile kollabor/cli.py kollabor_cli_main.py plugins/hub/plugin.py
 ```
+
+Pytest warnings remain enabled. An unraisable exception raised while a coroutine
+is finalized is an error, so assertions inside an async test cannot pass without
+being awaited.
 
 For contribution guidance, see [CONTRIBUTING.md](https://github.com/kollaborai/kollab/blob/main/CONTRIBUTING.md). For agent and
 architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob/main/AGENTS.md), [CLAUDE.md](https://github.com/kollaborai/kollab/blob/main/CLAUDE.md), and

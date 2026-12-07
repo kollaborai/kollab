@@ -558,11 +558,13 @@ async def test_a_spent_transit_budget_turns_the_route_away_at_b_until_the_minute
     await link_everything(mesh3)
     b.mesh._forward_total[int(clock.now // 60)] = 600
 
-    with pytest.raises(Exception):
+    with pytest.raises(RelayError) as rejected:
         await a.bridge.send(c.address(), "over the budget")
+    assert "unknown agent@device" not in str(rejected.value)
     assert c.bridge.store.queued(c.bridge.identity.agent_id) == []
 
     clock.now += 61
+    await settle(a, b, c, rounds=3)
     allowed = await a.bridge.send(c.address(), "next minute")
     assert allowed["state"] == "queued"
 

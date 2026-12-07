@@ -4,7 +4,7 @@
 This test demonstrates that the fix is working correctly - continuation lines
 now properly align with text content (4 spaces) instead of bullet (3 spaces).
 
-Issue: known_issues/active/2026-01-17-text-wrapping-indentation-bug.md
+Issue: #1306
 Status: FIXED
 """
 
@@ -136,7 +136,7 @@ def main():
     """Run all visual tests for the FIX."""
     print()
     print("TEXT WRAPPING INDENTATION FIX - Visual Verification")
-    print("Issue: known_issues/active/2026-01-17-text-wrapping-indentation-bug.md")
+    print("Issue: #1306")
     print("Status: FIXED")
     print()
 

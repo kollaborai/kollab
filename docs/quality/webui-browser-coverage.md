@@ -4,6 +4,14 @@ Issue #910 tracks a browser-level inventory and verification of the Web UI.
 A static source inventory is a list of candidates, not evidence that controls
 are reachable, usable, or tested. A passing browser suite proves only the paths
 and mocked or live boundaries it actually exercises.
+The workflow inventory also records every candidate emitted by the TSX scanner
+as an explicit manual gap until maintainers verify it and map it to a workflow.
+The inventory test compares candidate file locations with the scanner output, so
+adding, removing or moving a static control requires reviewing that audit. This
+does not discover controls created only at runtime.
+After changing a `.tsx` file, run `npm run inventory:workflow` from
+`packages/kollabor-webui/frontend` to rewrite the candidate list, and review its
+diff as that audit.
 
 ## Running the current browser suites
 
@@ -71,6 +79,16 @@ sidebar width and at the minimum saved sidebar width. It saves
 `sidebar-footer-touch-targets-1280-sidebar-220.png`. Run it from the frontend directory with
 `node tests/sidebar-footer-touch-target-browser-acceptance.mjs <artifact-dir>`.
 
+The chat thread scroll proof opens a synthetic conversation at 390px and 820px
+with touch enabled. It checks that the sidebar toggle, Session Controls, code
+block Copy, message Copy, More and Scroll to Bottom measure at least 44x44 CSS
+pixels and that neither layout overflows horizontally. The source regression
+tests also cover New Session, permission decisions and the response timing
+chip. The browser proof saves
+`thread-scroll-to-bottom-phone-dark.png` and
+`thread-scroll-to-bottom-tablet-dark.png`; run it from the frontend directory
+with `node tests/thread-scroll-to-bottom-browser-acceptance.mjs`.
+
 CI prepares the artifact directory before build and test commands and uploads
 it with `if: always()`. A parallel run must not connect to a real user's
 engine, use their home directory, or reuse a fixed port. The included suites
@@ -101,9 +119,14 @@ that change's checkout on ports of their own: `python -m kollabor_engine serve
 --port <n>` with `KOLLAB_CONFIG_DIR` naming a folder for its token, and the web
 UI with `KOLLAB_ENGINE_URL`, `KOLLAB_WEBUI_PORT` and `KOLLAB_FRONTEND_DIST`
 naming the built bundle. Pass them with `--engine`, `--web` and `--token-file`.
+Give the side stack its own `KOLLAB_PROJECT_ROOT` as well: without it the
+agent's hub socket and presence land in the shared hub folder that live agents
+use. Run the recorder itself with the real `HOME`, since Playwright finds its
+browser there; only the stack runs under a scratch `HOME`.
 
-Each flow sends its own marked messages, so a bubble or reply shown twice is
-counted exactly:
+Each fresh browser context marks the setup guide and what's-new as seen, so a
+first-run dialog cannot cover the sidebar. Each flow sends its own marked
+messages, so a bubble or reply shown twice is counted exactly:
 
 | Flow | What the page does |
 |---|---|
@@ -119,8 +142,11 @@ counted exactly:
 | `three` | Three sends, each after the last settles |
 | `reload` | Reloads in the middle of its own turn |
 | `prompt-other` | Opens a permission prompt in the page, then approves it through a separate engine client |
+| `prompt-stop` | Opens a permission prompt, then the page's own Stop ends the turn; the engine parks the prompt (it stays open by design) and the prompt row must show that parked update without a remount |
+| `prompt-turn-ended` | Opens a permission prompt, then another client ends the turn; the engine parks the prompt (it stays open by design) and the prompt row must show that parked update without a remount |
+| `prompt-stale-stop` | Answers a first prompt, opens a second, then sends a Stop carrying the first prompt's owner; the second prompt must stay open |
 | `compact` | Seeds enough short turns, compacts the conversation, then sends again |
-| `goal-reload` | Reloads while a native `/goal` runs. It needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable |
+| `goal-reload` | **NOT RUNNABLE** with the fake model (reported, not run; reason in `NOT_RUNNABLE_FLOWS` in `scripts/chat-recorder.mjs`). It reloads while a native `/goal` runs and needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable. Blocked: the fake model cannot complete a goal, so the goal auto-continues and the cleanup `/goal clear` never runs, and the page gets no initial stream snapshot after reload |
 | `hub-note` | Sends a hub note to the selected agent while the page's turn is running |
 
 Run one flow or `all` against a runtime matrix by naming one sidebar identity
@@ -161,23 +187,41 @@ purpose. Each counter is reported for each flow and runtime; the command exits
 
 ## Current evidence and gaps
 
-- Learn, navigation, new-session shell and mocked remote selection: `learn-browser-acceptance.mjs`; the 11-topic tour, walkthrough video and unknown-topic route in `learn-topics-browser-acceptance.mjs`; the default-loadout scenarios (#957/#961) in `learn-loadouts-browser-acceptance.mjs`; release notes and notice lines (#887/#956) in `learn-notices-browser-acceptance.mjs`; the dismissed-retry and hand-made model changes (#959) in `learn-retries-browser-acceptance.mjs`. Still needed: real remote send/reply, switching, close/reopen, reconnect and history persistence.
-- Profile rows: `acceptance/profile-rows.browser.mjs`. Still needed: full profile lifecycle and real authentication/error paths.
-- Profile copy: `acceptance/profile-copy.browser.mjs`. Still needed: real keyring, provider and provisioned-profile negative cases.
-- Agent sidebar glyphs and responsive layout: `agent-sidebar-glyph-browser-acceptance.mjs`. Still needed: agent launch, stop, deletion and remote failures.
-- Sidebar footer touch targets and desktop fit: `sidebar-footer-touch-target-browser-acceptance.mjs`; checks 44x44px controls at 390px and 820px, and all eight controls fit the desktop row at 1280px.
-- Team launch: `team-launch-browser-acceptance.mjs`. Still needed: live launch, permissions and failure/recovery.
-- Chat: the remote lifecycle suite sends and receives through the UI, switches sessions, reloads and recreates a browser profile, and checks cached messages during synthetic history errors. A real remote persistence failure is tracked in #927. The composer control layout proof covers a six-line draft at 390, 820 and 1440px in light and dark themes, while idle and running (`issue-1109-composer-controls-browser-acceptance.mjs`, #1109). Still needed: live reconnection, other busy-turn behavior, attachments and additional errors.
-- Settings and panels: partial profile flows above. Still needed: config, models, loadouts, MCP, permissions, session properties, versions and destructive confirmations.
-- Hub and network: mocked remote selection only. Still needed: membership, invitations, trust, permissions, remote errors and recovery.
-- Apps, prompts and Gem Studio: no end-to-end browser flow in this suite. Still needed: navigation, create/edit/remove actions, persistence and errors.
-- Voice and PhoneLink: not in this parallel suite. Still needed: isolated relay/device flows, media permission failures and physical-device acceptance.
+The machine-checked workflow map is
+[`tests/webui-workflow-inventory.json`](../../packages/kollabor-webui/frontend/tests/webui-workflow-inventory.json).
+It names routes and controls, meaningful actions and states, registered browser
+suites, and explicit limitations. Its test fails when a registered suite is
+missing from the map or an entry refers to an unknown suite. CI assigns all 20
+registered parallel suites to one of its four web UI lanes. The inventory is a
+maintained map of known workflows, not a claim that every conditional runtime
+control has been discovered.
 
-`inventory:controls` parses TSX source and emits candidate locations and labels
-with `coverage: "unverified"`. Dynamic render branches, custom controls, runtime
-permissions and hidden states require separate runtime discovery and human
-classification. It cannot establish that every button has a meaningful test;
-new source candidates must be mapped to workflows and real assertions before
-claiming coverage. Do not automatically click every discovered control against
-an existing installation: actions may send messages, alter settings or remove
-data.
+Coverage includes Learn routes and topic flows, provider profile row and copy
+flows, plugin controls, gallery viewing, editor and terminal scrolling, agent
+sidebar, the responsive shell sidebar toggle touch target, and footer controls,
+team launch, setup, slash command catalog, What’s
+New, and chat send/receive, session switching, returning to a conversation,
+browser-profile recreation, synthetic history errors, pending input and turn
+settlement. The chat lifecycle proof uses synthetic services and confirms
+history behavior through navigation and a recreated browser profile. Separate
+component or issue-specific browser proofs cover additional chat history errors,
+composer layout and session-delete errors; these are not substitutions for a
+live remote persistence check. Recovered chat rows expose full-row loading, page
+loading, retry and single-part expansion controls; component tests cover paging and
+expansion, while the inventory marks their browser coverage as partial.
+
+Explicit gaps remain for complete settings and permission-denied workflows,
+Hub membership and trust actions, Apps/Prompts/Gem Studio end-to-end persistence,
+chat attachment selection and upload states, recovered chat row paging and retry
+controls, voice and PhoneLink device behavior, real remote services, physical
+devices, and third-party account authentication. The deterministic suites do not
+use a real provider, mutate real data or contact remote services. Add live
+coverage only for a named isolated target and with authorization.
+
+`inventory:controls` parses TSX source and emits static candidates with
+`coverage: "unverified"`, including every custom component reference. This
+intentionally includes non-interactive components so custom action primitives
+cannot disappear from the audit based on their names. Conditional rendering and
+runtime permission states still need runtime discovery and human classification.
+Do not automatically click candidates against an existing installation: actions
+may send messages, alter settings or remove data.

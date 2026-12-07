@@ -14,6 +14,7 @@ either:
 
 import logging
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -70,6 +71,8 @@ class SystemPromptBuilder:
 
         # Plugin instances reference (set after plugins are loaded)
         self._plugin_instances: Optional[Dict[str, Any]] = None
+        self._installed_prompt: Optional[str] = None
+        self._installed_prompt_agent: Optional[str] = None
 
         # Build/rebuild counters
         self._build_count = 0
@@ -120,6 +123,25 @@ class SystemPromptBuilder:
     def set_session_id(self, session_id: str) -> None:
         """Set the current session ID for logging context."""
         self._session_id = session_id
+
+    def set_installed_prompt(self, content: str | None) -> None:
+        """Use a rendered, session-installed prompt as the base prompt."""
+        self._installed_prompt = content
+        self._installed_prompt_agent = (
+            self._active_agent_name() if content is not None else None
+        )
+
+    def _active_agent_name(self) -> Optional[str]:
+        """Return the active agent name used to scope an installed prompt."""
+        if self.agent_manager is None:
+            return None
+        name = getattr(self.agent_manager, "active_agent_name", None) or getattr(
+            self.agent_manager, "_active_agent_name", None
+        )
+        if not name:
+            agent = self.agent_manager.get_active_agent()
+            name = getattr(agent, "name", None) if agent is not None else None
+        return str(name) if name else None
 
 
     def ensure_shell_aliases_loaded(self) -> bool:
@@ -207,9 +229,37 @@ class SystemPromptBuilder:
             else None
         )
 
+        # An engine-installed prompt belongs to the agent that was active when
+        # it was installed. A later agent switch must return to that agent's
+        # own prompt rather than carrying the previous agent's text forward.
+        if (
+            self._installed_prompt is not None
+            and self._active_agent_name() != self._installed_prompt_agent
+        ):
+            self.set_installed_prompt(None)
+
+        if self._installed_prompt is not None:
+            return self._finalize_system_prompt([self._installed_prompt])
+
         # Check if we have an active agent with a system prompt
         if self.agent_manager:
-            agent_prompt = self.agent_manager.get_system_prompt(skip_volatile=stable)
+            provider_id = None
+            if self.profile_manager is not None:
+                try:
+                    from kollabor_ai.prompt_renderer import canonical_provider_id
+
+                    active_profile = self.profile_manager.get_active_profile()
+                    provider_id = canonical_provider_id(
+                        getattr(active_profile, "provider", None)
+                    )
+                except Exception:
+                    provider_id = None
+            section_placeholder_prefix = f"__KOLLAB_TYPE_SECTION_{uuid.uuid4().hex}_"
+            agent_prompt = self.agent_manager.get_system_prompt(
+                skip_volatile=stable,
+                provider_id=provider_id,
+                type_section_placeholder_prefix=section_placeholder_prefix,
+            )
             if agent_prompt:
                 # Render <trender> tags in agent prompt
                 # Get agent's directory for correct section path resolution
@@ -225,6 +275,13 @@ class SystemPromptBuilder:
                     skip_volatile=stable,
                     prompt_bundle=self.agent_manager.active_agent_name,
                 )
+                if active_agent and getattr(active_agent, "type_snapshot_loaded", False):
+                    for index, body in enumerate(
+                        getattr(active_agent, "type_section_bodies", [])
+                    ):
+                        base_prompt = base_prompt.replace(
+                            f"{section_placeholder_prefix}{index}__", body
+                        )
                 logger.info(
                     f"System prompt build #{self._build_count} "
                     f"(rebuilds: {self._rebuild_count}, "
@@ -649,7 +706,7 @@ class SystemPromptBuilder:
 
             registry = get_registry()
 
-            if allowed_tools:
+            if allowed_tools is not None:
                 return render_for_bundle(allowed_tools, registry=registry)
             else:
                 # No bundle scoping — render all tools

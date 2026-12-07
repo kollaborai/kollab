@@ -35,7 +35,7 @@ from kollabor_ai.message_content import (
     redact_error_media,
     redact_media_data,
 )
-from kollabor_ai.model_registry import supports_vision
+from kollabor_ai.model_registry import may_support_vision
 from kollabor_ai.profile_manager import LLMProfile
 from kollabor_ai.providers.errors import (
     AuthenticationError,
@@ -74,6 +74,30 @@ RETRY_JITTER_MIN = 0.75
 RETRY_JITTER_MAX = 1.0
 
 logger = logging.getLogger(__name__)
+
+
+def _is_vision_input_rejection(error: BaseException) -> bool:
+    """Recognize only typed invalid-request errors that reject image input."""
+    info = structured_error_info(error)
+    if info.error_code == "vision_not_supported":
+        return True
+    if info.error_code != "invalid_request":
+        return False
+
+    message = str(error)[:4096]
+    if not re.search(
+        r"\b(?:images?|vision|input_image|image_url)\b", message, re.I
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:unsupported|not supported|does not support|doesn't support|"
+            r"does not accept|doesn't accept|cannot accept|can't accept|"
+            r"not accepted)\b",
+            message,
+            re.I,
+        )
+    )
 
 
 def _compact_wire_request_history(
@@ -253,6 +277,45 @@ class APICommunicationService:
             if callable(set_resolver):
                 set_resolver(resolver)
 
+    def _preserve_rejected_image_inputs(self, messages: List[Dict[str, Any]]) -> bool:
+        """Persist managed uploads from a rejected turn under its private session."""
+        if (
+            self.raw_conversations_dir is None
+            or not self.current_session_id
+            or self._media_resolver is None
+        ):
+            return False
+
+        media_ids = {
+            source.get("media_id")
+            for message in messages
+            if isinstance(message, dict) and isinstance(message.get("content"), list)
+            for part in message["content"]
+            if isinstance(part, dict) and part.get("type") == "image"
+            for source in [part.get("source")]
+            if isinstance(source, dict)
+            and source.get("kind") == "managed_upload"
+            and isinstance(source.get("media_id"), str)
+        }
+        if not media_ids:
+            return False
+
+        try:
+            from kollabor_engine.media_store import save_managed_upload_media
+
+            conversations_dir = self.raw_conversations_dir.parent
+            for media_id in media_ids:
+                data_url = self._media_resolver(media_id)
+                if not isinstance(data_url, str):
+                    return False
+                save_managed_upload_media(
+                    conversations_dir, self.current_session_id, media_id, data_url
+                )
+        except Exception:
+            logger.warning("Could not preserve rejected image as a session artifact")
+            return False
+        return True
+
     def set_operation_observer(
         self, observer: Optional[Callable[..., Optional[int]]]
     ) -> None:
@@ -286,13 +349,17 @@ class APICommunicationService:
             return None
 
     def supports_image_input(self) -> bool:
-        """Return the active catalog model's declared image capability."""
+        """Return whether the active model should receive native image input."""
         if self._provider is not None:
-            return bool(getattr(self._provider, "supports_vision", False))
+            if getattr(self._provider, "supports_vision", None) is True:
+                return True
+            provider = str(getattr(self._provider, "provider_name", "") or "")
+            model = str(getattr(self._provider, "model", self.model) or "")
+            return may_support_vision(model, provider)
         profile = getattr(self, "_profile", None)
         provider = getattr(profile, "get_provider", lambda: "")()
         model = getattr(profile, "get_model", lambda: self.model)()
-        return supports_vision(model, provider)
+        return may_support_vision(model, provider)
 
     def set_session_id(self, session_id: str) -> None:
         """Set current session ID for raw log linking.
@@ -1013,6 +1080,27 @@ class APICommunicationService:
                     error=error_str,
                     duration=time.time() - request_start,
                 )
+                if has_image_input and _is_vision_input_rejection(e):
+                    preserved = self._preserve_rejected_image_inputs(messages)
+                    if preserved:
+                        message = (
+                            "This model rejected image input. The attachment was "
+                            "saved as a private artifact in this session, but no "
+                            "compatible image-reading connector is available. "
+                            "Choose a model that supports images and resend it."
+                        )
+                    else:
+                        message = (
+                            "This model rejected image input, and no compatible "
+                            "image-reading connector is available. Choose a model "
+                            "that supports images and resend the attachment."
+                        )
+                    raise ProviderError(
+                        message,
+                        provider_name,
+                        error_code="vision_not_supported",
+                        safe_message=message,
+                    ) from None
                 # Typed provider errors keep their class so downstream
                 # classification survives to the event stream (#720); the
                 # boundary constructors already sanitize and redact them.
@@ -1136,6 +1224,8 @@ class APICommunicationService:
         self.last_token_usage = {
             "prompt_tokens": response.usage.prompt_tokens,
             "completion_tokens": response.usage.completion_tokens,
+            "prompt_tokens_known": response.usage.prompt_tokens_known,
+            "completion_tokens_known": response.usage.completion_tokens_known,
             "total_tokens": response.usage.total_tokens,
             "cache_creation_tokens": response.usage.cache_creation_tokens,
             "cache_read_tokens": response.usage.cache_read_tokens,
@@ -1385,6 +1475,10 @@ class APICommunicationService:
                         final_usage = UsageInfo(
                             prompt_tokens=prompt,
                             completion_tokens=completion,
+                            prompt_tokens_known=(final_usage.prompt_tokens_known or
+                                                 streaming_response.usage.prompt_tokens_known),
+                            completion_tokens_known=(final_usage.completion_tokens_known or
+                                                     streaming_response.usage.completion_tokens_known),
                             total_tokens=prompt + completion,
                             cache_creation_tokens=cache_creation,
                             cache_read_tokens=cache_read,
@@ -1410,6 +1504,8 @@ class APICommunicationService:
                 self.last_token_usage = {
                     "prompt_tokens": final_usage.prompt_tokens,
                     "completion_tokens": final_usage.completion_tokens,
+                    "prompt_tokens_known": final_usage.prompt_tokens_known,
+                    "completion_tokens_known": final_usage.completion_tokens_known,
                     "total_tokens": final_usage.total_tokens,
                     "cache_creation_tokens": final_usage.cache_creation_tokens,
                     "cache_read_tokens": final_usage.cache_read_tokens,
@@ -1433,6 +1529,8 @@ class APICommunicationService:
                     self.last_token_usage = {
                         "prompt_tokens": estimated_prompt,
                         "completion_tokens": estimated_completion,
+                        "prompt_tokens_known": False,
+                        "completion_tokens_known": False,
                         "total_tokens": estimated_prompt + estimated_completion,
                         "cache_creation_tokens": 0,
                         "cache_read_tokens": 0,

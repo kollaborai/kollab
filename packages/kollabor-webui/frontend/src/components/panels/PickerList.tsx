@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Search } from "lucide-react";
+import { TickCircleFilled, SearchNormal1Filled } from "@aliimam/icons";
 import type { PanelAction, PanelField, PanelPicker, PanelRow } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,12 +7,19 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { FieldRenderer, type Draft } from "./FieldRenderer";
 import { PanelSummary } from "./PanelSummary";
-import { pickerControlNeedsApply, titleCase } from "./panel-model";
+import { displayTitle, pickerControlNeedsApply, titleCase } from "./panel-model";
 
 const SEARCH_FROM_ROWS = 8;
 
-function actionLabel(action: PanelAction): string {
-  return action.label || titleCase(action.id);
+function actionLabel(action: PanelAction, panelName: string): string {
+  const label = action.label || titleCase(action.id);
+  return panelName === "llm" || panelName === "model" ? displayTitle(label) : label;
+}
+
+/** Group names read as one noun phrase: "Models — Custom" shows as "Custom Models". */
+function groupLabel(group: string): string {
+  const parts = group.split(" — ");
+  return displayTitle(parts.length === 2 ? `${parts[1]} ${parts[0]}` : group);
 }
 
 /**
@@ -81,7 +88,7 @@ export function PickerList({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {panel.notice ? (
-        <p className="bg-muted/40 rounded-md px-3 py-2 text-sm break-words">
+        <p className="rounded-xl bg-white/[0.035] px-3.5 py-2.5 text-sm break-words">
           {panel.notice}
         </p>
       ) : null}
@@ -89,7 +96,7 @@ export function PickerList({
       <PanelSummary summary={panel.summary} />
 
       {panel.controls?.length ? (
-        <div className="rounded-lg bg-muted/30 px-3">
+        <div className="rounded-xl bg-white/[0.035] px-3.5">
           {panel.controls.map((control) => {
             const deferred = pickerControlNeedsApply(panel.panel, control);
             const field = (
@@ -135,7 +142,7 @@ export function PickerList({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {rows.length >= SEARCH_FROM_ROWS ? (
             <div className="relative min-w-0 flex-1 basis-48">
-              <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+              <SearchNormal1Filled className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
               <Input
                 type="search"
                 aria-label="Search"
@@ -164,20 +171,20 @@ export function PickerList({
                 onToolbarAction(action);
               }}
             >
-              {armed === `toolbar:${action.id}` ? "Confirm" : actionLabel(action)}
+              {armed === `toolbar:${action.id}` ? "Confirm" : actionLabel(action, panel.panel)}
             </Button>
           ))}
         </div>
       ) : null}
 
       {groups.map(([group, groupRows]) => (
-        <section key={group || "rows"} className="flex min-w-0 flex-col gap-2">
+        <section key={group || "rows"} className="flex min-w-0 flex-col gap-1.5">
           {group ? (
-            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide capitalize">
-              {group}
+            <h3 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+              {groupLabel(group)}
             </h3>
           ) : null}
-          <ul className="flex min-w-0 flex-col gap-2">
+          <ul className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-white/[0.035] py-1">
             {groupRows.map((row) => {
               const armedAction = rowActions.find((action) => armed === `${row.id}:${action.id}`);
               const confirmation = armedAction
@@ -187,17 +194,17 @@ export function PickerList({
               <li
                 key={row.id}
                 data-current={row.current ? "true" : undefined}
-                className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted/30 p-3 data-[current=true]:bg-accent/60"
+                className="mx-1 flex min-w-0 flex-col gap-1 rounded-lg px-2.5 py-2 data-[current=true]:bg-white/[0.06]"
               >
-                <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span className="min-w-0 text-sm font-medium break-words">
                         {row.label}
                       </span>
                       {row.current ? (
                         <Badge>
-                          <Check />
+                          <TickCircleFilled />
                           Current
                         </Badge>
                       ) : null}
@@ -207,25 +214,21 @@ export function PickerList({
                         </Badge>
                       ))}
                     </div>
-                    {row.detail ? (
-                      <span className="text-muted-foreground font-mono text-xs break-words">
-                        {row.detail}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1">
                     {rowActions
                       .filter((action) => !row.actions || row.actions.includes(action.id))
                       .map((action) => {
                         const isArmed = armed === `${row.id}:${action.id}`;
-                        const label = row.action_labels?.[action.id] || actionLabel(action);
+                        const rawLabel = row.action_labels?.[action.id] || actionLabel(action, panel.panel);
+                        const label = panel.panel === "llm" || panel.panel === "model" ? displayTitle(rawLabel) : rawLabel;
                         return (
                           <span key={action.id} className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
                             <Button
                               type="button"
                               size="xs"
-                              variant={isArmed ? "destructive" : "outline"}
+                              variant={isArmed ? "destructive" : "ghost"}
                               disabled={busy}
+                              className={cn(!isArmed && "h-6 bg-white/[0.06] px-2 text-foreground/90 hover:bg-white/[0.12]")}
                               aria-label={`${isArmed ? "Confirm" : label} ${row.label}`}
                               onClick={() => fire(action, row)}
                             >
@@ -235,6 +238,20 @@ export function PickerList({
                         );
                       })}
                   </div>
+                  </div>
+                  {row.detail ? (
+                    <span
+                      className={cn(
+                        "text-muted-foreground font-mono text-[11px] leading-relaxed",
+                        panel.panel === "llm" && row.group === "ACP Agents"
+                          ? "block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
+                          : "overflow-x-auto whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] pr-6 [scrollbar-width:none]",
+                      )}
+                      title={row.detail}
+                    >
+                      {row.detail}
+                    </span>
+                  ) : null}
                 </div>
                 {confirmation ? (
                   <span role="status" className="text-muted-foreground max-w-72 text-xs break-words">
@@ -254,10 +271,10 @@ export function PickerList({
         );
         return (
         <section key={`empty-${entry.group}`} className="flex flex-col gap-1">
-          <h3 className="text-muted-foreground text-xs font-semibold tracking-wide capitalize">
-            {entry.group}
+          <h3 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+            {groupLabel(entry.group)}
           </h3>
-          <div className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted/30 px-3 py-2">
+          <div className="flex min-w-0 flex-col gap-2 rounded-xl bg-white/[0.035] px-3.5 py-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <p className="text-muted-foreground min-w-0 flex-1 text-sm break-words">
                 {entry.reason}
@@ -267,7 +284,8 @@ export function PickerList({
                 if (!action || !entry.id) return null;
                 const key = `empty:${entry.group}:${action.id}`;
                 const isArmed = armed === key;
-                const label = entry.action_labels?.[action.id] || actionLabel(action);
+                const rawLabel = entry.action_labels?.[action.id] || actionLabel(action, panel.panel);
+                const label = panel.panel === "llm" || panel.panel === "model" ? displayTitle(rawLabel) : rawLabel;
                 const emptyRow: PanelRow = {
                   id: entry.id,
                   label: entry.group,
@@ -308,7 +326,7 @@ export function PickerList({
       })}
 
       {!groups.length && !emptyGroups.length && (q || emptyText || !panel.notice) ? (
-        <p className="text-muted-foreground rounded-lg bg-muted/30 px-3 py-6 text-center text-sm">
+        <p className="text-muted-foreground rounded-xl bg-white/[0.035] px-3 py-6 text-center text-sm">
           {q ? "Nothing matches your search." : emptyText || "Nothing to show here yet."}
         </p>
       ) : null}

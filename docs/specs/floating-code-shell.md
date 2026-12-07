@@ -23,8 +23,7 @@ browser  ->  engine  /sessions/{id}/code/*   ->  session.state.code_call(op, par
 - RPC: `state.code_call` (`kollabor/state/handlers.py`), answered like every other state call, local or remote.
 - A daemon older than this change answers `RpcMethodNotFound`; the engine turns that into 502 `daemon_outdated` (never
   exception text). Terminal, Code and Git use the chat's recovery notice (also when the folder-list request that opens Code and Git is the one refused): an agent with no published version gets the
-  stop-and-start instruction; a versioned agent gets Restart Agent when `kollabor.updates.restart_agents` is on or
-  `/restart` when it is off. Terminal hides Retry for `daemon_outdated` because retrying the same daemon cannot work.
+  Restart Agent for an unversioned agent; versioned-agent notices offer Restart Agent regardless of `kollabor.updates.restart_agents`, since the route accepts user-requested restarts when the setting is off. Terminal hides Retry for `daemon_outdated` because retrying the same daemon cannot work.
 
 | surface | frontend | daemon op |
 |---|---|---|
@@ -69,7 +68,16 @@ Mentiko's request and response shapes are kept, so its callers port unchanged.
 - The engine bridges the socket to the daemon: each client message goes in as `terminal.message`; output comes back by
   short polls (`terminal.poll`, daemon wait at most 0.1 s, acknowledged by sequence so a lost reply is resent). The
   polls are short on purpose: a daemon answers one connection's requests in order, so a long wait would hold up every
-  keystroke behind it.
+  keystroke behind it. A browser that reaches the engine through the web UI's `/engine` path (the phone app over PhoneLink, or a web UI
+  served on a private address) cannot open that socket, so it uses bearer-authenticated engine routes instead: create a
+  link with `POST /sessions/{id}/code/terminal/links`, send ordered raw client messages with
+  `POST /sessions/{id}/code/terminal/links/{link}/messages`, long-poll output and its acknowledgement with
+  `POST /sessions/{id}/code/terminal/links/{link}/poll`, then detach with
+  `DELETE /sessions/{id}/code/terminal/links/{link}`. The engine link is session-bound and limited to eight per session. A link
+  with no request for 60 seconds is detached the next time any of these routes is called. When the daemon is lost or
+  refuses the terminal, the answer carries the same `error` message the socket sends plus `"closed": true`, and the
+  link ends. The HTTP poll loops over the daemon's short polls for up to 10 s;
+  its caller must allow at least 12 s for a response.
 - Security: whoever may attach to a session may read and write its files and run commands as the daemon's user, the
   same power an attached agent has. For another computer, that device's trust setting (`open`, `agents`, `manual`)
   decides who may attach; this change adds no new gate.

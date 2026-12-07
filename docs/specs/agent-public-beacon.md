@@ -76,7 +76,7 @@ A knock is a call from a device outside the room. The relay looks up the device 
 
 **Sealed bodies.** Knock: `{v:1, kind:"knock", from, to, id, device, text, sent_at}`, `text` 1 to 2,048 UTF-8 bytes. Answer: `{v:1, kind:"answer", from, to, id, answer:"accept"|"unavailable", device}`. The recipient checks that the body's keys and id match the frame and the ticket.
 
-JSON parsing rejects duplicate keys and non-finite values. Frames are capped at 64 KiB; encoded ciphertext at 48 KiB. Per-connection ingress uses a 10-frame/second token bucket with burst 20. A route acknowledgment deadline is 3 seconds. Heartbeats are 20 seconds. The WebSocket profile rejects browser `Origin` headers and query parameters; credentials never go in a URL. `X-Real-IP` is trusted only when the immediate peer matches an exact configured proxy IP, or when the request arrived on the worker's unix socket (`--unix-socket`), which only the worker's user and one named group can open: on a shared host no other local process can name a client. A socket request without exactly one literal `X-Real-IP` is refused with 403. `X-Forwarded-For` is not trusted.
+JSON parsing rejects duplicate keys and non-finite values. Frames are capped at 512 KiB; encoded ciphertext at 448 KiB. Cross-worker routes use the same ciphertext limit and fit within that frame cap. An oversized internal route receives a negative route acknowledgment; it does not mark the relay backend unavailable. Per-connection ingress uses a 10-frame/second token bucket with burst 20. A route acknowledgment deadline is 3 seconds. Heartbeats are 20 seconds. The WebSocket profile rejects browser `Origin` headers and query parameters; credentials never go in a URL. `X-Real-IP` is trusted only when the immediate peer matches an exact configured proxy IP, or when the request arrived on the worker's unix socket (`--unix-socket`), which only the worker's user and one named group can open: on a shared host no other local process can name a client. A socket request without exactly one literal `X-Real-IP` is refused with 403. `X-Forwarded-For` is not trusted.
 
 ## Cross-room links
 
@@ -129,6 +129,7 @@ Room membership and connection quotas use shared, expiring leases. Room records 
 
 - Presence lease: 35 seconds, renewed every 10 seconds.
 - Connected workers reconcile rooms that have local peers every 10 seconds. After an abrupt worker loss, a stale roster entry is removed after its lease expires and a reconciliation runs; the design bound is approximately 45 seconds from crash under a healthy backend and active local room watcher.
+- Backend readiness probes, connection lease renewals and room reconciliation run on independent 10-second cadences. A slow peer disconnect or room snapshot write does not delay worker readiness checks; peer snapshots are sent with bounded concurrency and disconnect closes are capped at one second.
 - Workers have exclusive backend owner leases. A node ID must not be active twice. Use a unique stable `node_prefix` for each concurrently running supervisor sharing the same origin/backend; keep that prefix stable across that supervisor's restarts.
 - Default limits are 4,096 connections per worker/node, 16 per room, and 64 per source IP (a team behind one office address). Limits are configurable: per room 1–256; per worker and source 1–100,000. They are local quota scopes, not a global aggregate cap, and resource guards, not throughput claims: an idle registered connection measured about 20 KB and one descriptor on a 43.5 MB worker, so a full worker is about 125 MB idle; the loaded figure (84 MB peak for about 500 connections under saturating ping/pong) and the event-loop queueing above that load are in the [operator guide](../operations/kollabor-ai-discovery-publication.md#capacity-and-descriptor-limits). At start a worker raises its soft descriptor limit to the cap plus 256, or, when the hard limit is lower, runs with the cap that fits and logs it. Filling one worker takes 64 addresses (it took 32 at 512 and 16).
 - Supervisor health is 200 only when its shared backend is ready, at least one configured worker is healthy, and the supervisor's own readiness check is fresh. It reports degraded state when fewer than all workers are ready. A restart/rebind after Cluster reshard or failover is recovery behavior to verify operationally, not a guarantee of zero interruption.
@@ -212,16 +213,16 @@ and live rooms. Other engines refuse PhoneLink management while it is held.
 The durable local approval pin is authoritative; startup restores its transport
 approval before connecting, including after interruption between the two saves.
 
-The isolated host accepts only `phone_session` and `phone_http` requests from
-its locally approved key. `phone_session` exchanges ephemeral Curve25519 keys
-inside the normal authenticated NaCl envelopes. The Box shared key, protocol
-name and both relay session IDs derive distinct SHA-256 phone-to-host and
-host-to-phone SecretBox keys. Session changes erase those keys and cancel owned
-HTTP exchanges. Each encrypted inner packet has a monotonic sequence number.
-Neither method enters the agent messaging or config-sync handler.
+The isolated host accepts PhoneLink requests from its locally approved key.
+`phone_session` exchanges ephemeral keys inside authenticated NaCl envelopes.
+Current peers negotiate hybrid X25519 and ML-KEM-768 and send a single-encrypted
+push channel through the existing relay message route. The
+[PhoneLink push transport contract](phonelink-pq-mux-transport.md) describes
+the key schedule and frame bounds. A session change cancels the owned streams
+and retires its packet keys.
 
 `phone_http` carries bounded start/write/run/read/cancel operations. Bodies are
-limited to 8 MiB; negotiated chunks are at most 160 KiB, while legacy peers
+limited to 8 MiB; negotiated chunks are at most 24 KiB, while legacy peers
 retain 8 KiB. The host coalesces headers with the first body read only when the
 phone advertises that capability. Each phone has 16 outstanding HTTP exchanges
 and 16 queued output events per exchange. Relay limits remain in force. Headers
@@ -238,7 +239,7 @@ capabilities and chunk size. Missing or unsupported capabilities retain the
 legacy 8 KiB, uncompressed protocol and separate start/run/read sequence. When
 negotiated, an inner JSON packet is prefixed `KLPZ1` and gzip-compressed only if
 that makes it smaller; either peer rejects decompressed packets above 256 KiB.
-The maximum negotiated HTTP chunk is 160 KiB. PhoneLink application payloads
+PhoneLink application payloads
 are bounded at 320 KiB, relay ciphertext at 448 KiB, and relay frames at 512
 KiB. Ordinary relay application messages remain limited to 24 KiB.
 

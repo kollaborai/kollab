@@ -17,6 +17,7 @@ import aiohttp
 from packaging.version import InvalidVersion, Version
 
 from ..binary import app_launcher, running_binary
+from .auto_update import prereleases_enabled_for_current_install
 from .version_comparator import is_newer_version, newest_release, release_version
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,7 @@ class VersionCheckService:
     Cache keys (stored in config):
         kollabor.updates.last_check_timestamp (int): Unix timestamp of last check
         kollabor.updates.cached_latest_version (str): Cached version string
+        kollabor.updates.cached_release_tag_name (str): Cached release tag
         kollabor.updates.cached_release_url (str): Cached release URL
         kollabor.updates.cached_release_name (str): Cached release name
     """
@@ -118,10 +120,10 @@ class VersionCheckService:
         self.timeout_seconds = config.get("kollabor.updates.timeout_seconds", 5)
         # The nightly channel (#1349). Nightlies are binaries only: pip, uv,
         # pipx and Kollab.app could never install one, so they stay on stable.
-        self.include_prereleases = (
-            config.get("kollabor.updates.include_prereleases", False) is True
-            and running_binary() is not None
-            and app_launcher() is None
+        self.include_prereleases = prereleases_enabled_for_current_install(
+            config.get("kollabor.updates.include_prereleases", False) is True,
+            is_binary_install=running_binary() is not None,
+            is_app_install=app_launcher() is not None,
         )
 
         # HTTP session (initialized in initialize())
@@ -619,6 +621,9 @@ class VersionCheckService:
             logger.debug("No cached release data found")
             return None
 
+        tag_name = self.config.get(
+            "kollabor.updates.cached_release_tag_name", f"v{version}"
+        )
         url = self.config.get("kollabor.updates.cached_release_url", "")
         name = self.config.get(
             "kollabor.updates.cached_release_name", f"Version {version}"
@@ -632,7 +637,7 @@ class VersionCheckService:
 
         release_info = ReleaseInfo(
             version=version,
-            tag_name=f"v{version}",
+            tag_name=tag_name,
             name=name,
             url=url,
             is_prerelease=is_prerelease,
@@ -651,6 +656,9 @@ class VersionCheckService:
 
         self.config.save_key("kollabor.updates.last_check_timestamp", current_time)
         self.config.save_key("kollabor.updates.cached_latest_version", release_info.version)
+        self.config.save_key(
+            "kollabor.updates.cached_release_tag_name", release_info.tag_name
+        )
         self.config.save_key("kollabor.updates.cached_release_url", release_info.url)
         self.config.save_key("kollabor.updates.cached_release_name", release_info.name)
         self.config.save_key(

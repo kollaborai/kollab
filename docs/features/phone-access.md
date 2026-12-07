@@ -59,8 +59,9 @@ capability endpoint before offering a QR code.
 - The chat microphone starts a voice session using the phone's microphone and
   speaker. Audio travels inside the encrypted PhoneLink session to a bridge on
   the computer; the LiveKit server remains on loopback. Stop, disconnect and
-  revocation close the call. A typed `/voice` command controls the computer's
-  microphone instead.
+  revocation close the call. Reconnecting a phone only stops audio calls owned
+  by its previous session, so a call opened on the replacement session stays
+  active. A typed `/voice` command controls the computer's microphone instead.
 - The existing authenticated, session-bound relay envelopes carry a dedicated
   phone channel. A fresh ephemeral key exchange protects the HTTP content per
   connection; reconnect invalidates the old session and its requests.
@@ -105,13 +106,13 @@ clears the stale cache and reloads the latest page. Loading, empty, and retryabl
 error states are shown in the thread. Large historical tool output is previewed
 (up to 4 KiB); expanding the tool fetches the full result, once per session.
 
-PhoneLink negotiates gzip frames and larger 160 KiB chunks when both peers
-support them. Decompression is bounded to 256 KiB per packet; legacy phones keep
-the 8 KiB, uncompressed behavior. Relay application payloads remain 24 KiB for
-ordinary messages, while PhoneLink frames use a separate 320 KiB payload bound
-and a 512 KiB relay frame bound. Both the computer's WebSocket and its outer
-JSON parser use that frame bound; decrypted packets keep their smaller
-method-specific limits. The history cursor-signing key is separate
+Current PhoneLink loaders and engines negotiate X25519 plus ML-KEM-768 during
+the authenticated session handshake. One encrypted push channel carries app
+requests, event streams, Terminal, and phone audio. The sender batches frames
+and paces delivery to fit the relay's worker limits. Earlier loaders keep the
+request protocol, with 8 KiB default chunks and up to 24 KiB when compression
+is negotiated. See the [push transport contract](../specs/phonelink-pq-mux-transport.md).
+The history cursor-signing key is separate
 from the rotating engine token and is stored in the user's Kollab config
 directory with mode 0600.
 
@@ -233,6 +234,8 @@ startup with an actionable error. The WebUI verifies the Host and same-origin
 API request, then allows only clients in the exact CIDR assigned to a configured
 bind interface. Other addresses, including arbitrary RFC1918 networks, do not
 inherit access.
+IPv6 interface netmasks reported in address-mask or `/prefix` form are resolved
+to the same exact assigned subnet.
 
 The WebUI supports direct private binding only. Uvicorn proxy-header rewriting
 is disabled, and WebUI requests carrying `Forwarded` or `X-Forwarded-*` client

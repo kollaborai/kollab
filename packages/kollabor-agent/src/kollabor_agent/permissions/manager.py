@@ -61,6 +61,7 @@ class PermissionManager:
         self._risk_assessor = risk_assessor
         self._event_bus = event_bus
         self._config_service = config_service  # For persisting mode changes
+        self.pipe_mode = False
 
         # Session-scoped approvals (reset each session)
         self._session_approvals: Dict[str, ApprovalRecord] = {}
@@ -504,6 +505,22 @@ class PermissionManager:
             return PermissionDecision(
                 allowed=False, reason=NEEDS_YES, risk_level=risk_result.level, needs_yes=True
             )
+
+        if self.pipe_mode:
+            # A pipe run has no person available to answer the confirmation
+            # callback. Return a tool error so the model can respond without
+            # holding the run open for an invisible prompt.
+            self._stats["denied"] += 1
+            decision = PermissionDecision(
+                allowed=False,
+                reason="Needs approval (pipe mode cannot prompt)",
+                risk_level=risk_result.level,
+                requires_user_confirmation=True,
+            )
+            await self._emit_permission_denied(
+                tool_id, tool_type, tool_name, risk_result.level, decision.reason
+            )
+            return decision
 
         if self._confirmation_callback:
             confirmation_details = self._build_confirmation_details(

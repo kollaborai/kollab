@@ -454,6 +454,8 @@ class ContextCompactionPlugin(BasePlugin):
         self._conversation_logger = None
         self._conversation_manager = None
         self._profile_manager = None
+        # Per-session UI override. It deliberately lives only for this daemon.
+        self._context_threshold_override_tokens: Optional[int] = None
         self._agent_manager = None
         self._command_registry = None
 
@@ -1367,15 +1369,35 @@ class ContextCompactionPlugin(BasePlugin):
 
     def _resolve_threshold(self, window: int) -> tuple[int, str]:
         """(threshold tokens, source) for a window of ``window`` tokens, 0 when unknown."""
-        explicit_k = self._explicit_threshold_k()
-        if explicit_k > 0:
-            threshold = explicit_k * 1000
+        session_override = self._context_threshold_override_tokens
+        if session_override is not None and session_override > 0:
+            threshold = session_override
             if window > 0:
                 threshold = min(threshold, window)
-            return threshold, "manual"
+            return threshold, "session"
+        loadout_k = self._active_loadout_threshold_k()
+        if loadout_k > 0:
+            threshold = loadout_k * 1000
+            if window > 0:
+                threshold = min(threshold, window)
+            return threshold, "loadout"
+        config_k = self._configured_threshold_k()
+        if config_k > 0:
+            threshold = config_k * 1000
+            if window > 0:
+                threshold = min(threshold, window)
+            return threshold, "config"
         if window <= 0:
             return 100_000, "fallback"
         return min(int(window * self._ratio_setting()), AUTO_THRESHOLD_CAP), "automatic"
+
+    def _configured_threshold_k(self) -> int:
+        """The global explicit token threshold in thousands, or zero."""
+        raw = self.config.get("plugins.context_compaction.token_threshold_k", 0)
+        try:
+            return max(0, int(raw or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0
 
     def _ratio_setting(self) -> float:
         """compaction_ratio clamped to 0.50-0.95 (default 0.75)."""
@@ -1390,13 +1412,7 @@ class ContextCompactionPlugin(BasePlugin):
 
     def _explicit_threshold_k(self) -> int:
         """Explicit trigger in thousands of tokens: the active loadout's, else the global one. 0 = automatic."""
-        raw = self._active_loadout_threshold_k() or self.config.get(
-            "plugins.context_compaction.token_threshold_k", 0
-        )
-        try:
-            return max(0, int(raw or 0))
-        except (TypeError, ValueError, OverflowError):
-            return 0
+        return self._active_loadout_threshold_k() or self._configured_threshold_k()
 
     def _active_loadout_threshold_k(self) -> int:
         """The session's loadout compaction threshold in thousands of tokens, 0 when unset."""
@@ -3194,16 +3210,17 @@ class ContextCompactionPlugin(BasePlugin):
             ):
                 return set()
 
-            cards = list(ledger.get_active_for(identity))
+            read_errors: List[str] = []
+            cards = list(ledger.get_active_for(identity, read_errors=read_errors))
             cards.extend(
                 card
-                for card in ledger.get_all(status="paused")
+                for card in ledger.get_all(status="paused", read_errors=read_errors)
                 if getattr(card, "status", None) == "paused"
                 and getattr(card, "assignee", "") == identity
             )
             cards.extend(
                 card
-                for card in ledger.get_open()
+                for card in ledger.get_open(read_errors=read_errors)
                 if getattr(card, "status", None) == "open"
                 and not getattr(card, "assignee", "")
                 and str(getattr(card, "directive", "")).startswith(f"{identity}:")
@@ -3212,7 +3229,7 @@ class ContextCompactionPlugin(BasePlugin):
                 str(card.id)
                 for card in cards
                 if getattr(card, "id", None)
-            }
+            } | set(read_errors)
         except Exception:
             logger.debug("Unable to read live TaskLedger IDs for compaction", exc_info=True)
             return set()

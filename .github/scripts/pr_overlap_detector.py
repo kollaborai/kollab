@@ -126,7 +126,7 @@ def find_overlaps(
             continue
         if any(
             str((pull.get("head") or {}).get("ref") or "").startswith(
-                "merge-flow/window-"
+                "merge-flow/"
             )
             for pull in (current, candidate)
         ):

@@ -553,6 +553,7 @@ class ACPOrchestrator:
                 workspace=profile.workspace or None,
                 pass_env=profile.pass_env,
                 env=profile.env,
+                session_mode=getattr(profile, "session_mode", None) or None,
             )
             permission_bridge = ACPPermissionBridge(self.permission_decider)
             owned_runner = ACPRunner(
@@ -565,6 +566,7 @@ class ACPOrchestrator:
                 ),
                 lifecycle_callback=self._runner_lifecycle,
             )
+            owned_runner.session_mode_callback = self._apply_session_mode
             self._runner = owned_runner
             self._runner.stderr_callback = self._on_runner_stderr
             self._profile_name = profile.name
@@ -600,9 +602,14 @@ class ACPOrchestrator:
                                     and value not in option_values(option))
                     if value and (option is None or option.get("currentValue") != value or unadvertised):
                         reported = option.get("currentValue") if option else None
+                        # _restore_options recorded the harness's own reason for a refused pick.
+                        prefix = f"{label} {value} was not applied: "
+                        reason = next(
+                            (n[len(prefix):] for n in self.restore_notices if n.startswith(prefix)), ""
+                        )
                         raise ValueError(
                             f"ACP loadout {label} {value!r} was not applied "
-                            f"(harness reports {reported!r})"
+                            f"(harness reports {reported!r})" + (f": {reason}" if reason else "")
                         )
             self._announce_restore_notices()
             self.event_bus.register_service("acp_orchestrator", self)
@@ -1289,6 +1296,47 @@ class ACPOrchestrator:
     def save_binding_for(self, conversation_id: str, binding: Any) -> None:
         """Put back a binding a switch overwrote, so a rollback can resume it."""
         self._bindings.save(conversation_id, binding)
+
+    async def _apply_session_mode(self, runner: ACPRunner) -> None:
+        """Apply only an advertised mode; explicit profile choices may escalate."""
+        modes = runner.session_modes
+        offered = {item.get("id") for item in modes.get("availableModes", []) if isinstance(item, dict)}
+        current = modes.get("currentModeId")
+        runner.session_mode = current
+        manager = self.event_bus.get_service("permission_manager")
+        approval = getattr(getattr(manager, "approval_mode", None), "name", "")
+        requested = runner.profile.session_mode
+        if not requested and offered:
+            if runner.profile.name == "codex-cli" and approval == "TRUST_ALL":
+                requested = "agent-full-access"
+            elif approval == "CONFIRM_ALL" and "read-only" in offered:
+                requested = "read-only"
+            elif runner.profile.name != "claude-code" and ("agent" in offered or runner.profile.name == "codex-cli"):
+                requested = "agent"
+        if requested and requested not in offered:
+            notice = f"session mode {requested} is not advertised; current mode is {current or 'unknown'}"
+        elif requested and requested != current:
+            try:
+                await runner._connection.set_session_mode(session_id=runner.session_id, mode_id=requested)
+            except Exception as exc:
+                notice = (f"session mode {requested} was not applied ({type(exc).__name__}); "
+                          f"current mode is {current or 'unknown'}")
+            else:
+                runner.session_mode = requested
+                notice = None
+        else:
+            notice = None
+        if notice:
+            logger.warning("ACP %s", notice)
+            self._show_notice(notice)
+        else:
+            llm = self.event_bus.get_service("llm_service") if self.event_bus else None
+            display = getattr(llm, "message_display_service", None)
+            if display is not None:
+                display.display_system_message(
+                    f"ACP session mode: {runner.session_mode or 'unknown'}"
+                )
+        logger.info("ACP session mode: %s", runner.session_mode or "unknown")
 
     def _announce_restore_notices(self) -> None:
         """Show each requested value the harness did not take, in the chat."""
@@ -2219,7 +2267,11 @@ class ACPOrchestrator:
             if self.hub_plugin is not None:
                 callback = getattr(self.hub_plugin, "on_acp_waiting", None)
                 if callback is not None:
-                    callback(str(owner_request_id or ""), True, payload)
+                    callback_payload = dict(payload)
+                    input_source = update.get("source")
+                    if isinstance(input_source, str):
+                        callback_payload["_kollab_input_source"] = input_source
+                    callback(str(owner_request_id or ""), True, callback_payload)
         elif kind in {"permission_resolved", "turn_finished"}:
             # A stopped prompt can finish before its SDK permission callback
             # resumes. Clear its waiting state at this still-owned turn boundary.

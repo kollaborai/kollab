@@ -1,7 +1,7 @@
 ---
 title: "MCP (Model Context Protocol)"
 created: 2026-02-24
-modified: 2026-11-15
+modified: 2026-11-16
 status: active
 ---
 # MCP (Model Context Protocol)
@@ -229,6 +229,13 @@ servers are enabled in that daemon's memory and reloaded for the session;
 their saved `enabled` settings do not change. Use `/mcp enable` or the Settings
 panel to change a saved preference for later sessions.
 
+The Web UI's session panel shows session connection state separately from global
+server definitions. If either request fails, it keeps the other source's results,
+names the unavailable source, and offers a retry. A missing global definition is
+not evidence that an agent supplied the server; edit and delete controls stay
+disabled until global configuration is known. Connection controls stay available
+when session state is known.
+
 ## Tool Execution
 
 MCP tools integrate with the permission system:
@@ -268,11 +275,6 @@ Run multiple servers of the same type:
 
 MCP uses JSON-RPC 2.0 over stdio:
 
-The client continuously drains each server's stderr so verbose diagnostics do not
-block protocol responses. Diagnostic contents are discarded because they may
-contain secrets. When a failed server is known to have exited, startup diagnostics
-include its exit code and the number of bytes drained so far.
-
 ### Initialize
 
 ```json
@@ -280,6 +282,11 @@ include its exit code and the number of bytes drained so far.
 ← {"jsonrpc":"2.0","id":"1","result":{...}}
 → {"jsonrpc":"2.0","method":"notifications/initialized"}
 ```
+
+The client continuously drains each server's stderr so verbose diagnostics do not
+block protocol responses. Diagnostic contents are discarded because they may
+contain secrets. When a failed server is known to have exited, startup diagnostics
+include its exit code and the number of bytes drained so far.
 
 ### List Tools
 

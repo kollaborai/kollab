@@ -208,7 +208,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
       {isResolved ? null : <CardFooter className="flex flex-wrap gap-2">
         {options.length > 0 ? options.map((option) => (
           <Button key={option.optionId} type="button" size="sm" disabled={disabled}
-            className="h-auto min-h-8 max-w-full py-2 text-left whitespace-normal wrap-anywhere"
+            className="h-auto min-h-8 max-w-full py-2 text-left whitespace-normal wrap-anywhere pointer-coarse:min-h-11"
             variant={option.kind.startsWith("reject") ? "destructive" : "default"}
             title={option.kind.endsWith("always") ? "Saved by the harness; Kollab cannot undo it" : option.name}
             onClick={() => void submit({
@@ -221,6 +221,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         <Button
           type="button"
           size="sm"
+          className="pointer-coarse:min-h-11"
           disabled={disabled}
           onClick={() => choose("approve", "once")}
         >
@@ -230,6 +231,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
           type="button"
           size="sm"
           variant="outline"
+          className="pointer-coarse:min-h-11"
           disabled={disabled}
           onClick={() => choose("approve", "session")}
         >
@@ -239,6 +241,7 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
           type="button"
           size="sm"
           variant="destructive"
+          className="pointer-coarse:min-h-11"
           disabled={disabled}
           onClick={() => choose("deny", "once")}
         >
@@ -246,9 +249,9 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         </Button>
         </>}
         {(payload.operation?.kind ?? payload.details?.operation?.kind) && options.filter((option) => option.kind === "allow_once").length === 1 && <>
-          <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => choose("approve", "session")}>Allow Session</Button>
-          <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => choose("approve", "project")}>Allow Project</Button>
-          {(payload.operation?.kind ?? payload.details?.operation?.kind) === "edit" && <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => choose("approve", "always_edits")}>Always Allow Edits</Button>}
+          <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "session")}>Allow Session</Button>
+          <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "project")}>Allow Project</Button>
+          {(payload.operation?.kind ?? payload.details?.operation?.kind) === "edit" && <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={disabled} onClick={() => choose("approve", "always_edits")}>Always Allow Edits</Button>}
         </>}
       </CardFooter>}
     </Card>
