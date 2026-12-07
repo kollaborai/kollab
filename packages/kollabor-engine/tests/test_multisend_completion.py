@@ -1237,8 +1237,8 @@ async def test_handover_terminal_drop_reports_partial_loss_without_resubmitting(
     assert "may still be running" in error
     assert "No messages were resubmitted" in error
     assert captured["controller"].state["usage"]["stopReason"] == "error"
-    finishes = [chunk for chunk in chunks if chunk.type == "step-finish"]
-    assert finishes and finishes[-1].finish_reason == "error"
+    finishes = [chunk for chunk in chunks if chunk.type == "message-finish"]
+    assert finishes and finishes[-1].finishReason == "error"
     assert "event stream lost" in finishes[-1].error["message"].lower()
 
 
@@ -1320,8 +1320,8 @@ async def test_handover_capacity_full_rejects_before_any_admission(monkeypatch):
     assert len(captured["controller"].errors) == 1
     assert "No messages were submitted" in captured["controller"].errors[0]
     assert existing_token in messages._assistant_handover_ledger(session)
-    finishes = [chunk for chunk in chunks if chunk.type == "step-finish"]
-    assert finishes and finishes[-1].finish_reason == "error"
+    finishes = [chunk for chunk in chunks if chunk.type == "message-finish"]
+    assert finishes and finishes[-1].finishReason == "error"
     messages._assistant_finish_handover(session, existing_token, existing_claim)
 
 

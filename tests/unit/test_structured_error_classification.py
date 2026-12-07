@@ -641,8 +641,8 @@ def test_publish_turn_error_forwards_cause_to_event(monkeypatch):
 
 
 # === round 2, finding A: the run-status surface carries the structured error ===
-# The SDK's typed step-finish chunk becomes the wire's message-finish record
-# in the route serializer. It must carry the structured run error too (#720).
+# The route's message-finish wire record carries the structured run error too
+# (#720).
 
 
 @pytest.mark.asyncio
@@ -670,10 +670,10 @@ async def test_run_finish_chunk_carries_structured_error():
     chunks = []
     async for chunk in _assistant_protocol_stream(empty_stream(), completion):
         chunks.append(chunk)
-    finish = [c for c in chunks if getattr(c, "type", "") == "step-finish"][-1]
-    assert getattr(finish, "finish_reason", None) == "error"
+    finish = [c for c in chunks if getattr(c, "type", "") == "message-finish"][-1]
+    assert getattr(finish, "finishReason", None) == "error"
     error = getattr(finish, "error", None)
-    assert error is not None, "step-finish must carry the structured error"
+    assert error is not None, "message-finish must carry the structured error"
     assert error["error_class"] == "authentication"
     assert error["cause"] == "AuthenticationError"
     assert error["code"] == "authentication_error"
