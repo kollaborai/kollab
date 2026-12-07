@@ -141,6 +141,16 @@ def plugin_names_by_pid(home: Path) -> dict[int, str]:
     return names
 
 
+def _cost(row: dict) -> float | None:
+    """USD from the price list the usage ledger uses; unknown price or no usage is None, never 0."""
+    if not row.get("model") or not (row["input"] or row["output"]):
+        return None
+    from kollabor_ai.usage_ledger import price_usage, resolve_pricing
+
+    pricing = resolve_pricing(row.get("provider", ""), row["model"])
+    return price_usage(pricing, row["input"], row["output"])
+
+
 def get_run(context, run_id: str) -> dict:
     row = _settle(_table(context), run_id)
     if row is None:
@@ -151,7 +161,7 @@ def get_run(context, run_id: str) -> dict:
         "final_text": result.get("final_text", ""),
         "transcript": result.get("transcript", ""),
         "error": result.get("error", ""),
-        "usage": {"input": row["input"], "output": row["output"], "cost": None, "model": None},
+        "usage": {"input": row["input"], "output": row["output"], "cost": _cost(row), "model": row.get("model")},
         "session_id": row["session_id"],
         "started": datetime.fromtimestamp(row["created_at"]).astimezone().isoformat(),
     }

@@ -109,12 +109,14 @@ class RunGuard:
             raise RunEnded("This plugin agent run reached its token limit")
         return left
 
-    def add(self, input_tokens: int, output_tokens: int) -> None:
+    def add(self, input_tokens: int, output_tokens: int, model: str = "", provider: str = "") -> None:
         def change(rows):
             for row in rows:
                 if row["run_id"] == self.run_id and row["status"] == "running":
                     row["input"] += max(0, int(input_tokens))
                     row["output"] += max(0, int(output_tokens))
+                    if model:
+                        row["model"], row["provider"] = model, provider
                     return None, True
             return None, False
 
