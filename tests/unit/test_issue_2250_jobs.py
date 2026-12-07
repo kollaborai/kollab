@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from kollabor_config import ConfigService
-from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 from kollabor_ai import jobs
+from kollabor_ai.profile_manager import LLMProfile, ProfileManager
+from kollabor_config import ConfigService
 from plugins.model_fallback_plugin import ModelFallbackPlugin
 
 
