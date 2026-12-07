@@ -219,10 +219,11 @@ assets, so opening the app never downloads executable UI from the paired
 computer. The computer remains the source of live Kollab data over the existing
 PhoneLink transport.
 
-The bundled UI renders while PhoneLink connects. If the computer is offline,
-the app remains visible with the existing “Reconnecting to your computer…”
-status. Browser Home Screen installs continue to use the signed app files served
-by the computer as described above.
+The store loader shows a connection screen while PhoneLink connects and mounts
+the bundled UI after the connection is ready. If the computer is offline, the
+loader shows one offline screen with retry and relink actions instead of a
+partially initialized session UI. Browser Home Screen installs continue to use
+the signed app files served by the computer as described above.
 
 Store builds do not load web plugin parts (#1203), since those are executable
 code served by the computer. Data available through the existing engine API

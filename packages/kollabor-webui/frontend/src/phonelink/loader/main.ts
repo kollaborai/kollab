@@ -5,6 +5,7 @@ import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transpo
 import { appRelink } from "./app-shell";
 
 const DB = "kollab-phonelink-app";
+const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";
 type Stored = { host: string; manifest: AppManifest & { protocol: string }; files: Record<string, Uint8Array> };
 
 const shell = document.getElementById("kollab-phone-shell")!;
@@ -327,26 +328,104 @@ async function main() {
 
 async function storeMain() {
   document.getElementById("app")?.replaceChildren();
+  const root = document.getElementById("root");
+  if (root) root.hidden = true;
   let transport: PhoneTransport | null = null;
   let failed = false;
+  let appLoading = false;
+  let appLoaded = false;
+  let connectionState = "connecting";
+
+  const showConnecting = (code?: string, fingerprint?: string) => {
+    if (root) root.hidden = true;
+    screen("Connecting to your Kollab computer…", { code, fingerprint });
+  };
+  const showOffline = () => {
+    if (root) root.hidden = true;
+    screen(STORE_OFFLINE_MESSAGE, { retry: true });
+  };
+  const loadApp = async () => {
+    if (appLoading || appLoaded || failed || !transport) return;
+    appLoading = true;
+    try {
+      transport.installFetch();
+      (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
+        transport.callPacket.bind(transport);
+
+      const style = document.createElement("link");
+      style.rel = "stylesheet";
+      style.href = "./dist/phonelink/app/phone-app.css";
+      await new Promise<void>((resolve, reject) => {
+        style.onload = () => resolve();
+        style.onerror = () => reject(new Error("Kollab's bundled phone app styles could not load. Refresh and retry."));
+        document.head.append(style);
+      });
+
+      const script = document.createElement("script");
+      await new Promise<void>((resolve, reject) => {
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error("Kollab's bundled phone app could not start. Refresh and retry."));
+        script.src = "./dist/phonelink/app/phone-app.js";
+        document.head.append(script);
+      });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (!root?.querySelector(":scope > *")) {
+        throw new Error("Kollab's bundled phone app did not render. Refresh and retry.");
+      }
+      appLoaded = true;
+      if (connectionState === "connected" || connectionState === "temporary") {
+        root.hidden = false;
+        shell.replaceChildren();
+        if (connectionState === "temporary")
+          banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+      } else {
+        showOffline();
+      }
+    } catch (error) {
+      failed = true;
+      transport?.reportDiagnostic("load_failure");
+      if (root) root.hidden = true;
+      screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
+    } finally {
+      appLoading = false;
+    }
+  };
+
   try {
     const identity = await phoneIdentity();
     const fingerprint = await hostFingerprint(identity.host);
-    let running = false;
     const phoneTransport = new PhoneTransport(identity, (state, code) => {
-      if (!running || failed || state === "approval") {
+      connectionState = state;
+      if (failed) return;
+      if (state === "approval") {
+        if (root) root.hidden = true;
         screen(
-          state === "approval"
-            ? "Approve this phone in PhoneLink on your computer. Check that the codes match."
-            : "Connecting to your Kollab computer…",
+          "Approve this phone in PhoneLink on your computer. Check that the codes match.",
           { code, fingerprint },
         );
         return;
       }
-      if (state === "offline" || state === "connecting") reconnecting();
-      else if (state === "temporary")
-        banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
-      else banner("");
+      if (state === "connecting") {
+        if (appLoaded) showOffline();
+        else showConnecting();
+        return;
+      }
+      if (state === "offline") {
+        showOffline();
+        return;
+      }
+      if (state === "connected" || state === "temporary") {
+        if (appLoaded) {
+          if (root) root.hidden = false;
+          shell.replaceChildren();
+          if (state === "temporary")
+            banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+        } else {
+          void loadApp();
+        }
+      }
     });
     transport = phoneTransport;
     window.addEventListener("pagehide", () => phoneTransport.reportDiagnostic("pagehide"), { once: true });
@@ -366,42 +445,14 @@ async function storeMain() {
       phoneTransport.reportDiagnostic("unhandled_rejection"),
     );
 
-    phoneTransport.installFetch();
-    (window as Window & { __KOLLAB_PHONE_CALL__?: typeof phoneTransport.callPacket }).__KOLLAB_PHONE_CALL__ =
-      phoneTransport.callPacket.bind(phoneTransport);
-    running = true;
-    reconnecting();
-
-    // Connect in the background: even an unavailable computer must not hold up
-    // the packaged app's first render.
+    showConnecting();
     void phoneTransport.connect().catch(() => {
-      if (!failed) reconnecting();
+      if (!failed) showOffline();
     });
-
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = "./dist/phonelink/app/phone-app.css";
-    await new Promise<void>((resolve, reject) => {
-      style.onload = () => resolve();
-      style.onerror = () => reject(new Error("Kollab's bundled phone app styles could not load. Refresh and retry."));
-      document.head.append(style);
-    });
-    const script = document.createElement("script");
-    await new Promise<void>((resolve, reject) => {
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error("Kollab's bundled phone app could not start. Refresh and retry."));
-      script.src = "./dist/phonelink/app/phone-app.js";
-      document.head.append(script);
-    });
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
-    if (!document.querySelector("#root > *")) {
-      throw new Error("Kollab's bundled phone app did not render. Refresh and retry.");
-    }
   } catch (error) {
     failed = true;
     transport?.reportDiagnostic("load_failure");
+    if (root) root.hidden = true;
     screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
   }
 }
