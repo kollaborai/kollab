@@ -184,6 +184,27 @@ async def test_same_model_fallback_reports_no_switch_once(monkeypatch):
     assert "same model" in notices[0]["message"]
     assert profiles.active == "glm"
 
+
+@pytest.mark.asyncio
+async def test_voice_failure_uses_voice_job_fallback(monkeypatch):
+    plugin, _, tap, _ = await _agent(
+        monkeypatch,
+        {
+            "kollabor.llm.jobs": {
+                "default": {"fallback": "glm-loadout"},
+                "voice": {"fallback": "codex-loadout"},
+            }
+        },
+    )
+
+    await _native_turn_fails(plugin, "Usage limit reached.", job="voice")
+
+    notices = [event for event in tap.get_snapshot() if event["type"] == "model_fallback"]
+    assert len(notices) == 1
+    assert "/llm codex-loadout" in notices[0]["message"]
+    assert "same model" not in notices[0]["message"]
+    assert _Loadouts.activated == []
+
 def test_the_orchestrator_refuses_prompts_while_a_switch_closes_it():
     from kollabor.llm.acp_orchestrator import ACPError, ACPOrchestrator
     from kollabor.llm.llm_coordinator import _acp_unavailable_result
