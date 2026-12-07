@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { EngineApi, Profile } from "@/api";
+import { AddProviderDialog } from "@/components/panels/AddProviderDialog";
+import { Providers } from "@/components/panels/Providers";
+import { APP_SETTINGS_TABS, SETTINGS_TABS, sessionlessTabs } from "@/components/panels/panel-model";
+
+const emptyJobs = {
+  default: { use: "", fallback: "" },
+  voice: { use: "", fallback: "" },
+  utility: { use: "", fallback: "" },
+};
+const existing: Profile[] = [{ name: "Anthropic", provider: "anthropic", model: "claude-sonnet-5-5" }];
+
+let host: HTMLDivElement;
+let root: Root;
+let api: Record<string, ReturnType<typeof vi.fn>>;
+
+async function renderDialog(props: Record<string, unknown> = {}) {
+  await act(async () => root.render(
+    <AddProviderDialog
+      api={api as unknown as EngineApi}
+      profiles={existing}
+      open
+      onOpenChange={() => {}}
+      onSaved={() => {}}
+      {...props}
+    />,
+  ));
+  await act(async () => {});
+}
+async function click(label: string) {
+  const target = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+    item.getAttribute("aria-label") === label || item.textContent?.trim() === label,
+  );
+  if (!target) throw new Error(`Missing button: ${label}`);
+  await act(async () => target.click());
+}
+async function fill(label: string, value: string) {
+  const target = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  if (!target) throw new Error(`Missing input: ${label}`);
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(target, value);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  api = {
+    listProfiles: vi.fn().mockResolvedValue({ profiles: existing, providers: [] }),
+    listModelChoices: vi.fn().mockResolvedValue({ choices: [
+      { profile: "New Provider", provider: "anthropic", model: "claude-sonnet-5-5", effort: "" },
+    ] }),
+    createProfile: vi.fn().mockResolvedValue({ name: "New Provider", provider: "anthropic" }),
+    updateProfile: vi.fn().mockResolvedValue({ name: "Anthropic", provider: "anthropic" }),
+    testProfile: vi.fn().mockResolvedValue({ success: true, message: "Connected" }),
+    createLoadout: vi.fn().mockResolvedValue({ name: "claude-sonnet-5-5" }),
+    getJobs: vi.fn().mockResolvedValue(structuredClone(emptyJobs)),
+    putJobs: vi.fn().mockResolvedValue(emptyJobs),
+    panelAction: vi.fn().mockResolvedValue({ ok: true, panel: { context: { oauth_flow_id: "flow-1" } } }),
+  };
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+});
+
+describe("Add Provider dialog (#2330)", () => {
+  it("shows Provider, Name and Connect steps and validates a non-empty unique name", async () => {
+    await renderDialog();
+    expect(host.textContent).toContain("1 Provider");
+    await click("Anthropic API");
+    await click("Next");
+    expect(host.textContent).toContain("2 Name");
+    await fill("Name", "   ");
+    await click("Next");
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/name/i);
+    await fill("Name", "Anthropic");
+    await click("Next");
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/already exists/i);
+  });
+
+  it("saves a direct API key provider with the current provider kind", async () => {
+    await renderDialog();
+    await click("Anthropic API");
+    await click("Next");
+    await fill("Name", "Anthropic Two");
+    await click("Next");
+    await fill("API Key", "secret-key");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Anthropic Two", provider: "anthropic", api_key: "secret-key",
+    }));
+  });
+
+  it("saves a harness using ACP and its selected adapter", async () => {
+    await renderDialog();
+    await click("Codex");
+    await click("Next");
+    await fill("Name", "Codex Work");
+    await click("Next");
+    await fill("Command", "codex-acp");
+    await fill("Arguments", "--profile work");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Codex Work", provider: "acp", acp_adapter: "codex-acp", command: "codex-acp", args: "--profile work",
+    }));
+  });
+
+  it("starts the ChatGPT sign-in panel flow and cancels it when closed", async () => {
+    const onOpenChange = vi.fn();
+    await renderDialog({ onOpenChange });
+    await click("ChatGPT");
+    await click("Next");
+    await fill("Name", "ChatGPT Plan");
+    await click("Next");
+    await click("Sign In With ChatGPT");
+    expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_start", expect.anything());
+    await act(async () => onOpenChange.mock.calls[0]?.[0] === false);
+    expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_cancel", { flow_id: "flow-1" });
+  });
+
+  it("saves the custom endpoint format, URL and optional key", async () => {
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Local Models");
+    await click("Next");
+    await click("Anthropic Format");
+    await fill("Base URL", "http://localhost:1234/v1");
+    await fill("API Key", "local-secret");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Local Models", provider: "custom", api_format: "anthropic",
+      base_url: "http://localhost:1234/v1", api_key: "local-secret",
+    }));
+  });
+
+  it("creates and defaults the first Profile after the first provider", async () => {
+    api.listProfiles.mockResolvedValue({ profiles: [], providers: [] });
+    await renderDialog({ profiles: [] });
+    await click("Anthropic API");
+    await click("Next");
+    await fill("Name", "New Provider");
+    await click("Next");
+    await fill("API Key", "secret-key");
+    await click("Add Provider");
+    expect(api.createLoadout).toHaveBeenCalledWith(expect.objectContaining({
+      name: "claude-sonnet-5-5", provider_profile: "New Provider", model: "claude-sonnet-5-5",
+    }));
+    expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "claude-sonnet-5-5" } });
+  });
+
+  it("edits an existing provider through updateProfile", async () => {
+    await renderDialog({ initialStep: "name", profile: existing[0] });
+    await fill("Name", "Anthropic Renamed");
+    await click("Next");
+    await fill("API Key", "replacement-key");
+    await click("Save Provider");
+    expect(api.updateProfile).toHaveBeenCalledWith("Anthropic", expect.objectContaining({
+      new_name: "Anthropic Renamed", api_key: "replacement-key",
+    }));
+  });
+
+  it("opens Add Provider from Providers and retires the old Settings areas", async () => {
+    await act(async () => root.render(
+      <Providers api={api as unknown as EngineApi} />,
+    ));
+    await act(async () => {});
+    await click("Add Provider");
+    expect(host.textContent).toContain("1 Provider");
+    expect(APP_SETTINGS_TABS.some(({ id }) => id === "loadouts" || id === "model" || id === "setup")).toBe(false);
+    expect(SETTINGS_TABS.map(({ id }) => id)).toContain("providers");
+    expect(sessionlessTabs(false)).toContain("providers");
+    expect(sessionlessTabs(false)).not.toContain("setup");
+  });
+});
