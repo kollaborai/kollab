@@ -366,7 +366,7 @@ All sit behind the existing bearer-token middleware.
 |---|---|---|---|
 | `GET /plugins` | `{schema: 1, plugins: [PluginEntry], server_time}` (below) | no | yes |
 | `GET /plugins/events` | SSE: `plugins-changed` after any install, update, remove, enable or disable | no | yes |
-| `ANY /plugins/{id}/api/{path}` | the plugin's router, through one dispatcher to a per-plugin sub-app, so enable and disable need no engine restart | own id | yes, except routes the plugin marks `@ctx.local_only` (pr-chain marks its config and profile writes, which change the commands its chains run) |
+| `ANY /plugins/{id}/api/{path}` | the plugin's router, through one dispatcher to a per-plugin sub-app, so enable and disable need no engine restart; requests waiting for an active revision to retire recheck that the plugin is still enabled and share the next loaded revision | own id | yes, except routes the plugin marks `@ctx.local_only` (pr-chain marks its config and profile writes, which change the commands its chains run); forwarded requests treat whitespace around the remote marker as insignificant |
 | `GET`, `POST /plugins/{id}/events` | the plugin's SSE stream of `{topic, data, ts}`; the engine sets `ts`. Topic `heartbeat` with `{service}` feeds the process state; with no engine, heartbeats are dropped and the state reads unknown | own id | yes |
 | `GET /plugins/{id}/usage` | today's `{date, total, cap, remaining}` | own id | yes |
 | `GET /plugins/{id}/settings?kind=...` | read the `built-in`, `installed` or `dev` store; `dev` requires an `@dev` id | own id | yes |
@@ -566,8 +566,17 @@ What `k` gives a plugin:
 Plugin UI follows the app's rules: text from GitHub, agents or any outside source renders as text or
 through the app's Markdown renderer, never as HTML; controls are real buttons and inputs with labels;
 streamed output sits in an `aria-live="polite"` region. Each plugin view mounts inside
-`<div data-plugin="<id>">` and an error boundary; plugin CSS scopes under that attribute, and
-`kollab plugin add` warns when `index.css` has rules outside it.
+`<div data-plugin="<id>">` and an error boundary; plugin CSS scopes under that attribute. The
+terminal add prompt and web install review warn with up to five selectors whose containment in
+the plugin's `[data-plugin="<id>"]` scope cannot be established in the built `index.css`.
+The advisory check parses CSS syntax, traverses all grouping blocks (including unfamiliar
+at-rules), and accepts a narrow containment proof: an exact leading mount attribute followed
+only by descendant or child combinators, nested descendants of such selectors, or rules inside
+an explicitly rooted plugin `@scope`. A scope token in an alternative, a string, or a sibling
+selector is insufficient. Complex safe selectors can warn too; this check does not isolate or
+rewrite CSS. Imported stylesheets are not fetched and receive an unchecked-scope diagnostic;
+reported parse errors and read failures also warn. Keyframe labels and declarations are not
+element selectors.
 
 Loading: at boot the app reads `GET /plugins`, `import()`s every enabled entry in parallel and awaits
 each plugin function. A 5 s limit covers the import and that await; it cannot interrupt a synchronous

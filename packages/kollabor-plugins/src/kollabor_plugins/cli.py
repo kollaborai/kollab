@@ -483,6 +483,14 @@ def main(argv: list[str]) -> int:
             print(f"Source: {staged['source']}")
             print(f"Commit: {staged['commit']}")
             print(f"Files SHA-256: {staged['files_sha256']}")
+            from .plugin_styles import unscoped_css_selectors
+
+            unscoped = unscoped_css_selectors(stage, manifest)
+            if unscoped:
+                print(
+                    f'Warning: plugin CSS may affect elements outside [data-plugin="{manifest["id"]}"]: '
+                    + ", ".join(unscoped)
+                )
             print("Uses: " + _format_uses(manifest.get("uses", [])))
             print(
                 "Parts: "

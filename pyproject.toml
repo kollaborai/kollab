@@ -34,7 +34,7 @@ pythonpath = [
 
 [project]
 name = "kollab"
-version = "0.26.3"
+version = "0.27.0"
 description = "AI agents across your computers: named agents that keep their memory, message each other, and use any model."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -73,26 +73,26 @@ classifiers = [
 dependencies = [
     "aiohttp>=3.10.11",
     "httpx>=0.27.0",
-    "kollabor-agent>=0.26.3",
-    "kollabor-ai>=0.26.3",
-    "kollabor-config>=0.26.3",
-    "kollabor-events>=0.26.3",
-    "kollabor-plugins>=0.26.3",
-    "kollabor-engine>=0.26.3",
-    "kollabor-rpc>=0.26.3",
-    "kollabor-tui>=0.26.3",
-    "kollabor-webui>=0.26.3",
+    "kollabor-agent>=0.27.0",
+    "kollabor-ai>=0.27.0",
+    "kollabor-config>=0.27.0",
+    "kollabor-events>=0.27.0",
+    "kollabor-plugins>=0.27.0",
+    "kollabor-engine>=0.27.0",
+    "kollabor-rpc>=0.27.0",
+    "kollabor-tui>=0.27.0",
+    "kollabor-webui>=0.27.0",
     "pyyaml>=6.0",
     "psutil>=5.9.0",
     "packaging>=23.0",
     "pydantic>=2.0.0",
     "pynacl>=1.5.0",
-    "cryptography>=43",
+    "cryptography>=47",
     "dnspython>=2.6.1,<3",
     "rfc8785>=0.1.4,<1",
     # Pinned ACP compatibility baseline; transport remains narrow and tested.
     "agent-client-protocol==1.0.0",
-    "redis>=6.4,<7",
+    "redis>=6.4,<9",
     "mcp>=1.0,<2",
 ]
 

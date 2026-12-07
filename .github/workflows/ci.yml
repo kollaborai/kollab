@@ -48,7 +48,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -175,7 +175,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -240,7 +240,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -349,11 +349,11 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
+            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
-            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,trajectory-records
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,trajectory-records,failed-turn-label
           - lane: notices
             suites: learn-notices,learn-retries
 
@@ -395,7 +395,7 @@ jobs:
       - name: Run web UI browser acceptance
         working-directory: packages/kollabor-webui/frontend
         env:
-          # The core lane has eleven suites; cap its concurrent Chromium load.
+          # The core lane has thirteen suites; cap its concurrent Chromium load.
           KOLLAB_BROWSER_WORKERS: ${{ matrix.lane == 'core' && '2' || '4' }}
           KOLLAB_BROWSER_SUITES: ${{ matrix.suites }}
           KOLLAB_BROWSER_RESULTS_DIR: ${{ runner.temp }}/kollab-browser-results
@@ -415,7 +415,7 @@ jobs:
 
       - name: Upload browser acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-acceptance-results-${{ matrix.lane }}
           path: ${{ runner.temp }}/kollab-browser-results
@@ -433,7 +433,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -482,7 +482,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -578,7 +578,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         # launch runtime: standards checks gate on 3.14 (operator directive)
         with:
           python-version: "3.14"
@@ -661,7 +661,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 

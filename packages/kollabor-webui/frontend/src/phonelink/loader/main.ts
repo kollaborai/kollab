@@ -80,12 +80,17 @@ function database(): Promise<IDBDatabase> {
 async function readStored(host: string): Promise<Stored | null> {
   try {
     const db = await database();
-    const value = await new Promise<Stored | undefined>((resolve, reject) => {
-      const get = db.transaction("app").objectStore("app").get("current");
-      get.onsuccess = () => resolve(get.result);
-      get.onerror = () => reject(get.error);
-    });
-    return value && value.host === host ? value : null;
+    try {
+      const value = await new Promise<Stored | undefined>((resolve, reject) => {
+        const tx = db.transaction("app");
+        const get = tx.objectStore("app").get("current");
+        get.onsuccess = () => resolve(get.result);
+        get.onerror = () => reject(get.error);
+      });
+      return value && value.host === host ? value : null;
+    } finally {
+      db.close?.();
+    }
   } catch {
     return null;
   }
@@ -93,11 +98,21 @@ async function readStored(host: string): Promise<Stored | null> {
 async function writeStored(value: Stored) {
   try {
     const db = await database();
-    await new Promise<void>((resolve, reject) => {
-      const put = db.transaction("app", "readwrite").objectStore("app").put(value, "current");
-      put.onsuccess = () => resolve();
-      put.onerror = () => reject(put.error);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("app", "readwrite");
+        const put = tx.objectStore("app").put(value, "current");
+        if ("oncomplete" in tx) {
+          tx.oncomplete = () => resolve();
+          tx.onerror = tx.onabort = () => reject(tx.error ?? put.error);
+        } else {
+          put.onsuccess = () => resolve();
+          put.onerror = () => reject(put.error);
+        }
+      });
+    } finally {
+      db.close?.();
+    }
   } catch { /* The app still runs this time; it is fetched again next launch. */ }
 }
 
@@ -107,28 +122,59 @@ async function download(transport: PhoneTransport, path: string, limit: number) 
     await response.body?.cancel();
     throw new Error("Your computer could not send the app.");
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > limit) throw new AppRefused("The app from your computer was refused: it is too large. Nothing was run.");
-  return bytes;
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(limit);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return bytes.subarray(0, offset);
+      if (offset + value.byteLength > bytes.byteLength) {
+        await reader.cancel();
+        throw new AppRefused("The app from your computer was refused: it is too large. Nothing was run.");
+      }
+      bytes.set(value, offset);
+      offset += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 /** The computer's current app, verified; or the copy already on this phone when it is still the same. */
-async function trustedApp(transport: PhoneTransport, host: string, stored: Stored | null): Promise<Stored> {
+async function trustedApp(
+  transport: PhoneTransport,
+  host: string,
+  stored: Stored | null,
+  options: { background?: boolean } = {},
+): Promise<Stored> {
+  const manifestResponse = await transport.fetch("/phone-app/manifest.json");
+  if (!manifestResponse.ok) {
+    await manifestResponse.body?.cancel();
+    throw new Error("Your computer could not send the app.");
+  }
   const manifest = await verifyManifest(
-    await (await transport.fetch("/phone-app/manifest.json")).json(),
+    await manifestResponse.json(),
     host,
     stored?.manifest.serial ?? 0,
   );
   if (stored && stored.manifest.bundle === manifest.bundle) {
+    if (options.background) return stored;
     try {
       return await recheck(stored, host);
     } catch (error) {
       if (!(error instanceof AppRefused)) throw error; // damaged here: fetch it again below
     }
   }
-  screen("Getting Kollab from your computer. This only takes a moment…");
+  if (!options.background) {
+    screen("Getting Kollab from your computer. This only takes a moment…");
+  }
   const files: Record<string, Uint8Array> = {};
-  for (const entry of manifest.files) {
+  const eager = manifest.files.filter((entry) =>
+    entry.name === "phone-app.js.gz" || entry.name === "phone-app.css" || entry.name === "phone-app.css.gz",
+  );
+  for (const entry of eager) {
     files[entry.name] = await download(transport, "/phone-app/" + entry.name, entry.size);
     await verifyFile(manifest, entry.name, files[entry.name]);
   }
@@ -140,21 +186,82 @@ async function trustedApp(transport: PhoneTransport, host: string, stored: Store
 /** Stored bytes are checked again at every launch, not trusted because they are local. */
 async function recheck(stored: Stored, host: string): Promise<Stored> {
   const manifest = await verifyManifest(stored.manifest, host);
-  for (const entry of manifest.files) await verifyFile(manifest, entry.name, stored.files[entry.name] ?? new Uint8Array());
+  for (const entry of manifest.files) {
+    const bytes = stored.files[entry.name];
+    if (bytes) await verifyFile(manifest, entry.name, bytes);
+  }
+  if (!stored.files["phone-app.js.gz"] || (!stored.files["phone-app.css"] && !stored.files["phone-app.css.gz"]))
+    throw new AppRefused("the saved app is incomplete");
   return stored;
 }
 
-async function run(stored: Stored) {
+async function gunzip(bytes: Uint8Array): Promise<ArrayBuffer> {
+  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+function moduleName(from: string, specifier: string): string {
+  return new URL(specifier, `https://phone.invalid/${from}`).pathname.slice(1);
+}
+
+async function run(stored: Stored, transport: PhoneTransport) {
   if (typeof DecompressionStream === "undefined")
     throw new Error("This browser is too old to open Kollab. Update it and try again.");
-  const gz = new Blob([stored.files["phone-app.js.gz"] as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
-  const scriptBytes = await new Response(gz).arrayBuffer();
-  const script = new Blob([scriptBytes], { type: "text/javascript" });
+  const urls = new Map<string, string>();
+  const modulePromises = new Map<string, Promise<string>>();
+  async function moduleBytes(name: string): Promise<Uint8Array> {
+    const manifestName = name === "phone-app.js" ? "phone-app.js.gz" : name;
+    let bytes = stored.files[manifestName];
+    if (!bytes) {
+      const entry = stored.manifest.files.find((file) => file.name === manifestName);
+      if (!entry) throw new AppRefused(`the app module ${manifestName} is not signed`);
+      bytes = await download(transport, "/phone-app/" + manifestName, entry.size);
+      await verifyFile(stored.manifest, manifestName, bytes);
+      stored.files[manifestName] = bytes;
+      await writeStored(stored);
+    }
+    return name === "phone-app.js" ? new Uint8Array(await gunzip(bytes)) : bytes;
+  }
+  async function moduleUrl(name: string): Promise<string> {
+    const existing = urls.get(name);
+    if (existing) return existing;
+    const pending = modulePromises.get(name);
+    if (pending) return pending;
+    const building = (async () => {
+      const source = new TextDecoder().decode(await moduleBytes(name));
+      const imports = [...source.matchAll(/\b(?:import|export)(?!\s*\()\s*(?:[^;"']*?\s*from\s*)?["']([^"']+\.js)["']/g)]
+        .map((match) => match[1]!)
+        .filter((specifier) => specifier.startsWith("."));
+      const replacements = new Map<string, string>();
+      for (const specifier of imports) replacements.set(specifier, await moduleUrl(moduleName(name, specifier)));
+      let code = source;
+      for (const [specifier, url] of replacements) {
+        code = code.replaceAll(`"${specifier}"`, JSON.stringify(url)).replaceAll(`'${specifier}'`, JSON.stringify(url));
+      }
+      code = code.replace(/\bimport\((['"])([^'"]+\.js)\1\)/g, (_match, _quote: string, specifier: string) =>
+        `globalThis.__KOLLAB_PHONE_IMPORT__(${JSON.stringify(specifier)}, ${JSON.stringify(name)})`,
+      );
+      const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      urls.set(name, url);
+      return url;
+    })();
+    modulePromises.set(name, building);
+    return building;
+  }
+  const moduleLoader = async (specifier: string, from: string) => {
+    const name = moduleName(from, specifier);
+    return import(/* @vite-ignore */ await moduleUrl(name));
+  };
+  (globalThis as typeof globalThis & { __KOLLAB_PHONE_IMPORT__?: typeof moduleLoader }).__KOLLAB_PHONE_IMPORT__ = moduleLoader;
   const style = document.createElement("style");
-  style.textContent = new TextDecoder().decode(stored.files["phone-app.css"] ?? new Uint8Array());
+  const cssBytes = stored.files["phone-app.css.gz"]
+    ? new Uint8Array(await gunzip(stored.files["phone-app.css.gz"]))
+    : (stored.files["phone-app.css"] ?? new Uint8Array());
+  style.textContent = new TextDecoder().decode(cssBytes);
   document.head.append(style);
   const element = document.createElement("script");
-  const scriptUrl = URL.createObjectURL(script);
+  element.type = "module";
+  const scriptUrl = await moduleUrl("phone-app.js");
   try {
     await new Promise<void>((resolve, reject) => {
       element.onload = () => resolve();
@@ -184,7 +291,9 @@ async function main() {
     const identity = await phoneIdentity();
     const fingerprint = await hostFingerprint(identity.host);
     let running = false;
+    let lastTransportState = "";
     const transport = new PhoneTransport(identity, (state, code) => {
+      lastTransportState = state;
       if (failed) return;
       if (running) return state === "offline" || state === "connecting" ? reconnecting() : banner(
         state === "temporary" ? "Connected for this window. Browser storage is unavailable, so this link cannot be remembered." : "");
@@ -196,12 +305,15 @@ async function main() {
     activeTransport = transport;
     window.addEventListener("pagehide", () => transport.reportDiagnostic("pagehide"), { once: true });
     document.addEventListener("freeze", () => transport.reportDiagnostic("freeze"));
-    document.addEventListener("visibilitychange", () =>
-      transport.reportDiagnostic(
-        document.visibilityState === "hidden" ? "visibility_hidden" : "visibility_visible",
-      ),
-    );
-    window.addEventListener("online", () => transport.reportDiagnostic("online"));
+    document.addEventListener("visibilitychange", () => {
+      const visible = document.visibilityState !== "hidden";
+      void transport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
+      if (visible) void transport.wake?.();
+    });
+    window.addEventListener("online", () => {
+      void transport.reportDiagnostic("online");
+      void transport.wake?.();
+    });
     window.addEventListener("offline", () => transport.reportDiagnostic("offline"));
     window.addEventListener("error", () => transport.reportDiagnostic("runtime_error"));
     window.addEventListener("unhandledrejection", () =>
@@ -209,26 +321,62 @@ async function main() {
     );
 
     const stored = await readStored(identity.host);
-    let app: Stored;
-    let offline = false;
-    try {
-      await transport.connect();
-      app = await trustedApp(transport, identity.host, stored);
-    } catch (error) {
-      // Out of reach of the computer: the copy verified earlier still opens, and is checked again first.
-      if (error instanceof AppRefused || !stored) throw error;
-      app = await recheck(stored, identity.host);
-      offline = true;
+    let verifiedStored: Stored | null = null;
+    let cacheFailure: AppRefused | null = null;
+    if (stored) {
+      try {
+        verifiedStored = await recheck(stored, identity.host);
+      } catch (error) {
+        if (!(error instanceof AppRefused)) throw error;
+        cacheFailure = error;
+      }
     }
-    transport.installFetch();
-    // The verified app uses the same authenticated phone session for audio.
-    (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
-      transport.callPacket.bind(transport);
-    running = true;
-    if (offline) reconnecting();
-    else banner("");
-    failureEvent = "render_failure";
-    await run(app);
+
+    if (verifiedStored) {
+      // Cache-first instant boot (#2057): mount the verified local copy immediately
+      // while connecting and checking for signed updates in the background.
+      transport.installFetch();
+      (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
+        transport.callPacket.bind(transport);
+      running = true;
+      reconnecting();
+      const cached = verifiedStored;
+      void (async () => {
+        try {
+          await transport.connect();
+          if (failed) return;
+          if (lastTransportState !== "temporary") banner("");
+          // Save a verified update for the next launch.
+          await trustedApp(transport, identity.host, cached, { background: true });
+        } catch (error) {
+          if (error instanceof AppRefused) {
+            failed = true;
+            activeTransport?.reportDiagnostic("load_failure");
+            screen(error.message, { retry: true, alert: true });
+            return;
+          }
+        }
+      })();
+      failureEvent = "render_failure";
+      await run(cached, transport);
+    } else {
+      let app: Stored;
+      try {
+        await transport.connect();
+        app = await trustedApp(transport, identity.host, stored);
+      } catch (error) {
+        if (cacheFailure && !(error instanceof AppRefused)) throw cacheFailure;
+        throw error;
+      }
+      transport.installFetch();
+      // The verified app uses the same authenticated phone session for audio.
+      (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
+        transport.callPacket.bind(transport);
+      running = true;
+      banner("");
+      failureEvent = "render_failure";
+      await run(app, transport);
+    }
   } catch (error) {
     failed = true;
     activeTransport?.reportDiagnostic(failureEvent);

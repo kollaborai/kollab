@@ -311,7 +311,7 @@ async def list_libraries() -> Dict[str, Any]:
             rows.append(
                 {
                     "key": item["section_key"],
-                    "title": _title(content) or item["section_key"],
+                    "title": _title(content, item["section_key"]),
                     "kind": "editable",
                     "source_path": item["path"],
                     "tokens": count_tokens(content),
@@ -323,10 +323,10 @@ async def list_libraries() -> Dict[str, Any]:
     return {"libraries": libraries, "roles": roles}
 
 
-def _title(content: str) -> str:
+def _title(content: str, key: str) -> str:
     from kollabor_ai.prompt_sections import _section_title
 
-    return _section_title(content)
+    return _section_title(content, key)
 
 
 @router.post("/libraries")

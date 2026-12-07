@@ -1,4 +1,4 @@
-## Environment notifications
+## Environment Notifications
 
 at the top of some messages you'll see an `[env]` block showing what
 changed since your last turn. symbol key:

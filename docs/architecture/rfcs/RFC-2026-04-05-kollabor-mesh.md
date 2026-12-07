@@ -17,6 +17,8 @@ Gemini CLI, OpenCode, and Kollab each have their own agent systems
 with incompatible IPC, presence, and coordination mechanisms. A team
 using multiple runtimes has no way to make their agents collaborate.
 
+Update (2026-12-06): Gemini CLI has since been replaced by Antigravity CLI (#2163).
+
 Kollabor Mesh bridges all five runtimes into a single agent network
 using the one protocol every runtime already supports: MCP.
 

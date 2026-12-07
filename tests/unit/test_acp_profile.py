@@ -69,11 +69,11 @@ def test_model_env_cannot_replace_builtin_acp_profile(monkeypatch):
     assert active.command == ("claude-agent-acp",)
 
 
-def test_gemini_cli_is_not_a_builtin_acp_profile():
-    """Google retired Gemini CLI; it is neither a default profile nor an ACP builtin."""
+def test_antigravity_cli_is_not_a_builtin_acp_profile():
+    """Antigravity CLI is configurable but is not a default profile or ACP builtin."""
     from kollabor_ai.profile_manager import ProfileManager
 
-    assert "gemini-cli" not in ProfileManager.DEFAULT_PROFILES
-    assert "gemini-cli" not in ACPProfile.BUILTIN_PROFILES
+    assert "antigravity" not in ProfileManager.DEFAULT_PROFILES
+    assert "antigravity" not in ACPProfile.BUILTIN_PROFILES
     with pytest.raises(ValueError, match="unknown ACP profile"):
-        ACPProfile.builtin("gemini-cli")
+        ACPProfile.builtin("antigravity")

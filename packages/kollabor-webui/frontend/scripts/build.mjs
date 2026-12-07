@@ -20,9 +20,14 @@ const scratch = path.join(phone, ".build");
 async function bundle(mode) {
   process.env.KOLLAB_PHONE_OUT = scratch;
   await build({ root, mode });
-  const files = readdirSync(scratch);
+  const files = readdirSync(scratch, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
+  const js = files.find((name) => name === (mode === "phone-app" ? "phone-app.js" : "out.js"));
   const css = files.find((name) => name.endsWith(".css"));
-  return { js: readFileSync(path.join(scratch, "out.js")), css: css ? readFileSync(path.join(scratch, css)) : null };
+  return {
+    js: js ? readFileSync(path.join(scratch, js)) : null,
+    css: css ? readFileSync(path.join(scratch, css)) : null,
+    files: files.map((name) => ({ name, data: readFileSync(path.join(scratch, name)) })),
+  };
 }
 
 const loader = path.join(phone, "loader");
@@ -43,6 +48,13 @@ for (const name of ["apple-touch-icon.png", "icon-192.png", "icon-512.png", "ico
 const app = path.join(phone, "app");
 mkdirSync(app, { recursive: true });
 const phoneApp = await bundle("phone-app");
+if (!phoneApp.js) throw new Error("PhoneLink app build did not emit an entry module");
 writeFileSync(path.join(app, "phone-app.js.gz"), gzipSync(phoneApp.js, { level: 9 }));
+for (const file of phoneApp.files) {
+  if (file.name === "phone-app.js" || file.name === "out.js" || file.name.endsWith(".css")) continue;
+  writeFileSync(path.join(app, file.name), file.data);
+}
+// Keep one eager stylesheet for older loaders and the current core boot.
 writeFileSync(path.join(app, "phone-app.css"), phoneApp.css ?? "");
+writeFileSync(path.join(app, "phone-app.css.gz"), gzipSync(phoneApp.css ?? "", { level: 9 }));
 rmSync(scratch, { recursive: true });
