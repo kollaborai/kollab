@@ -77,14 +77,14 @@ class ModelFallbackPlugin(BasePlugin):
         identity = getattr(hub, "_identity", None)
         return str(getattr(identity, "identity", "") or "")
 
-    def choice(self) -> str:
-        """This agent's fallback Profile, or the Default job's fallback."""
+    def choice(self, job: str = "default") -> str:
+        """This agent's fallback Profile, or the failed job's fallback."""
         name = self.agent_name()
         value = self.config.get(f"plugins.model_fallback.agents.{name}") if name else None
         if value is None:
-            from kollabor_ai.jobs import get_jobs
+            from kollabor_ai.jobs import JOBS, get_jobs
 
-            value = get_jobs(self.config)["default"].fallback
+            value = get_jobs(self.config)[job if job in JOBS else "default"].fallback
         value = str(value or "").strip()
         return "" if value.lower() in _OFF else value
 
@@ -151,7 +151,7 @@ class ModelFallbackPlugin(BasePlugin):
             message, error_type=data.get("error_type"), error_code=data.get("error_code")
         )
         if kind:
-            self._advise(message, kind=kind)
+            self._advise(message, kind=kind, job=data.get("job", "default"))
         return data
 
     def _harness_runner(self) -> Any:
@@ -170,12 +170,14 @@ class ModelFallbackPlugin(BasePlugin):
                     and self._loop is not None):
                 self._loop.call_soon_threadsafe(self._advise, message)
 
-    def _advise(self, message: str, kind: Optional[str] = None) -> None:
+    def _advise(
+        self, message: str, kind: Optional[str] = None, job: str = "default"
+    ) -> None:
         """Read a fallback choice and publish advice; never acquire routing state."""
         if self._stopped:
             return
         kind = kind or failure_kind(message)
-        target = self.choice()
+        target = self.choice(job=job)
         if kind is None or not target:
             return
         profile_manager = self.event_bus.get_service("profile_manager")
