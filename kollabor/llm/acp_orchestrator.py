@@ -10,6 +10,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import uuid
@@ -41,6 +42,26 @@ from .acp_state import ACPBindingStore
 from .agent_hud import AgentHudEntry, build_hub_note, format_agent_hud
 
 logger = logging.getLogger(__name__)
+
+_UNEXECUTED_HUB_TASK_TAG = re.compile(
+    r'<task_(checkpoint|complete)\s+id="([^"]+)">(.*?)</task_\1\s*>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _explain_unexecuted_hub_task_tags(text: str) -> str:
+    """Keep failed ACP tag attempts visible without showing runnable-looking XML."""
+
+    def explain(match: re.Match[str]) -> str:
+        tool = f"task_{match.group(1).lower()}"
+        task_id = match.group(2)
+        payload = match.group(3).strip()
+        return (
+            f"[Hub {tool} markup for task {task_id} was not executed. "
+            f"Use the kollab-hub {tool} tool instead; provided content: {payload}]"
+        )
+
+    return _UNEXECUTED_HUB_TASK_TAG.sub(explain, text)
 
 # How long a close may hold the session transition. The runner's own teardown
 # is bounded well under this; a close still running after it is set aside.
@@ -2031,6 +2052,7 @@ class ACPOrchestrator:
         bound = self._turn_conversations.get(turn_key)
         elsewhere = manager is not None and bound is not None and bound != self._conversation_id()
         text = "".join(str(update.get("text") or "") for update in result.updates if update.get("kind") == "text")
+        reply_text = _explain_unexecuted_hub_task_tags(text or result.text)
         thoughts = [str((update.get("payload", {}).get("content") or {}).get("text") or "")
                     for update in result.updates if update.get("kind") == "agent_thought_chunk"]
         metadata = {"provider": "acp", "profile": self._profile_name, "request_id": result.request_id,
@@ -2059,13 +2081,13 @@ class ACPOrchestrator:
                 "metadata": {"acp": dict(payload)}}
         metadata["tool_calls"] = list(tools.values())
         if manager is not None and not elsewhere:
-            manager.add_message("assistant", text or result.text,
+            manager.add_message("assistant", reply_text,
                                 parent_uuid=parent, metadata=metadata)
             manager.save_conversation()
         history = getattr(llm, "conversation_history", None)
         if (isinstance(history, list) and history is not getattr(manager, "messages", None)
                 and not elsewhere):
-            history.append(ConversationMessage(role="assistant", content=text or result.text,
+            history.append(ConversationMessage(role="assistant", content=reply_text,
                                                metadata=metadata, thinking="".join(thoughts)))
         logger_service = getattr(llm, "conversation_logger", None)
         if logger_service is not None:
@@ -2075,7 +2097,7 @@ class ACPOrchestrator:
             # duplicate the row. Cancellation still propagates.
             owner = {"session_id": bound} if elsewhere else {}
             try:
-                await logger_service.log_assistant_message(text or result.text,
+                await logger_service.log_assistant_message(reply_text,
                     parent_uuid=parent or "", model=self._profile_name,
                     thinking_content=thoughts, tool_calls=list(tools.values()), display_metadata=metadata,
                     **owner)
@@ -2206,12 +2228,17 @@ class ACPOrchestrator:
                     from kollabor_ai.response_channels import display_response_text
 
                     display.display_complete_response(
-                        thinking_duration=0, response=display_response_text(observed.text)
+                        thinking_duration=0,
+                        response=_explain_unexecuted_hub_task_tags(
+                            display_response_text(observed.text)
+                        ),
                     )
         if kind == "turn_finished" and observed is not None:
             voice = self.voice_turns.pop(key, None)
             if voice is not None:
-                self._speak_reply(voice, observed.text)
+                self._speak_reply(
+                    voice, _explain_unexecuted_hub_task_tags(observed.text)
+                )
             elif kind == "agent_thought_chunk" and key == self._display_turn:
                 display.show_loading(str((payload.get("content") or {}).get("text") or "Harness is thinking")[:120])
         if kind in {"tool_call", "tool_call_update"}:
