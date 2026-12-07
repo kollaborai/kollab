@@ -26,7 +26,10 @@ def test_identity_prompt_gets_a_response_without_consuming_the_script():
         agent.writer = io.StringIO()
         agent.session_id = 'test'
         prompt(agent, f'You are {role}, an agent on the Kollab mesh. Instructions follow.')
-        assert updates(agent) == [{'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'Ready.'}}]
+        assert updates(agent) == [{
+            'sessionUpdate': 'agent_message_chunk',
+            'content': {'type': 'text', 'text': 'Ready.'},
+        }]
         assert not agent.completed
 
 
@@ -43,5 +46,9 @@ def test_startup_response_preserves_the_actual_checkout_story(tmp_path):
     prompt(agent, 'Find and fix the checkout rounding bug in shop/checkout.py, then run the tests.')
     assert checkout.read_text() == 'return subtotal * percent / 100\n'
     assert agent.completed
-    messages = [update['content']['text'] for update in updates(agent) if update.get('sessionUpdate') == 'agent_message_chunk']
+    messages = [
+        update['content']['text']
+        for update in updates(agent)
+        if update.get('sessionUpdate') == 'agent_message_chunk'
+    ]
     assert 'Fixed discount_for' in ''.join(messages)
