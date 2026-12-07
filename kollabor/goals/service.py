@@ -932,6 +932,15 @@ class GoalService:
             pending_completion=None,
         )
 
+    def reject_pending_completion(self, goal_id: str, reasons: list[str], model: Optional[str] = None) -> None:
+        record = self.store.get(goal_id)
+        if record.status != "active" or not record.pending_completion:
+            return
+        details = {"verdict": "not_met", "model": model, "reasons": reasons}
+        self._t(goal_id, record.record_version, "review_rejected", actor="system",
+                daemon_id=self.daemon_id, reason="reviewer: not met: " + "; ".join(reasons),
+                event_evidence_refs=[details], pending_completion=None)
+
     def discard_pending_completion(self, goal_id: str) -> None:
         record = self.store.get(goal_id)
         if record.pending_completion:
@@ -1095,6 +1104,10 @@ class GoalService:
         if record.last_reason:
             tag = "held for batch settle" if record.pending_completion else "note"
             lines.append(f"last goal_report outcome ({tag}): {record.last_reason[:200]}")
+        reviews = self.store.events(record.goal_id, limit=1, kind="review_rejected")
+        if reviews and reviews[0].evidence_refs:
+            reasons = reviews[0].evidence_refs[0].get("reasons", [])
+            lines.append("reviewer: not met: " + "; ".join(reasons))
         # early warning (10.2): nudge before limits bite, not at the stop
         warn = []
         if record.auto_turn_limit:

@@ -710,6 +710,10 @@ class GoalCommandHandler(BaseCommandHandler):
             )
         uid = self._conversation_uid()
         record = svc.active(uid) if uid else None
+        if record is None and full and uid:
+            recent = svc.history(uid, limit=1)
+            if recent and any(event.kind.startswith("review_") for event in svc.store.events(recent[0].goal_id)):
+                record = recent[0]
         if record is None:
             return CommandResult(
                 success=True,
@@ -777,6 +781,12 @@ class GoalCommandHandler(BaseCommandHandler):
             f"{len(record.task_ids)}\n"
             f"next: {nxt}"
         )
+        if full:
+            reviews = [event for event in svc.store.events(record.goal_id, limit=100)
+                       if event.kind in ("review_met", "review_rejected", "review_impossible", "review_skipped")]
+            if reviews and reviews[0].evidence_refs:
+                review = reviews[0].evidence_refs[0]
+                message += f"\nreviewer: {review.get('verdict', 'error')}  model: {review.get('model') or '-'}"
         return CommandResult(
             success=True,
             message=message,

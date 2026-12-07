@@ -1,0 +1,84 @@
+"""Sealed, tool-free review of a reported goal completion."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ReviewResult:
+    verdict: Literal["met", "not_met", "impossible", "error"]
+    reasons: list[str]
+    model: str | None
+
+
+def load_reviewer_prompt(config):
+    return (
+        config.get("goals.reviewer_prompt", "")
+        or Path(__file__).with_name("reviewer_prompt.md").read_text()
+    )
+
+
+def resolve_reviewer_profile(config, profile_manager):
+    name = config.get("goals.reviewer_profile", "")
+    profile = profile_manager.get_profile(name) if name and profile_manager else None
+    if name and profile is None:
+        logger.warning("Reviewer profile %r not found; using active profile", name)
+    if profile is None and profile_manager:
+        profile = profile_manager.get_active_profile()
+    return profile.to_dict() if profile else None
+
+
+async def review_goal(
+    objective: str,
+    transcript: str,
+    evidence: list[dict],
+    prompt: str,
+    profile_data: dict,
+) -> ReviewResult:
+    from kollabor_ai.providers.registry import (
+        ProviderRegistry,
+        create_config_from_profile,
+    )
+
+    model = profile_data.get("model") if profile_data else None
+    try:
+        if not profile_data:
+            raise ValueError("no reviewer profile available")
+        provider = await ProviderRegistry.get_provider(
+            create_config_from_profile(dict(profile_data))
+        )
+        response = await provider.call(
+            messages=[
+                {"role": "system", "content": prompt},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Objective:\n{objective}\n\nCited evidence:\n"
+                        f"{json.dumps(evidence, default=str)}\n\nTranscript:\n{transcript[-60000:]}"
+                    ),
+                },
+            ]
+        )
+        content = (
+            response.get_text_content()
+            if hasattr(response, "get_text_content")
+            else str(response)
+        )
+        lines = [line.strip() for line in content.splitlines() if line.strip()]
+        first = re.sub(r"[^\w\s]+$", "", lines[0]).strip().upper() if lines else ""
+        verdicts = {"MET": "met", "NOT MET": "not_met", "IMPOSSIBLE": "impossible"}
+        if first not in verdicts:
+            return ReviewResult(
+                "error", [f"invalid reviewer verdict: {first or '(empty)'}"], model
+            )
+        return ReviewResult(verdicts[first], lines[1:], model)
+    except Exception as exc:
+        return ReviewResult("error", [str(exc) or type(exc).__name__], model)
