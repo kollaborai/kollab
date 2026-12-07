@@ -1,8 +1,37 @@
+// @vitest-environment jsdom
+import { act, createElement, type Dispatch, type SetStateAction } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
 
+import { usePersistentTerminalViewState } from "../src/components/terminal/TerminalView";
 import { terminalIdentity } from "../src/components/terminal/use-terminal-ws-connection";
+
+
+let host: HTMLDivElement;
+let root: Root;
+
+type Tab = { id: number; generation: number };
+let setTabs: Dispatch<SetStateAction<Tab[]>> | undefined;
+
+function PersistenceProbe({ session }: { session: string }) {
+  const view = usePersistentTerminalViewState(`${session}\0device-a\0/repo`);
+  setTabs = view.setTabs;
+  return createElement("output", { "data-tabs": view.tabs.map((tab) => tab.id).join(",") });
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  setTabs = undefined;
+});
 
 describe("terminal persistence (#2255)", () => {
   it("keeps terminal identities isolated by session and workspace", () => {
@@ -16,9 +45,23 @@ describe("terminal persistence (#2255)", () => {
     expect(new Set(identities).size).toBe(4);
   });
 
+  it("restores A after A to B to A while keeping B isolated", () => {
+    act(() => root.render(createElement(PersistenceProbe, { session: "agent-a" })));
+    act(() => setTabs?.([{ id: 7, generation: 0 }]));
+    expect(host.querySelector("output")?.dataset.tabs).toBe("7");
+
+    act(() => root.render(createElement(PersistenceProbe, { key: "agent-b", session: "agent-b" })));
+    expect(host.querySelector("output")?.dataset.tabs).toBe("1");
+    act(() => setTabs?.([{ id: 9, generation: 0 }]));
+    expect(host.querySelector("output")?.dataset.tabs).toBe("9");
+
+    act(() => root.render(createElement(PersistenceProbe, { key: "agent-a", session: "agent-a" })));
+    expect(host.querySelector("output")?.dataset.tabs).toBe("7");
+  });
+
   it("keys the mounted terminal view by session to prevent cross-agent state bleed", () => {
     const appSource = readFileSync(
-      fileURLToPath(new URL("../src/App.tsx", import.meta.url)),
+      "src/App.tsx",
       "utf8",
     );
     expect(appSource).toContain(

@@ -59,6 +59,26 @@ interface TerminalTabState {
   generation: number;
 }
 
+export function usePersistentTerminalViewState(persistenceKey: string) {
+  const [tabs, setTabs] = useState<TerminalTabState[]>(
+    () => persistedTerminalViews.get(persistenceKey)?.tabs ?? [{ id: 1, generation: 0 }],
+  );
+  const [activeId, setActiveId] = useState(
+    () => persistedTerminalViews.get(persistenceKey)?.activeId ?? 1,
+  );
+  const nextIdRef = useRef(persistedTerminalViews.get(persistenceKey)?.nextId ?? 2);
+
+  useEffect(() => {
+    persistedTerminalViews.set(persistenceKey, {
+      tabs,
+      activeId,
+      nextId: nextIdRef.current,
+    });
+  }, [persistenceKey, tabs, activeId]);
+
+  return { tabs, setTabs, activeId, setActiveId, nextIdRef };
+}
+
 /** What a tab tells the view about its connection: enough for the header and nothing more. */
 interface TerminalTabReport {
   status: TerminalWsStatus;
@@ -202,30 +222,12 @@ export function TerminalView({
   daemonNotice,
 }: TerminalViewProps) {
   const persistenceKey = `${sessionId}\0${device ?? ""}\0${workspace}`;
-  const [tabs, setTabs] = useState<TerminalTabState[]>(
-    () =>
-      persistedTerminalViews.get(persistenceKey)?.tabs ?? [
-        { id: 1, generation: 0 },
-      ],
-  );
-  const [activeId, setActiveId] = useState(
-    () => persistedTerminalViews.get(persistenceKey)?.activeId ?? 1,
-  );
+  const { tabs, setTabs, activeId, setActiveId, nextIdRef } =
+    usePersistentTerminalViewState(persistenceKey);
   const [reports, setReports] = useState<
     Partial<Record<number, TerminalTabReport>>
   >({});
   const [header, setHeader] = useState<TerminalHeaderInfo | null>(null);
-  const nextIdRef = useRef(
-    persistedTerminalViews.get(persistenceKey)?.nextId ?? 2,
-  );
-
-  useEffect(() => {
-    persistedTerminalViews.set(persistenceKey, {
-      tabs,
-      activeId,
-      nextId: nextIdRef.current,
-    });
-  }, [persistenceKey, tabs, activeId]);
   // Each tab's end-session function. Closing or retrying a tab calls it; closing the panel does not.
   const sessionEndersRef = useRef(new Map<number, () => void>());
 
