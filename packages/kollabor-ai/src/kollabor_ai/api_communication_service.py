@@ -799,7 +799,8 @@ class APICommunicationService:
             usage = self.last_token_usage or {}
             guard.add(
                 usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0),
-                str(getattr(self, "model", "") or ""), str(self.provider_type or ""),
+                str(getattr(self, "model", "") or ""),
+                str(self.provider_type or "") if getattr(self, "_profile", None) else "",
             )
 
     async def _call_llm(
