@@ -704,7 +704,9 @@ async def create_profile(body: CreateProfileRequest):
     if not provider and body.copy_from:
         source_profile = pm.get_profile(body.copy_from)
         provider = str(getattr(source_profile, "provider", "") or "")
-    _validate_acp_request_fields(body, provider, creating=True)
+    _validate_acp_request_fields(
+        body, provider, creating=not bool(body.copy_from)
+    )
 
     if body.copy_from:
         overrides = {

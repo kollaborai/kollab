@@ -12,7 +12,13 @@ class _Manager(ProfileManager):
 
     def __init__(self):
         self._profiles = {
-            "direct": LLMProfile(name="direct", provider="openai", model="gpt-test")
+            "direct": LLMProfile(name="direct", provider="openai", model="gpt-test"),
+            "source-harness": LLMProfile(
+                name="source-harness",
+                provider="acp",
+                command=("runner", "--profile", "stored"),
+                env={"RUNNER_HOME": "private-path"},
+            ),
         }
         self._active_profile_name = "default"
         self._invalid_profile_errors = {}
@@ -133,3 +139,17 @@ async def test_command_is_acp_only_and_must_not_be_empty(api):
     )
     assert empty.status_code == 400
     assert "command" in empty.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_copying_an_acp_profile_keeps_its_command_and_environment(api):
+    client, manager = api
+
+    copied = await client.post(
+        "/profiles", json={"name": "copied-harness", "copy_from": "source-harness"}
+    )
+
+    assert copied.status_code == 201, copied.text
+    assert copied.json()["command"] == ["runner", "--profile", "stored"]
+    assert copied.json()["env_keys"] == ["RUNNER_HOME"]
+    assert manager.get_profile("copied-harness").env == {"RUNNER_HOME": "private-path"}
