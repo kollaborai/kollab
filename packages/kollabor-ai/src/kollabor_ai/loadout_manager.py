@@ -640,12 +640,22 @@ class LoadoutManager:
             return False
 
         del raw[name]
-        if not self.config.save_key(self.CONFIG_KEY, raw):
-            return False
-        from kollabor_ai.jobs import clear_profile
+        from kollabor_ai.jobs import JOBS, get_jobs
 
-        clear_profile(self.config, name)
-        return True
+        changes: Dict[str, Any] = {self.CONFIG_KEY: raw}
+        jobs = get_jobs(self.config)
+        for job in JOBS:
+            for field in ("use", "fallback"):
+                if getattr(jobs[job], field) == name:
+                    changes[f"kollabor.llm.jobs.{job}.{field}"] = ""
+
+        save_keys = getattr(self.config, "save_keys", None)
+        if callable(save_keys):
+            return bool(save_keys(changes))
+        if len(changes) > 1:
+            logger.error("Cannot atomically clear jobs while deleting Profile %s", name)
+            return False
+        return bool(self.config.save_key(self.CONFIG_KEY, raw))
 
     # ------------------------------------------------------------------
     # Activation
