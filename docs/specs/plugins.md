@@ -879,7 +879,7 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
     that page or process.
 12. If a stage agent appends to its transcript, then the Board's Agent Output shows the new text within
     5 s without a page reload, with any token or key in it shown as `[redacted]`.
-13. After agent-run support ships, if a plugin's counted tokens for the day reach its Daily Token Cap,
+13. If a plugin's counted tokens for the day reach its Daily Token Cap,
     then its next agent run fails
     with 429 and the cap message; at 00:00 local time runs start again.
 14. If a plugin is installed, then its settings show in the terminal's `/config` and the web's Settings
