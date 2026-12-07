@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { codeTerminalUrl, codeToken } from "@/lib/code-fetch";
-import { createTerminalSocket, type TerminalSocket } from "@/components/terminal/terminal-http-socket";
+import {
+  createTerminalSocket,
+  type TerminalSocket,
+} from "@/components/terminal/terminal-http-socket";
 
 // One terminal session over the engine's /code/terminal WebSocket. Each tab owns one socket.
 // Client sends: auth (always first), open (second), input, resize, close.
@@ -33,7 +36,8 @@ export interface TerminalInputMessage {
   data: string;
 }
 
-export interface TerminalWsConnection extends TerminalWsState, TerminalWsDetail {
+export interface TerminalWsConnection
+  extends TerminalWsState, TerminalWsDetail {
   /** Sends keystrokes. Dropped unless status is "attached". */
   send: (msg: TerminalInputMessage) => void;
   /** Sets the shell size. Sent at once when attached; otherwise it goes out with the next `ready`. */
@@ -54,6 +58,8 @@ export interface UseTerminalWsConnectionOptions {
   /** Size for the first `open`. Later sizes go through `resize`. */
   cols?: number;
   rows?: number;
+  /** Stable tab identity. It keeps the same PTY when the session view is unmounted. */
+  identity?: string;
   /** false disconnects; the shell keeps running on the server. Defaults to true. */
   enabled?: boolean;
 }
@@ -86,6 +92,30 @@ const SOCKET_OPEN = 1;
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
 
+type PersistentTerminalListener = {
+  onState: (state: TerminalWsState, detail: TerminalWsDetail) => void;
+  onOutput: (data: string) => void;
+  onExit: () => void;
+};
+
+type PersistentTerminalEntry = {
+  client: TerminalWsClient;
+  state: TerminalWsState;
+  detail: TerminalWsDetail;
+  listeners: Set<PersistentTerminalListener>;
+  outputHistory: string[];
+};
+
+const persistentTerminals = new Map<string, PersistentTerminalEntry>();
+
+export function terminalIdentity(
+  engineSessionId: string,
+  workspace: string,
+  identity?: string,
+): string {
+  return `${engineSessionId}\0${workspace}\0${identity ?? ""}`;
+}
+
 export type ServerMessage =
   | { type: "ready"; sessionId: string }
   | { type: "output"; data: string; seq: number | null }
@@ -104,11 +134,25 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   const record = value as Record<string, unknown>;
   switch (record.type) {
     case "ready":
-      return typeof record.sessionId === "string" ? { type: "ready", sessionId: record.sessionId } : null;
+      return typeof record.sessionId === "string"
+        ? { type: "ready", sessionId: record.sessionId }
+        : null;
     case "output":
-      return typeof record.data === "string" ? { type: "output", data: record.data, seq: Number.isSafeInteger(record.seq) && (record.seq as number) >= 0 ? record.seq as number : null } : null;
+      return typeof record.data === "string"
+        ? {
+            type: "output",
+            data: record.data,
+            seq:
+              Number.isSafeInteger(record.seq) && (record.seq as number) >= 0
+                ? (record.seq as number)
+                : null,
+          }
+        : null;
     case "gap":
-      return Number.isSafeInteger(record.nextSeq) && (record.nextSeq as number) >= 0 ? { type: "gap", nextSeq: record.nextSeq as number } : null;
+      return Number.isSafeInteger(record.nextSeq) &&
+        (record.nextSeq as number) >= 0
+        ? { type: "gap", nextSeq: record.nextSeq as number }
+        : null;
     case "exit":
       return { type: "exit" };
     case "error":
@@ -118,7 +162,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           typeof record.message === "string" && record.message
             ? record.message
             : "The terminal server refused the request.",
-        code: typeof record.code === "string" && record.code ? record.code : null,
+        code:
+          typeof record.code === "string" && record.code ? record.code : null,
       };
     default:
       return null;
@@ -129,7 +174,9 @@ export function parseServerMessage(raw: string): ServerMessage | null {
  * The socket and protocol for one terminal session, with no React in it. Starts connecting at once.
  * A dropped socket reconnects with the session it had; a refused open or a rejected token does not.
  */
-export function createTerminalWsClient(options: TerminalWsClientOptions): TerminalWsClient {
+export function createTerminalWsClient(
+  options: TerminalWsClientOptions,
+): TerminalWsClient {
   const { engineSessionId, onState, onOutput, onExit } = options;
   let size = { cols: options.cols, rows: options.rows };
   let socket: TerminalSocket | null = null;
@@ -148,7 +195,10 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
     errorMessage: string | null = null,
     errorCode: string | null = null,
   ): void {
-    onState({ status, sessionId, errorMessage }, { errorCode, reconnecting, refusal });
+    onState(
+      { status, sessionId, errorMessage },
+      { errorCode, reconnecting, refusal },
+    );
   }
 
   // The socket is no longer this client's: it closed, or this client ended it.
@@ -176,7 +226,10 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
   }
 
   async function connect(): Promise<void> {
-    const endpoint = await Promise.all([codeTerminalUrl(engineSessionId), codeToken()]).catch(() => null);
+    const endpoint = await Promise.all([
+      codeTerminalUrl(engineSessionId),
+      codeToken(),
+    ]).catch(() => null);
     if (ended) return;
     if (!endpoint) {
       scheduleReconnect();
@@ -212,13 +265,16 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
       if (!message) return;
       switch (message.type) {
         case "output":
-          if (message.seq !== null && cursor !== null && message.seq < cursor) return;
+          if (message.seq !== null && cursor !== null && message.seq < cursor)
+            return;
           onOutput(message.data);
           if (message.seq !== null) cursor = message.seq + 1;
           return;
         case "gap":
           if (cursor === null || message.nextSeq > cursor) {
-            onOutput("\r\n[Terminal output was truncated before it could be displayed.]\r\n");
+            onOutput(
+              "\r\n[Terminal output was truncated before it could be displayed.]\r\n",
+            );
             cursor = message.nextSeq;
           }
           return;
@@ -287,7 +343,8 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
     socket = null;
     ready = false;
     if (ws) {
-      if (endSession && ws.readyState === SOCKET_OPEN) ws.send(JSON.stringify({ type: "close" }));
+      if (endSession && ws.readyState === SOCKET_OPEN)
+        ws.send(JSON.stringify({ type: "close" }));
       ws.close(NORMAL_CLOSE_CODE);
     }
     sessionId = null;
@@ -320,81 +377,126 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
 export function useTerminalWsConnection({
   sessionId: engineSessionId,
   workspace,
+  identity,
   cols = DEFAULT_COLS,
   rows = DEFAULT_ROWS,
   enabled = true,
 }: UseTerminalWsConnectionOptions): TerminalWsConnection {
-  const [state, setState] = useState<TerminalWsState & TerminalWsDetail>(() => ({
-    status: enabled ? "connecting" : "closed",
-    sessionId: null,
-    errorMessage: null,
-    errorCode: null,
-    reconnecting: false,
-    refusal: null,
-  }));
-  // Listeners live here, not in the client, so a view can subscribe before the socket exists.
-  const [outputListeners] = useState(() => new Set<(data: string) => void>());
-  const [exitListeners] = useState(() => new Set<() => void>());
-  const clientRef = useRef<TerminalWsClient | null>(null);
-  // The first open uses the starting size; resize() keeps it current for the next session.
+  const key = terminalIdentity(engineSessionId, workspace, identity);
+  const [state, setState] = useState<TerminalWsState & TerminalWsDetail>(
+    () => ({
+      status: enabled ? "connecting" : "closed",
+      sessionId: null,
+      errorMessage: null,
+      errorCode: null,
+      reconnecting: false,
+      refusal: null,
+    }),
+  );
   const sizeRef = useRef({ cols, rows });
+  const entryRef = useRef<PersistentTerminalEntry | null>(null);
+
+  const outputListenersRef = useRef(new Set<(data: string) => void>());
+  const exitListenersRef = useRef(new Set<() => void>());
+  const viewOutputBufferRef = useRef<string[]>([]);
 
   useEffect(() => {
     if (!enabled) return undefined;
-    // A new workspace or a re-enable always starts a brand-new session; nothing is resumed.
-    const client = createTerminalWsClient({
-      engineSessionId,
-      cols: sizeRef.current.cols,
-      rows: sizeRef.current.rows,
+    let entry = persistentTerminals.get(key);
+    if (!entry) {
+      const listeners = new Set<PersistentTerminalListener>();
+      const client = createTerminalWsClient({
+        engineSessionId,
+        cols: sizeRef.current.cols,
+        rows: sizeRef.current.rows,
+        onState: (next, detail) => {
+          const current = persistentTerminals.get(key);
+          if (!current) return;
+          current.state = next;
+          current.detail = detail;
+          for (const listener of current.listeners)
+            listener.onState(next, detail);
+        },
+        onOutput: (data) => {
+          const current = persistentTerminals.get(key);
+          if (!current) return;
+          current.outputHistory.push(data);
+          let historySize = current.outputHistory.reduce(
+            (total, chunk) => total + chunk.length,
+            0,
+          );
+          while (historySize > 256_000 && current.outputHistory.length > 1) {
+            historySize -= current.outputHistory.shift()?.length ?? 0;
+          }
+          if (current.listeners.size === 0) return;
+          for (const listener of current.listeners) listener.onOutput(data);
+        },
+        onExit: () => {
+          const current = persistentTerminals.get(key);
+          if (!current) return;
+          for (const listener of current.listeners) listener.onExit();
+        },
+      });
+      entry = {
+        client,
+        state: { status: "connecting", sessionId: null, errorMessage: null },
+        detail: { errorCode: null, reconnecting: false, refusal: null },
+        listeners,
+        outputHistory: [],
+      };
+      persistentTerminals.set(key, entry);
+    }
+    entryRef.current = entry;
+    viewOutputBufferRef.current = [...entry.outputHistory];
+    setState({ ...entry.state, ...entry.detail });
+    const listener: PersistentTerminalListener = {
       onState: (next, detail) => setState({ ...next, ...detail }),
       onOutput: (data) => {
-        for (const listener of outputListeners) listener(data);
+        if (outputListenersRef.current.size === 0) {
+          viewOutputBufferRef.current.push(data);
+        } else {
+          for (const callback of outputListenersRef.current) callback(data);
+        }
       },
       onExit: () => {
-        for (const listener of exitListeners) listener();
+        for (const callback of exitListenersRef.current) callback();
       },
-    });
-    clientRef.current = client;
-    return () => {
-      if (clientRef.current === client) clientRef.current = null;
-      client.dispose();
     };
-  }, [enabled, engineSessionId, workspace, outputListeners, exitListeners]);
+    entry.listeners.add(listener);
+    // TerminalViewer subscribes to output separately; keep this listener attached so state remains live.
+    return () => {
+      entry?.listeners.delete(listener);
+      entryRef.current = null;
+    };
+  }, [enabled, engineSessionId, key, outputListenersRef]);
 
   const send = useCallback((msg: TerminalInputMessage) => {
-    clientRef.current?.send(msg);
+    entryRef.current?.client.send(msg);
   }, []);
 
   const resize = useCallback((nextCols: number, nextRows: number) => {
     sizeRef.current = { cols: nextCols, rows: nextRows };
-    clientRef.current?.resize(nextCols, nextRows);
+    entryRef.current?.client.resize(nextCols, nextRows);
   }, []);
 
-  const onOutput = useCallback(
-    (cb: (data: string) => void) => {
-      const listener = (data: string) => cb(data);
-      outputListeners.add(listener);
-      return () => {
-        outputListeners.delete(listener);
-      };
-    },
-    [outputListeners],
-  );
+  const onOutput = useCallback((cb: (data: string) => void) => {
+    outputListenersRef.current.add(cb);
+    const buffered = viewOutputBufferRef.current.splice(0);
+    for (const data of buffered) cb(data);
+    return () => outputListenersRef.current.delete(cb);
+  }, []);
 
-  const onExit = useCallback(
-    (cb: () => void) => {
-      const listener = () => cb();
-      exitListeners.add(listener);
-      return () => {
-        exitListeners.delete(listener);
-      };
-    },
-    [exitListeners],
-  );
+  const onExit = useCallback((cb: () => void) => {
+    exitListenersRef.current.add(cb);
+    return () => exitListenersRef.current.delete(cb);
+  }, []);
 
   const close = useCallback(() => {
-    clientRef.current?.close();
-  }, []);
+    const entry = entryRef.current;
+    if (!entry) return;
+    entry.client.close();
+    persistentTerminals.delete(key);
+  }, [key]);
 
   return { ...state, send, resize, onOutput, onExit, close };
 }
