@@ -33,7 +33,7 @@ def get_jobs(config: Any) -> dict[str, Job]:
             result[name] = Job()
             continue
         values = {
-            field: entry.get(field, "")
+            field: entry.get(field, "").strip()
             if isinstance(entry.get(field, ""), str)
             else ""
             for field in _FIELDS

@@ -173,7 +173,7 @@ def _continues(bus):
 @pytest.mark.asyncio
 async def test_same_model_fallback_reports_no_switch_once(monkeypatch):
     plugin, bus, tap, profiles = await _agent(
-        monkeypatch, {"plugins.model_fallback.loadout": "codex"}
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
     )
     profiles.profiles["codex"].model = "glm-5.3-flash"
 
@@ -214,7 +214,9 @@ async def test_a_runner_is_busy_while_a_prompt_runs_or_waits():
 
 @pytest.mark.asyncio
 async def test_other_errors_and_unset_fallbacks_never_switch(monkeypatch):
-    plugin, bus, tap, _ = await _agent(monkeypatch, {"plugins.model_fallback.loadout": "codex"})
+    plugin, bus, tap, _ = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
+    )
     assert not await _native_turn_fails(plugin, "Connection reset by peer")
     assert not await _native_turn_fails(plugin, "Usage limit reached.", context_window_exceeded=True)
     # A slash command's error is no failed turn, whatever it says.
@@ -224,7 +226,7 @@ async def test_other_errors_and_unset_fallbacks_never_switch(monkeypatch):
     assert _Loadouts.activated == []
 
     plugin, bus, tap, _ = await _agent(monkeypatch, {
-        "plugins.model_fallback.loadout": "codex",
+        "kollabor.llm.jobs": {"default": {"fallback": "codex"}},
         "plugins.model_fallback.agents.lapis": "off",
     })
     assert not await _native_turn_fails(plugin, "Usage limit reached for 5 hour.")
@@ -232,7 +234,9 @@ async def test_other_errors_and_unset_fallbacks_never_switch(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_set_choice_saves_this_agents_setting(monkeypatch):
-    plugin, _, _, _ = await _agent(monkeypatch, {"plugins.model_fallback.loadout": "codex"})
+    plugin, _, _, _ = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
+    )
     assert plugin.set_choice("glm")
     assert plugin.config.values["plugins.model_fallback.agents.lapis"] == "glm"
     assert plugin.choice() == "glm"
@@ -242,7 +246,9 @@ async def test_a_replaced_tap_and_a_shut_down_plugin_switch_nothing(monkeypatch)
     # The review of 01b359ed: each read of self._on_tap_event is a new bound
     # method, so remove_listener matched none. The old tap, and the current
     # one after shutdown, still switched the agent.
-    plugin, bus, first, _ = await _agent(monkeypatch, {"plugins.model_fallback.loadout": "codex"})
+    plugin, bus, first, _ = await _agent(
+        monkeypatch, {"kollabor.llm.jobs": {"default": {"fallback": "codex"}}}
+    )
     second = DisplayTap()
     bus.register_service("display_tap", second)
     await bus.fire(EventType.SYSTEM_STARTUP)
