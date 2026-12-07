@@ -522,7 +522,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
         # stop the candidate daemon before the error leaves this route.
         async def persist_spawned(candidate: EngineSession) -> None:
             if handover_store is not None:
-                handover_store.register_session(candidate)
+                await asyncio.to_thread(handover_store.register_session, candidate)
 
         try:
             if handover_store is None:
@@ -533,7 +533,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
             # the daemon has had time to publish its session-log path. The first
             # callback above remains the crash-safe early registration.
             if handover_store is not None:
-                handover_store.register_session(session)
+                await asyncio.to_thread(handover_store.register_session, session)
         except asyncio.CancelledError:
             await _shutdown_failed_session(session, session_id)
             if handover_store is not None and session.daemon is None:

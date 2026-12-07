@@ -307,13 +307,13 @@ class EngineSession:
 
     # === lifecycle ===
 
-    def _notify_persistence_changed(self) -> None:
+    async def _notify_persistence_changed(self) -> None:
         """Persist changed public session metadata without interrupting chat."""
         callback = getattr(self, "on_persistence_changed", None)
         if callback is None:
             return
         try:
-            callback(self)
+            await asyncio.to_thread(callback, self)
         except Exception:
             logger.exception("could not update persisted metadata for session %s", self.session_id)
             # Report the failure, never the underlying path or transport error.
@@ -523,7 +523,7 @@ class EngineSession:
 
         async def persist_spawned(candidate: "EngineSession") -> None:
             candidate._outdated_restart_pending = False
-            candidate._notify_persistence_changed()
+            await candidate._notify_persistence_changed()
 
         try:
             # initialize() uses DaemonPool.spawn(), the same kollab_argv()-based
@@ -719,7 +719,7 @@ class EngineSession:
                 # A profile-change event can arrive while this initial RPC waits.
                 if revision == self._profile_revision:
                     self.profile = profile
-                    self._notify_persistence_changed()
+                    await self._notify_persistence_changed()
             except Exception as e:
                 logger.debug(
                     "session %s: could not read its profile: %s", self.session_id, e
@@ -1033,7 +1033,7 @@ class EngineSession:
         if native_session_id and not getattr(self, "conversation_id", ""):
             self.conversation_id = native_session_id
 
-            self._notify_persistence_changed()
+            await self._notify_persistence_changed()
         if native_session_id and display_history and display_history[0].get("role") == "user":
             # Old resumed bases lost initialization metadata. Recover it
             # from typed source records for display only; the daemon and
@@ -1642,7 +1642,7 @@ class EngineSession:
                     if isinstance(payload, dict) and payload.get("name"):
                         self.profile = ProfileSnapshot.from_dict(payload)
 
-                        self._notify_persistence_changed()
+                        await self._notify_persistence_changed()
                         self._profile_revision += 1
                         if self.profile.provider != "acp":
                             self.acp_plan = {}
