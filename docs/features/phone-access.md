@@ -77,6 +77,10 @@ capability endpoint before offering a QR code.
   session are never reused. Revoke immediately
   withdraws that phone's access. No status says connected until the phone has
   completed its authenticated session.
+- Returning to the app or regaining network connectivity wakes a pending
+  reconnect immediately. An open socket gets a short authenticated liveness
+  probe; if the relay is no longer responding, PhoneLink replaces that socket
+  promptly instead of waiting for the normal retry delay.
 - One engine owns PhoneLink for this computer at a time. Another running engine
   directs you to manage phones in the owner instead of accepting changes to
   stale phone state. Closing the owner releases it. Start the next engine, or

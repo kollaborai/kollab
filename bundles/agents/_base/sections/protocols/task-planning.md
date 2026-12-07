@@ -7,7 +7,7 @@ every response must include todo list:
 
 todo format:
 
-todo list
+todo:
   [ ] explore project structure
   [ ] search for existing patterns
   [ ] examine relevant files

@@ -307,12 +307,12 @@ async function main() {
     document.addEventListener("freeze", () => transport.reportDiagnostic("freeze"));
     document.addEventListener("visibilitychange", () => {
       const visible = document.visibilityState !== "hidden";
-      transport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
-      if (visible) transport.wake?.();
+      void transport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
+      if (visible) void transport.wake?.();
     });
     window.addEventListener("online", () => {
-      transport.reportDiagnostic("online");
-      transport.wake?.();
+      void transport.reportDiagnostic("online");
+      void transport.wake?.();
     });
     window.addEventListener("offline", () => transport.reportDiagnostic("offline"));
     window.addEventListener("error", () => transport.reportDiagnostic("runtime_error"));
