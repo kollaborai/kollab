@@ -16,7 +16,8 @@ import time
 from pathlib import Path
 
 FORBIDDEN_PORTS = {7433, 7434, 8080, 5173, 3113, 3333, 5291, 7461, 8091}
-STORY = "The checkout test in acme-shop is failing. Fix it and have a second agent review the diff."
+DEMO_WORKSPACE = "shop"
+STORY = f"The checkout test in {DEMO_WORKSPACE} is failing. Fix it and have a second agent review the diff."
 DEMO_FILES = {
     "shop/cart.py": '''"""A tiny shopping cart."""
 
@@ -264,7 +265,7 @@ def dismiss_welcome(page) -> None:
 
 
 def prepare_repo(root: Path, home: Path, pythonpath: str) -> Path:
-    repo = root / "acme-shop"
+    repo = root / DEMO_WORKSPACE
     (repo / "shop").mkdir(parents=True)
     (repo / "tests").mkdir()
     (repo / "shop/__init__.py").write_text("", encoding="utf-8")
@@ -460,7 +461,7 @@ def main() -> int:
         roster = json.loads((repo_root / "bundles/rosters/gems.json").read_text(encoding="utf-8"))
         identities = [persona["name"] for persona in roster["personas"]]
         identities.extend(("koordinator", "lapis", "claude", "codex"))
-        workspace_key = str(project / "acme-shop")
+        workspace_key = str(project / DEMO_WORKSPACE)
         appearance = {
             "season": "none",
             "born": {key: {"hat": "none"} for name in identities
