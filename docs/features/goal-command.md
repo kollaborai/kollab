@@ -193,10 +193,12 @@ Change these settings in TUI `/config` > Goals or web Settings > Goals:
 - `goals.reviewer_profile`: default empty, using the active goal profile; choose a profile name to override it.
 
 `/goal --turns N --time N --budget N <objective>` sets limits for one goal;
-zero means unlimited. On a completion report, the tool-free reviewer reads the
+zero means unlimited, and `--time` takes seconds or a duration such as `90m` or `4h`. On a completion report, the tool-free reviewer reads the
 objective, cited evidence and recent transcript. `MET` completes the goal;
 `NOT MET` continues with the missing items; `IMPOSSIBLE` blocks the goal.
-A reviewer error is logged and the original completion is accepted.
+The verdict line is requested after your prompt too, so an edited prompt cannot
+break it. A provider error is retried twice; if the reviewer still fails, the
+error is logged and the original completion is accepted.
 
 ## Status vocabulary
 
