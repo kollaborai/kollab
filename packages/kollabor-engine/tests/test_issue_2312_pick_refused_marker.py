@@ -16,7 +16,7 @@ def failing(monkeypatch, exc):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exc", [RuntimeError("daemon exited"), ValueError("hub identity in use"), TimeoutError("slow")])
+@pytest.mark.parametrize("exc", [RuntimeError("exited"), ValueError("identity in use"), TimeoutError("slow")])
 async def test_a_generic_failure_with_a_chosen_pick_is_not_marked(engine, monkeypatch, exc):
     """Only a refusal the engine can name is a pick refusal: a daemon crash with a model chosen is not."""
     failing(monkeypatch, exc)

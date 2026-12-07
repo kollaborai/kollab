@@ -512,6 +512,14 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 f"profile '{effective_profile}', so it was not started on a default. Pick another in New Session.",
             )
 
+    # A pick chosen just now that the engine can name as unlaunchable is refused before any daemon exists, marked so
+    # the client may start once more on the profile's own. A launch that merely fails is never marked: it may be
+    # about anything, and a second create would hide it.
+    if saved_pick is None and (body.model or body.effort) and not body.credentials:
+        why = _unlaunchable_pick(profile, effective_profile, body.model or "", body.effort or "")
+        if why:
+            return _pick_refused(409, why)
+
     # Provider variants use the canonical engine provider id from the resolved
     # profile, never a display label or the profile's user-facing name.
     if body.agent and agent_data and agent_data.get("_agent_object"):
@@ -556,8 +564,6 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 "model": body.model or "",
                 "effort": body.effort or "",
             }
-        # A launch that carried a pick the user chose just now: if it fails, the client may start again without it.
-        chosen_pick = bool(launch) and saved_pick is None
         if launch:
             session.launch_pick = {"model": launch["model"], "effort": launch["effort"]}
             session.launch_pick_profile = launch["profile"]
@@ -592,16 +598,12 @@ async def create_session(body: CreateSessionRequest, request: Request):
             await _shutdown_failed_session(session, session_id)
             if handover_store is not None and session.daemon is None:
                 handover_store.remove_session(session_id)
-            if chosen_pick:
-                return _pick_refused(409, str(e))
             raise HTTPException(status_code=409, detail=str(e)) from e
         except Exception as e:
             logger.exception("Session %s daemon failed to start", session_id)
             await _shutdown_failed_session(session, session_id)
             if handover_store is not None and session.daemon is None:
                 handover_store.remove_session(session_id)
-            if chosen_pick:
-                return _pick_refused(503, f"daemon failed to start: {e}")
             raise HTTPException(
                 status_code=503,
                 detail=f"daemon failed to start: {e}",
@@ -625,6 +627,21 @@ async def create_session(body: CreateSessionRequest, request: Request):
         }
     finally:
         _release_session_id(session_id)
+
+
+def _unlaunchable_pick(profile: Any, name: Any, model: str, effort: str) -> str:
+    """Why a chosen model/effort can never launch on the profile, or "". Only what the catalog states for sure."""
+    if getattr(profile, "provider", "") == "acp":
+        return ""  # a harness's models are its own
+    if model and _retired_model(profile, model):
+        return f"{model} is retired from the model catalog for profile '{name}'."
+    from kollabor_ai.model_registry import effort_levels
+
+    levels = effort_levels(model or getattr(profile, "model", "") or "")
+    if effort and levels is not None and effort not in levels:
+        taken = ", ".join(levels) or "none"
+        return f"{model or getattr(profile, 'model', '')} takes no reasoning effort '{effort}' (it takes: {taken})."
+    return ""
 
 
 def _pick_refused(status: int, detail: str) -> JSONResponse:
