@@ -1543,6 +1543,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
+    // A pick that applied but could not be saved would be lost on restart (#2312): say so in the existing error banner.
+    if (updated.pick_save_warning) setError(updated.pick_save_warning);
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
     // change made by hand, even one that only partly applied) the notice is no longer news; a change that did not
     // move it leaves the notice and its Try Again as they were.
