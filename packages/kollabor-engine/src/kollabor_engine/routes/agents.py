@@ -682,7 +682,9 @@ async def put_agent_prompt(name: str, body: Dict[str, Any] = Body(...)) -> Dict[
     text = body.get("text")
     if not isinstance(text, str):
         raise HTTPException(status_code=400, detail="text must be a string")
-    root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
+    root, workspace, layer = await asyncio.to_thread(
+        _write_scope, body.get("scope"), body.get("workspace")
+    )
     source_name, source_dir, _source_tier, source_root, _manager = await asyncio.to_thread(
         _resolved_agent, name, str(workspace)
     )
@@ -729,7 +731,9 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
     ):
         raise HTTPException(status_code=400, detail="sections must contain unique valid section IDs")
 
-    root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
+    root, workspace, layer = await asyncio.to_thread(
+        _write_scope, body.get("scope"), body.get("workspace")
+    )
     source_name, source_dir, _source_tier, source_root, _manager = await asyncio.to_thread(
         _resolved_agent, name, str(workspace)
     )
