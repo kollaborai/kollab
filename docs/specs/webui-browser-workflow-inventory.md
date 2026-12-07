@@ -46,6 +46,10 @@ Candidates remain marked manual until maintainers verify reachability and map
 them to a workflow; the source scan does not prove runtime reachability. CI
 already runs every registered suite through its bounded isolated runner and
 uploads logs/screenshots on failure.
+When source changes make the candidate audit stale, maintainers can run
+`npm run inventory:workflow` from `packages/kollabor-webui/frontend`. The
+command replaces only `staticControlCandidates.candidates` from the current
+TSX scan, leaving the rest of the inventory available for review in the diff.
 
 ## Scenarios
 
@@ -58,6 +62,9 @@ uploads logs/screenshots on failure.
 - If a test uses a real remote service, physical device or third-party account,
   then it remains outside deterministic CI unless an explicit isolated target
   and authorization exist.
+- If a static candidate is added, removed or moved: the inventory assertion
+  names `npm run inventory:workflow`, whose output updates only the candidate
+  list and leaves the other manifest data unchanged.
 
 ## Failure modes
 
@@ -91,6 +98,9 @@ uploads logs/screenshots on failure.
 - `tests/webui-workflow-inventory.test.mjs` validates required fields, status,
   known suites, complete registered-suite mapping, static candidate audit and
   explicit live limitations.
+- `tests/workflow-inventory-regen-2205.test.mjs` runs the CLI against a stale
+  candidate list and checks scanner parity, unchanged non-candidate data, and
+  actionable mismatch guidance.
 - `tests/recovered-chat-row-inventory-910.test.mjs` requires the recovered chat row
   controls (paging, retry and single-part expansion) to have an inventory entry.
 - Existing runner tests verify the suite list, CI lane assignment, worker bound,

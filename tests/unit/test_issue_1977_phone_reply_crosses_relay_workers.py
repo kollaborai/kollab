@@ -1,11 +1,8 @@
-"""Phone download replies must reach a phone on another relay worker (#1977).
+"""Phone download replies reach a phone on another relay worker (#1977).
 
-A relay with more than one worker passes a message between workers only when its sealed
-text is at most 48 KiB: the receiving worker drops a longer one without a word, the
-sending worker waits three seconds and reports the phone offline, and the phone waits
-out its own timeout on a reply that never comes. The computer therefore has to size its
-download chunks so that even data that does not compress stays under that length, with
-and without frame compression.
+Cross-worker relay routes support the same 448 KiB ciphertext limit as public sends.
+Phone download chunks remain smaller so the encrypted reply, including its envelope,
+stays within the relay frame budget with and without frame compression.
 """
 
 import base64
@@ -44,7 +41,8 @@ def _crosses_workers(ciphertext: str) -> bool:
         "kind": "message",
         "ticket": "",
     }
-    return backend._parse_node_message(json.dumps(route)) is not None
+    parsed = backend._parse_node_message(json.dumps(route))
+    return parsed is not None and parsed[0] == "route"
 
 
 @pytest.fixture
@@ -144,9 +142,9 @@ async def test_an_oversized_response_header_does_not_stretch_a_reply(setup_link,
     assert all(_crosses_workers(ciphertext) for ciphertext in sealed), max(map(len, sealed))
 
 
-def test_the_relay_drops_a_longer_message_between_workers():
-    assert _crosses_workers("A" * (48 * 1024))
-    assert not _crosses_workers("A" * (48 * 1024 + 4))
+def test_cross_worker_routes_accept_the_public_ciphertext_limit():
+    assert _crosses_workers("A" * (448 * 1024))
+    assert not _crosses_workers("A" * (448 * 1024 + 4))
 
 
 # Header values that take the most room once the reply is written as JSON: a control

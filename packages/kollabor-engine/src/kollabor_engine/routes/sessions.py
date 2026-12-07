@@ -1651,18 +1651,9 @@ async def rebuild_system_prompt(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # Rendering an agent session's stored text again would expand template tags
-    # inside type section text and never pick up a type change.
-    if getattr(session, "agent", None):
-        from kollabor_ai.prompt_renderer import canonical_provider_id
-
-        agent_data = _resolve_agent(
-            session.agent,
-            session.workspace,
-            provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
-        )
-        if agent_data and agent_data.get("system_prompt"):
-            return await _install_rebuilt_prompt(session, session_id, agent_data["system_prompt"])
+    rebuilt = await _rebuild_agent_session_prompt(session, session_id)
+    if rebuilt is not None:
+        return rebuilt
 
     # Get raw prompt - what the session was created with, falling back to
     # whatever the daemon currently has installed.
@@ -1711,6 +1702,25 @@ async def rebuild_system_prompt(session_id: str):
         }
 
     return await _install_rebuilt_prompt(session, session_id, rendered)
+
+
+async def _rebuild_agent_session_prompt(session, session_id: str) -> Optional[dict]:
+    """Resolve and install an agent prompt through the engine's composition path."""
+    if not getattr(session, "agent", None):
+        return None
+
+    from kollabor_ai.prompt_renderer import canonical_provider_id
+
+    agent_data = _resolve_agent(
+        session.agent,
+        session.workspace,
+        provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
+    )
+    if agent_data and agent_data.get("system_prompt"):
+        return await _install_rebuilt_prompt(
+            session, session_id, agent_data["system_prompt"]
+        )
+    return None
 
 
 async def _install_rebuilt_prompt(session, session_id: str, rendered: str) -> dict:

@@ -119,7 +119,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
   const restoreInFlight = useRef(false);
   const editRevision = useRef(0);
   const [loadEpoch, setLoadEpoch] = useState(0);
-  const [restoreEpoch, setRestoreEpoch] = useState(0);
+  const [sectionReset, setSectionReset] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [retrySlug, setRetrySlug] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -149,7 +149,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     finally { setLoading(false); }
   }, [api, workspace]);
 
-  const back = () => { setSelected(null); setDraft(null); setConflict(false); setError(null); setRetrySlug(null); setNewType(false); void loadList(); };
+  const back = () => { editRevision.current += 1; setSelected(null); setDraft(null); setConflict(false); setError(null); setRetrySlug(null); setNewType(false); void loadList(); };
   const startNew = async () => {
     setSelected(null); setDraft(null); setNewType(true); setError(null); setRetrySlug(null); setConflict(false); setVersions([]); setProfileProviders([]); setTools([]); setSkills([]); setLoadEpoch((n) => n + 1); setLoading(true);
     try {
@@ -173,18 +173,26 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
 
   const save = async () => {
     if (!draft) return;
+    const revisionAtStart = editRevision.current;
     setSaving(true); setError(null); setConflict(false);
     try {
       if (newType) {
         const created = await api.createAgentType({ name: draft.name, description: draft.description, section_order: draft.section_order, enabled_sections: draft.enabled_sections, tools: draft.tools, skills: draft.skills, sections: draft.sections });
-        setSelected(created); editRevision.current += 1; setDraft(editable(created)); setNewType(false);
+        setSelected(created); setNewType(false);
+        if (editRevision.current === revisionAtStart) {
+          editRevision.current += 1; setDraft(editable(created)); setSectionReset((n) => n + 1);
+        }
         await loadList();
         setVersions((await api.listAgentTypeVersions(created.slug)).versions);
         return;
       }
       if (!selected) return;
       const saved = await api.updateAgentType(selected.slug, { ...draft, base_version: selected.version });
-      setSelected(saved); editRevision.current += 1; setDraft(editable(saved)); setVersions((current) => [{ version: saved.version, updated_at: saved.updated_at }, ...current]);
+      setSelected(saved);
+      if (editRevision.current === revisionAtStart) {
+        editRevision.current += 1; setDraft(editable(saved)); setSectionReset((n) => n + 1);
+      }
+      setVersions((current) => [{ version: saved.version, updated_at: saved.updated_at }, ...current]);
       await loadList();
     } catch (reason) {
       if (isConflict(reason)) setConflict(true);
@@ -203,7 +211,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
       setSelected(restored);
       if (editRevision.current === revisionAtStart) {
         setDraft(editable(restored));
-        setRestoreEpoch((n) => n + 1);
+        setSectionReset((n) => n + 1);
       }
       setVersions([{ version: restored.version, updated_at: restored.updated_at }, ...versions]);
       await loadList();
@@ -253,7 +261,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
           <p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>
           {!newType ? <p className="text-muted-foreground mt-1 text-sm">Used By {agentCount(types.find((item) => item.slug === selected?.slug)?.agents ?? 0)}</p> : null}
         </div>
-        <AgentTypeFields key={`${newType ? "new" : selected?.slug}#${loadEpoch}`} draft={draft} onChange={update} onEdit={() => { editRevision.current += 1; }} resetSectionEdit={restoreEpoch} providers={profileProviders} tools={tools} skills={skills} beforeSections={<div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+        <AgentTypeFields key={`${newType ? "new" : selected?.slug}#${loadEpoch}`} draft={draft} onChange={update} onEdit={() => { editRevision.current += 1; }} resetSectionEdit={sectionReset} providers={profileProviders} tools={tools} skills={skills} beforeSections={<div className="mt-1 flex flex-wrap items-center justify-between gap-3">
           {!newType ? <span className="text-muted-foreground text-xs">Version {selected?.version}</span> : <span />}
           <Button type="button" size="sm" disabled={saving || restoring} onClick={() => void save()}>{saving ? "Saving…" : "Save Agent Type"}</Button>
         </div>} />
