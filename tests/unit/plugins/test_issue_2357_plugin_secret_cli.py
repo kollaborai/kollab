@@ -74,3 +74,13 @@ def test_a_profile_name_with_control_characters_is_not_loaded(tmp_path, monkeypa
     except AttributeError:
         pass  # later steps need a full manager; the name check has already run
     assert manager._invalid_profile_errors and not manager._profiles
+
+
+def test_a_model_key_is_never_written_into_a_plugin_slot(tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch)
+    from kollabor_ai.profile_manager import LLMProfile
+
+    slot = "\x1fplugin:demo:DEMO_TOKEN"
+    profile = LLMProfile(name=slot, provider="openai", model="m", api_key="a-model-key")
+    assert profile.get_api_key() == "a-model-key"
+    assert _keyring_get(slot) is None

@@ -968,7 +968,7 @@ class LLMProfile:
                         f"Profile '{self.name}': another key is stored under this "
                         "name; leaving this one in config"
                     )
-                elif _keyring_set(self.name, raw):
+                elif self.name.isprintable() and _keyring_set(self.name, raw):  # not a plugin's slot (#2357)
                     logger.info(
                         f"Profile '{self.name}': auto-migrated API key to OS keyring"
                     )
@@ -2648,7 +2648,7 @@ class ProfileManager:
                     # Sharing that entry would let a later save of the other
                     # change this config's key, so store it under its own name.
                     key_val = resolved_key
-                    if _keyring_set(secret_name, key_val):
+                    if secret_name.isprintable() and _keyring_set(secret_name, key_val):  # not a plugin's slot (#2357)
                         sentinel = f"{KEYRING_SENTINEL_PREFIX}{secret_name}"
                         profile_dict["api_key"] = sentinel
                         logger.info(
