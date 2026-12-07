@@ -335,10 +335,72 @@ def _engine_context(plugin_id: str, hub: PluginEventHub):
         _validate_plugin_event(context.manifest, "notice", payload)
         return hub.publish(None, "notice", payload)
 
-    return PluginContext(
+    built = PluginContext(
         plugin_id, root, context.data, context.manifest, grants=granted,
         publish=publish, notify=notify, heartbeat=hub.heartbeat, local_guard=_local_guard,
     )
+    built.agents = type(built.agents)(_AgentRunner(built))
+    return built
+
+
+class _AgentRunner:
+    """ctx.agents inside the engine; the routes below use it too."""
+
+    def __init__(self, context):
+        self.context = context
+
+    async def start(self, request: dict) -> dict:
+        from ..plugin_agent_runs import start_run
+
+        today = datetime.now().astimezone().date().isoformat()
+        used = _ingest_plugin_usage(self.context.data / "run", today)
+        return await start_run(self.context, request, used_today=used)
+
+    def get(self, run_id: str) -> dict:
+        from ..plugin_agent_runs import get_run
+
+        return get_run(self.context, run_id)
+
+    def cancel(self, run_id: str) -> dict:
+        from ..plugin_agent_runs import cancel_run
+
+        return cancel_run(self.context, run_id)
+
+
+def _refusal(exc: Exception) -> HTTPException:
+    from kollabor_plugins.agent_runs import Refused
+
+    if isinstance(exc, Refused):
+        return HTTPException(status_code=exc.status, detail=str(exc))
+    logger.warning("plugin agent run request failed: %s", type(exc).__name__)
+    return HTTPException(status_code=409, detail="Invalid plugin run data")
+
+
+@router.post("/{plugin_id}/agents")
+async def start_plugin_agent(request: Request, plugin_id: str, body: dict):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return await context.agents.run(**body)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
+
+
+@router.get("/{plugin_id}/agents/{run_id}")
+def get_plugin_agent(request: Request, plugin_id: str, run_id: str):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return context.agents.get(run_id)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
+
+
+@router.delete("/{plugin_id}/agents/{run_id}")
+def cancel_plugin_agent(request: Request, plugin_id: str, run_id: str):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return context.agents.cancel(run_id)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
 
 
 

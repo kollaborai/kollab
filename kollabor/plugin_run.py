@@ -12,12 +12,18 @@ logger = logging.getLogger(__name__)
 _REQUEST_ID = "plugin-run"
 
 
+def _messages(llm):
+    for message in getattr(llm, "conversation_history", []) or []:
+        get = message.get if isinstance(message, dict) else lambda key, m=message: getattr(m, key, None)
+        yield get("role"), str(get("content") or "")
+
+
 def _final_text(llm) -> str:
-    for message in reversed(getattr(llm, "conversation_history", []) or []):
-        role = getattr(message, "role", None) or (isinstance(message, dict) and message.get("role"))
-        if role == "assistant":
-            return str(getattr(message, "content", None) or (isinstance(message, dict) and message.get("content")) or "")
-    return ""
+    return next((text for role, text in reversed(list(_messages(llm))) if role == "assistant"), "")
+
+
+def _transcript(llm, limit: int = 100_000) -> str:
+    return "\n\n".join(f"{role}: {text}" for role, text in _messages(llm) if role != "system")[-limit:]
 
 
 async def _one_turn(app, brief: str, seconds: float) -> dict:
@@ -69,6 +75,7 @@ async def drive(app) -> None:
         guard.finish(
             "failed" if failed else "done",
             final_text=_final_text(app.llm_service),
+            transcript=_transcript(app.llm_service),
             error=str(end.get("error") or ""),
         )
     except TimeoutError:

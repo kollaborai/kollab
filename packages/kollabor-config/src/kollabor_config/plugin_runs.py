@@ -50,6 +50,10 @@ def read_row(path: Path, run_id: str) -> dict | None:
     return _change(path, lambda rows: (next((dict(r) for r in rows if r["run_id"] == run_id), None), False))
 
 
+def running_rows(path: Path) -> list[dict]:
+    return _change(path, lambda rows: ([dict(r) for r in rows if r["status"] == "running"], False))
+
+
 def update_row(path: Path, run_id: str, **fields) -> None:
     """Change a row that is still running; an ended row never changes."""
 

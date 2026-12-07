@@ -1,0 +1,152 @@
+"""Start, read and cancel a plugin's agent runs.
+
+Each run is a detached daemon that enforces its own limits and records its own
+end (kollabor.plugin_run), so nothing here has to stay alive for a run to end.
+"""
+
+import asyncio
+import logging
+import os
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import psutil
+
+from kollabor_config import plugin_runs
+from kollabor_plugins.agent_runs import Refused, check_request, run_environment
+
+from .daemon_pool import _pid_matches_start_time, get_daemon_pool
+from .workspace_folder import folder_or_400
+
+logger = logging.getLogger(__name__)
+DEFAULT_MAX_CONCURRENT = 4
+_STARTING_GRACE_S = 120
+_END_GRACE_S = 30
+_starting: dict[str, asyncio.Task] = {}
+
+
+def _table(context) -> Path:
+    path = context.data / "run" / "runs.json"
+    if path.is_symlink() or path.parent.is_symlink():
+        raise Refused("Plugin run folder cannot be a symlink", 409)
+    return path
+
+
+def _stop_process(row: dict) -> None:
+    pid, started = row.get("pid"), row.get("started_at")
+    if pid and _pid_matches_start_time(pid, started):
+        try:
+            psutil.Process(pid).terminate()
+        except psutil.Error as exc:
+            logger.warning("could not stop plugin run daemon %s: %s", pid, type(exc).__name__)
+
+
+def _settle(path: Path, run_id: str) -> dict | None:
+    """The row, after marking a run whose daemon is gone or overdue."""
+    row = plugin_runs.read_row(path, run_id)
+    if row is None or row["status"] != "running":
+        return row
+    pid = row.get("pid")
+    if time.time() > row["deadline"] + _END_GRACE_S:
+        plugin_runs.finish_row(path, run_id, "timeout")
+        _stop_process(row)
+    elif pid and not _pid_matches_start_time(pid, row.get("started_at")):
+        plugin_runs.finish_row(path, run_id, "failed", error="the agent exited without a result")
+    elif not pid and run_id not in _starting and time.time() > row["created_at"] + _STARTING_GRACE_S:
+        plugin_runs.finish_row(path, run_id, "failed", error="the agent never started")
+    return plugin_runs.read_row(path, run_id)
+
+
+async def _launch(path: Path, run_id: str, session_id: str, spec: dict, env: dict) -> None:
+    pool = get_daemon_pool()
+    try:
+        handle = await pool.spawn(
+            session_id, profile=spec["loadout"], agent=spec["agent"],
+            workspace=spec["folder"], base_env=env,
+        )
+        plugin_runs.update_row(path, run_id, pid=handle.pid, started_at=handle.process_started_at)
+        # Detached: an engine shutdown or crash must leave the run going.
+        await pool.detach(session_id)
+        row = plugin_runs.read_row(path, run_id)
+        if row and row["status"] == "cancelled":
+            _stop_process({"pid": handle.pid, "started_at": handle.process_started_at})
+    except Exception as exc:
+        logger.warning("plugin run %s failed to start: %s", run_id, type(exc).__name__)
+        plugin_runs.finish_row(path, run_id, "failed", error=f"the agent did not start ({type(exc).__name__})")
+    finally:
+        _starting.pop(run_id, None)
+
+
+async def start_run(context, body: dict, *, used_today: int) -> dict:
+    spec = check_request(context.id, context.secrets.grants, body)
+    spec["folder"] = folder_or_400(spec["folder"])
+    settings = context.settings.get()
+    cap = settings.get("max_tokens_per_day", 2_000_000)
+    if used_today >= cap:
+        raise Refused(f"{context.id} reached its daily token limit", 429)
+    secrets = {}
+    for name in spec["secrets"]:
+        secrets[name] = context.secrets.get(name)
+        if not secrets[name]:
+            raise Refused(f"Secret {name} is not set", 409)
+    path = _table(context)
+    tool_home = path.parent / "home"
+    tool_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    run_id, session_id = uuid.uuid4().hex, f"plugin-{uuid.uuid4().hex[:16]}"
+    env = run_environment(dict(os.environ), tool_home=tool_home, extra=spec["env"], secrets=secrets)
+    env.update({
+        plugin_runs.RUN_FILE_ENV: str(path),
+        plugin_runs.RUN_ID_ENV: run_id,
+        "KOLLAB_PLUGIN_RUN_APPROVAL": spec["approval"],
+        "KOLLAB_USAGE_LANE": f"plugin:{context.id}",
+        "KOLLAB_USAGE_PR": spec["labels"].get("pr", ""),
+    })
+    if spec["tools"] is not None:
+        import json
+
+        env["KOLLAB_PLUGIN_RUN_TOOLS"] = json.dumps(spec["tools"])
+    for row in _running(path):
+        _settle(path, row)
+    try:
+        plugin_runs.add_row(path, {
+            "run_id": run_id, "session_id": session_id, "status": "running",
+            "created_at": time.time(), "deadline": time.time() + spec["timeout_s"],
+            "max_tokens": spec["max_tokens"], "input": 0, "output": 0, "pid": 0,
+            "started_at": None, "labels": spec["labels"], "brief": spec["brief"],
+        }, max_running=settings.get("max_concurrent_runs", DEFAULT_MAX_CONCURRENT))
+    except plugin_runs.RunEnded as exc:
+        raise Refused(str(exc), 429) from exc
+    _starting[run_id] = asyncio.create_task(_launch(path, run_id, session_id, spec, env))
+    return {"run_id": run_id, "session_id": session_id}
+
+
+def _running(path: Path) -> list[str]:
+    return [row["run_id"] for row in plugin_runs.running_rows(path)]
+
+
+def get_run(context, run_id: str) -> dict:
+    row = _settle(_table(context), run_id)
+    if row is None:
+        raise Refused("Run not found", 404)
+    result = row.get("result") or {}
+    return {
+        "status": row["status"],
+        "final_text": result.get("final_text", ""),
+        "transcript": result.get("transcript", ""),
+        "error": result.get("error", ""),
+        "usage": {"input": row["input"], "output": row["output"], "cost": None, "model": None},
+        "session_id": row["session_id"],
+        "started": datetime.fromtimestamp(row["created_at"]).astimezone().isoformat(),
+    }
+
+
+def cancel_run(context, run_id: str) -> dict:
+    path = _table(context)
+    row = plugin_runs.read_row(path, run_id)
+    if row is None:
+        raise Refused("Run not found", 404)
+    plugin_runs.finish_row(path, run_id, "cancelled")
+    _stop_process(row)
+    return get_run(context, run_id)

@@ -17,8 +17,6 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from kollabor_config.plugin_runs import guard_from_env
-
 from kollabor_ai.conversation_logger import utc_stamp
 from kollabor_ai.generated_image_artifacts import (
     GeneratedImageArtifactStore,
@@ -69,6 +67,7 @@ from kollabor_ai.raw_log import (
     RawRequest,
     RawResponse,
 )
+from kollabor_config.plugin_runs import guard_from_env
 
 RETRY_BASE_DELAY_SECONDS = 5.0
 RETRY_MAX_DELAY_SECONDS = 120.0
