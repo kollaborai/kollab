@@ -93,7 +93,8 @@ def run_environment(base: dict, *, tool_home, extra: dict, secrets: dict) -> dic
     tool commands get ``tool_home`` instead (ShellExecutor reads it).
     """
     env = {k: v for k, v in base.items() if k in _ENV_NAMES or k.startswith("LC_")}
-    for name in ("HOME", "KOLLAB_CONFIG_DIR", "SYSTEMROOT", "USERPROFILE"):
+    # KOLLAB_NO_KEYRING is the user's own opt-out; a run must not lose it.
+    for name in ("HOME", "KOLLAB_CONFIG_DIR", "KOLLAB_NO_KEYRING", "SYSTEMROOT", "USERPROFILE"):
         if base.get(name):
             env[name] = base[name]
     env["KOLLAB_PLUGIN_TOOL_HOME"] = str(tool_home)

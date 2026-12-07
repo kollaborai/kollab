@@ -83,8 +83,9 @@ def test_refused_requests(body):
 
 
 def test_environment_is_an_allowlist(tmp_path):
-    base = {"PATH": "/bin", "LC_ALL": "C", "SSH_AUTH_SOCK": "/s", "OPENAI_API_KEY": "k", "HOME": "/me"}
+    base = {"PATH": "/bin", "LC_ALL": "C", "SSH_AUTH_SOCK": "/s", "OPENAI_API_KEY": "k", "HOME": "/me", "KOLLAB_NO_KEYRING": "1"}
     env = agent_runs.run_environment(base, tool_home=tmp_path, extra={"GH_CONFIG_DIR": "/e"}, secrets={"GH": "t"})
     assert "SSH_AUTH_SOCK" not in env and "OPENAI_API_KEY" not in env
     assert (env["HOME"], env["KOLLAB_PLUGIN_TOOL_HOME"]) == ("/me", str(tmp_path))
+    assert env["KOLLAB_NO_KEYRING"] == "1"
     assert (env["PATH"], env["GH_CONFIG_DIR"], env["GH"]) == ("/bin", "/e", "t")

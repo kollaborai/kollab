@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import queue
+import signal
 
 from kollabor_config.plugin_runs import RunEnded, guard_from_env
 
@@ -86,4 +87,6 @@ async def drive(app) -> None:
         logger.exception("plugin agent run failed")
         guard.finish("failed", error=type(exc).__name__ + ": " + str(exc)[:200])
     finally:
-        app.running = False
+        # The daemon's ordinary stop. `app.running = False` alone leaves a
+        # detached daemon waiting on its input task.
+        signal.raise_signal(signal.SIGTERM)

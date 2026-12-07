@@ -424,7 +424,7 @@ Passed to `make_router(ctx)`:
 | `ctx.settings.get()`, `ctx.settings.save(values)` | its settings (the one writer, below) |
 | `ctx.events.publish(topic, data)` | SSE to its web code |
 | `ctx.notify(text, button=None)` | a NoticeBar notice in every open web UI |
-| `await ctx.agents.run(...)` | planned; currently raises `NotImplementedError` |
+| `await ctx.agents.run(**request)`, `ctx.agents.get(run_id)`, `ctx.agents.cancel(run_id)` | agent runs (below); in the engine only |
 | `ctx.secrets.get(name)` | a secret from kollab's secret store; needs `secret:<name>` |
 | `ctx.services.status()` | its own background processes |
 | `ctx.lock(name)` | a `kollabor_config.file_lock` lock in its data folder |
@@ -434,8 +434,8 @@ Background processes get `KOLLAB_PLUGIN_ID`, `KOLLAB_PLUGIN_ROOT`, `KOLLAB_PLUGI
 
 ### Agent runs
 
-This is a planned contract only. The current engine has no plugin agent-run route, and `ctx.agents.run()`
-raises `NotImplementedError`.
+A plugin that declares `agents` starts one-turn agent runs. Background processes use the HTTP routes with
+their plugin token.
 
 ```json
 {
@@ -455,35 +455,35 @@ raises `NotImplementedError`.
 
 - `POST /plugins/{id}/agents` answers at once with `{run_id, session_id}`. The run's result is read with
   `GET .../agents/{run_id}`: `{status: "running" | "done" | "timeout" | "capped" | "failed" | "cancelled",
-  final_text, transcript, usage: {input, output, cost, model}}`.
+  final_text, transcript, error, usage: {input, output, cost, model}, session_id, started}`; `cost` and
+  `model` are `null` today. `DELETE .../agents/{run_id}` cancels.
 - `folder` goes through `folder_or_400`. `approval` is `ask` when absent; `trust_all` needs
   `agents:unattended`. Each name in `secrets` needs `secret:<NAME>`, and secrets are refused for a run
-  whose tools include a shell or network tool.
-- Plugin run daemons are detached: an engine shutdown or crash leaves them running, and the next engine
-  adopts each live one from `runs.json` by pid and start time, or stops it when it is past its deadline.
-- Environment: built from an allowlist (`PATH`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `USER`, `SHELL`), with
-  `HOME` set to a scratch folder inside the plugin's data folder and `KOLLAB_CONFIG_DIR` set to the real
-  config folder so the daemon still finds its loadouts; then `env`, whose names must not be
-  secret-looking (the filter the Code terminal uses, #987), `HOME`, `PATH` or start with `KOLLAB_`,
-  `PYTHON`, `LD_` or `DYLD_`; then each granted secret. `SSH_AUTH_SOCK` and every other inherited
-  variable stay out.
-- Once plugin agent runs are implemented, the engine is intended to start the daemon through `DaemonPool`
-  with `KOLLAB_USAGE_LANE=plugin:<id>` and `KOLLAB_USAGE_PR=<labels.pr>` (usage ledger, #723), send the
-  brief, and stop it at `turn_complete`. The current engine has no plugin agent run path and does not set
-  those values. Plugin agent time, token, and concurrency limits are intended settings and are not enforced.
+  unless `tools` is a list holding only `file-read`, `file-grep` and `file-glob`.
+- Plugin run daemons are detached: an engine shutdown or crash leaves them running. Reading a run checks
+  its daemon by pid and start time: a gone daemon reads `failed`, an overdue one is stopped and reads
+  `timeout`.
+- Environment: built from an allowlist (`PATH`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `USER`, `SHELL`, `HOME`,
+  `KOLLAB_CONFIG_DIR`, `KOLLAB_NO_KEYRING`); then `env`, whose names must not be secret-looking, `HOME`,
+  `PATH` or start with `KOLLAB_`, `PYTHON`, `LD_` or `DYLD_`; then each granted secret. `SSH_AUTH_SOCK` and
+  every other inherited variable stay out. The daemon keeps the real `HOME` so it finds its loadouts and
+  hub; the shell commands the agent runs get a scratch `HOME` inside the plugin's data folder. File tools
+  are not confined by this: use `tools` and `approval`.
+- The engine starts the daemon through `DaemonPool` with `KOLLAB_USAGE_LANE=plugin:<id>` and
+  `KOLLAB_USAGE_PR=<labels.pr>` and detaches from it. The daemon submits the brief, and stops itself when
+  the turn completes.
+- Limits are enforced by the daemon on every provider request: `timeout_s` (default 3600) and
+  `max_tokens` (default 250000). ACP loadouts are refused, because their model calls cannot be counted.
 - Each run is a row in `run/runs.json` (run id, session id, daemon pid and start time, deadline, cap,
   status, tokens so far, and the result when it ends), rewritten whole with the atomic write helper
-  under a sibling `runs.json.lock`. The daemon writes its own end state and result when it finishes, is
-  refused at the gate or exits, so a run that ends while no engine runs still records how it ended; a
-  starting engine marks rows whose daemon is gone as `failed`. Finished rows stay for the daily count.
+  under a sibling `runs.json.lock`. The daemon writes its own end state and result, so a run that ends
+  while no engine runs still records how it ended. Finished rows stay for the daily count.
   The file is `{ "runs": [<row>, ...] }`; each row has a unique `run_id` and the status above.
   A terminal row also has `finished_at` (an ISO-8601 timestamp or Unix seconds) and `result.usage`
   with non-negative integer `input` and `output` counts, including zero when no tokens were used.
   These fields let the daily counter assign and deduplicate a completed run even after a crash.
-- `max_concurrent_runs` is an intended setting. The current engine does not enforce a concurrency limit
-  when starting plugin agent runs.
-- `tools` goes through the agent bundle's tools allowlist. That allowlist has open gaps (#889 to #897),
-  so agent runs ship only after those issues close.
+- At most `max_concurrent_runs` (default 4) runs per plugin run at once.
+- `tools` narrows the agent bundle's tools allowlist; it never widens it.
 
 ### Usage and the daily cap
 
@@ -492,8 +492,8 @@ The engine keeps one counter per plugin per day in `run/usage-<date>.json` (loca
 far `run/usage.jsonl` has been read. It adds each finished agent run once (by run id) and each complete
 line a plugin appends to `run/usage.jsonl` (`{ts, model, input, output, labels}`) to the day of that
 line's own `ts`; appending works with or without an
-engine. `max_tokens_per_day` (default 2,000,000) is reported with usage, but does not currently prevent
-new agent runs. It is intended to reset at 00:00 local time. Tokens a plugin spends without appending them are not
+engine. Once the day's total reaches `max_tokens_per_day` (default 2,000,000) a new agent run is refused; the
+count resets at 00:00 local time. Tokens a plugin spends without appending them are not
 counted; pr-chain appends one line per command stage from the transcript it already reads, and its loop
 reads `GET /plugins/pr-chain/usage` before each stage, sums today's `usage.jsonl` lines itself when no
 engine answers, and starts no stage past the cap or when it cannot tell.
@@ -852,14 +852,11 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
    menu row say so and a notice appears. If it exits 0 with `restart: on-failure`, it shows `Exited`.
 4. If the engine restarts while `loop` runs, then `loop` keeps running and the new engine finds its
    wrapper by pid, start time and nonce. A stage child or another install's process never matches.
-5. While agent-run support is unavailable, a plugin that declares `agents` or `agents:unattended` cannot
-   start an agent run; the review says agent runs are not available yet and `ctx.agents.run()` raises
-   `NotImplementedError`. After support ships, a `trust_all` run without `agents:unattended` gets 403
+5. A `trust_all` run without `agents:unattended` gets 403
    `pr-chain did not declare agents:unattended`. With the required entries declared and granted, the
-   agent shows under PR Chain in the left sidebar while it runs.
-6. After agent-run support ships, if a run passes `timeout_s` or `max_tokens`, then its daemon refuses
-   further provider requests and the run reads `timeout` or `capped`, even while the engine is down. A
-   run that finishes first reads `done`.
+   agent shows in the sidebar while it runs.
+6. If a run passes `timeout_s` or `max_tokens`, then its daemon refuses further provider requests and the
+   run reads `timeout` or `capped`, even while the engine is down. A run that finishes first reads `done`.
 7. If an update is available, then `update` shows the sheet with the commit range and changed folders,
    and nothing changes until the user confirms the commit the sheet showed; the old version keeps running
    meanwhile.
