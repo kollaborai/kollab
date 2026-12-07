@@ -30,6 +30,7 @@ it("keeps the just-saved session when updatedAt timestamps tie", async () => {
         const advance = () => queueMicrotask(() => {
           const record = ordered[index];
           cursorRequest.result = record ? {
+            primaryKey: record.sessionId,
             delete: () => {
               records.delete(record.sessionId);
               return request(undefined);
