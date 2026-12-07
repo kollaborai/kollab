@@ -34,8 +34,10 @@ async def test_stop_waits_for_same_session_spawn(tmp_path):
             pool.spawn("session", workspace=str(tmp_path))
         )
         await waiting.wait()
+        stop_scheduled = asyncio.Event()
+        asyncio.get_running_loop().call_soon(stop_scheduled.set)
         stopping = asyncio.create_task(pool.stop("session"))
-        await asyncio.sleep(0)
+        await stop_scheduled.wait()
         assert not stopping.done(), "stop returned during same-session spawn"
         release.set()
         await spawning
