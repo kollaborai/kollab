@@ -165,8 +165,10 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
     setError(null);
     try {
       const created = await api.createAgentType({ name: "New Agent Type", description: "", tools: ["*"], skills: [], section_order: [], enabled_sections: [], sections: [] });
+      let assigned = false;
       try {
         const saved = await api.updateAgentDefinition(agent, { type: created.slug, scope: definition?.layer === "global" ? "global" : "project", workspace });
+        assigned = true;
         setDefinition((current) => current ? { ...current, type: saved.type ?? created.slug, type_missing: false } : current);
         setAssignedType(created);
         setViewedType(created);
@@ -177,6 +179,10 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
       } catch (reason) {
         setError(`Created ${created.name} (${created.slug}), but it remains unassigned: ${messageOf(reason)}`);
         setTypes((current) => [...current.filter((item) => item.slug !== created.slug), { ...created, agents: 0 }]);
+      }
+      if (assigned) {
+        try { await loadEditorCatalogs(created); }
+        catch (reason) { setError(messageOf(reason)); }
       }
     } catch (reason) {
       setError(messageOf(reason));
