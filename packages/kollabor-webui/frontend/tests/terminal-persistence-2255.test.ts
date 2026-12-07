@@ -93,18 +93,20 @@ describe("terminal persistence (#2255)", () => {
 
   it("bounds replay history, even when one frame is larger than the cap", () => {
     const history: string[] = [];
-    retainOutputHistory(history, "x".repeat(25), 10);
+    expect(retainOutputHistory(history, "x".repeat(25), 10)).toBe(true);
     expect(history.join("")).toBe("x".repeat(10));
-    retainOutputHistory(history, "tail", 10);
+    expect(retainOutputHistory(history, "tail", 10)).toBe(true);
     expect(history.join("").length).toBeLessThanOrEqual(10);
     expect(history.join("").endsWith("tail")).toBe(true);
   });
 
   it("keeps chunk order and drops the oldest chunks first", () => {
     const history: string[] = [];
-    for (const chunk of ["aaaa", "bbbb", "cccc"]) retainOutputHistory(history, chunk, 10);
+    expect(retainOutputHistory(history, "aaaa", 10)).toBe(false);
+    expect(retainOutputHistory(history, "bbbb", 10)).toBe(false);
+    expect(retainOutputHistory(history, "cccc", 10)).toBe(true);
     expect(history).toEqual(["bbbb", "cccc"]);
-    retainOutputHistory(history, "dd", 10);
+    expect(retainOutputHistory(history, "dd", 10)).toBe(false);
     expect(history).toEqual(["bbbb", "cccc", "dd"]);
   });
 });

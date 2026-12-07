@@ -3,7 +3,10 @@ import { act, createElement, useEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { TerminalWsConnection } from "../src/components/terminal/use-terminal-ws-connection";
+import {
+  HISTORY_TRUNCATED_NOTICE,
+  type TerminalWsConnection,
+} from "../src/components/terminal/use-terminal-ws-connection";
 
 // Mounts the production TerminalView and useTerminalWsConnection against a fake socket.
 // Only the network edge (socket factory, code-fetch) and the xterm canvas are replaced.
@@ -228,10 +231,44 @@ describe("terminal lifecycle (#2255)", () => {
     await show("big-b");
     await show("big-a");
     const text = viewerText();
-    expect(text).toHaveLength(256_000);
+    expect(text.startsWith(HISTORY_TRUNCATED_NOTICE)).toBe(true);
+    expect(text).toHaveLength(HISTORY_TRUNCATED_NOTICE.length + 256_000);
     expect(text.endsWith("END")).toBe(true);
     // 300003 characters came in; the oldest 44003 (all "H") are gone, 55997 "H" remain.
     expect(text.split("H").length - 1).toBe(55_997);
+  });
+
+  it("says so on reattach when multi-chunk history overflowed, only for that terminal", async () => {
+    await show("trunc-a");
+    const a = sockets[0];
+    await attach(a, "shell-trunc");
+    for (const [seq, ch] of ["1", "2", "3"].entries()) await output(a, ch.repeat(100_000), seq);
+    await show("trunc-b");
+    const b = sockets[1];
+    await attach(b, "shell-b");
+    await output(b, "B-only", 0);
+    expect(viewerText()).toBe("B-only"); // B never overflowed: no notice
+
+    await show("trunc-a");
+    expect(sockets).toHaveLength(2);
+    const text = viewerText();
+    expect(text.startsWith(HISTORY_TRUNCATED_NOTICE)).toBe(true);
+    const replay = text.slice(HISTORY_TRUNCATED_NOTICE.length);
+    expect(replay).toBe("2".repeat(100_000) + "3".repeat(100_000)); // oldest chunk dropped, order kept
+    expect(replay.length).toBeLessThanOrEqual(256_000);
+    expect(replay).not.toContain("B-only");
+
+    await show("trunc-b");
+    expect(viewerText()).toBe("B-only");
+  });
+
+  it("shows no notice when nothing was dropped", async () => {
+    await show("fits-a");
+    await attach(sockets[0], "shell-fits");
+    await output(sockets[0], "small\r\n", 0);
+    await show("fits-b");
+    await show("fits-a");
+    expect(viewerText()).toBe("small\r\n");
   });
 
   it("unmounting the view without closing does not send close", async () => {

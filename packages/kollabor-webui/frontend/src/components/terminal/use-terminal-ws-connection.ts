@@ -104,6 +104,8 @@ type PersistentTerminalEntry = {
   detail: TerminalWsDetail;
   listeners: Set<PersistentTerminalListener>;
   outputHistory: string[];
+  /** True once retained output was dropped to stay under the cap; a reattach says so before the replay. */
+  historyTruncated: boolean;
 };
 
 const persistentTerminals = new Map<string, PersistentTerminalEntry>();
@@ -375,19 +377,30 @@ export function createTerminalWsClient(
 }
 
 export const OUTPUT_HISTORY_LIMIT = 256_000;
+export const HISTORY_TRUNCATED_NOTICE =
+  "\r\n[Earlier terminal output was dropped to keep the replay small.]\r\n";
 
-/** Keeps the newest output, at most `limit` characters in all: old chunks go first, then the head of one oversized chunk. */
+/**
+ * Keeps the newest output, at most `limit` characters in all: old chunks go first, then the head of one
+ * oversized chunk. Returns true when anything was dropped.
+ */
 export function retainOutputHistory(
   history: string[],
   data: string,
   limit = OUTPUT_HISTORY_LIMIT,
-): void {
+): boolean {
   history.push(data);
   let size = history.reduce((total, chunk) => total + chunk.length, 0);
+  let dropped = false;
   while (size > limit && history.length > 1) {
     size -= history.shift()?.length ?? 0;
+    dropped = true;
   }
-  if (size > limit) history[0] = history[0].slice(-limit);
+  if (size > limit) {
+    history[0] = history[0].slice(-limit);
+    dropped = true;
+  }
+  return dropped;
 }
 
 export function flushTerminalOutputBuffer(
@@ -446,7 +459,7 @@ export function useTerminalWsConnection({
         onOutput: (data) => {
           const current = persistentTerminals.get(key);
           if (!current) return;
-          retainOutputHistory(current.outputHistory, data);
+          if (retainOutputHistory(current.outputHistory, data)) current.historyTruncated = true;
           if (current.listeners.size === 0) return;
           for (const listener of current.listeners) listener.onOutput(data);
         },
@@ -462,11 +475,14 @@ export function useTerminalWsConnection({
         detail: { errorCode: null, reconnecting: false, refusal: null },
         listeners,
         outputHistory: [],
+        historyTruncated: false,
       };
       persistentTerminals.set(key, entry);
     }
     entryRef.current = entry;
-    viewOutputBufferRef.current = [...entry.outputHistory];
+    viewOutputBufferRef.current = entry.historyTruncated
+      ? [HISTORY_TRUNCATED_NOTICE, ...entry.outputHistory]
+      : [...entry.outputHistory];
     setState({ ...entry.state, ...entry.detail });
     const listener: PersistentTerminalListener = {
       onState: (next, detail) => setState({ ...next, ...detail }),
