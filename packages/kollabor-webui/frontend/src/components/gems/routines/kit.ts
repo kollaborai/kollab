@@ -1,0 +1,162 @@
+/**
+ * The routine contract and a small drawing kit for routine authors
+ * (gem-routines.ts picks and plays them). Kept apart so a routine file and
+ * the table that lists it never import each other.
+ */
+
+import type { FaceFrame } from "../gem-face";
+
+/** Body moves added to the activity's posture: body units for slide and lift, radians for the turns, squash > 0 wider and shorter. */
+export type RoutineMoves = {
+  slide?: number;
+  roll?: number;
+  pitch?: number;
+  lift?: number;
+  squash?: number;
+  spin?: number;
+  /** 0 here .. 1 walked back into the distance, about half size (real perspective: the face and hat shrink with it). */
+  depth?: number;
+};
+
+export type RoutineClock = {
+  /** Seconds since this routine started (for Done: since the celebration started). */
+  u: number;
+  /** The engine clock, seconds. */
+  t: number;
+  /** Stable per gem, [0, 2π): two gems on one routine stay out of step. */
+  seed: number;
+  /** 0..1: turned side-on to the laptop. */
+  desk: number;
+};
+
+/** Pill eye mix [pill, round, happy arc, shut line]. */
+export type EyeMix = readonly [number, number, number, number];
+/** Mouth mix [smile, grin, round "o", flat, frown] and how open it is (0..1). */
+export type MouthPose = { mix: readonly [number, number, number, number, number]; open: number };
+
+export type Routine = {
+  /** kebab-case, unique within its mode. */
+  id: string;
+  /** Title Case, one to three words. */
+  label: string;
+  /** One plain line: what the gem is doing. */
+  idea: string;
+  /** Replace the mode's built-in moves (typing frenzy, reading peer, thinking ponder, the dance) instead of adding to them. */
+  replace?: boolean;
+  /** False puts the laptop away for this routine (a book, a phone call...). */
+  laptop?: boolean;
+  /** False closes the thinking bubble for this routine. */
+  bubble?: boolean;
+  /** True hides the mode's own effects (the zzz, the "?" badge, the dance notes). */
+  quiet?: boolean;
+  /** Which laptop the gem faces, 1 right .. -1 left (eased); absent, the side picked when it sat down. */
+  deskSide?: (c: RoutineClock) => number;
+  /** True puts a second laptop on the other side (both stay out; the faced one gets the hands). */
+  dual?: boolean;
+  /** False hides the laptop's own typing hands, for a routine that draws its own (a jabbing finger, a mug). */
+  keyHands?: boolean;
+  body?: (c: RoutineClock) => RoutineMoves;
+  eyes?: (c: RoutineClock) => EyeMix | null;
+  mouth?: (c: RoutineClock) => MouthPose | null;
+  /** Where the eyes look, -1..1 each way (y > 0 is down), or null for the activity's own. */
+  gaze?: (c: RoutineClock) => { x: number; y: number } | null;
+  /**
+   * Drawn around the gem in frame space, after the face and props: the gem
+   * fills `f.box` ({x, y, s} canvas pixels; its middle is box.x + 0.5 s,
+   * box.y + 0.5 s; its head top about box.y + 0.12 s). Keep inside the
+   * padded canvas: x within box.x - 0.25 s .. box.x + 1.25 s.
+   */
+  fx?: (f: FaceFrame, c: RoutineClock) => void;
+  /**
+   * Drawn in the gem's hands, riding the face as the body moves: the face's
+   * middle is (0, 0) and `f.box.s` is the gem's size. Hands sit near
+   * (±0.32 s, 0.28 s).
+   */
+  held?: (f: FaceFrame, c: RoutineClock) => void;
+};
+
+
+export const TAU = Math.PI * 2;
+export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+export const smooth = (x: number) => {
+  const v = clamp01(x);
+  return v * v * (3 - 2 * v);
+};
+/** 0 before `a`, rising to 1 at the middle of a..b, back to 0 at `b`; smooth at both ends. */
+export const bump = (x: number, a: number, b: number) => (x <= a || x >= b ? 0 : Math.sin(((x - a) / (b - a)) * Math.PI) ** 2);
+/** Eases in over the first `rise` seconds of a routine, so it never snaps on. */
+export const enter = (u: number, rise = 0.5) => smooth(u / rise);
+/** Fades a one-shot (Done) in over its first 8% and out over its last 20%, `p` 0..1. */
+export const envelope = (p: number) => smooth(p / 0.08) * smooth((1 - p) / 0.2);
+/** A stable pseudo-random 0..1 from a number. */
+export const hash01 = (n: number) => {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+};
+/** Seconds a Done routine lasts (gem-animation.ts DANCE). */
+export const DONE_SPAN = 1.8;
+
+/** An oval hand at (x, y), a lighter tint of the gem. */
+export function hand(f: FaceFrame, x: number, y: number, angle = 0) {
+  const { ctx } = f;
+  const s = f.box.s;
+  const [r, g, b] = f.rgb;
+  // Lighter than the body with a dark rim, so a hand reads against its own fur or facets.
+  ctx.fillStyle = `rgb(${Math.round(r + (255 - r) * 0.38)},${Math.round(g + (255 - g) * 0.38)},${Math.round(b + (255 - b) * 0.38)})`;
+  ctx.strokeStyle = "rgba(10,12,20,0.6)";
+  ctx.lineWidth = Math.max(0.8, s * 0.006);
+  ctx.beginPath();
+  ctx.ellipse(x, y, s * 0.042, s * 0.027, angle, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+}
+
+/** A glyph or emoji-free symbol in a pale ink with a dark edge, readable on a dark page and a light one. */
+export function glyph(f: FaceFrame, text: string, x: number, y: number, size: number, alpha = 1, fill = "rgba(236,240,252,0.95)") {
+  const { ctx } = f;
+  const s = f.box.s;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.font = `800 ${Math.max(6, Math.round(s * size))}px ui-sans-serif, system-ui`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(1, s * 0.012);
+  ctx.strokeStyle = "rgba(20,24,40,0.55)";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+/** A round speech or thought bubble at (x, y) of radius r (in box units), white with a soft edge, and an optional tail toward (tx, ty). */
+export function bubble(f: FaceFrame, x: number, y: number, r: number, alpha = 1, tail?: [number, number]) {
+  const { ctx } = f;
+  const s = f.box.s;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.strokeStyle = "rgba(40,44,60,0.4)";
+  ctx.lineWidth = Math.max(0.8, s * 0.008);
+  ctx.beginPath();
+  ctx.arc(x, y, r * s, 0, TAU);
+  if (tail) {
+    ctx.moveTo(x + r * s * 0.4, y + r * s * 0.8);
+    ctx.lineTo(tail[0], tail[1]);
+    ctx.lineTo(x - r * s * 0.1, y + r * s * 0.95);
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Frame x for a spot at `u` (box fractions, as if the laptop were on the
+ * gem's right: the laptop spans about 0.62..1.12) on whichever side the
+ * laptop really is. Use it for anything drawn by the laptop (a duck, a mug,
+ * a bug on the keys) so it follows a gem that sits with its laptop on the left.
+ */
+export function deskX(f: FaceFrame, u: number): number {
+  const side = (f.deskSide ?? 1) >= 0 ? 1 : -1;
+  return f.box.x + (0.5 + (u - 0.5) * side) * f.box.s;
+}

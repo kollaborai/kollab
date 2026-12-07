@@ -254,13 +254,26 @@ function clipboard(f: FaceFrame) {
  */
 export function drawProps(f: FaceFrame) {
   if (f.desk < 0.02) return;
+  const side = f.deskSide ?? 1;
+  const dual = f.dual ?? 0;
+  if (dual < 0.02) {
+    laptop(f, side >= 0 ? 1 : -1, true, 0);
+    return;
+  }
+  // Super mode: a laptop each side, the one it faces gets the hands.
+  laptop(f, 1, side >= 0, dual);
+  laptop(f, -1, side < 0, dual);
+}
+
+/** One laptop: on the gem's right (`dir` 1) or mirrored onto its left (-1); `active` when the gem is at it; `dual` pushes it out to make room for a second. */
+function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number) {
   const { ctx, box, t } = f;
   const s = box.s;
-  const enter = (1 - f.desk) * s * 0.3;
+  const enter = (1 - f.desk) * s * 0.3 + dual * s * 0.12;
   const X = (u: number) => box.x + u * s + enter;
   const Y = (v: number) => box.y + v * s;
   // Thinking at the laptop rests its hands; only typing taps.
-  const typing = f.activity === "typing" && !f.still;
+  const typing = active && f.activity === "typing" && !f.still;
   // How hard it is going at the keys right now (gem-animation.ts frenzy).
   const m = typing ? frenzy(f.since, f.seed) : null;
   const fury = m?.hands ?? 0;
@@ -275,7 +288,13 @@ export function drawProps(f: FaceFrame) {
   const lidTopY = baseTop - Math.cos(tilt) * lidLen;
 
   ctx.save();
-  ctx.globalAlpha = Math.min(1, f.desk * 1.5);
+  if (dir < 0) {
+    const cx = box.x + 0.5 * s;
+    ctx.translate(cx, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-cx, 0);
+  }
+  ctx.globalAlpha = Math.min(1, f.desk * 1.5) * (dual > 0 ? Math.min(1, dual * 1.5) : 1);
   const base = ctx.globalAlpha;
   // Every stomp jolts the laptop on the desk.
   if (m) ctx.translate(0, m.squash * s * 0.12);
@@ -334,7 +353,7 @@ export function drawProps(f: FaceFrame) {
   // Hands on the keys, fading with the laptop, tapping out of step while it
   // types: pecking while it reads the screen, thrown up when it jerks back,
   // then hammering.
-  [0.72, 0.88].forEach((u, i) => {
+  if (active && f.keyHands !== false) [0.72, 0.88].forEach((u, i) => {
     const rate = 11 + 17 * fury;
     const lift = typing ? Math.max(0, Math.sin(t * rate + i * Math.PI)) * s * (0.02 + 0.03 * fury) : 0;
     const raise = (m?.raise ?? 0) * s * (0.09 + 0.02 * i);
@@ -359,7 +378,7 @@ export function drawProps(f: FaceFrame) {
     }
     ctx.globalAlpha = base;
   }
-  if (f.activity === "reading" && !f.still && s >= 40) {
+  if (active && f.activity === "reading" && !f.still && s >= 40) {
     // Lines of text drift off the screen into the gem's eyes.
     ctx.fillStyle = "rgba(200,225,255,0.9)";
     for (let i = 0; i < 3; i += 1) {
