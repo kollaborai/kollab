@@ -8,7 +8,7 @@ import uuid
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from mcp.shared.exceptions import MCPError
+from mcp.shared.exceptions import McpError
 
 
 @pytest.mark.asyncio
@@ -55,7 +55,7 @@ async def test_mcp_sdk_live_parent_binding_revoke(tmp_path):
                     result = await session.call_tool("hub_status", {})
                     assert "parent-agent" in result.content[0].text
                     current["valid"] = False
-                    with pytest.raises(MCPError, match="stale or unavailable ACP hub binding"):
+                    with pytest.raises(McpError, match="stale or unavailable ACP hub binding"):
                         await session.call_tool("hub_status", {})
         finally:
             server.close()
