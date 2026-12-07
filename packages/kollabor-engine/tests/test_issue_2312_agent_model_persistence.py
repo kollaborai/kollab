@@ -1,5 +1,6 @@
 """A model and effort picked for an agent survive a restart and a sidebar Start, and a pick that cannot be
-restored says so (#2312). The store is ``agent_models`` (the conftest points HOME at a temp dir); ``POST /sessions`` with ``restore_pick`` reads it."""
+restored says so (#2312). The store is ``agent_models`` (the conftest points HOME at a temp dir);
+``POST /sessions`` with ``restore_pick`` reads it."""
 
 from types import SimpleNamespace
 
@@ -18,7 +19,8 @@ class FakeState:
         self.calls.append((name, model, effort))
         if name not in self.profiles:
             raise ValueError(f"Profile '{name}' not found")
-        return SimpleNamespace(name=name, model=self.kept_model or model or self.profiles[name], effort=effort, provider="x")
+        shown = self.kept_model or model or self.profiles[name]
+        return SimpleNamespace(name=name, model=shown, effort=effort, provider="x")
 
 
 def session(state, workspace="/w/one", identity="lapis"):
@@ -32,7 +34,8 @@ def session(state, workspace="/w/one", identity="lapis"):
 def test_pick_survives_a_new_process():
     agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
     # a fresh read, as after an app restart: nothing but the file carries it
-    assert agent_models.recall("lapis", "/w/one") == {"profile": "openai-oauth", "model": "gpt-6-luna", "effort": "high"}
+    picked = {"profile": "openai-oauth", "model": "gpt-6-luna", "effort": "high"}
+    assert agent_models.recall("lapis", "/w/one") == picked
     assert agent_models.recall("lapis", "/w/two") is None
     assert agent_models.recall("other", "/w/one") is None
 
