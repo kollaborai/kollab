@@ -7,7 +7,6 @@ from typing import Any
 
 from kollabor_voice.bootstrap import prepared_runtime_python
 from kollabor_voice.control import service_root
-from kollabor_voice.responder import RESPONDER_KEY
 from kollabor_voice.speech_settings import (
     KOKORO_VOICES,
     MAX_CONTEXT_LINES,
@@ -96,9 +95,9 @@ def _quick_model_choices(ctx, plugin):
     labels = {"": "Same as Chat"}
     agents: set[str] = set()
     if config_service is not None:
-        value = config_service.get(RESPONDER_KEY, "")
-        if isinstance(value, str) and value.strip():
-            current = value.strip()
+        from kollabor_ai.jobs import get_jobs
+
+        current = get_jobs(config_service)["voice"].use
     if profile_manager is not None:
         from kollabor_ai.loadout_manager import LoadoutManager
 
@@ -543,7 +542,7 @@ class VoicePanel:
             )
         if errors:
             return error_result("Some voice settings were not saved", errors)
-        # Quick Model is a config key (a loadout name), not a speech preference.
+        # Quick Model selects the Voice job's Profile, not a speech preference.
         quick = changes.pop("quick_model", None)
         try:
             await voice_plugin(ctx).configure_voice(changes)
@@ -556,13 +555,21 @@ class VoicePanel:
             refused = (
                 _save_prompt(config_service, prompt_changes) if prompt_changes else {}
             )
-            if quick is not None and (
-                config_service is None
-                or not apply_config_changes(
-                    config_service, {RESPONDER_KEY: quick}, "global"
-                )
-            ):
-                refused["quick_model"] = "configuration is not available"
+            if quick is not None:
+                if config_service is None:
+                    refused["quick_model"] = "configuration is not available"
+                else:
+                    try:
+                        from kollabor_ai.jobs import set_job
+
+                        set_job(
+                            config_service,
+                            "voice",
+                            use=str(quick or ""),
+                            level="global",
+                        )
+                    except (RuntimeError, ValueError):
+                        refused["quick_model"] = "configuration is not available"
             if refused:
                 return error_result("Some voice settings were not saved", refused)
         return ok_result(

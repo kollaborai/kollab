@@ -336,8 +336,8 @@ class _LayeredConfig:
 
 
 def _loadout_config(workspace: str = ""):
-    """The saved config as the terminal reads it when started in ``workspace``: loadouts and the default
-    loadout live there. The global config, then that folder's project and local config; an empty
+    """The saved config as the terminal reads it when started in ``workspace``: loadouts and jobs
+    live there. The global config, then that folder's project and local config; an empty
     ``workspace`` is the engine's own folder.
 
     Read from the files, not through a ConfigService: a service polls its file every second until it is
@@ -354,7 +354,7 @@ def _loadout_config(workspace: str = ""):
 
 
 def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[str, str]]:
-    """The loadout the terminal starts on (``kollabor.llm.default_loadout``) in ``workspace``.
+    """The Default job Profile the terminal starts on in ``workspace``.
 
     A web session always names a profile, which makes the terminal skip its
     default, so the form needs this to start on it (#957). The default belongs to
@@ -367,16 +367,11 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
     """
     import dataclasses
 
-    from kollabor_ai.loadout_manager import (
-        LoadoutManager,
-        acp_loadout_model,
-        loadout_sendable_effort,
-    )
+    from kollabor_ai.jobs import resolve
+    from kollabor_ai.loadout_manager import acp_loadout_model, loadout_sendable_effort
 
     try:
-        manager = LoadoutManager(pm, config=_loadout_config(workspace))
-        name = manager.get_default()
-        loadout = manager.get(name) if name else None
+        loadout = resolve(_loadout_config(workspace), pm, "default")
         profile = pm.get_profile(loadout.provider_profile) if loadout else None
         if loadout is None or profile is None:
             return None
@@ -402,7 +397,7 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
 
 
 # Annotated, not ``= Query(...)``: a direct call (the unit tests make them) then gets the real default "".
-_Workspace = Annotated[str, Query(description="Folder whose default loadout applies; empty is the engine's own")]
+_Workspace = Annotated[str, Query(description="Folder whose Default job applies; empty is the engine's own")]
 
 
 @router.get("")

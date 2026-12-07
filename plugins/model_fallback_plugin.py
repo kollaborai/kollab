@@ -35,22 +35,7 @@ class ModelFallbackPlugin(BasePlugin):
 
     @staticmethod
     def get_default_config() -> Dict[str, Any]:
-        return {"plugins": {"model_fallback": {"loadout": "", "agents": {}}}}
-
-    @staticmethod
-    def get_config_widgets() -> Dict[str, Any]:
-        return {
-            "title": "Model Fallback",
-            "widgets": [
-                {
-                    "type": "text_input",
-                    "label": "Fallback Loadout",
-                    "config_path": "plugins.model_fallback.loadout",
-                    "help": "Loadout suggested after a usage limit or expired login. "
-                    "Automatic switching is disabled; empty for none.",
-                },
-            ],
-        }
+        return {"plugins": {"model_fallback": {"agents": {}}}}
 
     async def initialize(self, args: Optional[Any] = None, **kwargs) -> None:
         self._stopped = False
@@ -93,11 +78,13 @@ class ModelFallbackPlugin(BasePlugin):
         return str(getattr(identity, "identity", "") or "")
 
     def choice(self) -> str:
-        """This agent's fallback loadout, or "" for none."""
+        """This agent's fallback Profile, or the Default job's fallback."""
         name = self.agent_name()
         value = self.config.get(f"plugins.model_fallback.agents.{name}") if name else None
         if value is None:
-            value = self.config.get("plugins.model_fallback.loadout", "")
+            from kollabor_ai.jobs import get_jobs
+
+            value = get_jobs(self.config)["default"].fallback
         value = str(value or "").strip()
         return "" if value.lower() in _OFF else value
 
@@ -121,10 +108,21 @@ class ModelFallbackPlugin(BasePlugin):
         return loadout
 
     def set_choice(self, loadout: str) -> bool:
-        """Save this agent's fallback ("off" for none) in the folder's config."""
+        """Save this agent's fallback, or the local Default job fallback."""
         name = self.agent_name()
-        path = f"plugins.model_fallback.agents.{name}" if name else "plugins.model_fallback.loadout"
-        return bool(self.config.save_key(path, loadout, save_target="local"))
+        if name:
+            return bool(
+                self.config.save_key(
+                    f"plugins.model_fallback.agents.{name}", loadout, save_target="local"
+                )
+            )
+        try:
+            from kollabor_ai.jobs import set_job
+
+            set_job(self.config, "default", fallback=loadout, level="project")
+            return True
+        except (RuntimeError, ValueError):
+            return False
 
     # -- noticing a failed turn -----------------------------------------------
 
@@ -185,7 +183,7 @@ class ModelFallbackPlugin(BasePlugin):
             return
         loadout = self.resolve(target)
         if loadout is None:
-            self._say(f"Fallback loadout '{target}' not found; staying on this model.")
+            self._say(f"Fallback Profile '{target}' not found; staying on this model.")
             return
         active = profile_manager.get_active_profile()
         failing = active.get_model() if active is not None else "This model"
@@ -195,7 +193,7 @@ class ModelFallbackPlugin(BasePlugin):
         )
         if target_model and failing == target_model:
             self._say(
-                f"{failing} {REASONS[kind]}, and fallback {loadout.name} uses the same model. Staying on this model.",
+                f"{failing} {REASONS[kind]}, and fallback Profile {loadout.name} uses the same model. Staying on this model.",
                 reason=kind, failed_model=failing, loadout=loadout.name,
             )
             return
