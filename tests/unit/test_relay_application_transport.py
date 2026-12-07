@@ -196,9 +196,47 @@ async def test_a_newer_devices_method_or_kind_never_breaks_this_one(pair, monkey
     request = {"method": "newer.method", "arguments": {"x": 1}, "timeout_ms": 1000, "newer": True}
     await right._handle_frame(encrypted(left, right, "request", request))
     await right._handle_frame(encrypted(left, right, "newer_kind", {}))
+    await right._reply_queue.join()
     assert answered == [("newer.method", {"error": "not_supported"})]
     counters = right.status()["counters"]
     assert counters["ignored_messages"] == 1 and counters.get("rejected_messages", 0) == 0
+
+
+@pytest.mark.asyncio
+async def test_immediate_application_error_does_not_wait_for_send_lock(pair):
+    left, right, _ = pair
+    await right._send_lock.acquire()
+    try:
+        request = {
+            "method": "newer.method",
+            "arguments": {},
+            "timeout_ms": 1000,
+        }
+        await asyncio.wait_for(
+            right._handle_frame(encrypted(left, right, "request", request)),
+            timeout=0.05,
+        )
+        assert right._reply_queue is not None
+        assert right._reply_queue.qsize() == 1
+    finally:
+        right._send_lock.release()
+    await right._reply_queue.join()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_replies_stay_within_queue_capacity(pair):
+    left, right, _ = pair
+    await right._send_lock.acquire()
+    try:
+        for _ in range(100):
+            await right._handle_frame(encrypted(left, right, "ping", {}))
+        assert right._reply_queue is not None
+        assert right._reply_queue.qsize() <= transport.MAX_REPLY_QUEUE
+        assert right.status()["counters"]["dropped_replies"] > 0
+    finally:
+        right._clear_connection()
+        await right._stop_reply_worker()
+        right._send_lock.release()
 
 
 @pytest.mark.asyncio

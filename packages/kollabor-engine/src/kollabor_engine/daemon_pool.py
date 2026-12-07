@@ -87,6 +87,7 @@ SPAWN_TIMEOUT_SECONDS = 45.0
 # behind the attach stream's frame budget: give its state calls longer (#880).
 REMOTE_STATE_TIMEOUT_SECONDS = 60.0
 
+
 # Events the daemon publishes for terminal windows only. Most are rendered ANSI
 # rather than structured data: web clients cannot use them, and forwarding them
 # would double every message. ``daemon_restarting`` tells a window a restart in
@@ -986,6 +987,7 @@ class DaemonPool:
         profile_env: Optional[Dict[str, str]] = None,
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
+        resume_conversation_id: Optional[str] = None,
     ) -> DaemonHandle:
         """Start a daemon and reserve its identity only while startup is pending."""
         existing = await self._live_handle(session_id)
@@ -1019,20 +1021,34 @@ class DaemonPool:
         env = dict(os.environ)
         if system_prompt:
             env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
+        # Never inherit another agent's brief from the engine's environment.
         env.pop("KOLLAB_LAUNCH_BRIEF", None)
         if launch_brief:
             env["KOLLAB_LAUNCH_BRIEF"] = launch_brief
+        # The daemon's MCP layer forwards these to MCP subprocesses (see
+        # MCPIntegration's ambient-env fallback); the session id routes UI
+        # effects back to this session. Never inherit another identity's token.
         env["MENTIKO_SESSION_ID"] = session_id
         if user_token:
             env["MENTIKO_SESSION_TOKEN"] = user_token
         else:
             env.pop("MENTIKO_SESSION_TOKEN", None)
+        # Solo: keep presence and socket for this pool, off the mesh
+        # (kollabor.hub_env.hub_solo_by_env).
         if solo:
             env["KOLLAB_HUB_SOLO"] = "1"
         else:
             env.pop("KOLLAB_HUB_SOLO", None)
+        # An inline profile (request credentials) exists only in these vars.
         env.update(profile_env or {})
+        if resume_conversation_id:
+            from kollabor.daemon import restart_env
+
+            env = restart_env(resume_conversation_id, environ=env)
         if stop_on_owner_exit:
+            # ACP's stdio process owns this daemon even when a client drops the
+            # process before its finally block can run. Web sessions stay
+            # independent.
             env["KOLLAB_PARENT_PID"] = str(os.getpid())
             env["KOLLAB_PARENT_CREATE_TIME"] = str(
                 await asyncio.to_thread(lambda: psutil.Process(os.getpid()).create_time())
@@ -1066,7 +1082,10 @@ class DaemonPool:
         try:
             from kollabor_config import proc_ctl
 
+            logger.info("spawning daemon %s for session %s", identity_name, session_id)
             deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
+            # Its own session on POSIX; on Windows its own process group, outside
+            # the engine's job, so it outlives the engine as a setsid'd daemon does.
             process = proc_ctl.start_child(
                 argv,
                 detached=True,
