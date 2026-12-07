@@ -10,7 +10,9 @@ describe("sidebar Start restores the agent's last model pick (#2312)", () => {
   it("starts an offline agent asking the engine to restore its pick, not on the form's pick", () => {
     expect(app).toMatch(/restore:\s*true/);
     expect(app).toContain("restore_pick: pick.restore || undefined");
-    expect(app).toMatch(/pick\.restore\s*\?\s*\{ profile: "default"/);
+    // a hand pick in the form is New Session's, never another agent's
+    expect(app).toContain("startChoiceFor(folder, Boolean(pick.restore))");
+    expect(app).toContain("!forOfflineAgent && pickedByHandRef.current");
   });
 
   it("shows the existing pick-failure notice when the pick could not be restored", () => {
@@ -68,9 +70,60 @@ describe("which picks are kept for the agent (#2312)", async () => {
   });
 });
 
+describe("an agent that never ran starts on its folder's default (#2312, #957)", () => {
+  it("applies the folder's default only when the engine restored no saved pick, and never keeps it", () => {
+    expect(app).toContain("(start.model || start.effort) && !session.pick_restore");
+    expect(app).toContain("const keptByHand = !pick.restore && pickedByHandRef.current");
+    expect(app).toContain('profile: start.profile || "default"');
+  });
+});
+
+describe("Try Again keeps what the user picked (#2312)", () => {
+  it("a failed hand pick keeps on retry; a failed restore does not", () => {
+    expect(app).toContain("remember: keptByHand");
+    expect(app).toMatch(/remember: false, \/\/ re-applying a saved pick/);
+    expect(app).toContain("applyModelChoice(api, session, failed.pick, failed.remember)");
+  });
+});
+
+describe("a harness profile switch writes only a pick the user made (#2312)", async () => {
+  const { applyModelChoice } = await import("../src/components/shell/model-choice");
+  const session = { session_id: "s1", profile: "alpha", model: "m", effort: "" };
+  const harness = { profile: "claude-code", provider: "acp", model: "opus-x", effort: "max" };
+  const rig = () => {
+    const calls: unknown[][] = [];
+    return {
+      calls,
+      api: {
+        setSessionProfile: async (...args: unknown[]) => (calls.push(args), session),
+        panelAction: async () => ({ ok: true }),
+        getSession: async () => session,
+      } as never,
+    };
+  };
+
+  it("a default, a Learn launch or a retry switches without recording an empty model", async () => {
+    const r = rig();
+    await applyModelChoice(r.api, session, harness, false);
+    expect(r.calls[0]).toEqual(["s1", "claude-code", undefined, undefined, false]);
+  });
+
+  it("a user's pick is recorded by the model pick, not by the bare switch before it", async () => {
+    const r = rig();
+    await applyModelChoice(r.api, session, harness);
+    expect(r.calls[0]).toEqual(["s1", "claude-code", undefined, undefined, false]);
+  });
+
+  it("a user's pick of a harness with no model named is the switch itself, so it is recorded", async () => {
+    const r = rig();
+    await applyModelChoice(r.api, session, { ...harness, model: "", effort: "" });
+    expect(r.calls[0]).toEqual(["s1", "claude-code", undefined, undefined]);
+  });
+});
+
 describe("New Session keeps only a hand-picked model (#2312)", () => {
   it("passes whether the model was picked by hand as the remember flag, and shows a save warning", () => {
-    expect(app).toContain("applyModelChoice(api, session, pick, pickedByHandRef.current)");
+    expect(app).toContain("applyModelChoice(api, session, pick, keptByHand)");
     expect(app).toContain("if (applied.pick_save_warning) setError(applied.pick_save_warning)");
   });
 });

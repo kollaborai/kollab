@@ -23,6 +23,7 @@ PROFILES = {
 
 PROFILES["oai"] = {"provider": "openai", "model": "gpt-5.6-luna", "api_key": "sk-x", "base_url": "http://127.0.0.1:9/v1"}
 PROFILES["harness"] = {"provider": "acp", "command": ["/bin/true"]}
+PROFILES["lvl"] = {**PROFILES["alpha"], "model": "lvl-default", "effort": "high"}  # a profile with its own effort
 
 
 def write_config(home: Path, profiles: dict) -> None:
@@ -56,7 +57,7 @@ class FakeState:
         if name not in PROFILES:
             raise ValueError(f"profile not found: {name!r}")
         self.profile = name
-        self.model = model or PROFILES[name]["model"]
+        self.model = model or PROFILES[name].get("model", "")
         self.effort = effort or ""
         if getattr(self, "silent_model", False):
             self.model = ""
@@ -70,10 +71,17 @@ async def engine(tmp_path, monkeypatch):
     spawned = []
 
     async def fake_initialize(self, on_spawned=None, **_):
-        # the daemon starts on the profile, then on whatever --model/--effort the engine put on its command line
-        spawned.append({"profile": self.profile.name, **self.launch_pick})
+        # the daemon starts on the profile, then on the --model/--effort the engine put on its command line; a
+        # harness cannot take flags and takes the pick from its environment instead, unless it refuses it
+        harness = {"harness": True} if self.launch_pick_harness else {}
+        spawned.append({"profile": self.profile.name, **self.launch_pick, **harness})
+        pick = self.launch_pick
+        if self.launch_pick_harness and not FakeState.panel_ok:
+            pick = {}  # the harness refused the pick and runs its own default
         state = FakeState(
-            self.profile.name, self.launch_pick.get("model") or self.profile.model, self.launch_pick.get("effort", "")
+            self.profile.name,
+            pick.get("model") or self.profile.model,
+            pick.get("effort") or PROFILES.get(self.profile.name, {}).get("effort", ""),
         )
         self.daemon = SimpleNamespace(identity=self.requested_identity, state=state, alive=True, pid=1, socket_path="")
 
@@ -241,28 +249,82 @@ def key(engine, name="lapis"):
 
 
 @pytest.mark.asyncio
-async def test_harness_pick_is_applied_after_start_never_as_launch_flags(engine):
+async def test_harness_pick_reaches_the_daemon_before_it_is_ready_never_as_launch_flags(engine):
     agent_models.remember("lapis", engine.workspace, "harness", "opus-x", "max")
     body = (await start(engine, profile="default", restore_pick=True)).json()
-    assert engine.spawned[-1] == {"profile": "harness"}  # --model/--effort would crash an ACP daemon
-    assert FakeState.panel_calls == [("model", "pick", {"model": "opus-x", "level": "max", "profile": "harness"})]
-    assert body["pick_restore"]["profile"] == "harness"
+    # the pick travels with the spawn (in its environment), so the harness takes it while it starts, before
+    # any turn can reach it; nothing is applied afterwards, so there is no window on its default
+    assert engine.spawned[-1] == {"profile": "harness", "model": "opus-x", "effort": "max", "harness": True}
+    assert FakeState.panel_calls == []
+    assert body["pick_restore"] == {"profile": "harness", "model": "opus-x", "effort": "max"}
 
 
 @pytest.mark.asyncio
 async def test_harness_that_refuses_the_saved_pick_is_reported(engine):
     agent_models.remember("lapis", engine.workspace, "harness", "opus-x", "max")
-    FakeState.panel_ok = False
+    FakeState.panel_ok = False  # the fake harness keeps its own default
     body = (await start(engine, profile="default", restore_pick=True)).json()
-    assert "harness refused the model" in body["pick_restore"]["error"]
+    assert "instead of the saved pick" in body["pick_restore"]["error"]
 
 
 @pytest.mark.asyncio
-async def test_harness_pick_never_becomes_a_launch_flag_on_respawn(engine):
+async def test_harness_pick_is_respawned_in_the_environment_never_as_flags(engine):
     first = (await start(engine, profile="harness")).json()
     resp = await engine.post(f"/sessions/{first['session_id']}/profile", json={"name": "harness", "model": "opus-x"})
     assert resp.status_code == 200
-    assert server.get_session_registry()[first["session_id"]].launch_pick == {}
+    session = server.get_session_registry()[first["session_id"]]
+    assert session.launch_pick_harness is True
+    await session.initialize()  # restart_outdated_agent re-runs this
+    assert engine.spawned[-1]["harness"] is True and engine.spawned[-1]["model"] == "opus-x"
+
+
+@pytest.mark.asyncio
+async def test_spawn_gives_a_harness_its_pick_in_the_environment_not_on_the_command_line(monkeypatch):
+    pool = daemon_pool.DaemonPool()
+    from unittest.mock import AsyncMock, patch
+
+    monkeypatch.setenv("KOLLAB_ACP_LAUNCH_PICK", '{"profile": "stale", "model": "old", "effort": ""}')
+    handle = SimpleNamespace(connect=AsyncMock(), identity="lapis")
+    with (
+        patch.object(daemon_pool.subprocess, "Popen", return_value=SimpleNamespace()) as popen,
+        patch.object(daemon_pool, "DaemonHandle", return_value=handle),
+        patch.object(pool, "_await_socket", AsyncMock(return_value="/tmp/k.sock")),
+    ):
+        await pool.spawn("s1", workspace="/tmp", profile="harness", model="opus-x", effort="max", harness_pick=True)
+        await pool.spawn("s2", workspace="/tmp", profile="beta")
+    calls = [c for c in popen.call_args_list if "--detached" in c.args[0]]
+    argv, env = calls[0].args[0], calls[0].kwargs["env"]
+    assert "--model" not in argv and "--effort" not in argv
+    assert json.loads(env["KOLLAB_ACP_LAUNCH_PICK"]) == {"profile": "harness", "model": "opus-x", "effort": "max"}
+    assert "KOLLAB_ACP_LAUNCH_PICK" not in calls[1].kwargs["env"]  # another agent never inherits a pick
+
+
+@pytest.mark.asyncio
+async def test_a_harness_switch_that_is_not_a_pick_writes_nothing(engine):
+    first = (await start(engine, profile="harness")).json()
+    resp = await engine.post(f"/sessions/{first['session_id']}/profile", json={"name": "harness", "remember": False})
+    assert resp.status_code == 200 and "pick_save_warning" not in resp.json()
+    assert not agent_models.store_path().exists()
+
+
+@pytest.mark.asyncio
+async def test_blank_effort_clears_a_profiles_configured_effort_on_start(engine):
+    # blank is the picker's "no level" row: the model's own default, which overrides what the profile configures
+    agent_models.remember("lapis", engine.workspace, "lvl", "m-two", "")
+    body = (await start(engine, profile="default", restore_pick=True)).json()
+    assert body["effort"] == "" and "error" not in body["pick_restore"]
+
+
+@pytest.mark.asyncio
+async def test_blank_effort_that_cannot_be_cleared_is_reported(engine, monkeypatch):
+    agent_models.remember("lapis", engine.workspace, "lvl", "m-two", "")
+
+    async def refuse(self, name, model=None, effort=None, **_):
+        raise ValueError("effort cannot be cleared")
+
+    monkeypatch.setattr(FakeState, "set_active_profile", refuse)
+    body = (await start(engine, profile="default", restore_pick=True)).json()
+    assert "could not clear its configured effort" in body["pick_restore"]["error"]
 
 
 @pytest.mark.asyncio
