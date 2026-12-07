@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import copy
+import json
 import logging
-from dataclasses import asdict, dataclass
+import os
+import stat
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -116,6 +118,15 @@ def clear_profile(config: Any, name: str) -> list[str]:
     return cleared
 
 
+def _get_path(config: dict[str, Any], path: str, default: Any = None) -> Any:
+    node: Any = config
+    for segment in path.split("."):
+        if not isinstance(node, dict) or segment not in node:
+            return default
+        node = node[segment]
+    return node
+
+
 def _delete_path(config: dict[str, Any], path: str) -> bool:
     node: Any = config
     segments = path.split(".")
@@ -152,83 +163,105 @@ def _existing_loadout_names(config: Any) -> set[str]:
 
 
 def migrate_legacy_keys(config: Any, config_path: str | Path) -> list[str]:
-    """Move the three former model picks into jobs once, preserving a backup."""
+    """Move former model picks in each owning config file, preserving its contents."""
     if config is None:
         return []
-    if config.get("kollabor.llm.jobs", _MISSING) is not _MISSING:
-        if any(
-            config.get(path, _MISSING) is not _MISSING
-            for path in (
-                "kollabor.llm.default_loadout",
-                "plugins.model_fallback.loadout",
-                "kollabor.voice.responder_model",
-            )
-        ):
-            logger.warning("Jobs already exist; legacy model picks were left untouched")
-        return []
-
-    path = Path(config_path)
-    backup = path.with_name(path.name + ".bak-1667")
     result: list[str] = []
-    if path.exists() and not backup.exists():
-        from kollabor_config.atomic_write import write_bytes_atomic
-        from kollabor_config.file_lock import locked_file
-
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with locked_file(path.with_name(path.name + ".lock"), private=True):
-            if not backup.exists() and path.exists():
-                with path.open("rb") as stream:
-                    original = stream.read()
-                write_bytes_atomic(backup, original)
-                result.append("backup")
-
     existing = _existing_loadout_names(config)
-    jobs = {name: asdict(Job()) for name in JOBS}
     legacy = (
         ("kollabor.llm.default_loadout", "default", "use"),
         ("plugins.model_fallback.loadout", "default", "fallback"),
         ("kollabor.voice.responder_model", "voice", "use"),
     )
-    for old_key, job_name, field in legacy:
-        candidate = _legacy_name(config.get(old_key))
-        if not candidate:
-            continue
-        if candidate not in existing:
-            logger.warning("Skipped %s migration because its Profile no longer exists", old_key)
-            continue
-        jobs[job_name][field] = candidate
-        result.append(f"{job_name}.{field}")
-
-    manager = getattr(config, "config_manager", None)
-    root = getattr(manager, "config", None)
-    if not isinstance(root, dict):
-        logger.error("Could not migrate jobs: config service has no mutable config tree")
-        return []
-    previous = copy.deepcopy(root)
-    from kollabor_events.dict_utils import safe_set
-
-    if not safe_set(root, "kollabor.llm.jobs", jobs):
-        logger.error("Could not create jobs configuration")
-        return []
-    for old_key, _job_name, _field in legacy:
-        if _delete_path(root, old_key):
-            result.append(f"removed:{old_key}")
-
-    save_target: str | None = None
+    paths: list[Path] = [Path(config_path)]
     try:
-        from kollabor_config.config_utils import get_global_config_path, get_local_config_path
+        from kollabor_config.config_utils import get_local_config_path
 
-        resolved_path = path.expanduser().resolve()
-        if resolved_path == Path(get_global_config_path()).expanduser().resolve():
-            save_target = "global"
-        elif resolved_path == Path(get_local_config_path()).expanduser().resolve():
-            save_target = "local"
+        paths.append(Path(get_local_config_path()))
     except (OSError, RuntimeError):
-        pass
-    saver = getattr(config, "save_config", None)
-    if not callable(saver) or not saver(save_target=save_target):
-        manager.config = previous
-        logger.error("Could not save migrated jobs configuration")
-        return []
+        logger.warning("Could not locate project config for jobs migration", exc_info=True)
+
+    unique_paths: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        resolved = path.expanduser().resolve()
+        if resolved not in seen:
+            unique_paths.append(resolved)
+            seen.add(resolved)
+
+    from kollabor_config.atomic_write import write_bytes_atomic
+    from kollabor_config.file_lock import locked_file
+
+    changed = False
+    for path in unique_paths:
+        if not path.is_file():
+            continue
+        try:
+            with locked_file(path.with_name(path.name + ".lock"), private=True):
+                raw_bytes = path.read_bytes()
+                raw = json.loads(raw_bytes)
+                if not isinstance(raw, dict):
+                    continue
+                if _get_path(raw, "kollabor.llm.jobs", _MISSING) is not _MISSING:
+                    if any(_get_path(raw, old_key, _MISSING) is not _MISSING for old_key, _, _ in legacy):
+                        logger.warning(
+                            "Jobs already exist in %s; legacy model picks were left untouched",
+                            path,
+                        )
+                    continue
+                owned_keys = [
+                    (old_key, job_name, field)
+                    for old_key, job_name, field in legacy
+                    if _get_path(raw, old_key, _MISSING) is not _MISSING
+                ]
+                if not owned_keys:
+                    continue
+
+                kollabor = raw.get("kollabor")
+                if kollabor is None:
+                    kollabor = raw["kollabor"] = {}
+                if not isinstance(kollabor, dict):
+                    logger.error("Could not migrate jobs in %s: kollabor is malformed", path)
+                    continue
+                llm = kollabor.get("llm")
+                if llm is None:
+                    llm = kollabor["llm"] = {}
+                if not isinstance(llm, dict):
+                    logger.error("Could not migrate jobs in %s: kollabor.llm is malformed", path)
+                    continue
+
+                backup = path.with_name(path.name + ".bak-1667")
+                if not backup.exists():
+                    write_bytes_atomic(backup, raw_bytes)
+                    result.append("backup")
+
+                migrated: dict[str, dict[str, str]] = {}
+                for old_key, job_name, field in owned_keys:
+                    candidate = _legacy_name(_get_path(raw, old_key))
+                    if candidate:
+                        if candidate in existing:
+                            migrated.setdefault(job_name, {})[field] = candidate
+                            result.append(f"{job_name}.{field}")
+                        else:
+                            logger.warning(
+                                "Skipped %s migration because its Profile no longer exists",
+                                old_key,
+                            )
+                    _delete_path(raw, old_key)
+                    result.append(f"removed:{old_key}")
+
+                llm["jobs"] = migrated
+                original_mode = stat.S_IMODE(path.stat().st_mode)
+                data = json.dumps(raw, indent=2, ensure_ascii=False).encode("utf-8")
+                write_bytes_atomic(path, data)
+                os.chmod(path, original_mode)
+                changed = True
+        except (OSError, ValueError, TypeError) as exc:
+            logger.error("Could not migrate jobs in %s (%s)", path, type(exc).__name__)
+
+    if changed:
+        reloader = getattr(config, "reload", None)
+        if callable(reloader) and not reloader():
+            logger.error("Could not reload configuration after jobs migration")
 
     return result
