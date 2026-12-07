@@ -182,8 +182,7 @@ recognizes 19-character GitHub tokens unless all 19 suffix characters are exactl
 never finished (the tab froze
 or closed during it) is skipped on the next load with the notice `PR Chain was skipped: it froze the page
 last time.  [Turn On Again]`. `?plugins=off` in the page URL loads the web UI with no plugin code and
-Settings → Plugins says `Plugins are off for this page`. The configured agent-run caps are intended
-settings; the current engine does not enforce them yet.
+Settings → Plugins says `Plugins are off for this page`.
 
 ### Terminal
 
@@ -287,9 +286,9 @@ the UI calls them Background Processes.
 
 | Entry | Lets the plugin | Kollab refuses it when undeclared |
 |---|---|---|
-| `agents` | planned agent-run permission; plugin agent runs are not implemented | not available yet |
-| `agents:unattended` | planned permission for future `trust_all` agent runs | not available yet |
-| `secret:<NAME>` | read that one secret through `ctx.secrets`; agent-run use is planned | yes, on implemented routes and `ctx` |
+| `agents` | start agent runs that ask before each tool | yes |
+| `agents:unattended` | start `trust_all` agent runs | yes |
+| `secret:<NAME>` | read that one secret through `ctx.secrets`; or hand it to a read-only agent run | yes |
 | `run:<programs>` | run these programs | no |
 | `net:<hosts>` | talk to these hosts | no |
 | `files:<paths>` | read or write outside its data folder | no |
@@ -897,10 +896,9 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
    running, and `/plugins` reports `state: "error"` with the message.
 3. **Background process crash loop.** The wrapper's backoff and five-crash stop, a notice, the menu count
    and the log one click away, with or without an engine.
-4. **Runaway agent spend.** The configured per-run, concurrency and daily token limits are not enforced
-   by the current engine. Usage reports recorded runs and ledger lines marked `plugin:<id>`; tokens a
-   plugin spends without reporting them are invisible and cannot be capped. The install sheet discloses
-   this before consent.
+4. **Runaway agent spend.** Each run has a time and token limit, a plugin has a concurrency and daily
+   limit. Usage reports recorded runs and ledger lines marked `plugin:<id>`; tokens a
+   plugin spends without reporting them are invisible and cannot be capped.
 5. **Indirect prompt injection.** PR text, diffs and comments are written by PR authors and can carry
    instructions. Kollab agent runs default to `approval: "ask"`, with a scratch HOME and an allowlisted
    environment; unattended runs need `agents:unattended`, which the sheet shows as able to do anything
@@ -934,13 +932,13 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
 | D2 | Web plugins are ES modules loaded with `import()` that share the app's React through an import map. | maintainers, owner-approved | One React instance and no Node at install time. DeepSeek Harness serves each plugin's `client.js` and shares React as one platform module the same way. |
 | D3 | Plugin entries live in the right-hand menu and open as a tab, a modal with tabs or a page with tabs; eight fixed contribution points, each an existing component. | the owner, for the menu and the three targets; maintainers, owner-approved, for the rest | One design system; nothing injects markup into arbitrary places. Chat cards and custom settings stay because the owner asked for plugins that can add anything. |
 | D4 | Background processes run under a kollab wrapper that owns restarts, exit codes and logs. | maintainers, owner-approved | Crash isolation and any language; restarts and exit codes survive engine restarts; the pid file names the wrapper, so nothing is found by guessing. |
-| D5 | Plugin agents are real kollab sessions on the user's loadouts; the intended run limits are not enforced yet. | maintainers, owner-approved | Live Chat and Trajectory, the usage ledger, tool allowlists and approval modes come for free. The limits remain future work. |
+| D5 | Plugin agents are real kollab sessions on the user's loadouts; each run is limited. | maintainers, owner-approved | Live Chat and Trajectory, the usage ledger, tool allowlists and approval modes come for free. |
 | D6 | One settings shape (the `get_config_widgets()` section), one writer, and installed plugins' values in their data folder. | maintainers, owner-approved | `/config` already draws that shape; a separate store keeps saves away from `config.json`, which pr-chain watches. |
 | D7 | Installs come from git, pinned to a resolved commit; folders only run through `dev`. | maintainers, owner-approved | A pinned commit keeps the sheet true; a folder has no commit to pin. |
 | D8 | No new project-folder plugins; today's import of them is bug #1035. | maintainers, owner-approved | They need a folder-trust design the goal does not need. |
 | D9 | `uses` is a declaration. Kollab's routes and `ctx` refuse undeclared agent runs, unattended runs and secrets; nothing stops plugin code that goes around kollab, and the sheet says so. | maintainers, owner-approved | The refusal catches mistakes and attributes calls; calling it more than that would make the sheet untrue. |
 | D10 | Every update asks and confirms the exact commit and files hash; management works only from this computer; plugin agent runs ask before each tool unless unattended runs were declared and shown. | maintainers, owner-approved | Changed code that holds a granted secret is a new trust decision. An agent with a shell can do what the user can, so the honest protection is the default, not a check it can walk around. |
-| D11 | Agent runs default to 250,000 tokens, 1 hour, 4 at once and 2,000,000 tokens a day per plugin. | maintainers, owner-approved | These are intended limits for unattended loops; the daemon does not enforce them yet, and Settings exposes only the daily and concurrency values. |
+| D11 | Agent runs default to 250,000 tokens, 1 hour, 4 at once and 2,000,000 tokens a day per plugin. | maintainers, owner-approved | Limits for unattended loops; Settings exposes the daily and concurrency values. |
 | D12 | One discovered list of plugins and their settings feeds `/config` and Settings → Plugins; the configuration menu's scanner goes. | the owner | Plugin settings must be discovered, not hard-coded, and one list keeps the terminal and the web from disagreeing. |
 
 ### Prior art
