@@ -188,6 +188,89 @@ def test_migration_skips_missing_loadouts_and_leaves_existing_jobs_untouched(
     assert "jobs" in caplog.text
 
 
+def _layered_config(tmp_path, monkeypatch, *, global_values, project_values):
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    global_path = home / ".kollab" / "config.json"
+    project_path = project / ".kollab" / "config.json"
+    global_path.parent.mkdir(parents=True)
+    project_path.parent.mkdir(parents=True)
+    global_path.write_text(json.dumps(global_values), encoding="utf-8")
+    project_path.write_text(json.dumps(project_values), encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
+    monkeypatch.chdir(project)
+    return global_path, project_path, ConfigService(global_path, fast_mode=True)
+
+
+def test_migration_changes_only_global_file_holding_legacy_key(tmp_path, monkeypatch):
+    global_values = _config_with_loadouts()
+    global_values["kollabor"]["llm"]["default_loadout"] = {
+        "name": "default-pick",
+        "level": "global",
+    }
+    project_values = {"plugins": {"example": {"harmless_project_setting": True}}}
+    global_path, project_path, config = _layered_config(
+        tmp_path, monkeypatch, global_values=global_values, project_values=project_values
+    )
+    project_before = project_path.read_bytes()
+
+    jobs.migrate_legacy_keys(config, global_path)
+
+    migrated_global = json.loads(global_path.read_text(encoding="utf-8"))
+    assert migrated_global["kollabor"]["llm"]["jobs"]["default"]["use"] == "default-pick"
+    assert "default_loadout" not in migrated_global["kollabor"]["llm"]
+    assert "harmless_project_setting" not in migrated_global.get("plugins", {}).get("example", {})
+    assert project_path.read_bytes() == project_before
+
+
+def test_migration_changes_only_project_file_holding_legacy_key(tmp_path, monkeypatch):
+    global_values = _config_with_loadouts()
+    global_path, project_path, config = _layered_config(
+        tmp_path,
+        monkeypatch,
+        global_values=global_values,
+        project_values={"kollabor": {"llm": {"default_loadout": "default-pick"}}},
+    )
+    global_before = global_path.read_bytes()
+
+    jobs.migrate_legacy_keys(config, global_path)
+
+    migrated_project = json.loads(project_path.read_text(encoding="utf-8"))
+    assert migrated_project["kollabor"]["llm"]["jobs"] == {
+        "default": {"use": "default-pick"}
+    }
+    assert "default_loadout" not in migrated_project["kollabor"]["llm"]
+    assert global_path.read_bytes() == global_before
+
+
+def test_layered_migration_second_run_changes_nothing_and_makes_no_backup(
+    tmp_path, monkeypatch
+):
+    global_values = _config_with_loadouts()
+    global_values["kollabor"]["llm"]["default_loadout"] = {
+        "name": "default-pick",
+        "level": "global",
+    }
+    global_path, project_path, config = _layered_config(
+        tmp_path,
+        monkeypatch,
+        global_values=global_values,
+        project_values={"plugins": {"example": {"project_only": "keep"}}},
+    )
+
+    first = jobs.migrate_legacy_keys(config, global_path)
+    global_after_first = global_path.read_bytes()
+    project_after_first = project_path.read_bytes()
+    backup_after_first = global_path.with_name(global_path.name + ".bak-1667").read_bytes()
+
+    assert first
+    assert jobs.migrate_legacy_keys(config, global_path) == []
+    assert global_path.read_bytes() == global_after_first
+    assert project_path.read_bytes() == project_after_first
+    assert global_path.with_name(global_path.name + ".bak-1667").read_bytes() == backup_after_first
+
+
 class _Bus:
     def __init__(self, identity="agent-a"):
         self.identity = identity
