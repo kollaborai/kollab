@@ -557,7 +557,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
             }
         if launch:
             session.launch_pick = {"model": launch["model"], "effort": launch["effort"]}
-            session.launch_pick_harness = acp
+            session.launch_pick_profile = launch["profile"]
 
         if handover_store is not None:
             session.on_persistence_changed = handover_store.register_session
@@ -647,7 +647,7 @@ def remember_pick(session: Any, profile: str, model: str, effort: str) -> Option
     if not identity or not profile:
         return "This chat has no agent identity or profile, so its model pick cannot be kept for a restart."
     session.launch_pick = {"model": model, "effort": effort}  # a respawn of this agent starts on it
-    session.launch_pick_harness = getattr(getattr(session, "profile", None), "provider", "") == "acp"
+    session.launch_pick_profile = profile
     return agent_models.remember(identity, getattr(session, "workspace", None), profile, model, effort)
 
 
@@ -683,6 +683,10 @@ async def _check_restored(session: Any, pick: Dict[str, str], harness: bool = Fa
         snapshot=snapshot,
     )
     if not harness and not pick["effort"] and getattr(snapshot, "effort", ""):
+        logger.warning(
+            "session %s: its launch did not clear the profile's configured effort; clearing it now",
+            getattr(session, "session_id", "?"),
+        )
         try:
             snapshot = await session.state.set_active_profile(pick["profile"], model=pick["model"] or None, effort="")
         except Exception as exc:

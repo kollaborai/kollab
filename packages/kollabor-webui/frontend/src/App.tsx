@@ -122,6 +122,7 @@ import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
+import { createRequestPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { LearnDialog } from "@/components/learn/LearnDialog";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
@@ -1250,22 +1251,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [workspacePath, startedFor]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
-  const startChoiceFor = async (folder: string, forOfflineAgent = false): Promise<ModelChoice> => {
-    const shown = { profile: selectedProfile, ...selectedPick };
-    // The form shows this folder's default already, or a model picked by hand: that is what starts. An offline
-    // agent's Start is not the form's: a model picked there is for New Session, never for another agent.
-    if (!forOfflineAgent && pickedByHandRef.current) return shown;
-    if (folder === (startedFor ?? "") && !(forOfflineAgent && pickedByHandRef.current)) return shown;
-    // This folder's answer is still on its way (or never came): ask now, so a session never starts on another
-    // folder's default.
-    try {
-      const result = await api.listProfiles(folder);
-      const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
-      return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
-    } catch {
-      return shown;
-    }
-  };
+  const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
+    resolveStartChoice({
+      shown: { profile: selectedProfile, ...selectedPick },
+      folder,
+      startedFor,
+      pickedByHand: pickedByHandRef.current,
+      forOfflineAgent,
+      folderDefault: async () => {
+        const result = await api.listProfiles(folder);
+        const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
+        return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
+      },
+    });
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
   const createSession = async (pick: { identity?: string; agent?: string; workspace?: string; restore?: boolean } = {}): Promise<boolean> => {
@@ -1299,12 +1297,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         workspace: folder || undefined,
         // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
         // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
-        model: start.model || undefined,
-        effort: start.effort || undefined,
-        remember: keptByHand || undefined,
+        ...createRequestPick(start, keptByHand),
       });
       if (session.pick_save_warning) setError(session.pick_save_warning);
-      if ((start.model || start.effort) && !session.pick_restore) {
+      if (needsFallbackApply(start, session)) {
         // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
         // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).
@@ -1323,19 +1319,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           }),
         );
       }
-      if (session.pick_restore?.error) {
+      const notTaken = pickNotTaken(session, keptByHand);
+      if (notTaken) {
         // Say so rather than leave the agent on a default it was not picked for (#2312); Try Again re-applies the pick.
-        const lost = session.pick_restore;
         setPickFailure({
           sessionId: session.session_id,
-          // A store that could not be read names no pick: Try Again then re-applies what the chat runs.
-          pick: lost.profile
-            ? { profile: lost.profile, provider: session.provider ?? "", model: lost.model, effort: lost.effort }
-            : { profile: session.profile ?? "default", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "" },
-          reason: lost.error ?? "",
+          ...notTaken,
           ran: runningKey(session),
           retrying: false,
-          remember: keptByHand, // a saved pick is already the agent's own; one chosen by hand is kept once it applies
         });
       }
       // The session list must hold the new chat before it becomes the active one.

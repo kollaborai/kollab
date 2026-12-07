@@ -1081,6 +1081,7 @@ class DaemonPool:
         model: Optional[str] = None,
         effort: Optional[str] = None,
         harness_pick: bool = False,
+        clear_effort: bool = False,
     ) -> DaemonHandle:
         """Start a daemon for `session_id` and attach to it.
 
@@ -1125,6 +1126,9 @@ class DaemonPool:
             # token from the engine's own env.
             # Never inherit another agent's pick from the engine's own env.
             env.pop("KOLLAB_ACP_LAUNCH_PICK", None)
+            env.pop("KOLLAB_LAUNCH_CLEAR_EFFORT", None)
+            if clear_effort and not harness_pick:
+                env["KOLLAB_LAUNCH_CLEAR_EFFORT"] = "1"  # the saved pick has no level: the model's own default
             if harness_pick and (model or effort):
                 env["KOLLAB_ACP_LAUNCH_PICK"] = json.dumps(
                     {"profile": profile or "", "model": model or "", "effort": effort or ""}
