@@ -47,7 +47,7 @@ test("every static control candidate has an explicit inventory disposition", asy
   const discovered = (await inventoryControls(frontendRoot)).candidates.map(
     ({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`,
   );
-  assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition");
+  assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition; run npm run inventory:workflow in packages/kollabor-webui/frontend and review the diff");
 });
 
 test("plugin install CSS warning candidates have explicit inventory dispositions", async () => {

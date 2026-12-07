@@ -1162,7 +1162,7 @@ wheels = [
 
 [[package]]
 name = "kollab"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -1244,7 +1244,7 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8.0" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "redis", specifier = ">=6.4,<7" },
+    { name = "redis", specifier = ">=6.4,<9" },
     { name = "rfc8785", specifier = ">=0.1.4,<1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7.0" },
     { name = "uvicorn", marker = "extra == 'a2a'", specifier = ">=0.30,<1" },
@@ -1264,7 +1264,7 @@ dev = [
 
 [[package]]
 name = "kollabor-agent"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-agent" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -1285,7 +1285,7 @@ requires-dist = [
 
 [[package]]
 name = "kollabor-ai"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-ai" }
 dependencies = [
     { name = "aiohttp" },
@@ -1308,7 +1308,7 @@ requires-dist = [
 
 [[package]]
 name = "kollabor-config"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-config" }
 dependencies = [
     { name = "kollabor-events" },
@@ -1319,7 +1319,7 @@ requires-dist = [{ name = "kollabor-events", editable = "packages/kollabor-event
 
 [[package]]
 name = "kollabor-engine"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-engine" }
 dependencies = [
     { name = "assistant-stream" },
@@ -1365,12 +1365,12 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "kollabor-events"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-events" }
 
 [[package]]
 name = "kollabor-plugins"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-plugins" }
 dependencies = [
     { name = "kollabor-events" },
@@ -1385,12 +1385,12 @@ requires-dist = [
 
 [[package]]
 name = "kollabor-rpc"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-rpc" }
 
 [[package]]
 name = "kollabor-tui"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-tui" }
 dependencies = [
     { name = "kollabor-events" },
@@ -1401,7 +1401,7 @@ requires-dist = [{ name = "kollabor-events", editable = "packages/kollabor-event
 
 [[package]]
 name = "kollabor-voice"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-voice" }
 
 [package.optional-dependencies]
@@ -1425,7 +1425,7 @@ provides-extras = ["full"]
 
 [[package]]
 name = "kollabor-webui"
-version = "0.26.4"
+version = "0.27.0"
 source = { editable = "packages/kollabor-webui" }
 dependencies = [
     { name = "fastapi" },
@@ -2275,11 +2275,11 @@ wheels = [
 
 [[package]]
 name = "redis"
-version = "6.4.0"
+version = "8.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/0d/d6/e8b92798a5bd67d659d51a18170e91c16ac3b59738d91894651ee255ed49/redis-6.4.0.tar.gz", hash = "sha256:b01bc7282b8444e28ec36b261df5375183bb47a07eb9c603f284e89cbc5ef010", size = 4647399, upload-time = "2025-08-07T08:10:11.441Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/8a/408dd829367bb62972bd5d91bd8cc283c24c8344f80a880d4b3901ce43fd/redis-8.2.0.tar.gz", hash = "sha256:58b1493d83ba8f0e3ffe6bd781194ca5c01c91267ae03d29c1087b0b3c7d79c9", size = 5809579, upload-time = "2026-11-23T08:31:56.692Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e8/02/89e2ed7e85db6c93dfa9e8f691c5087df4e3551ab39081a4d7c6d1f90e05/redis-6.4.0-py3-none-any.whl", hash = "sha256:f0544fa9604264e9464cdf4814e7d4830f74b165d52f2a330a760a88dd248b7f", size = 279847, upload-time = "2025-08-07T08:10:09.84Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/8f/98458650cca985032598a59caca0641e7889cf4d536dc12dc032bef7df47/redis-8.2.0-py3-none-any.whl", hash = "sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7", size = 732892, upload-time = "2026-11-23T08:31:55.011Z" },
 ]
 
 [[package]]
