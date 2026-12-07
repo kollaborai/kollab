@@ -22,5 +22,5 @@ def test_slow_subscriber_gets_gap_before_latest_terminal_frame():
         )
 
     events = [queue.get_nowait() for _ in range(queue.qsize())]
-    assert events[-2]["messages"] == [{"type": "gap", "nextSeq": 1099}]
-    assert events[-1]["messages"] == [{"type": "output", "seq": 1099}]
+    assert events[0]["messages"] == [{"type": "gap", "nextSeq": 1001}]
+    assert [event["messages"][0]["seq"] for event in events[1:]] == list(range(1001, 1100))
