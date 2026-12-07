@@ -226,6 +226,10 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
           try {
             const restored = await api.restoreAgentTypeVersion(saved.slug, previousVersion, { base_version: saved.version });
             setViewedType(restored);
+            setDraft(asDraft(restored));
+            setTypes((current) => current.map((item) => item.slug === restored.slug
+              ? { ...item, name: restored.name, description: restored.description, version: restored.version }
+              : item));
             if (assignedType?.slug === restored.slug) setAssignedType(restored);
             setToast(null);
           } catch (reason) {
