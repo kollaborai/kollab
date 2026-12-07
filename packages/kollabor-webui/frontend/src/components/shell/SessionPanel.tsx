@@ -98,6 +98,9 @@ const VIEWS = [
   ["gallery", "Gallery", GalleryFilled],
 ] as const;
 
+// Ctrl+` (App.tsx) is the only view shortcut currently bound on main.
+const VIEW_SHORTCUTS: Partial<Record<string, string>> = { terminal: "⌃`" };
+
 function viewCard(id: string, label: string, Icon: ComponentType<{ className?: string }>): MenuCard {
   if (id in MENU_CARDS) return MENU_CARDS[id as keyof typeof MENU_CARDS];
   const plugin = id.split(":")[1] ?? "";
@@ -238,11 +241,6 @@ function storeOpen(open: boolean) {
 
 // A panel row: small text, the width of the panel. 44px tall on a touch screen.
 const ROW = "h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11";
-const CONTEXT_MENU_CARD = {
-  ...MENU_CARDS.context,
-  description: "How full this agent's context is, when it compacts, and its hard limit. Compact the context now from the details card.",
-};
-
 /**
  * The session's own column: who it is, Chat or Trajectory, and its controls.
  * Docked at the chat's right edge and open by default; closed, it leaves a
@@ -561,7 +559,7 @@ export function SessionPanel({
       {usage && <p className="text-muted-foreground break-words tabular-nums" title="Current harness context usage">{usage}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">
         {views.map(([id, label, Icon]) => (
-          <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
+          <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
             <Button
               type="button"
               variant="ghost"
@@ -686,8 +684,8 @@ export function SessionPanel({
             <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
         </MenuHoverCard>
-        <MenuHoverCard card={CONTEXT_MENU_CARD}>
-          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
+        <MenuHoverCard card={MENU_CARDS.context}>
+          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
         </MenuHoverCard>
       </div>
     </div>
@@ -737,7 +735,7 @@ export function SessionPanel({
                 {statusError ? <InfoCircleFilled className="text-destructive size-4" /> : <SidebarRightFilled className="size-4" />}
               </TooltipIconButton>
               {views.map(([id, label, Icon]) => (
-                <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
+                <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
                   <Button
                     type="button"
                     variant="ghost"

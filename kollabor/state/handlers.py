@@ -86,6 +86,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.get_active_agent        (phase 4.5 read)
         state.list_agents             (phase 4.5 read)
         state.set_agent               (phase 4.5 write)
+        state.reload_agent            (definition hot-reload)
         state.clear_agent             (phase 4.5 write)
         state.list_skills             (phase 4.5 read)
         state.activate_skill          (phase 4.5 write)
@@ -331,6 +332,16 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": "agent name is required"}
         try:
             snapshot = await state_service.set_agent(name.strip())
+        except ValueError as e:
+            return {"error": str(e)}
+        return snapshot.to_dict()
+
+    async def _reload_agent(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name", "")
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "agent name is required"}
+        try:
+            snapshot = await state_service.reload_agent(name.strip())
         except ValueError as e:
             return {"error": str(e)}
         return snapshot.to_dict()
@@ -950,6 +961,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.get_active_agent": _get_active_agent,
         "state.list_agents": _list_agents,
         "state.set_agent": _set_agent,
+        "state.reload_agent": _reload_agent,
         "state.clear_agent": _clear_agent,
         "state.list_skills": _list_skills,
         "state.activate_skill": _activate_skill,
