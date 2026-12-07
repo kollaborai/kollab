@@ -1,0 +1,12 @@
+{
+  "proof-goal-desktop-dark": false,
+  "proof-goal-desktop-light": false,
+  "proof-goal-tablet-dark": false,
+  "proof-goal-tablet-light": false,
+  "proof-goal-phone-dark": false,
+  "proof-goal-phone-light": false,
+  "proof-goal-failed": false,
+  "proof-goal-long": false,
+  "proof-thread-empty": false,
+  "proof-thread-sibling": false
+}
