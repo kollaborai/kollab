@@ -43,6 +43,31 @@ Add Provider is three steps: Provider, Name, Connect. When a job's Profile hits 
 rate limit or an expired sign-in, Kollab says so and offers that job's fallback; it never
 switches on its own. Launching an agent or a team picks a Profile per member.
 
+## Design images
+
+The approved canvas (v6), one image per board state, in `docs/specs/1667-providers-and-profiles/`.
+Each lane builds to these; "Not built yet" labels mark the non-goals above.
+
+| Image | What it shows |
+|---|---|
+| [providers-page-harness-dark](1667-providers-and-profiles/1667-providers-page-harness-dark.png) | Settings > Providers, a harness selected, Profiles table with job cells |
+| [providers-page-harness-light](1667-providers-and-profiles/1667-providers-page-harness-light.png) | The same in the light theme |
+| [providers-page-direct-dark](1667-providers-and-profiles/1667-providers-page-direct-dark.png) | A direct connection selected |
+| [providers-page-custom-dark](1667-providers-and-profiles/1667-providers-page-custom-dark.png) | A custom endpoint selected |
+| [providers-page-empty-dark](1667-providers-and-profiles/1667-providers-page-empty-dark.png) | No providers yet |
+| [add-provider-1-provider](1667-providers-and-profiles/1667-add-provider-1-provider.png) | Add Provider step 1: pick a harness or a direct connection |
+| [add-provider-2-name](1667-providers-and-profiles/1667-add-provider-2-name.png) | Step 2: name it |
+| [add-provider-3-connect-harness](1667-providers-and-profiles/1667-add-provider-3-connect-harness.png) | Step 3 for a harness: ACP command, arguments, environment |
+| [add-provider-3-connect-direct](1667-providers-and-profiles/1667-add-provider-3-connect-direct.png) | Step 3 for an API key connection |
+| [add-provider-3-connect-sign-in](1667-providers-and-profiles/1667-add-provider-3-connect-sign-in.png) | Step 3 for a sign-in connection |
+| [add-provider-3-connect-custom](1667-providers-and-profiles/1667-add-provider-3-connect-custom.png) | Step 3 for a custom endpoint |
+| [launch-team](1667-providers-and-profiles/1667-launch-team.png) | Launching a team with a Profile per member |
+| [launch-agent](1667-providers-and-profiles/1667-launch-agent.png) | Launching one agent with a Profile |
+| [phone-providers-dark](1667-providers-and-profiles/1667-phone-providers-dark.png) | Phone width: provider list and Profiles |
+| [phone-providers-light](1667-providers-and-profiles/1667-phone-providers-light.png) | The same in the light theme |
+| [phone-provider-custom](1667-providers-and-profiles/1667-phone-provider-custom.png) | Phone width: a custom endpoint's details |
+| [phone-provider-harness](1667-providers-and-profiles/1667-phone-provider-harness.png) | Phone width: a harness's details |
+
 ## Surfaces
 
 | Surface | Today | After |
