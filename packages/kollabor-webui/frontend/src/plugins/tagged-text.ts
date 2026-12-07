@@ -24,7 +24,12 @@ export function splitPluginTags(text: string, names: readonly string[]): TaggedT
   if (!openers.test(text)) {
     return [{ type: "text", text }];
   }
-  const masked = maskedRanges(text);
+  const canSkipMarkdownMasking = text.startsWith("<")
+    && !text.includes("\n")
+    && !text.includes("\r")
+    && !text.includes("`")
+    && !text.includes("\\");
+  const masked = canSkipMarkdownMasking ? [] : maskedRanges(text);
   let maskedCursor = 0;
   let hasUnmaskedOpener = false;
   for (const range of masked) {
@@ -51,9 +56,40 @@ export function splitPluginTags(text: string, names: readonly string[]): TaggedT
 }
 
 /** Pair open tags with closes in one pass: a close takes the nearest pending open of its name. Tags inside a masked range are ignored. */
-function pairTags(text: string, allowed: ReadonlySet<string>, masked: readonly Mask[]): Map<number, Open> {
-  const opens = new Map<number, Open>();
-  const pending = new Map<string, Open[]>();
+function pairTags(text: string, allowed: ReadonlySet<string>, masked: readonly Mask[]): [number, Open][] {
+  if (masked.length === 0 && allowed.size === 1) {
+    const name = allowed.values().next().value;
+    if (name) {
+      const openingTag = `<${name}>`;
+      const closingTag = `</${name}>`;
+      const closingIndex = text.indexOf(closingTag);
+      if (closingIndex !== -1 && text.indexOf(closingTag, closingIndex + closingTag.length) === -1) {
+        const openingIndex = text.lastIndexOf(openingTag, closingIndex);
+        return openingIndex === -1 ? [] : [[openingIndex, { name, close: closingIndex }]];
+      }
+      const pending: number[] = [];
+      const opens: [number, Open][] = [];
+      let cursor = 0;
+      while (cursor < text.length) {
+        const openingIndex = text.indexOf(openingTag, cursor);
+        const closingIndex = text.indexOf(closingTag, cursor);
+        if (closingIndex !== -1 && (openingIndex === -1 || closingIndex < openingIndex)) {
+          const openIndex = pending.pop();
+          if (openIndex !== undefined) opens.push([openIndex, { name, close: closingIndex }]);
+          cursor = closingIndex + closingTag.length;
+        } else if (openingIndex !== -1) {
+          pending.push(openingIndex);
+          cursor = openingIndex + openingTag.length;
+        } else {
+          break;
+        }
+      }
+      return opens.sort(([left], [right]) => left - right);
+    }
+  }
+
+  const opens: [number, Open][] = [];
+  const pending = new Map<string, number[]>();
   let mask = 0;
   for (const match of text.matchAll(TAG)) {
     const [, slash, name] = match;
@@ -62,17 +98,15 @@ function pairTags(text: string, allowed: ReadonlySet<string>, masked: readonly M
     while (mask < masked.length && masked[mask].end <= index) mask++;
     if (mask < masked.length && masked[mask].start <= index) continue;
     if (slash) {
-      const open = pending.get(name)?.pop();
-      if (open) open.close = index;
+      const openIndex = pending.get(name)?.pop();
+      if (openIndex !== undefined) opens.push([openIndex, { name, close: index }]);
       continue;
     }
-    const open: Open = { name, close: -1 };
-    opens.set(index, open);
     const stack = pending.get(name);
-    if (stack) stack.push(open);
-    else pending.set(name, [open]);
+    if (stack) stack.push(index);
+    else pending.set(name, [index]);
   }
-  return opens;
+  return opens.sort(([left], [right]) => left - right);
 }
 
 /** Ranges no tag may open or close in: code blocks, code spans and backslash escapes, in text order. */
