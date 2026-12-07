@@ -358,3 +358,36 @@ async def test_session_without_an_identity_says_its_pick_cannot_be_kept(engine):
     session.daemon.identity, session.requested_identity = "", None
     saved = (await pick(engine, first["session_id"], "m-two")).json()
     assert "no agent identity" in saved["pick_save_warning"]
+
+
+@pytest.mark.asyncio
+async def test_a_hand_picked_model_rides_on_the_start_and_is_kept(engine):
+    body = (await start(engine, model="m-two", effort="high", remember=True)).json()
+    # on the daemon's launch, so no turn (a mesh message included) can reach it on the profile's own model first
+    assert engine.spawned[-1] == {"profile": "alpha", "model": "m-two", "effort": "high"}
+    assert (body["model"], body["effort"]) == ("m-two", "high") and "error" not in body["pick_restore"]
+    assert FakeState.panel_calls == []  # nothing was applied after the start
+    assert list(stored().values()) == [{"profile": "alpha", "model": "m-two", "effort": "high"}]
+
+
+@pytest.mark.asyncio
+async def test_a_default_that_rides_on_the_start_is_not_kept(engine):
+    body = (await start(engine, model="m-two", effort="high")).json()  # a folder default: remember is off
+    assert engine.spawned[-1] == {"profile": "alpha", "model": "m-two", "effort": "high"}
+    assert "error" not in body["pick_restore"] and not agent_models.store_path().exists()
+
+
+@pytest.mark.asyncio
+async def test_a_hand_picked_harness_model_rides_on_the_start_in_the_environment(engine):
+    body = (await start(engine, profile="harness", model="opus-x", effort="max", remember=True)).json()
+    assert engine.spawned[-1] == {"profile": "harness", "model": "opus-x", "effort": "max", "harness": True}
+    assert "error" not in body["pick_restore"]
+    assert list(stored().values()) == [{"profile": "harness", "model": "opus-x", "effort": "max"}]
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_pick_the_daemon_ignored_is_reported_and_not_kept(engine):
+    FakeState.panel_ok = False  # the fake harness keeps its own default
+    body = (await start(engine, profile="harness", model="opus-x", effort="max", remember=True)).json()
+    assert "instead of the saved pick" in body["pick_restore"]["error"]
+    assert not agent_models.store_path().exists()

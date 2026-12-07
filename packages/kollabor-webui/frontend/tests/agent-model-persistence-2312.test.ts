@@ -78,10 +78,19 @@ describe("an agent that never ran starts on its folder's default (#2312, #957)",
   });
 });
 
+describe("a chosen model rides on the start, so no turn precedes it (#2312)", () => {
+  it("sends the model, effort and whether it was picked by hand with the create request", () => {
+    expect(app).toContain("model: start.model || undefined");
+    expect(app).toContain("effort: start.effort || undefined");
+    expect(app).toContain("remember: keptByHand || undefined");
+    expect(app).toContain("if (session.pick_save_warning) setError(session.pick_save_warning)");
+  });
+});
+
 describe("Try Again keeps what the user picked (#2312)", () => {
   it("a failed hand pick keeps on retry; a failed restore does not", () => {
     expect(app).toContain("remember: keptByHand");
-    expect(app).toMatch(/remember: false, \/\/ re-applying a saved pick/);
+    expect(app).toMatch(/remember: keptByHand, \/\/ a saved pick is already the agent's own/);
     expect(app).toContain("applyModelChoice(api, session, failed.pick, failed.remember)");
   });
 });

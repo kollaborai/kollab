@@ -72,3 +72,50 @@ async def test_the_harness_takes_the_pick_before_it_is_ready_for_a_turn(tmp_path
     assert events.index("set model=opus-x") < events.index("set effort=max") < events.index("ready")
     assert [o["currentValue"] for o in live] == ["opus-x", "max"]
     assert orchestrator.restore_notices == []
+
+
+class RecordingOrchestrator:
+    """Stands in for the ACP orchestrator: records how the daemon starts the harness."""
+
+    starts: list = []
+
+    def __init__(self, *_args, **_kwargs):
+        self._session_options = {}
+
+    async def start(self, profile, **kwargs):
+        RecordingOrchestrator.starts.append((profile.name, dict(self._session_options), kwargs))
+
+
+async def start_daemon_harness(monkeypatch, picked: str):
+    from kollabor.llm import acp_orchestrator as orchestrator_module
+
+    RecordingOrchestrator.starts = []
+    monkeypatch.setattr(orchestrator_module, "ACPOrchestrator", RecordingOrchestrator)
+    if picked:
+        monkeypatch.setenv("KOLLAB_ACP_LAUNCH_PICK", picked)
+    else:
+        monkeypatch.delenv("KOLLAB_ACP_LAUNCH_PICK", raising=False)
+    app = TerminalLLMChat.__new__(TerminalLLMChat)
+    app._attach_to = None
+    app.acp_orchestrator = None
+    app.args = SimpleNamespace(as_identity="citrine")
+    app.profile_manager = SimpleNamespace(get_active_profile=lambda: SimpleNamespace(name="harness", provider="acp"))
+    app.event_bus = SimpleNamespace(get_service=lambda name: None, register_service=lambda *a, **k: None)
+    app._acp_permission_decider = None
+    app._startup_acp_loadout = ("harness", "loadout-model", "max")  # the startup loadout names this same harness
+    await app._initialize_acp_orchestrator()
+    return RecordingOrchestrator.starts[0]
+
+
+@pytest.mark.asyncio
+async def test_a_handed_over_pick_outranks_the_startup_loadout(monkeypatch):
+    pick = json.dumps({"profile": "harness", "model": "opus-x", "effort": "high"})
+    name, options, kwargs = await start_daemon_harness(monkeypatch, pick)
+    # the loadout would clear the session's options and start the harness on a model nobody picked for this agent
+    assert (name, options, kwargs) == ("harness", {"harness": {"model": "opus-x", "effort": "high"}}, {})
+
+
+@pytest.mark.asyncio
+async def test_without_a_pick_the_startup_loadout_still_applies(monkeypatch):
+    name, options, kwargs = await start_daemon_harness(monkeypatch, "")
+    assert kwargs == {"loadout": ("loadout-model", "max")} and options == {}
