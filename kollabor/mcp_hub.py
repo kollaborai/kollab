@@ -11,10 +11,7 @@ import anyio
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
-    CallToolRequestParams,
     CallToolResult,
-    ListToolsResult,
-    PaginatedRequestParams,
     TextContent,
     Tool,
 )
@@ -126,32 +123,26 @@ def build_hub_server(
     binding: Callable[[], dict[str, Any] | None | Any] = _binding_from_socket,
     call: Callable[..., Any] = _call_socket,
 ) -> Server:
-    async def list_tools(
-        _context: Any, _params: PaginatedRequestParams | None
-    ) -> ListToolsResult:
-        return ListToolsResult(tools=_tools())
+    server = Server("kollab-hub", version="1")
 
-    async def call_tool(
-        _context: Any, params: CallToolRequestParams
-    ) -> CallToolResult:
+    @server.list_tools()
+    async def list_tools() -> list[Tool]:
+        return _tools()
+
+    @server.call_tool()
+    async def call_tool(name: str, arguments: dict[str, Any] | None) -> CallToolResult:
         parent = await _require_binding(binding)
-        name = params.name
         if name not in {tool.name for tool in _tools()}:
             raise ValueError(f"unknown tool: {name}")
         if name == "hub_status":
             payload = parent.get("roster", parent) if isinstance(parent, dict) else status()
         else:
-            payload = await call(name, params.arguments or {})
+            payload = await call(name, arguments or {})
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(payload, separators=(",", ":")))]
         )
 
-    return Server(
-        "kollab-hub",
-        version="1",
-        on_list_tools=list_tools,
-        on_call_tool=call_tool,
-    )
+    return server
 
 
 async def serve_hub_status(
