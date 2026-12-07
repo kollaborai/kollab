@@ -116,19 +116,25 @@ def _own_devices(root: Path) -> Dict[str, set]:
     """Each network's device names for this computer's folders, by network id (#2299).
 
     Every folder on a network has its own device name there, kept in its
-    ``workspaces/<digest>/networks/<slug>/state.json``. This engine runs all of
-    this computer's folders, so their agents are the sidebar's local rows. A
-    folder that turned its network off is not on it and names nothing.
+    ``workspaces/<digest>/networks/<slug>/state.json``. A folder that joined
+    through this computer keeps that state under ``networks/unjoined/``, so
+    folders match by the network's ``room``; a network id finds its room in the
+    state filed under that id. This engine runs all of this computer's folders,
+    so their agents are the sidebar's local rows. A folder that turned its
+    network off is not on it and names nothing.
     """
-    names: Dict[str, set] = {}
+    room_of: Dict[str, str] = {}
+    names_in: Dict[str, set] = {}
     for path in root.glob(f"workspaces/*/networks/*/{STATE_NAME}"):
         state = _read_json(path)
-        if not isinstance(state, dict) or state.get("enabled") is False:
+        room = state.get("room") if isinstance(state, dict) else None
+        if not isinstance(room, str) or not room:
             continue
+        room_of.setdefault(path.parent.name, room)
         name = state.get("device_name")
-        if isinstance(name, str) and name:
-            names.setdefault(path.parent.name, set()).add(name)
-    return names
+        if state.get("enabled") is not False and isinstance(name, str) and name:
+            names_in.setdefault(room, set()).add(name)
+    return {slug: names_in.get(room, set()) for slug, room in room_of.items()}
 
 
 def _network_block(slug: str, origin: str, name: str) -> Dict[str, Any]:
