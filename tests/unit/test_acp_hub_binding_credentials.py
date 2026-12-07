@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.shared.exceptions import MCPError
 
 from kollabor.llm import acp_orchestrator as mod
 from kollabor.llm.acp_bridge import ACPProfile
@@ -76,8 +77,12 @@ async def _hub_child(entry):
 
 
 async def _authorized(session) -> bool:
-    result = await session.call_tool("hub_status", {})
-    return not result.isError and "parent" in result.content[0].text
+    try:
+        result = await session.call_tool("hub_status", {})
+    except MCPError as error:
+        assert "stale or unavailable ACP hub binding" in str(error)
+        return False
+    return not result.is_error and "parent" in result.content[0].text
 
 
 @pytest.mark.asyncio
