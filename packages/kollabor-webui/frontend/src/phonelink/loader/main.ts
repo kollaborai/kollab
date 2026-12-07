@@ -334,7 +334,7 @@ async function storeMain() {
     const fingerprint = await hostFingerprint(identity.host);
     let running = false;
     const phoneTransport = new PhoneTransport(identity, (state, code) => {
-      if (!running || failed) {
+      if (!running || failed || state === "approval") {
         screen(
           state === "approval"
             ? "Approve this phone in PhoneLink on your computer. Check that the codes match."
