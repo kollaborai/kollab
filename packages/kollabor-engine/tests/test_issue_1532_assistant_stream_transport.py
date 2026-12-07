@@ -2,35 +2,33 @@
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 import pytest
-from assistant_stream.serialization.assistant_transport import AssistantTransportResponse
 from kollabor_engine.routes import messages
 
 
 @pytest.mark.asyncio
-async def test_protocol_chunks_encode_as_assistant_transport_frames() -> None:
+async def test_protocol_chunks_use_python_field_names_for_transport() -> None:
     async def source():
         yield SimpleNamespace(type="text-delta", text_delta="reply")
 
-    stream = messages._assistant_protocol_stream(source(), {"completed": False})
-    response = AssistantTransportResponse(stream)
-    body = [
-        item.decode() if isinstance(item, bytes) else item
-        async for item in response.body_iterator
-    ]
-    frames = [
-        json.loads(line.removeprefix("data: "))
-        for chunk in body
-        for line in chunk.splitlines()
-        if line.startswith("data: {")
+    chunks = [
+        chunk
+        async for chunk in messages._assistant_protocol_stream(
+            source(),
+            {
+                "completed": True,
+                "usage": {
+                    "inputTokens": 2,
+                    "outputTokens": 1,
+                    "stopReason": "end_turn",
+                },
+            },
+        )
     ]
 
-    assert [frame["type"] for frame in frames] == [
-        "part-start",
-        "text-delta",
-        "part-finish",
-    ]
-    assert frames[1] == {"type": "text-delta", "path": [0], "textDelta": "reply"}
+    text_chunk = next(chunk for chunk in chunks if chunk.type == "text-delta")
+    finish_chunk = next(chunk for chunk in chunks if chunk.type == "message-finish")
+    assert text_chunk.text_delta == "reply"
+    assert finish_chunk.finish_reason == "stop"
