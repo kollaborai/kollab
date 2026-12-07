@@ -192,8 +192,8 @@ async def _warm_model_choices() -> None:
 @asynccontextmanager
 async def _engine_lifespan(app: FastAPI):
     """Reown WebUI agents at startup; detach only those agents at shutdown."""
-    from kollabor_ai.profile_manager import ProfileManager
     from kollabor_ai.jobs import migrate_legacy_keys
+    from kollabor_ai.profile_manager import ProfileManager
     from kollabor_config.config_utils import get_global_config_path
     from kollabor_config.service import ConfigService
 

@@ -193,7 +193,8 @@ class ModelFallbackPlugin(BasePlugin):
         )
         if target_model and failing == target_model:
             self._say(
-                f"{failing} {REASONS[kind]}, and fallback Profile {loadout.name} uses the same model. Staying on this model.",
+                f"{failing} {REASONS[kind]}, and fallback Profile {loadout.name} "
+                "uses the same model. Staying on this model.",
                 reason=kind, failed_model=failing, loadout=loadout.name,
             )
             return

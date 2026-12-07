@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException
 
-from kollabor_ai.jobs import JOBS, clear_profile, get_jobs, set_job
+from kollabor_ai.jobs import JOBS, get_jobs, set_job
 from kollabor_ai.loadout_manager import Loadout, LoadoutManager
 
 router = APIRouter(tags=["loadouts"])
@@ -122,7 +122,11 @@ async def create_loadout(body: Any = Body(...)) -> dict[str, Any]:
         threshold = data.get("compaction_threshold_k")
         if temperature is not None and (isinstance(temperature, bool) or not isinstance(temperature, (int, float))):
             raise _field_error("temperature", "Must be a number")
-        if max_tokens is not None and (isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1):
+        if max_tokens is not None and (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or max_tokens < 1
+        ):
             raise _field_error("max_tokens", "Must be a positive integer")
         if threshold is not None and (isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 1):
             raise _field_error("compaction_threshold_k", "Must be a positive integer")
