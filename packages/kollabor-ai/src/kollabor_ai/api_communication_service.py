@@ -17,6 +17,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from kollabor_config.plugin_runs import guard_from_env
+
 from kollabor_ai.conversation_logger import utc_stamp
 from kollabor_ai.generated_image_artifacts import (
     GeneratedImageArtifactStore,
@@ -782,7 +784,23 @@ class APICommunicationService:
         )
 
     @guard_goal_image_diagnostics
-    async def call_llm(
+    async def call_llm(self, *args: Any, **kwargs: Any) -> str:
+        """Make a provider request, inside a plugin run's time and token limits."""
+        guard = guard_from_env()
+        if guard is None:
+            return await self._call_llm(*args, **kwargs)
+        left = guard.check()
+        self.last_token_usage = {}
+        try:
+            return await asyncio.wait_for(self._call_llm(*args, **kwargs), left)
+        except TimeoutError:
+            guard.check()  # raises, and records `timeout`, when it was ours
+            raise
+        finally:
+            usage = self.last_token_usage or {}
+            guard.add(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
+
+    async def _call_llm(
         self,
         conversation_history: List[Dict[str, Any]],
         streaming_callback=None,
