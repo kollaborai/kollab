@@ -221,3 +221,36 @@ async def test_put_jobs_names_unknown_profile_field_and_unknown_job(api):
     assert "default.fallback" in str(missing.json()["detail"])
     assert unknown_job.status_code == 400
     assert "research" in str(unknown_job.json()["detail"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["post", "put"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("max_tokens", -1),
+        ("max_tokens", 0),
+        ("max_tokens", True),
+        ("max_tokens", 1.5),
+        ("temperature", "hot"),
+        ("temperature", True),
+        ("compaction_threshold_k", 0),
+        ("compaction_threshold_k", "8"),
+    ],
+)
+async def test_loadout_writes_reject_invalid_numbers(api, method, field, value):
+    client, _, _ = api
+
+    if method == "post":
+        response = await client.post(
+            "/loadouts",
+            json={"name": "numbers", "provider_profile": "primary", "model": "gpt", field: value},
+        )
+    else:
+        response = await client.put("/loadouts/existing", json={field: value})
+    rows = {row["name"]: row for row in (await client.get("/loadouts")).json()["loadouts"]}
+
+    assert response.status_code == 400
+    assert field in str(response.json()["detail"])
+    assert "numbers" not in rows
+    assert rows["existing"][field] != value
