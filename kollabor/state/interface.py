@@ -195,6 +195,10 @@ class StateService(Protocol):
         """Return the full profile registry with the active one marked."""
         ...
 
+    async def list_model_choices(self, refresh: bool = False) -> dict[str, Any]:
+        """The web UI model picker's rows for this daemon's own profiles (#2296)."""
+        ...
+
     # === Permissions ===
 
     async def get_permission_state(self) -> PermissionSnapshot:

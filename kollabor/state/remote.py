@@ -325,6 +325,13 @@ class RemoteStateService(StateService):
             )
         return ProfileListSnapshot.from_dict(result)
 
+    async def list_model_choices(self, refresh: bool = False) -> dict[str, Any]:
+        """The daemon's own model picker rows (#2296), as ``GET /profiles/choices`` sends them."""
+        result = await self._rpc.call("state.list_model_choices", {"refresh": bool(refresh)}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"state.list_model_choices expected dict, got {type(result).__name__}")
+        return result
+
     # === Permissions ===
 
     async def get_permission_state(self) -> PermissionSnapshot:

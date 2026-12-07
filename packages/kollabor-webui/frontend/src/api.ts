@@ -1820,10 +1820,15 @@ export class EngineApi {
 
   /**
    * Choices for `workspace`'s own profiles and loadouts (empty: the engine's folder). `refresh` is the picker's
-   * Retry: the engine probes the harnesses whose list is incomplete again.
+   * Retry: the engine probes the harnesses whose list is incomplete again. `session` is an agent on another
+   * computer: its own daemon lists the choices (#2296).
    */
-  listModelChoices(workspace = "", refresh = false) {
-    const query = [workspace ? `workspace=${encodeURIComponent(workspace)}` : "", refresh ? "refresh=true" : ""]
+  listModelChoices(workspace = "", refresh = false, session = "") {
+    const query = [
+      workspace ? `workspace=${encodeURIComponent(workspace)}` : "",
+      refresh ? "refresh=true" : "",
+      session ? `session=${encodeURIComponent(session)}` : "",
+    ]
       .filter(Boolean)
       .join("&");
     return this.json<{

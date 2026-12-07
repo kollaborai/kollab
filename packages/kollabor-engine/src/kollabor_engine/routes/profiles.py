@@ -518,8 +518,11 @@ async def _discover_on_request(manager: Any, profiles: list) -> dict:
     return discovered
 
 
+_Session = Annotated[str, Query(description="A session on another computer: its own daemon lists the choices")]
+
+
 @router.get("/choices")
-async def list_choices(workspace: _Workspace = "", refresh: bool = False):
+async def list_choices(workspace: _Workspace = "", refresh: bool = False, session: _Session = ""):
     """Every provider profile x model x effort to start or switch a session
     on, for the web UI's searchable model picker, for ``workspace``'s own
     profiles (empty is the engine's folder; saved loadouts are not rows, so
@@ -529,9 +532,12 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     (``kollabor.llm.acp_discovery``): the answer is immediate and never waits
     for a harness. A harness not learned yet reads as "loading" (``more``),
     and the page asks again. ``refresh`` (the picker's Retry) probes again the
-    profiles whose list is incomplete."""
+    profiles whose list is incomplete. ``session`` names an agent on another
+    computer: its daemon answers, and ``workspace`` is not read here (#2296)."""
     from kollabor.llm import acp_discovery
 
+    if session.strip():
+        return await _remote_choices(session.strip(), refresh)
     manager = _picker_manager(workspace)
     profiles = manager.provider_profiles()
 
@@ -556,16 +562,26 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     else:
         discovered = await _discover_on_request(manager, profiles)
 
-    acp_options = {name: outcome.options for name, outcome in discovered.items()}
-    discovery = {
-        name: {
-            "status": outcome.status,
-            "more": outcome.more,
-            **({"message": outcome.message} if outcome.message else {}),
-        }
-        for name, outcome in discovered.items()
-    }
-    return {"choices": manager.list_choices(acp_options), "discovery": discovery}
+    return acp_discovery.picker_answer(manager, discovered)
+
+
+async def _remote_choices(session_id: str, refresh: bool) -> dict:
+    """The choices of a session on another computer, from its own daemon (#2296).
+
+    Its folder is a path on that computer, and a pick is resolved there
+    (``state.set_active_profile``), so this computer's profiles are not its list."""
+    from ..server import get_session_registry
+
+    session = get_session_registry().get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.alive:
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    try:
+        return await session.state.list_model_choices(refresh=refresh)
+    except Exception as exc:  # noqa: BLE001 - an older or unreachable daemon: the picker offers Retry
+        logger.warning("model picker: the other computer sent no choices: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The other computer did not send its models.") from exc
 
 
 @router.get("/{name}")

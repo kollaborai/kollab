@@ -587,7 +587,8 @@ export function SessionPanel({
       <div className="flex min-w-0 flex-col gap-0.5">
         <ModelPicker
           api={api}
-          profiles={profiles}
+          // An agent on another computer resolves picks against that computer's profiles, not these (#2296).
+          profiles={session.device ? [] : profiles}
           value={{
             profile: session.profile || profiles[0]?.name || "default",
             model: session.model || "",
@@ -599,6 +600,7 @@ export function SessionPanel({
           icon={<CpuFilled className="size-3.5" />}
           className={ROW}
           folder={session.workspace || ""}
+          session={session.device ? session.session_id : ""}
           wrapTrigger={(trigger, pickerOpen) => (
             <MenuHoverCard card={MENU_CARDS.model} off={pickerOpen}>
               {trigger}
