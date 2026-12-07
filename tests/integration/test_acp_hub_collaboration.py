@@ -98,7 +98,7 @@ class HubPeer:
     async def call(self, name, arguments):
         self.call_tasks.add(asyncio.current_task())
         response = await asyncio.wait_for(self.session.call_tool(name, arguments), 5)
-        if response.is_error:
+        if response.isError:
             raise ValueError(response.content[0].text)
         return json.loads(response.content[0].text)
 
