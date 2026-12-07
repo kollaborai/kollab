@@ -3278,6 +3278,8 @@ class ProfileManager:
         supports_tools: Optional[bool] = None,
         description: Optional[str] = None,
         effort: Optional[str] = None,
+        command: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
         save_to_config: bool = False,
         timeout: Optional[int] = None,
         top_p: Optional[float] = None,
@@ -3299,6 +3301,8 @@ class ProfileManager:
             supports_tools: Enable tool/function calling
             description: Profile description
             effort: Reasoning effort level ("" clears it)
+            command: ACP executable and argument list
+            env: ACP environment values
             save_to_config: Whether to persist changes to config file
             timeout: Request timeout in seconds (0 = provider default)
             top_p: Nucleus sampling
@@ -3313,6 +3317,16 @@ class ProfileManager:
             return False
 
         profile = self._profiles[original_name]
+        target_provider = provider if provider is not None else profile.provider
+        if command is not None and target_provider != "acp":
+            raise ValueError("command is only valid for ACP profiles")
+        if command is not None and (
+            not command
+            or any(not isinstance(item, str) or not item.strip() for item in command)
+        ):
+            raise ValueError("ACP command must be a non-empty list of strings")
+        if env is not None and target_provider != "acp":
+            raise ValueError("env is only valid for ACP profiles")
         if profile.is_provisioned and (
             (new_name is not None and new_name != original_name)
             or (provider is not None and provider != profile.provider)
@@ -3369,6 +3383,10 @@ class ProfileManager:
             profile.streaming = streaming
         if extra_headers is not None:
             profile.extra_headers = extra_headers
+        if command is not None:
+            profile.command = tuple(command)
+        if env is not None:
+            profile.env = dict(env)
         profile.revision += 1
 
         # Handle rename

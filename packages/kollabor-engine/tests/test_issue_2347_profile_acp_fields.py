@@ -1,7 +1,5 @@
 """ACP command and environment fields on the /profiles API (#2347)."""
 
-import json
-
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -17,6 +15,7 @@ class _Manager(ProfileManager):
             "direct": LLMProfile(name="direct", provider="openai", model="gpt-test")
         }
         self._active_profile_name = "default"
+        self._invalid_profile_errors = {}
 
     def save_profile_values_to_config(self, profile):
         return True
@@ -46,6 +45,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
         json={
             "name": "harness",
             "provider": "acp",
+            "api_key": "profile-api-key-must-not-leak",
             "command": [
                 "codex-acp",
                 "--profile",
@@ -76,6 +76,8 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
     assert secret_env not in response.text
     assert "inline-key-must-not-leak" not in response.text
     assert "sk-live-key-must-not-leak" not in response.text
+    assert "profile-api-key-must-not-leak" not in response.text
+    assert "api_key" not in created
     assert manager.get_profile("harness").env == {"CODEX_HOME": secret_env}
 
     read_response = await client.get("/profiles/harness")
@@ -88,14 +90,33 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
         assert "sk-live-key-must-not-leak" not in returned.text
     assert read_response.json()["command"][2] == "work"
     assert read_response.json()["env_keys"] == ["CODEX_HOME"]
-    assert "env" not in json.dumps(read_response.json())
-    assert "env" not in json.dumps(listed_response.json()["profiles"][0])
+    assert "env" not in read_response.json()
+    harness_row = next(
+        profile for profile in listed_response.json()["profiles"] if profile["name"] == "harness"
+    )
+    assert "env" not in harness_row
 
     update = await client.put(
-        "/profiles/harness", json={"command": ["codex-acp", "--profile", "review"]}
+        "/profiles/harness",
+        json={
+            "command": [
+                "codex-acp",
+                "--profile",
+                "review",
+                "--token",
+                "••••••••",
+            ]
+        },
     )
     assert update.status_code == 200, update.text
-    assert update.json()["command"] == ["codex-acp", "--profile", "review"]
+    assert update.json()["command"] == [
+        "codex-acp",
+        "--profile",
+        "review",
+        "--token",
+        "••••••••",
+    ]
+    assert manager.get_profile("harness").command[4] == secret_argument
     assert manager.get_profile("harness").env == {"CODEX_HOME": secret_env}
 
 

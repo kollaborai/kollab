@@ -157,6 +157,12 @@ class CreateProfileRequest(BaseModel):
         description="Copy an eligible stored profile; hidden fields are copied server-side.",
     )
     api_key: str = Field(default="", description="API key (optional, can use env vars)")
+    command: Optional[list[str]] = Field(
+        default=None, description="ACP executable and arguments"
+    )
+    env: Dict[str, str] = Field(
+        default_factory=dict, description="ACP environment variable values"
+    )
     base_url: str = Field(default="", description="Custom endpoint URL")
     temperature: float = Field(
         default=0.7, ge=0.0, le=2.0, description="Sampling temperature"
@@ -195,6 +201,8 @@ class UpdateProfileRequest(BaseModel):
     provider: Optional[str] = Field(default=None, min_length=1)
     model: Optional[str] = None
     api_key: Optional[str] = None
+    command: Optional[list[str]] = None
+    env: Optional[Dict[str, str]] = None
     base_url: Optional[str] = None
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(default=None, ge=1)
@@ -259,6 +267,76 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
     return basename
 
 
+_REDACTED_ACP_ARGUMENT = "••••••••"
+_ACP_SECRET_FLAGS = frozenset(
+    {"token", "api-key", "api-token", "password", "secret", "key"}
+)
+_ACP_KEY_PREFIXES = (
+    "sk-",
+    "aiza",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+)
+
+
+def _redacted_acp_command(command: Any) -> list[str]:
+    """Keep launch arguments visible while removing values that look secret."""
+    if not isinstance(command, (list, tuple)):
+        return []
+
+    redacted: list[str] = []
+    redact_next = False
+    for raw_argument in command:
+        argument = str(raw_argument)
+        if redact_next:
+            redacted.append(_REDACTED_ACP_ARGUMENT)
+            redact_next = False
+            continue
+
+        flag, separator, _value = argument.partition("=")
+        normalized_flag = flag.removeprefix("--").lower().replace("_", "-")
+        if argument.startswith("--") and normalized_flag in _ACP_SECRET_FLAGS:
+            if separator:
+                redacted.append(f"{flag}={_REDACTED_ACP_ARGUMENT}")
+            else:
+                redacted.append(argument)
+                redact_next = True
+            continue
+
+        lowered = argument.lower()
+        if any(lowered.startswith(prefix) for prefix in _ACP_KEY_PREFIXES):
+            redacted.append(_REDACTED_ACP_ARGUMENT)
+        else:
+            redacted.append(argument)
+
+    return redacted
+
+
+def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str]:
+    """Keep existing secret arguments when an editor submits our mask marker."""
+    if not isinstance(existing, (list, tuple)):
+        return command
+    previous = list(existing)
+    previous_redacted = _redacted_acp_command(previous)
+    restored = list(command)
+    for index, argument in enumerate(restored):
+        if (
+            argument == _REDACTED_ACP_ARGUMENT
+            and index < len(previous)
+            and previous_redacted[index] == _REDACTED_ACP_ARGUMENT
+        ):
+            restored[index] = previous[index]
+    return restored
+
+
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     """Return profile metadata safe for list/get/create/update API responses."""
     result = profile.to_dict()
@@ -299,6 +377,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
 
     command = result.pop("command", None)
     if str(result.get("provider", "")).lower() == "acp":
+        result["command"] = _redacted_acp_command(command)
         result["acp_adapter"] = _safe_acp_adapter(command)
 
     base_url, has_hidden_data = redact_profile_endpoint(result.get("base_url"))
@@ -311,6 +390,34 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     for key in ("cwd", "workspace", "pass_env", "install_guidance"):
         result.pop(key, None)
     return result
+
+
+def _validate_acp_request_fields(body: Any, provider: str, *, creating: bool) -> None:
+    """Validate command/env fields against the selected profile provider."""
+    fields_set = body.model_fields_set
+    for field_name in ("command", "env"):
+        if field_name in fields_set and provider.lower() != "acp":
+            raise HTTPException(
+                status_code=400,
+                detail=f"{field_name} is only accepted for ACP providers",
+            )
+
+    command = body.command
+    if command is not None and (
+        not command
+        or any(not isinstance(argument, str) or not argument.strip() for argument in command)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="command must be a non-empty list of non-empty strings",
+        )
+    if creating and provider.lower() == "acp" and not command:
+        raise HTTPException(
+            status_code=400,
+            detail="command is required for ACP providers",
+        )
+    if "env" in fields_set and body.env is None:
+        raise HTTPException(status_code=400, detail="env must be a name-to-value object")
 
 
 class _DictConfig:
@@ -593,6 +700,12 @@ async def create_profile(body: CreateProfileRequest):
     if pm.get_profile(name):
         raise HTTPException(status_code=409, detail=f"Profile {name!r} already exists")
 
+    provider = (body.provider or "").strip()
+    if not provider and body.copy_from:
+        source_profile = pm.get_profile(body.copy_from)
+        provider = str(getattr(source_profile, "provider", "") or "")
+    _validate_acp_request_fields(body, provider, creating=True)
+
     if body.copy_from:
         overrides = {
             key: value
@@ -624,20 +737,15 @@ async def create_profile(body: CreateProfileRequest):
         model = (body.model or "").strip()
         if not provider:
             raise HTTPException(status_code=422, detail="Provider is required")
-        if provider == "acp":
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "ACP profiles require a non-empty command. Create the profile "
-                    "with its command in config, or copy a valid ACP profile."
-                ),
-            )
-        if not model:
+        is_acp = provider.lower() == "acp"
+        if not is_acp and not model:
             raise HTTPException(status_code=422, detail="Model is required")
         profile = LLMProfile(
             name=name,
             provider=provider,
             model=model,
+            command=tuple(body.command or ()) if is_acp else (),
+            env=dict(body.env) if is_acp else {},
             api_key=body.api_key,
             base_url=body.base_url,
             temperature=body.temperature,
@@ -685,13 +793,15 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
     target_provider = body.provider or profile.provider
+    _validate_acp_request_fields(body, target_provider, creating=False)
     target_model = body.model if body.model is not None else profile.model
-    if target_provider == "acp" and not profile.command:
+    resulting_command = body.command if body.command is not None else profile.command
+    if target_provider.lower() == "acp" and not resulting_command:
         raise HTTPException(
-            status_code=422,
-            detail="ACP profiles require a non-empty command; configure the command first",
+            status_code=400,
+            detail="command is required for ACP providers",
         )
-    if target_provider != "acp" and not str(target_model or "").strip():
+    if target_provider.lower() != "acp" and not str(target_model or "").strip():
         raise HTTPException(
             status_code=422,
             detail="A model is required for non-ACP profiles",
@@ -721,6 +831,12 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         kwargs["model"] = body.model
     if body.api_key is not None:
         kwargs["api_key"] = body.api_key
+    if body.command is not None:
+        kwargs["command"] = _restore_masked_acp_arguments(
+            body.command, profile.command
+        )
+    if body.env is not None:
+        kwargs["env"] = body.env
     if body.base_url is not None:
         kwargs["base_url"] = body.base_url
     if body.temperature is not None:
