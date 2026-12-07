@@ -95,6 +95,27 @@ def _locked_service_files(home: Path, plugin_id: str, services: dict):
             os.close(fd)
 
 
+def _save_secret(plugin_id: str, name: str) -> int:
+    """Put one granted secret in kollab's secret store. The value is never an argument, so no shell history."""
+    from getpass import getpass
+
+    from kollabor_ai.profile_manager import _keyring_set
+
+    from .services import _approved_service_root
+
+    home = Path.home() / ".kollab"
+    _, record = _approved_service_root(home, _read_registry(home / "plugins.json"), plugin_id)
+    if f"secret:{name}" not in record.get("granted", []):
+        raise ValueError(f"{plugin_id} was not granted a secret named {name}")
+    value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+    if not value:
+        raise ValueError("No value given; nothing saved")
+    if not _keyring_set(name, value):
+        raise ValueError("The secure store did not take the value")
+    print(f"Saved {name} for {plugin_id}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="kollab plugin")
     subparsers = parser.add_subparsers(dest="action", required=True)
@@ -117,6 +138,9 @@ def main(argv: list[str]) -> int:
     dev = subparsers.add_parser("dev", help="Attach a local development checkout")
     dev.add_argument("folder_or_off")
     dev.add_argument("plugin_id", nargs="?")
+    secret = subparsers.add_parser("secret", help="Save a secret a plugin was granted (asks, or reads stdin)")
+    secret.add_argument("plugin_id")
+    secret.add_argument("name")
     run = subparsers.add_parser("run-service", help=argparse.SUPPRESS)
     run.add_argument("plugin_id")
     run.add_argument("service")
@@ -126,6 +150,8 @@ def main(argv: list[str]) -> int:
         from .services import run_service
 
         return run_service(args.plugin_id, args.service, args.nonce)
+    if args.action == "secret":
+        return _save_secret(args.plugin_id, args.name)
     if args.action == "logs":
         if not _ID.fullmatch(args.plugin_id):
             raise ValueError("Invalid plugin id")
