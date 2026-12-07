@@ -18,6 +18,17 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
     expect(loader).toContain('style.href = "./dist/phonelink/app/phone-app.css";');
   });
 
+  it("waits for the packaged stylesheet before loading the app script", () => {
+    const storeMain = loader.match(
+      /async function storeMain\(\) \{([\s\S]*?)\n\}\n\nif \(__KOLLAB_STORE_BUILD__\)/,
+    )?.[1];
+    expect(storeMain).toBeTruthy();
+    const stylesheetReady = storeMain?.indexOf("style.onload =");
+    const appScript = storeMain?.indexOf('script.src = "./dist/phonelink/app/phone-app.js";');
+    expect(stylesheetReady).toBeGreaterThanOrEqual(0);
+    expect(appScript).toBeGreaterThan(stylesheetReady ?? -1);
+  });
+
   it("renders the session mark from bundled vector markup", () => {
     const html = renderToStaticMarkup(<KollabLogo glass />);
     expect(html).toContain("<svg");
