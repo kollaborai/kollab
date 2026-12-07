@@ -82,7 +82,7 @@ async def _launch(path: Path, run_id: str, session_id: str, spec: dict, env: dic
             session_id, profile=spec["loadout"], agent=spec["agent"],
             workspace=spec["folder"], base_env=env,
         )
-        plugin_runs.update_row(path, run_id, pid=handle.pid, started_at=handle.process_started_at)
+        plugin_runs.set_process(path, run_id, handle.pid, handle.process_started_at)
         # Detached: an engine shutdown or crash must leave the run going.
         await pool.detach(session_id)
         row = plugin_runs.read_row(path, run_id)
@@ -126,17 +126,31 @@ async def start_run(context, body: dict, *, used_today: int) -> dict:
     for row in _running(path):
         _settle(path, row)
     try:
+        limit = settings.get("max_concurrent_runs", DEFAULT_MAX_CONCURRENT) - _lingering(path)
         plugin_runs.add_row(path, {
             "run_id": run_id, "session_id": session_id, "status": "running",
             "plugin": (context.manifest or {}).get("name") or context.id,
             "created_at": time.time(), "deadline": time.time() + spec["timeout_s"],
             "max_tokens": spec["max_tokens"], "input": 0, "output": 0, "pid": 0,
             "started_at": None, "labels": spec["labels"], "brief": spec["brief"],
-        }, max_running=settings.get("max_concurrent_runs", DEFAULT_MAX_CONCURRENT))
+        }, max_running=limit)
     except plugin_runs.RunEnded as exc:
         raise Refused(str(exc), 429) from exc
     _starting[run_id] = asyncio.create_task(_launch(path, run_id, session_id, spec, env))
     return {"run_id": run_id, "session_id": session_id}
+
+
+def _lingering(path: Path) -> int:
+    """Stopped runs whose daemon is still alive: they keep their slot, and are signalled again after the grace."""
+    count = 0
+    for row in plugin_runs.all_rows(path):
+        pid = row.get("pid")
+        if row["status"] in {"running", "done"} or not pid or not _pid_matches_start_time(pid, row.get("started_at")):
+            continue
+        count += 1
+        if time.time() > row.get("finished_at", 0) + 90:
+            _stop_process(row)
+    return count
 
 
 def _running(path: Path) -> list[str]:

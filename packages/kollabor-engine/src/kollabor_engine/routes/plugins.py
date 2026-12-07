@@ -827,6 +827,7 @@ def _daily_usage(run: Path, date: str) -> dict:
 
 def _reconcile_finished_runs(run: Path) -> None:
     from ..daemon_pool import _pid_matches_start_time
+    from ..plugin_agent_runs import _starting
 
     with locked_file(run / "runs.json.lock", private=True):
         state = _read_usage_json(run / "runs.json", {"runs": []})
@@ -845,7 +846,9 @@ def _reconcile_finished_runs(run: Path) -> None:
                 raise ValueError("Invalid or duplicate plugin run id")
             seen.add(run_id)
             # A cancelled run's daemon may still report tokens: count it once it is gone.
-            if status == "running" or (row.get("pid") and _pid_matches_start_time(row["pid"], row.get("started_at"))):
+            pid = row.get("pid")
+            alive = pid and _pid_matches_start_time(pid, row.get("started_at"))
+            if status == "running" or run_id in _starting or alive:
                 continue
             if status not in {"done", "timeout", "capped", "failed", "cancelled"}:
                 raise ValueError("Invalid plugin run status")

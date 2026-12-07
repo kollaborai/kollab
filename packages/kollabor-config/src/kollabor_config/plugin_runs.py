@@ -67,6 +67,23 @@ def update_row(path: Path, run_id: str, **fields) -> None:
     _change(path, change)
 
 
+def all_rows(path: Path) -> list[dict]:
+    return _change(path, lambda rows: ([dict(r) for r in rows], False))
+
+
+def set_process(path: Path, run_id: str, pid: int, started_at) -> None:
+    """Record the daemon even on a run cancelled while it was starting."""
+
+    def change(rows):
+        for row in rows:
+            if row["run_id"] == run_id:
+                row["pid"], row["started_at"] = pid, started_at
+                return None, True
+        return None, False
+
+    _change(path, change)
+
+
 def finish_row(path: Path, run_id: str, status: str, **result) -> None:
     """Record how a run ended. The first end state wins."""
 
