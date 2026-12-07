@@ -1,5 +1,6 @@
 """Engine-owned hidden rows and ordering for the web UI sidebar."""
 
+import asyncio
 import logging
 from typing import Any, Dict, Set
 
@@ -18,28 +19,28 @@ SAVE_FAILED_HIDDEN = "Could not save hidden agents. Check that the Kollab data f
 SAVE_FAILED_ORDER = "The sidebar order file could not be written. Check that the Kollab data folder is writable."
 
 
-def _answer() -> Dict[str, Any]:
+async def _answer() -> Dict[str, Any]:
     """The entries clients show: those of daemons running now, plus the ones with no process."""
     rows = [session.to_dict() for session in get_session_registry().values()]
-    found = HubBridge().discover_sessions(use_cache=False)
+    found = await asyncio.to_thread(HubBridge().discover_sessions, use_cache=False)
     hidden_agents.stamp_instances(rows, found)
     live: Set[str] = {row["instance"] for row in rows} | {row["session_id"] for row in found}
     return {"hidden": hidden_agents.visible(live)}
 
 
-def _changed(change: Any) -> Dict[str, Any]:
+async def _changed(change: Any) -> Dict[str, Any]:
     try:
         change()
     except OSError as exc:
         logger.warning("Could not save hidden agents: %s", exc)
         raise HTTPException(status_code=500, detail=SAVE_FAILED_HIDDEN) from exc
-    return _answer()
+    return await _answer()
 
 
 @router.get("/hidden")
 async def get_hidden() -> Dict[str, Any]:
     """Every hidden row still in play, oldest first."""
-    return _answer()
+    return await _answer()
 
 
 @router.post("/hide")
@@ -48,7 +49,7 @@ async def hide_agent(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     entry = hidden_agents.parse_entry(body)
     if entry is None:
         raise HTTPException(status_code=400, detail="key and label are required text, each of bounded length")
-    return _changed(lambda: hidden_agents.hide(entry))
+    return await _changed(lambda: hidden_agents.hide(entry))
 
 
 @router.post("/unhide")
@@ -56,9 +57,9 @@ async def unhide_agent(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Show a row again: ``{key}``, or ``{all: true}`` for every row. Showing one that is not hidden is not an error."""
     key = body.get("key")
     if body.get("all") is True and key is None:
-        return _changed(hidden_agents.show_all)
+        return await _changed(hidden_agents.show_all)
     if isinstance(key, str) and key and body.get("all") is None:
-        return _changed(lambda: hidden_agents.show(key))
+        return await _changed(lambda: hidden_agents.show(key))
     raise HTTPException(status_code=400, detail="send either a key or all: true")
 
 

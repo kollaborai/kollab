@@ -917,7 +917,7 @@ async def list_sessions():
     """
     await _reap_dead_sessions(_handover_store)
     registry = get_session_registry()
-    found = HubBridge().discover_sessions(use_cache=False)
+    found = await asyncio.to_thread(HubBridge().discover_sessions, use_cache=False)
     # A terminal can switch conversations (/new, /resume): keep the name current.
     names = {row.get("session_id"): row.get("name") for row in found}
     for session in registry.values():

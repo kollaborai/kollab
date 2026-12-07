@@ -1,5 +1,6 @@
 """Agent identity pool routes for the web UI."""
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -423,9 +424,10 @@ async def list_agent_pool(
     """
     folder = folder_or_400(workspace)
     pool = pool_identities(folder)
+    live_agents = await asyncio.to_thread(_bridge.get_agents, use_cache=not refresh)
     live = [
         agent
-        for agent in _bridge.get_agents(use_cache=not refresh)
+        for agent in live_agents
         if isinstance(agent, dict) and agent.get("identity")
     ]
     in_folder = agents_in_folder(live, folder)

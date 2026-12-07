@@ -439,8 +439,11 @@ class EngineSession:
             raise ValueError("This agent is not connected to this engine.")
 
         bridge = HubBridge()
-        presence = bridge.get_agent_by_identity(
-            daemon.identity, use_cache=False, project=daemon.project or self.workspace
+        presence = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
         )
         if not presence:
             raise ValueError("This agent could not be found in the hub.")
@@ -466,8 +469,11 @@ class EngineSession:
         generation = AgentMessenger.shutdown_generation(agent_id, pid, started_at)
         if not generation:
             raise ValueError("This agent's identity could not be confirmed.")
-        current = bridge.get_agent_by_identity(
-            daemon.identity, use_cache=False, project=daemon.project or self.workspace
+        current = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
         )
         if not current or (
             current.get("agent_id") != agent_id
@@ -492,8 +498,11 @@ class EngineSession:
         if daemon.alive:
             raise ValueError("This agent did not shut down. Try again.")
 
-        current = bridge.get_agent_by_identity(
-            daemon.identity, use_cache=False, project=daemon.project or self.workspace
+        current = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
         )
         if current and (
             current.get("agent_id") != agent_id
