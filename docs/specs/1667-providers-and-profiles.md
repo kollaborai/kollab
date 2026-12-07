@@ -1,0 +1,169 @@
+# Providers and Profiles
+
+Issues: #1667 (design, web UI), #908 (terminal UI). Design: the approved canvas v6
+(Providers page, Add Provider in three steps, Profiles table with job cells, launch with a
+Profile per member). This spec covers the whole app: data, engine, web UI, terminal UI,
+launch flows and CLI flags.
+
+## Problem
+
+Model setup is split across three places that overlap. A "profile" today holds a connection
+together with a model and settings; a "loadout" is a preset of model and effort on top of a
+profile. The Settings dialog shows Loadouts, Model and Setup as separate areas, the terminal
+has `/llm`, `/loadout` and `/setup`, and the default, fallback and voice models are three
+unrelated settings in three places. People cannot tell which one decides the model a chat runs.
+
+## Goal and non-goals
+
+Goal: one model for the whole app.
+
+- **Provider**: a connection Kollab runs models on. Either a harness (an agent app started over
+  ACP: command, arguments, environment) or a direct connection on Kollab's own engine (Anthropic
+  API, OpenAI API, ChatGPT sign-in, OpenRouter, Gemini, Azure OpenAI, or a custom endpoint in the
+  OpenAI or Anthropic format).
+- **Profile**: a named pick of one provider's model and an effort.
+- **Jobs**: Default, Voice and Utility. Each job has one Profile in use and an optional fallback
+  Profile. One Profile can do several jobs.
+
+Non-goals: provider sign-in status, choosing which catalog models show, the "more providers"
+search, OpenCode and Antigravity tiles, and a folder per team member. Each is drawn as "not
+built yet" on the canvas and gets its own issue.
+
+## Value and priority
+
+Every new user meets this screen first: first-time setup opens Add Provider. It decides whether
+Kollab feels simple. Priority: next after the web UI refresh lanes.
+
+## User experience
+
+Settings > Providers (web) and `/providers` (terminal) show the provider list and the selected
+provider's details. Profiles sit under it as a table with a Default, a Voice and a Utility
+column; a cell reads Use, Fallback or a dash, and choosing it steps Use, then Fallback, then off.
+Add Provider is three steps: Provider, Name, Connect. When a job's Profile hits a usage limit, a
+rate limit or an expired sign-in, Kollab says so and offers that job's fallback; it never
+switches on its own. Launching an agent or a team picks a Profile per member.
+
+## Surfaces
+
+| Surface | Today | After |
+|---|---|---|
+| Data (`kollabor_ai`) | `LLMProfile` (connection + model), `Loadout` (preset), three job keys | Same records; UI words Provider and Profile; one `kollabor.llm.jobs` block |
+| Engine routes | `/profiles` (connections) | plus `/loadouts` CRUD and `/jobs` |
+| Web Settings | Loadouts, Model, Setup areas | one Providers area (custom component), Add Provider dialog |
+| Terminal | `/llm`, `/loadout`, `/ld`, `/model`, `/setup` panels | `/providers`, `/profiles` (alias `/llm`), `/setup` opens Add Provider; no "loadout" in any label |
+| Launch | one Profile for the whole launch | a Profile per member (web and terminal) |
+| CLI | `--profile` resolves profiles then loadouts | unchanged flag; help text says Profile |
+| Fallback plugin | suggests `plugins.model_fallback.loadout` | suggests the failing job's fallback |
+| Voice | `kollabor.voice.responder_model` | Voice job (Use and Fallback) |
+
+Internal names (`LoadoutManager`, `LLMProfile`, route paths) stay in this work; a later cleanup
+may rename them. No user-visible text says "loadout".
+
+## Contract
+
+Config, one block, values are Profile (loadout) names or empty:
+
+```json
+{"kollabor": {"llm": {"jobs": {
+  "default": {"use": "Sonnet High", "fallback": "Local Medium"},
+  "voice":   {"use": "Haiku Fast",  "fallback": "Voice Fast"},
+  "utility": {"use": "Haiku Fast",  "fallback": "Local Medium"}
+}}}}
+```
+
+`kollabor_ai.jobs` is the only reader and writer: `get_jobs(config) -> Jobs`,
+`set_job(config, job, use=..., fallback=..., level="global")`, `resolve(job) -> Loadout | None`
+(falls back to the Default job, then the provider's own model, when a job is unset). A Profile
+that is deleted is cleared from every job that named it in the same write.
+
+Engine routes (same auth as `/profiles`):
+
+- `GET /loadouts`, `POST /loadouts`, `PUT /loadouts/{name}`, `DELETE /loadouts/{name}`
+- `GET /jobs` -> `{"default": {"use", "fallback"}, "voice": {...}, "utility": {...}}`
+- `PUT /jobs` with any subset; 400 names the field when a Profile does not exist
+
+Migration, once, at config load: when `kollabor.llm.jobs` is missing, build it from
+`kollabor.llm.default_loadout`, `plugins.model_fallback.loadout` and
+`kollabor.voice.responder_model`, write it, and delete those three keys. The file is backed up
+first as `config.json.bak-1667`. Kollab has no users to keep old builds working for, so the old
+keys are not read again.
+
+## Configuration
+
+Only `kollabor.llm.jobs` is new. The three old keys above are removed by the migration.
+
+## Security and privacy
+
+API keys stay in the keyring path they use today; `/loadouts` and `/jobs` never return
+secrets. Harness environment values show masked, as today.
+
+## Scenarios
+
+1. New user: Settings opens Providers with "No Providers Yet" and Add Provider; after Connect,
+   the first Profile is created from the provider's first model and set as Default.
+2. Pick Sonnet High as Default and Haiku Fast as Voice and Utility; restart; the picks hold.
+3. Default hits a rate limit: the chat shows the notice with the Default fallback's name and a
+   switch action; nothing switches until it is chosen.
+4. Delete a Profile used as Voice fallback: the cell clears; Voice keeps its Use.
+5. Launch a team: the lead gets Opus Max, the members Haiku Fast; each member runs its own.
+6. Terminal: `/profiles` lists the same table with job marks; the same picks change both UIs.
+
+## Failure modes
+
+- Migration finds a key naming a Profile that no longer exists: that job stays empty and the
+  log says which key was dropped.
+- Two windows write jobs at once: last write wins per job; the panel re-reads after each action.
+- A harness Profile picked for Voice: refused with "Voice needs a direct connection" (harnesses
+  have no quick reply path).
+- A provider removed while Profiles use it: Remove lists those Profiles and asks to remove them
+  too, in one confirmation.
+
+## Decisions
+
+- Keep today's records and rename only the words people see; a code rename is a separate
+  cleanup.
+- One jobs block with a one-time migration instead of reading three old keys forever.
+- The web Providers area is its own component on engine routes (like Agent Types), because
+  the two-column layout and job cells do not fit the form, picker and wizard panel kinds. The
+  terminal keeps panels: Providers and Profiles are picker panels, Add Provider is a wizard.
+- Utility ships with its first real use (session titles and other short chores now sent to the
+  Default model). If no such chore exists, Utility waits for that lane instead of shipping as a
+  setting nothing reads.
+
+## Build plan
+
+Each lane is one worktree under `~/dev/kollab-wt/` off fresh `origin/main`, one branch, one
+draft PR, its own issue, tests red first.
+
+1. **Core** (`kollabor_ai.jobs`, migration, engine `/loadouts` and `/jobs`, readers of the three
+   old keys, fallback plugin per job). Python only. Lands first; everything else needs it.
+2. **Web Providers** (Settings area, Add Provider dialog, Profiles table; Loadouts, Model and
+   Setup areas removed from the menu). Frontend only.
+3. **Terminal** (`/providers`, `/profiles`, `/setup` as Add Provider, labels, `/loadout` and
+   `/ld` removed). `kollabor/panels`, `kollabor/commands`, `plugins/altview`.
+4. **Launch per member** (team and agent launch, web and terminal, hub).
+5. **Utility and Voice fallback** (first Utility use, Voice fallback offer).
+
+Lanes 2 to 5 run at once after lane 1 merges; they share no files except the web control
+inventory, which each regenerates.
+
+## Test plan
+
+Lane 1: unit tests for `jobs` (get, set, resolve, delete cascade), migration (each old key, a
+missing Profile, an existing jobs block left alone), the four routes, and the fallback plugin
+choosing the failing job's fallback. Lanes 2 and 4: vitest for each table and dialog state,
+screenshots at 1280, 820 and 390 in both themes. Lane 3: a tmux spec per panel.
+
+## Measuring success
+
+First-run setup to first chat without opening any other settings area; no "loadout" string in
+any rendered screen (a test greps the built web bundle and the terminal panel output).
+
+## Docs, site and changelog
+
+`docs/features/providers.md` replaces the loadout and setup pages; each lane adds its own
+`changes/<issue>.<section>.md`.
+
+## Open questions
+
+None blocking lane 1.
