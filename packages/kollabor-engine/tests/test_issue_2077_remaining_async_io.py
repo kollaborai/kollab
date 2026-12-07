@@ -79,3 +79,28 @@ async def test_outdated_agent_wait_does_not_block_event_loop(monkeypatch):
         handle, SimpleNamespace(request_status=status)
     ) is False
     assert observed and all(observed), "process liveness blocked event-loop callbacks"
+
+
+@pytest.mark.asyncio
+async def test_workspace_browse_folder_validation_does_not_block_event_loop(
+    monkeypatch, tmp_path
+):
+    from kollabor_engine.routes import workspaces
+
+    loop = asyncio.get_running_loop()
+    canary = threading.Event()
+    observed = []
+
+    def slow_lookup(*_args, **_kwargs):
+        threading.Event().wait(0.08)
+        observed.append((threading.current_thread() is threading.main_thread(), canary.is_set()))
+        return [{"project": str(tmp_path)}]
+
+    monkeypatch.setattr(hub_bridge.HubBridge, "get_agents", slow_lookup)
+    loop.call_later(0.01, canary.set)
+    result = await workspaces.browse(path=str(tmp_path))
+
+    assert result["path"] == str(tmp_path)
+    assert observed and all(not main_thread and responsive for main_thread, responsive in observed), (
+        "workspace browse blocked event-loop callbacks"
+    )
