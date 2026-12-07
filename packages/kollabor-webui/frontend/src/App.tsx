@@ -129,7 +129,7 @@ import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
-import { navigateToLearn } from "@/learn/catalog";
+import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";

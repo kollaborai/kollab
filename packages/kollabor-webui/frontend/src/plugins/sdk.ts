@@ -30,7 +30,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { FieldRenderer } from "@/components/panels/FieldRenderer";
-import { GemAvatar } from "@/components/gems/GemAvatar";
+import { LazyGemAvatar as GemAvatar } from "@/components/gems/LazyGemAvatar";
 import { describePluginError, logPluginFailure } from "./plugin-errors";
 import { copyText } from "@/phonelink/copy-link";
 import { nextNoticeKey, type Contributions } from "./registry";
