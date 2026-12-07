@@ -543,6 +543,31 @@
       ]
     },
     {
+      "name": "Records history pagination and refresh",
+      "controls": [
+        "Records tab",
+        "Search trajectory",
+        "Load Earlier",
+        "record detail expansion"
+      ],
+      "states": [
+        "initial 50-record page",
+        "cursor pagination",
+        "turn-completion refresh",
+        "overlapping page deduplication",
+        "successful tool output"
+      ],
+      "status": "automated",
+      "suites": [
+        "trajectory-records"
+      ],
+      "coverage": [
+        "tests/trajectory-view-2054-browser-acceptance.mjs",
+        "tests/trajectory-view-2054.test.tsx"
+      ],
+      "limitation": "The browser proof uses synthetic history and mocked APIs; live engine records are not covered."
+    },
+    {
       "name": "Settings and configuration panels",
       "controls": [
         "App Settings / Agent Settings switch",
