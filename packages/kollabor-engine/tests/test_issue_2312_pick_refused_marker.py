@@ -5,7 +5,7 @@ client retries on the profile's own only for that, never for an unrelated or amb
 import pytest
 from kollabor_engine import server  # type: ignore[import-not-found]
 from kollabor_engine.session import EngineSession  # type: ignore[import-not-found]
-from test_issue_2312_agent_model_persistence import engine, start  # noqa: F401  (the fixture and helper)
+from test_issue_2312_agent_model_persistence import FakeState, engine, start  # noqa: F401  (the fixture and helper)
 
 
 def failing(monkeypatch, exc):
@@ -40,3 +40,12 @@ async def test_a_failed_saved_pick_restore_is_not_marked(engine, monkeypatch):
     resp = await start(engine, restore_pick=True)
     assert resp.status_code == 503 and "pick_refused" not in resp.json()
     assert first["session_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_default_the_daemon_ignored_is_not_called_a_chosen_pick(engine):
+    FakeState.panel_ok = False  # the fake harness keeps its own default
+    # a folder default or Learn launch rides the create request but is not kept: remember is not sent
+    body = (await start(engine, profile="harness", model="opus-x", effort="max")).json()
+    assert "instead of the requested pick" in body["pick_restore"]["error"]
+    assert "chosen" not in body["pick_restore"]["error"]
