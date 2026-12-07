@@ -60,3 +60,25 @@ export function pickNotTaken(
     remember: keptByHand,
   };
 }
+
+/**
+ * Starts a session with its chosen model riding on the create request. If that start fails (a model or level the
+ * profile cannot launch with), the agent is started again on the profile's own, and `pickError` says why the pick
+ * was not taken, so the user gets a chat and a notice with Try Again instead of nothing. A saved-pick restore is
+ * never retried: it refuses on purpose rather than run a default. A failure that is not about the pick fails again
+ * and is raised as it was.
+ */
+export async function createWithPick(
+  create: (body: Record<string, unknown>) => Promise<Session>,
+  body: Record<string, unknown>,
+): Promise<{ session: Session; pickError?: string }> {
+  const carriesPick = Boolean(body.model || body.effort) && !body.restore_pick;
+  try {
+    return { session: await create(body) };
+  } catch (reason) {
+    if (!carriesPick) throw reason;
+    const { model: _model, effort: _effort, remember: _remember, ...plain } = body;
+    const session = await create(plain);
+    return { session, pickError: reason instanceof Error ? reason.message : String(reason) };
+  }
+}

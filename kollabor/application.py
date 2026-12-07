@@ -1559,7 +1559,11 @@ class TerminalLLMChat:
             loadout = getattr(self, "_startup_acp_loadout", None)
             # A pick the engine handed over (a saved or chosen model) outranks the startup loadout's: the loadout
             # would clear it and start the harness on what nobody picked for this agent (#2312).
-            picked = self._seed_acp_launch_pick(orchestrator, profile.name)
+            picked = self._seed_acp_launch_pick(
+                orchestrator,
+                profile.name,
+                (loadout[1], loadout[2]) if loadout and loadout[0] == profile.name else None,
+            )
             if loadout and loadout[0] == profile.name and not picked:
                 await orchestrator.start(profile, loadout=(loadout[1], loadout[2]))
             else:
@@ -1595,7 +1599,9 @@ class TerminalLLMChat:
         logger.info("ACP runner started for identity=%s profile=%s", identity, profile.name)
 
     @staticmethod
-    def _seed_acp_launch_pick(orchestrator: Any, profile_name: str) -> bool:
+    def _seed_acp_launch_pick(
+        orchestrator: Any, profile_name: str, loadout: tuple[str, str] | None = None
+    ) -> bool:
         """A harness refuses --model/--effort, so the engine hands a saved pick over in KOLLAB_ACP_LAUNCH_PICK (#2312).
         It becomes this session's options for the profile, which the harness takes while it starts, before it is
         ready for a turn: a mesh message cannot reach it on its default first. A refusal is announced as a restore
@@ -1611,6 +1617,12 @@ class TerminalLLMChat:
         if not isinstance(pick, dict) or pick.get("profile") != profile_name:
             return False  # picked for another profile: it is not this harness's
         options = {key: pick[key] for key in ("model", "effort") if isinstance(pick.get(key), str) and pick[key]}
+        if options and loadout:
+            # A pick that names only one of the two keeps the startup loadout's other one, as a launch flag would
+            # over a loadout (the explicit field wins, the rest is inherited): never silently the harness default.
+            for key, value in zip(("model", "effort"), loadout):
+                if value and key not in options:
+                    options[key] = value
         if options:
             orchestrator._session_options[profile_name] = options
         return bool(options)

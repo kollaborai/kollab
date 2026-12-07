@@ -122,7 +122,7 @@ import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
-import { createRequestPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
+import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { LearnDialog } from "@/components/learn/LearnDialog";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
@@ -1282,7 +1282,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       // ran starts on this folder's default (#957), as New Session does, and the engine says which it was.
       const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore));
       const keptByHand = !pick.restore && pickedByHandRef.current; // only a pick made in the form is the agent's own
-      const session = await api.createSession({
+      const created = await createWithPick((body) => api.createSession(body), {
         restore_pick: pick.restore || undefined,
         profile: start.profile || "default",
         // Pin what New Session shows. "default" is only a placeholder until
@@ -1299,8 +1299,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
         ...createRequestPick(start, keptByHand),
       });
+      const session = created.session;
       if (session.pick_save_warning) setError(session.pick_save_warning);
-      if (needsFallbackApply(start, session)) {
+      if (created.pickError) {
+        // The agent started on the profile's own: say why, and Try Again applies the chosen pick (#2312).
+        setPickFailure({
+          sessionId: session.session_id,
+          pick: start,
+          reason: created.pickError,
+          ran: runningKey(session),
+          retrying: false,
+          remember: keptByHand,
+        });
+      }
+      if (!created.pickError && needsFallbackApply(start, session)) {
         // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
         // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).

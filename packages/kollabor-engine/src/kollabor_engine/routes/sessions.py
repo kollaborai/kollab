@@ -606,7 +606,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
         remember_workspace(getattr(session, "workspace", None))
         restore = save_warning = None
         if launch:
-            restore = await _check_restored(session, launch, acp)
+            restore = await _check_restored(session, launch, acp, chosen=saved_pick is None)
             if saved_pick is None and body.remember and "error" not in restore:
                 save_warning = await _remember_confirmed(session, launch["profile"])
         return {
@@ -663,7 +663,9 @@ def _retired_model(profile: Any, model: str) -> bool:
     return model not in live and model in {name for name, _ in list_models_for_provider(provider, True)}
 
 
-async def _check_restored(session: Any, pick: Dict[str, str], harness: bool = False) -> Dict[str, str]:
+async def _check_restored(
+    session: Any, pick: Dict[str, str], harness: bool = False, chosen: bool = False
+) -> Dict[str, str]:
     """A daemon started on the saved pick (a native one on its command line, a harness one from its environment,
     applied before it was ready for a turn): read back what it runs. ``error`` says where it does not match, so
     the client shows it.
@@ -706,7 +708,8 @@ async def _check_restored(session: Any, pick: Dict[str, str], harness: bool = Fa
         if (saved and saved != have) or (name == "effort" and not saved and have and not harness)
     ]
     if wrong:
-        return {**pick, "error": f"{pick['profile']} kept " + " and ".join(wrong) + " instead of the saved pick."}
+        which = "chosen" if chosen else "saved"
+        return {**pick, "error": f"{pick['profile']} kept " + " and ".join(wrong) + f" instead of the {which} pick."}
     return pick
 
 
