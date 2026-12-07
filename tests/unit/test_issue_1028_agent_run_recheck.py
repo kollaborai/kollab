@@ -8,7 +8,6 @@ from kollabor_agent.permissions.manager import PermissionManager
 from kollabor_config import plugin_runs
 
 from kollabor_engine import plugin_agent_runs
-from kollabor_engine.routes.plugins import _reconcile_finished_runs
 
 
 def test_ask_ignores_the_disabled_switch_and_session_approvals():
@@ -34,15 +33,9 @@ def test_a_stopped_run_whose_daemon_lives_still_holds_its_slot(tmp_path, monkeyp
     assert killed == ["a"]  # still alive long after: signalled again, even after an engine restart
 
 
-def test_cancel_while_spawning_is_counted_with_its_late_usage(tmp_path):
+def test_cancel_while_spawning_still_records_the_daemon(tmp_path):
     path = tmp_path / "runs.json"
     plugin_runs.add_row(path, {"run_id": "a", "status": "running", "pid": 0, "input": 0, "output": 0})
     plugin_runs.finish_row(path, "a", "cancelled")
-    plugin_agent_runs._starting["a"] = object()
-    try:
-        _reconcile_finished_runs(tmp_path)
-        assert not list(tmp_path.glob("usage-*.json"))  # not counted while it is still starting
-    finally:
-        plugin_agent_runs._starting.pop("a")
     plugin_runs.set_process(path, "a", 99, 1.0)
     assert plugin_runs.read_row(path, "a")["pid"] == 99

@@ -63,6 +63,7 @@ def _settle(path: Path, run_id: str) -> dict | None:
     """The row, after marking a run whose daemon is gone or overdue."""
     row = plugin_runs.read_row(path, run_id)
     if row is None or row["status"] != "running":
+        _lingering(path)  # a stopped daemon that outlived an engine restart is signalled again here
         return row
     pid = row.get("pid")
     if time.time() > row["deadline"] + _END_GRACE_S:
@@ -89,6 +90,7 @@ async def _launch(path: Path, run_id: str, session_id: str, spec: dict, env: dic
         if row and row["status"] == "cancelled":
             _stop_process({"pid": handle.pid, "started_at": handle.process_started_at})
     except Exception as exc:
+        plugin_runs.set_process(path, run_id, 0, None)  # nothing will appear: the row is final
         logger.warning("plugin run %s failed to start: %s", run_id, type(exc).__name__)
         plugin_runs.finish_row(path, run_id, "failed", error=f"the agent did not start ({type(exc).__name__})")
     finally:
@@ -128,7 +130,7 @@ async def start_run(context, body: dict, *, used_today: int) -> dict:
     try:
         limit = settings.get("max_concurrent_runs", DEFAULT_MAX_CONCURRENT) - _lingering(path)
         plugin_runs.add_row(path, {
-            "run_id": run_id, "session_id": session_id, "status": "running",
+            "run_id": run_id, "session_id": session_id, "status": "running", "spawning": True,
             "plugin": (context.manifest or {}).get("name") or context.id,
             "created_at": time.time(), "deadline": time.time() + spec["timeout_s"],
             "max_tokens": spec["max_tokens"], "input": 0, "output": 0, "pid": 0,
@@ -145,7 +147,12 @@ def _lingering(path: Path) -> int:
     count = 0
     for row in plugin_runs.all_rows(path):
         pid = row.get("pid")
-        if row["status"] in {"running", "done"} or not pid or not _pid_matches_start_time(pid, row.get("started_at")):
+        if row["status"] in {"running", "done"}:
+            continue
+        if plugin_runs.spawning(row):
+            count += 1
+            continue
+        if not pid or not _pid_matches_start_time(pid, row.get("started_at")):
             continue
         count += 1
         if time.time() > row.get("finished_at", 0) + 90:

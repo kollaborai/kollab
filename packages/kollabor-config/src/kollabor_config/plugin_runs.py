@@ -67,6 +67,14 @@ def update_row(path: Path, run_id: str, **fields) -> None:
     _change(path, change)
 
 
+SPAWN_GRACE_S = 120
+
+
+def spawning(row: dict) -> bool:
+    """No daemon recorded yet, and it may still appear: the run is not final, whatever its status says."""
+    return bool(row.get("spawning")) and time.time() < row.get("created_at", 0) + SPAWN_GRACE_S
+
+
 def all_rows(path: Path) -> list[dict]:
     return _change(path, lambda rows: ([dict(r) for r in rows], False))
 
@@ -77,7 +85,7 @@ def set_process(path: Path, run_id: str, pid: int, started_at) -> None:
     def change(rows):
         for row in rows:
             if row["run_id"] == run_id:
-                row["pid"], row["started_at"] = pid, started_at
+                row["pid"], row["started_at"], row["spawning"] = pid, started_at, False
                 return None, True
         return None, False
 

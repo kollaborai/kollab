@@ -7,7 +7,9 @@ import os
 import queue
 import signal
 
-from kollabor_config.plugin_runs import RunEnded, guard_from_env
+import psutil
+
+from kollabor_config.plugin_runs import RunEnded, guard_from_env, set_process
 
 logger = logging.getLogger(__name__)
 _REQUEST_ID = "plugin-run"
@@ -64,6 +66,8 @@ async def drive(app) -> None:
     if guard is None:
         return
     try:
+        # The daemon records itself too, so a run stays stoppable if the engine exits while spawning it.
+        set_process(guard.path, guard.run_id, os.getpid(), psutil.Process().create_time())
         left = guard.check()
         brief = guard.row()["brief"]
         mode = "TRUST_ALL" if os.environ.get("KOLLAB_PLUGIN_RUN_APPROVAL") == "trust_all" else "CONFIRM_ALL"
