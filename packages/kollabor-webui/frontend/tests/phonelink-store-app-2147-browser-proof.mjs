@@ -84,12 +84,12 @@ try {
       hasTouch: false,
       captures: [
         { label: "desktop", width: 1280, height: 900 },
-        { label: "tablet", width: 820, height: 1180 },
+        { label: "820", width: 820, height: 1180 },
       ],
     },
     {
       hasTouch: true,
-      captures: [{ label: "phone", width: 390, height: 844 }],
+      captures: [{ label: "390", width: 390, height: 844 }],
     },
   ];
   for (const group of groups) {
@@ -116,15 +116,15 @@ try {
       page.on("pageerror", (error) => pageErrors.push(error.message));
       await page.goto(`http://127.0.0.1:${address.port}/index.html`, { waitUntil: "load" });
 
-      let appRendered = true;
+      let offlineScreenRendered = true;
       try {
         await page.waitForFunction(
-          () => document.querySelector("#root")?.innerText.includes("Start Session"),
+          () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Your computer is offline."),
           null,
           { timeout: 30000 },
         );
       } catch {
-        appRendered = false;
+        offlineScreenRendered = false;
       }
       for (const capture of group.captures) {
         await page.setViewportSize({ width: capture.width, height: capture.height });
@@ -134,8 +134,13 @@ try {
             children: element.childElementCount,
             text: element.innerText.trim(),
             bounds: element.getBoundingClientRect().toJSON(),
-            startSessionVisible: [...element.querySelectorAll("*")].some((child) => {
-              if (child.textContent.trim() !== "Start Session") return false;
+          }));
+          const offlineScreen = await page.locator("#kollab-phone-shell").evaluate((element) => ({
+            children: element.childElementCount,
+            text: element.innerText.trim(),
+            bounds: element.getBoundingClientRect().toJSON(),
+            visible: [...element.querySelectorAll("*")].some((child) => {
+              if (!child.textContent.includes("Your computer is offline.")) return false;
               const bounds = child.getBoundingClientRect();
               for (let current = child; current && current !== element.parentElement; current = current.parentElement) {
                 const style = getComputedStyle(current);
@@ -147,12 +152,13 @@ try {
           const key = `store-phone-${capture.label}-${theme}`;
           await page.screenshot({ path: path.join(screenshotDir, `${key}.png`), animations: "disabled" });
           assert.ok(
-            appRendered && root.children > 0 && root.startSessionVisible &&
-              root.bounds.width > 0 && root.bounds.height > 0,
-            `${key}: bundled phone app did not render visible content; root=${JSON.stringify(root)}; pageErrors=${JSON.stringify(pageErrors)}`,
+            offlineScreenRendered && root.children === 0 && offlineScreen.visible &&
+              offlineScreen.bounds.width > 0 && offlineScreen.bounds.height > 0 &&
+              !/invalid key|couldn't check for updates/i.test(`${root.text}\n${offlineScreen.text}`),
+            `${key}: store app did not show one clear offline screen; root=${JSON.stringify(root)}; offlineScreen=${JSON.stringify(offlineScreen)}; pageErrors=${JSON.stringify(pageErrors)}`,
           );
           assert.deepEqual(pageErrors, [], `${key}: bundled phone app raised a page error`);
-          console.log(`PASS ${key}: bundled app rendered its offline session screen.`);
+          console.log(`PASS ${key}: store app rendered its offline screen without mounting the session UI.`);
         }
       }
     } finally {

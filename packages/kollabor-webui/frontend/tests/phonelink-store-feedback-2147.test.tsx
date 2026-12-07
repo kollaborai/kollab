@@ -1,0 +1,56 @@
+import { readFileSync } from "node:fs";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { KollabLogo } from "../src/components/icons/kollab-logo";
+
+const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const app = source("../src/App.tsx");
+const appMain = source("../src/phonelink/app-main.tsx");
+const buildStore = source("../scripts/build-store.mjs");
+const loader = source("../src/phonelink/loader/main.ts");
+const browserProof = source("./phonelink-store-app-2147-browser-proof.mjs");
+
+describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
+  it("loads the app stylesheet from the packaged phone app", () => {
+    expect(appMain).toContain('import "@/styles.css";');
+    expect(buildStore).toContain('writeFileSync(path.join(appDir, "phone-app.css"), app.css);');
+    expect(loader).toContain('style.href = "./dist/phonelink/app/phone-app.css";');
+  });
+
+  it("renders the session mark from bundled vector markup", () => {
+    const html = renderToStaticMarkup(<KollabLogo glass />);
+    expect(html).toContain("<svg");
+    expect(html).toContain("<canvas");
+    expect(html).not.toMatch(/<img|\ssrc=/);
+  });
+
+  it("skips update checks and notices in store builds", () => {
+    const startupCheck = app.match(
+      /useEffect\(\(\) => \{\s*let active = true;\s*void api\.checkForUpdate\(\)[\s\S]*?\n  \}, \[\]\);/,
+    )?.[0];
+    expect(startupCheck).toBeTruthy();
+    expect(startupCheck).toMatch(/if\s*\(__KOLLAB_STORE_BUILD__\)\s*return/);
+    expect(app).toMatch(/\{!__KOLLAB_STORE_BUILD__ && \(updateStatus \|\| desktopUpdateProgress\) \?/);
+  });
+
+  it("keeps the app hidden while the store connection is offline", () => {
+    const storeMain = loader.match(
+      /async function storeMain\(\) \{([\s\S]*?)\n\}\n\nif \(__KOLLAB_STORE_BUILD__\)/,
+    )?.[1];
+    expect(storeMain).toBeTruthy();
+    expect(storeMain).toContain("Your computer is offline.");
+    expect(storeMain).toMatch(/root\.hidden = true/);
+    expect(storeMain).toMatch(/state === "offline"[\s\S]*?screen\(/);
+    expect(storeMain).toMatch(/state === "connected"[\s\S]*?loadApp\(\)/);
+  });
+
+  it("captures the offline view at desktop, 820px, and 390px in both themes", () => {
+    expect(browserProof).toContain('{ label: "desktop", width: 1280, height: 900 }');
+    expect(browserProof).toContain('{ label: "820", width: 820, height: 1180 }');
+    expect(browserProof).toContain('{ label: "390", width: 390, height: 844 }');
+    expect(browserProof).toContain('["dark", "light"]');
+    expect(browserProof).toContain("Your computer is offline.");
+    expect(browserProof).toContain("root.children === 0");
+  });
+});
