@@ -59,8 +59,23 @@ function savedCopy() {
   };
   const copy = {
     host: "computer.test",
-    manifest: { bundle: "b1", serial: 1, files: [] },
-    files: {},
+    manifest: {
+      protocol: "kollab-phonelink-app/1",
+      bundle: "c".repeat(64),
+      serial: 1,
+      host: "a".repeat(64),
+      signature: "b".repeat(128),
+      // The signed app lists a lazy chunk that has not been downloaded yet.
+      files: [
+        { name: "phone-app.js.gz", sha256: "0".repeat(64), size: 1 },
+        { name: "phone-app.css", sha256: "0".repeat(64), size: 1 },
+        { name: "CodeView-A1b2.js", sha256: "0".repeat(64), size: 1 },
+      ],
+    },
+    files: {
+      "phone-app.js.gz": new Uint8Array([1]),
+      "phone-app.css": new Uint8Array([2]),
+    },
   };
   const store = { get: () => request(copy), put: () => request(undefined) };
   return { open: () => request({ transaction: () => ({ objectStore: () => store }) }) };
@@ -85,6 +100,13 @@ beforeEach(() => {
   fake.relink = null;
   vi.stubGlobal("indexedDB", savedCopy());
   // The saved app never finishes starting here, so the reconnect bar stays on screen.
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:phone-app");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(document.head, "append").mockImplementation((...nodes) => {
+    for (const node of nodes) {
+      if (node instanceof Node && !(node instanceof HTMLScriptElement)) document.head.appendChild(node);
+    }
+  });
   vi.stubGlobal(
     "Blob",
     class {
@@ -98,6 +120,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
