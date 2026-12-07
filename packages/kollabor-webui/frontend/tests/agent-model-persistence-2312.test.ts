@@ -6,23 +6,26 @@ import { describe, expect, it } from "vitest";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = readFileSync(path.resolve(here, "../src/App.tsx"), "utf8");
 
-describe("sidebar Start restores the agent's last model pick (#2312)", () => {
-  it("starts an offline agent asking the engine to restore its pick, not on the form's pick", () => {
+// App wiring only: the rules themselves are exercised in pick-start-2312.test.ts and below.
+describe("App uses the pick helpers (#2312)", () => {
+  it("starts an offline agent asking the engine to restore its pick", () => {
     expect(app).toMatch(/restore:\s*true/);
     expect(app).toContain("restore_pick: pick.restore || undefined");
-    // a hand pick in the form is New Session's, never another agent's
     expect(app).toContain("startChoiceFor(folder, Boolean(pick.restore))");
-    expect(app).toContain("!forOfflineAgent && pickedByHandRef.current");
+    expect(app).toContain("pickedByHand: pickedByHandRef.current");
   });
 
-  it("shows the existing pick-failure notice when the pick could not be restored", () => {
-    expect(app).toMatch(/session\.pick_restore\?\.error/);
-    expect(app).toMatch(/setPickFailure\(\{\s*sessionId: session\.session_id/);
-    expect(app).toContain("lost.profile");
+  it("sends the pick with the create request, raises a notice for one not taken and retries with its own flag", () => {
+    expect(app).toContain("...createRequestPick(start, keptByHand)");
+    expect(app).toContain("needsFallbackApply(start, session)");
+    expect(app).toContain("pickNotTaken(session, keptByHand)");
+    expect(app).toContain("applyModelChoice(api, session, failed.pick, failed.remember)");
+    expect(app).toContain("applyModelChoice(api, session, pick, keptByHand)");
   });
 
   it("shows a pick that applied but could not be saved", () => {
     expect(app).toContain("if (updated.pick_save_warning) setError(updated.pick_save_warning)");
+    expect(app).toContain("if (session.pick_save_warning) setError(session.pick_save_warning)");
   });
 });
 
@@ -67,31 +70,6 @@ describe("which picks are kept for the agent (#2312)", async () => {
     (rig.api as { panelAction: unknown }).panelAction = async () => ({ ok: true, pick_save_warning: "not kept" });
     const shown = await applyModelChoice(rig.api, session, { ...choice, provider: "acp" });
     expect(shown.pick_save_warning).toBe("not kept");
-  });
-});
-
-describe("an agent that never ran starts on its folder's default (#2312, #957)", () => {
-  it("applies the folder's default only when the engine restored no saved pick, and never keeps it", () => {
-    expect(app).toContain("(start.model || start.effort) && !session.pick_restore");
-    expect(app).toContain("const keptByHand = !pick.restore && pickedByHandRef.current");
-    expect(app).toContain('profile: start.profile || "default"');
-  });
-});
-
-describe("a chosen model rides on the start, so no turn precedes it (#2312)", () => {
-  it("sends the model, effort and whether it was picked by hand with the create request", () => {
-    expect(app).toContain("model: start.model || undefined");
-    expect(app).toContain("effort: start.effort || undefined");
-    expect(app).toContain("remember: keptByHand || undefined");
-    expect(app).toContain("if (session.pick_save_warning) setError(session.pick_save_warning)");
-  });
-});
-
-describe("Try Again keeps what the user picked (#2312)", () => {
-  it("a failed hand pick keeps on retry; a failed restore does not", () => {
-    expect(app).toContain("remember: keptByHand");
-    expect(app).toMatch(/remember: keptByHand, \/\/ a saved pick is already the agent's own/);
-    expect(app).toContain("applyModelChoice(api, session, failed.pick, failed.remember)");
   });
 });
 

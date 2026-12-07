@@ -119,3 +119,55 @@ async def test_a_handed_over_pick_outranks_the_startup_loadout(monkeypatch):
 async def test_without_a_pick_the_startup_loadout_still_applies(monkeypatch):
     name, options, kwargs = await start_daemon_harness(monkeypatch, "")
     assert kwargs == {"loadout": ("loadout-model", "max")} and options == {}
+
+
+def harness_with(monkeypatch, tmp_path, *, refuse: bool = False, during_start=None):
+    """An orchestrator over a fake runner whose options the test can watch, refuse and interrupt."""
+    monkeypatch.setattr("kollabor_config.config_utils.get_project_data_dir", lambda: tmp_path / "data")
+    live = options()
+    events: list[str] = []
+
+    class Runner(FakeRunner):
+        def advertised_config_options(self):
+            return [dict(o) for o in live]
+
+        async def set_config_option(self, config_id, value):
+            if during_start is not None:
+                during_start()
+            if refuse:
+                raise RuntimeError(f"ACP config value is not advertised: {config_id}={value}")
+            next(o for o in live if o["id"] == config_id)["currentValue"] = value
+            return self.advertised_config_options()
+
+    monkeypatch.setattr(mod, "ACPRunner", Runner)
+    orchestrator = mod.ACPOrchestrator(Bus())
+    orchestrator._options_path = tmp_path / "options.json"
+    orchestrator._session_options["harness"] = {"model": "opus-x", "effort": "max"}
+    return orchestrator, live, events
+
+
+@pytest.mark.asyncio
+async def test_a_refused_handed_over_pick_is_announced_and_leaves_the_harness_on_its_own(tmp_path, monkeypatch):
+    orchestrator, live, _ = harness_with(monkeypatch, tmp_path, refuse=True)
+    await orchestrator.start(LLMProfile(name="harness", provider="acp", command=("fake",)))
+    assert [o["currentValue"] for o in live] == ["sonnet", "high"]  # still its own: the engine reads this back
+    assert any(n.startswith("model opus-x was not applied") for n in orchestrator.restore_notices)
+
+
+@pytest.mark.asyncio
+async def test_no_turn_is_admitted_between_the_hub_join_and_ready(tmp_path, monkeypatch):
+    refused: list[str] = []
+    holder: dict = {}
+
+    def try_a_mesh_message():
+        # runs while the harness is taking its pick: after its hub binding is made, before it is announced ready
+        try:
+            holder["o"].admit("a peer asks something", request_id="r1", source="agent")
+        except mod.ACPError as exc:
+            refused.append(str(exc))
+
+    orchestrator, _, _ = harness_with(monkeypatch, tmp_path, during_start=try_a_mesh_message)
+    holder["o"] = orchestrator
+    await orchestrator.start(LLMProfile(name="harness", provider="acp", command=("fake",)))
+    assert refused and all("not active" in reason for reason in refused)  # refused, never run on the default model
+    assert orchestrator.active  # and admitted once it is ready

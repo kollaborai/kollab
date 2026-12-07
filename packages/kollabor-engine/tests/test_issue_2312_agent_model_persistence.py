@@ -5,6 +5,7 @@ pinned is the route behavior: the pick is recorded from the daemon's answer, Sta
 command line before any turn, and a pick that cannot be honored stops the start with a reason."""
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -73,10 +74,11 @@ async def engine(tmp_path, monkeypatch):
     async def fake_initialize(self, on_spawned=None, **_):
         # the daemon starts on the profile, then on the --model/--effort the engine put on its command line; a
         # harness cannot take flags and takes the pick from its environment instead, unless it refuses it
-        harness = {"harness": True} if self.launch_pick_harness else {}
-        spawned.append({"profile": self.profile.name, **self.launch_pick, **harness})
-        pick = self.launch_pick
-        if self.launch_pick_harness and not FakeState.panel_ok:
+        harness_profile = self.profile.provider == "acp"
+        harness = {"harness": True} if harness_profile else {}
+        pick = self.launch_pick if self.launch_pick_profile in ("", self.profile.name) else {}
+        spawned.append({"profile": self.profile.name, **pick, **harness})
+        if harness_profile and not FakeState.panel_ok:
             pick = {}  # the harness refused the pick and runs its own default
         state = FakeState(
             self.profile.name,
@@ -273,7 +275,7 @@ async def test_harness_pick_is_respawned_in_the_environment_never_as_flags(engin
     resp = await engine.post(f"/sessions/{first['session_id']}/profile", json={"name": "harness", "model": "opus-x"})
     assert resp.status_code == 200
     session = server.get_session_registry()[first["session_id"]]
-    assert session.launch_pick_harness is True
+    assert session.launch_pick_profile == "harness"
     await session.initialize()  # restart_outdated_agent re-runs this
     assert engine.spawned[-1]["harness"] is True and engine.spawned[-1]["model"] == "opus-x"
 
@@ -391,3 +393,98 @@ async def test_a_chosen_pick_the_daemon_ignored_is_reported_and_not_kept(engine)
     body = (await start(engine, profile="harness", model="opus-x", effort="max", remember=True)).json()
     assert "instead of the saved pick" in body["pick_restore"]["error"]
     assert not agent_models.store_path().exists()
+
+
+@pytest.mark.asyncio
+async def test_a_respawn_gives_a_pick_only_to_the_profile_it_was_made_for(engine):
+    first = (await start(engine, profile="harness")).json()
+    sid = first["session_id"]
+    await engine.post(f"/sessions/{sid}/profile", json={"name": "harness", "model": "opus-x", "effort": "max"})
+    session = server.get_session_registry()[sid]
+    # an automatic switch to another profile is not a pick: the harness's model must not follow it there
+    assert (await engine.post(f"/sessions/{sid}/profile", json={"name": "beta", "remember": False})).status_code == 200
+    await session.initialize()
+    assert engine.spawned[-1] == {"profile": "beta"}
+    # a user's pick on that profile is its own, and travels as launch flags (a native profile), never the environment
+    await pick(engine, sid, "m-two", "high")
+    await session.initialize()
+    assert engine.spawned[-1] == {"profile": "beta", "model": "m-two", "effort": "high"}
+    # and back on the harness, its pick travels in the environment again
+    await engine.post(f"/sessions/{sid}/profile", json={"name": "harness", "model": "opus-x"})
+    await session.initialize()
+    assert engine.spawned[-1] == {"profile": "harness", "model": "opus-x", "effort": "", "harness": True}
+
+
+@pytest.mark.asyncio
+async def test_the_real_spawn_call_gets_the_harness_flag_from_the_profile_it_starts(tmp_path, monkeypatch):
+    from kollabor_engine import session as session_module  # type: ignore[import-not-found]
+
+    from kollabor_ai.profile_manager import LLMProfile  # type: ignore[import-not-found]
+
+    calls = []
+
+    class Pool:
+        async def spawn(self, session_id, **kwargs):
+            calls.append(kwargs)
+            raise RuntimeError("stop after spawn")
+
+    monkeypatch.setattr(session_module, "get_daemon_pool", lambda: Pool())
+    harness = LLMProfile(name="harness", provider="acp", command=(sys.executable,))
+    native = LLMProfile(name="beta", provider="custom", model="m", api_key="k", base_url="http://127.0.0.1:9/v1")
+    session = EngineSession(session_id="s1", profile=native, workspace=str(tmp_path), identity="lapis")
+    session.launch_pick, session.launch_pick_profile = {"model": "opus-x", "effort": "max"}, "harness"
+    for profile in (native, harness):
+        session.profile = profile
+        with pytest.raises(RuntimeError):
+            await session.initialize()
+    stale, current = calls
+    assert (stale["model"], stale["effort"], stale["harness_pick"]) == (None, None, False)  # not beta's pick
+    assert (current["model"], current["effort"], current["harness_pick"]) == ("opus-x", "max", True)
+
+
+@pytest.mark.asyncio
+async def test_a_pick_with_no_level_asks_the_daemon_to_clear_the_profiles_level_at_launch(tmp_path, monkeypatch):
+    from kollabor_engine import session as session_module  # type: ignore[import-not-found]
+
+    from kollabor_ai.profile_manager import LLMProfile  # type: ignore[import-not-found]
+
+    calls = []
+
+    class Pool:
+        async def spawn(self, session_id, **kwargs):
+            calls.append(kwargs)
+            raise RuntimeError("stop after spawn")
+
+    monkeypatch.setattr(session_module, "get_daemon_pool", lambda: Pool())
+    native = LLMProfile(name="beta", provider="custom", model="m", api_key="k", base_url="http://127.0.0.1:9/v1")
+    session = EngineSession(session_id="s1", profile=native, workspace=str(tmp_path), identity="lapis")
+    for pick_made in ({"model": "m-two", "effort": ""}, {"model": "m-two", "effort": "high"}, {}):
+        session.launch_pick = pick_made
+        with pytest.raises(RuntimeError):
+            await session.initialize()
+    blank, leveled, none = calls
+    assert (blank["clear_effort"], blank["effort"]) == (True, None)  # launch clears it: no turn runs on the old level
+    assert (leveled["clear_effort"], leveled["effort"]) == (False, "high")
+    assert none["clear_effort"] is False  # no pick at all leaves the profile alone
+
+
+@pytest.mark.asyncio
+async def test_spawn_signals_the_clear_in_the_environment_for_a_native_daemon_only(monkeypatch):
+    pool = daemon_pool.DaemonPool()
+    from unittest.mock import AsyncMock, patch
+
+    monkeypatch.setenv("KOLLAB_LAUNCH_CLEAR_EFFORT", "1")  # never inherited from the engine's own environment
+    handle = SimpleNamespace(connect=AsyncMock(), identity="lapis")
+    with (
+        patch.object(daemon_pool.subprocess, "Popen", return_value=SimpleNamespace()) as popen,
+        patch.object(daemon_pool, "DaemonHandle", return_value=handle),
+        patch.object(pool, "_await_socket", AsyncMock(return_value="/tmp/k.sock")),
+    ):
+        await pool.spawn("s1", workspace="/tmp", profile="beta", model="m-two", clear_effort=True)
+        await pool.spawn("s2", workspace="/tmp", profile="beta")
+        await pool.spawn(
+            "s3", workspace="/tmp", profile="harness", model="opus-x", harness_pick=True, clear_effort=True
+        )
+    envs = [c.kwargs["env"] for c in popen.call_args_list if "--detached" in c.args[0]]
+    assert envs[0]["KOLLAB_LAUNCH_CLEAR_EFFORT"] == "1"
+    assert "KOLLAB_LAUNCH_CLEAR_EFFORT" not in envs[1] and "KOLLAB_LAUNCH_CLEAR_EFFORT" not in envs[2]

@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { applyModelChoice } from "../src/components/shell/model-choice";
+import { createRequestPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "../src/components/shell/pick-start";
+
+const formPick = { profile: "alpha", provider: "custom", model: "m-hand", effort: "high" };
+const folderDefault = { profile: "alpha", provider: "custom", model: "m-folder", effort: "" };
+
+const choose = (over: Partial<Parameters<typeof resolveStartChoice>[0]> = {}) =>
+  resolveStartChoice({
+    shown: formPick,
+    folder: "/work",
+    startedFor: "/work",
+    pickedByHand: false,
+    forOfflineAgent: false,
+    folderDefault: async () => folderDefault,
+    ...over,
+  });
+
+describe("what a session starts on (#2312, #957)", () => {
+  it("New Session starts on the form's pick when it shows this folder's default", async () => {
+    expect(await choose()).toBe(formPick);
+  });
+
+  it("New Session starts on a model picked by hand, whatever folder it is for", async () => {
+    expect(await choose({ pickedByHand: true, folder: "/elsewhere" })).toBe(formPick);
+  });
+
+  it("New Session asks for the folder's default when the form shows another folder's", async () => {
+    expect(await choose({ folder: "/elsewhere" })).toBe(folderDefault);
+  });
+
+  it("an offline agent's Start with no saved pick starts on the folder's default, never the form's hand pick", async () => {
+    expect(await choose({ forOfflineAgent: true, pickedByHand: true, startedFor: "/work" })).toBe(folderDefault);
+    expect(await choose({ forOfflineAgent: true, pickedByHand: true, folder: "/elsewhere" })).toBe(folderDefault);
+  });
+
+  it("an offline agent's Start uses what the form already shows when that is this folder's default", async () => {
+    expect(await choose({ forOfflineAgent: true })).toBe(formPick);
+  });
+
+  it("a folder default that cannot be read falls back to what the form shows", async () => {
+    expect(await choose({ folder: "/elsewhere", folderDefault: async () => Promise.reject(new Error("offline")) })).toBe(formPick);
+  });
+});
+
+describe("what rides on the create request (#2312)", () => {
+  it("a hand pick is kept; a default is sent but never kept", () => {
+    expect(createRequestPick(formPick, true)).toEqual({ model: "m-hand", effort: "high", remember: true });
+    expect(createRequestPick(folderDefault, false)).toEqual({ model: "m-folder", effort: undefined, remember: undefined });
+  });
+
+  it("a start that carried a pick is not applied again once the engine read it back", () => {
+    expect(needsFallbackApply(formPick, { pick_restore: { profile: "alpha", model: "m-hand", effort: "high" } })).toBe(false);
+    expect(needsFallbackApply(formPick, {})).toBe(true);
+    expect(needsFallbackApply({ ...formPick, model: "", effort: "" }, {})).toBe(false);
+  });
+});
+
+describe("Try Again after a pick was not taken (#2312)", () => {
+  const session = { profile: "alpha", provider: "custom", model: "m-default", effort: "" };
+  const refused = (profile = "alpha") => ({ pick_restore: { profile, model: "m-hand", effort: "high", error: "alpha kept m-default." } });
+
+  it("nothing is raised when the daemon took the pick", () => {
+    expect(pickNotTaken({ ...session, pick_restore: { profile: "alpha", model: "m-hand", effort: "high" } }, true)).toBeNull();
+  });
+
+  it("a hand pick that failed is kept when Try Again applies it", async () => {
+    const failed = pickNotTaken({ ...session, ...refused() }, true)!;
+    expect(failed.pick).toEqual({ profile: "alpha", provider: "custom", model: "m-hand", effort: "high" });
+    const calls: unknown[][] = [];
+    const api = {
+      setSessionProfile: async (...args: unknown[]) => (calls.push(args), { ...session, model: args[2] as string, effort: (args[3] as string) || "" }),
+      getSession: async () => session,
+    } as never;
+    await applyModelChoice(api, { session_id: "s1", profile: "alpha" }, failed.pick, failed.remember);
+    expect(calls[0]).toEqual(["s1", "alpha", "m-hand", "high"]); // no flag: the engine keeps it
+  });
+
+  it("a failed restore or default does not pin the agent when Try Again applies it", async () => {
+    const failed = pickNotTaken({ ...session, ...refused() }, false)!;
+    const calls: unknown[][] = [];
+    const api = {
+      setSessionProfile: async (...args: unknown[]) => (calls.push(args), { ...session, model: args[2] as string, effort: (args[3] as string) || "" }),
+      getSession: async () => session,
+    } as never;
+    await applyModelChoice(api, { session_id: "s1", profile: "alpha" }, failed.pick, failed.remember);
+    expect(calls[0]).toEqual(["s1", "alpha", "m-hand", "high", false]);
+  });
+
+  it("an unreadable store names no pick: Try Again re-applies what the chat runs", () => {
+    const failed = pickNotTaken({ ...session, pick_restore: { profile: "", model: "", effort: "", error: "store unreadable" } }, false)!;
+    expect(failed.pick).toEqual({ profile: "alpha", provider: "custom", model: "m-default", effort: "" });
+  });
+});
