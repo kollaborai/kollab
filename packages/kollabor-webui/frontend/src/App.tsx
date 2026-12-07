@@ -1513,7 +1513,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
       const result = await api.setSessionHub(settingsSession.session_id, enabled);
-      if (result.hub !== enabled) throw new Error("Restart kollab --web-ui to use this switch.");
+      if (result.hub !== enabled) throw new Error("This engine version does not support changing hub membership. The setting was not changed.");
       await refreshAgentPool();
     },
   } : undefined;

@@ -412,8 +412,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Voice State",
                     value=state.get("state", "off").replace("_", " ").title(),
                     help=(
-                        "Turn voice on with the microphone button in a chat, or /voice on; "
-                        "/voice off, /voice status and /voice retry work in the terminal."
+                        "Turn voice on or off with the microphone button in a chat."
                     ),
                     group="Status and Device",
                 ),

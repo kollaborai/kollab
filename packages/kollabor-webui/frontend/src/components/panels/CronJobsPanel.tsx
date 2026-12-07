@@ -87,7 +87,7 @@ export function CronJobsBody({ view }: { view: HubCronJobsView }) {
         <p className="mt-1">
           {partial
             ? "Some agents could not be checked, so their scheduled jobs are unknown."
-            : "No live agent on this machine has a hub cron job. Schedule one from an agent's terminal: /hub cron add"}
+            : "No live agent on this machine has a hub cron job. Once an agent creates one, it will appear here."}
         </p>
         {view.agents_unavailable.length > 0 ? (
           <p className="mt-2 wrap-anywhere">
@@ -188,8 +188,8 @@ export function CronJobsBody({ view }: { view: HubCronJobsView }) {
 
 /**
  * The Schedules settings tab: editable schedules on top, then every live agent's in-memory hub cron jobs,
- * read-only. Deletion stays in the owning agent's terminal; this view
- * reflects it on refresh.
+ * read-only. The owning agent manages deletion; this view reflects changes on
+ * refresh.
  */
 export function CronJobsPanel({ api }: { api: EngineApi }) {
   const [view, setView] = useState<HubCronJobsView | null>(null);
@@ -257,8 +257,8 @@ export function CronJobsPanel({ api }: { api: EngineApi }) {
       <div className="mt-2">
         {view ? <CronJobsBody view={view} /> : null}
         <p className="text-muted-foreground mt-3 text-xs">
-          Read-only. To delete a job, run /hub cron delete in the terminal of
-          the agent named in its row; the row disappears here on refresh.
+          Read-only. Manage a job with the agent named in its row; it disappears
+          here on refresh after deletion.
         </p>
       </div>
     </div>
