@@ -510,7 +510,8 @@ async def test_a_switch_that_is_not_remembered_leaves_no_old_pick_for_a_restart_
     # an automatic switch to alpha is not a pick; Restart Agent must use alpha's own defaults, not beta's m1
     resp = await engine.post(f"/sessions/{sid}/profile", json={"name": "alpha", "remember": False})
     assert resp.status_code == 200
-    await session.initialize()
+    session._outdated_restart_pending = True  # the real restart_outdated_agent entry, past the Hub handshake
+    assert await session.restart_outdated_agent() == {"restarting": True, "waiting_for_turn": False}
     assert engine.spawned[-1] == {"profile": "alpha"}
 
 
