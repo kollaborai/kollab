@@ -11,6 +11,7 @@ import logging
 import re
 import sys
 import time
+import traceback
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -4058,7 +4059,13 @@ class QueueProcessor:
             await self._keep_interrupted_reply(parent_uuid, shown_reply)
 
         except Exception as e:
-            logger.error(f"Error processing message: {type(e).__name__}: {redact_error_media(str(e))}")
+            # Frames only: the message is redacted above and must not be logged again raw (#2036).
+            logger.error(
+                "Error processing message: %s: %s\n%s",
+                type(e).__name__,
+                redact_error_media(str(e)),
+                "".join(traceback.format_tb(e.__traceback__)),
+            )
             self.renderer.update_thinking(False)
             error_msg = redact_error_media(str(e)) or f"{type(e).__name__} (no details)"
             # Typed classification only: the parse boundary raises

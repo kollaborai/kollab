@@ -334,6 +334,7 @@ async def test_a_device_that_connects_after_the_link_is_told_at_registration(rel
     assert await marco.declare([ana.key]) == "stored"
     await marco.disconnect()  # both consent; Marco is offline when Ana does
     assert await ana.declare([marco.key]) == "stored"
+    await ana.until(lambda: not ana.sees(marco))
     assert not ana.sees(marco)
 
     reborn = Device(relay, room=marco.room)

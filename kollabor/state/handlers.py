@@ -86,6 +86,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.get_active_agent        (phase 4.5 read)
         state.list_agents             (phase 4.5 read)
         state.set_agent               (phase 4.5 write)
+        state.reload_agent            (definition hot-reload)
         state.clear_agent             (phase 4.5 write)
         state.list_skills             (phase 4.5 read)
         state.activate_skill          (phase 4.5 write)
@@ -201,6 +202,24 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         snapshot = await state_service.get_context_compaction_snapshot()
         return snapshot.to_dict()
 
+    async def _set_context_threshold(params: dict[str, Any]) -> dict[str, Any]:
+        tokens = params.get("tokens")
+        scope = params.get("scope")
+        if tokens is not None and (isinstance(tokens, bool) or not isinstance(tokens, int)):
+            return {"error": "tokens must be an integer or null"}
+        if not isinstance(scope, str):
+            return {"error": "scope must be session or loadout"}
+        try:
+            snapshot = await state_service.set_context_threshold(tokens, scope)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        except RuntimeError as exc:
+            return {
+                "error": str(exc),
+                "error_code": "context_threshold_save_failed",
+            }
+        return snapshot.to_dict()
+
     async def _get_active_profile(params: dict[str, Any]) -> dict[str, Any]:
         profile = await state_service.get_active_profile()
         return profile.to_dict()
@@ -313,6 +332,16 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": "agent name is required"}
         try:
             snapshot = await state_service.set_agent(name.strip())
+        except ValueError as e:
+            return {"error": str(e)}
+        return snapshot.to_dict()
+
+    async def _reload_agent(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name", "")
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "agent name is required"}
+        try:
+            snapshot = await state_service.reload_agent(name.strip())
         except ValueError as e:
             return {"error": str(e)}
         return snapshot.to_dict()
@@ -908,6 +937,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.save_conversation": _save_conversation,
         "state.get_session_stats": _get_session_stats,
         "state.get_context_compaction_snapshot": _get_context_compaction_snapshot,
+        "state.set_context_threshold": _set_context_threshold,
         "state.get_active_profile": _get_active_profile,
         "state.list_profiles": _list_profiles,
         "state.get_permission_state": _get_permission_state,
@@ -931,6 +961,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.get_active_agent": _get_active_agent,
         "state.list_agents": _list_agents,
         "state.set_agent": _set_agent,
+        "state.reload_agent": _reload_agent,
         "state.clear_agent": _clear_agent,
         "state.list_skills": _list_skills,
         "state.activate_skill": _activate_skill,

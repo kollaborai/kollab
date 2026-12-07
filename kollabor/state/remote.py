@@ -284,6 +284,22 @@ class RemoteStateService(StateService):
             )
         return ContextCompactionSnapshot.from_dict(result)
 
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        result = await self._rpc.call(
+            "state.set_context_threshold",
+            {"tokens": tokens, "scope": scope},
+            timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("state.set_context_threshold expected dict")
+        if result.get("error_code") == "context_threshold_save_failed":
+            raise RuntimeError(str(result.get("error") or "Loadout threshold save failed"))
+        if result.get("error"):
+            _raise_for_error(result)
+        return ContextCompactionSnapshot.from_dict(result)
+
 
     # === Profile ===
 
@@ -544,6 +560,19 @@ class RemoteStateService(StateService):
                 f"state.set_agent expected dict, got {type(result).__name__}"
             )
         if "error" in result and result.get("error"):
+            _raise_for_error(result)
+        return AgentSnapshot.from_dict(result)
+
+    async def reload_agent(self, name: str) -> AgentSnapshot:
+        """Ask the daemon to reload the active agent's definition."""
+        result = await self._rpc.call(
+            "state.reload_agent", {"name": name}, timeout=self._timeout
+        )
+        if not isinstance(result, dict):
+            raise TypeError(
+                f"state.reload_agent expected dict, got {type(result).__name__}"
+            )
+        if result.get("error"):
             _raise_for_error(result)
         return AgentSnapshot.from_dict(result)
 

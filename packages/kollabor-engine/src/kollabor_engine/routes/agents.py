@@ -1,12 +1,16 @@
 """Agent identity pool routes for the web UI."""
 
 import hashlib
+import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response  # type: ignore[import-not-found]
+
+from kollabor_agent.agent_types import AgentTypeStore
+from kollabor_config.file_lock import locked_file
 
 from ..folders import agents_in_folder, hub_folder
 from ..gem_appearance import load_appearance, record_births, save_appearance
@@ -18,7 +22,237 @@ from .rosters import avatar_descriptor, persona_dict
 COORDINATOR_IDENTITY = "koordinator"
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+skills_router = APIRouter(tags=["agents"])
 _bridge = HubBridge()
+logger = logging.getLogger(__name__)
+
+
+def _agent_name(name: str) -> str:
+    """Reject agent names that could escape a tier directory."""
+    if (
+        not name
+        or name in {".", ".."}
+        or ".." in name
+        or any(char in name for char in ("/", "\\", "\0"))
+    ):
+        raise HTTPException(status_code=400, detail="Invalid agent name")
+    return name
+
+
+def _within(path: Path, root: Path, label: str) -> Path:
+    """Resolve a path and ensure it remains under its designated tier root."""
+    base = os.path.join(os.path.realpath(root), "")
+    candidate = os.path.realpath(path)
+    if not candidate.startswith(base):
+        raise HTTPException(status_code=400, detail=f"Invalid {label} path")
+    return Path(candidate)
+
+
+def _workspace_path(workspace: Optional[str]) -> Path:
+    return Path(folder_or_400(workspace))
+
+
+def _agent_manager(workspace: Optional[str]):
+    from kollabor_agent.agent_manager import AgentManager
+
+    return AgentManager(project_path=_workspace_path(workspace))
+
+
+def _resolved_agent(name: str, workspace: Optional[str]):
+    name = _agent_name(name)
+    manager = _agent_manager(workspace)
+    result = manager.find_agent_dir(name)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Unknown agent: {name}")
+    agent_dir, tier = result
+    tier_root = dict(manager.agent_tiers()).get(tier)
+    if tier_root is None:
+        raise HTTPException(status_code=404, detail=f"Unknown agent: {name}")
+    agent_dir = _within(agent_dir, tier_root, "agent")
+    return name, agent_dir, tier, tier_root, manager
+
+
+def _read_agent_metadata(path: Path) -> dict[str, Any]:
+    import json
+
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Could not read agent metadata") from exc
+    if not isinstance(metadata, dict):
+        raise HTTPException(status_code=500, detail="Agent metadata must be a JSON object")
+    return metadata
+
+
+def _type_snapshot(slug: Optional[str]) -> Optional[dict[str, Any]]:
+    if slug is None:
+        return None
+    store = AgentTypeStore()
+    if not store.valid_identifier(slug):
+        raise HTTPException(status_code=500, detail="Agent type slug is invalid")
+    try:
+        folder = store._type_dir(slug)
+        with locked_file(folder / ".lock", "a+", private=True):
+            return store.get(slug)
+    except FileNotFoundError:
+        return None
+
+
+def _type_fields(metadata: dict[str, Any], type_data: Optional[dict[str, Any]]) -> dict[str, Any]:
+    assigned = metadata.get("type")
+    selected = metadata.get("sections")
+    effective = []
+    if type_data is not None:
+        enabled = selected if selected is not None else type_data.get("enabled_sections", [])
+        selected_ids = set(enabled)
+        effective = [item for item in type_data.get("section_order", []) if item in selected_ids]
+    fields: dict[str, Any] = {
+        "type": assigned,
+        "sections": selected,
+        "effective_sections": effective,
+    }
+    if assigned is not None and type_data is None:
+        fields["type_missing"] = True
+    return fields
+
+
+def _atomic_agent_write(
+    path: Path,
+    root: Path,
+    data: bytes | Callable[[], bytes],
+    *,
+    lock_dir: Optional[Path] = None,
+) -> None:
+    """Lock an agent directory and atomically replace one file within its tier."""
+    path = _within(path, root, "agent")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = _within(path.parent, root, "agent") / path.name
+    lock_path = (lock_dir or path.parent) / ".agent-definition.lock"
+    lock_path = _within(lock_path, root, "agent lock")
+    temporary: Optional[Path] = None
+    try:
+        with locked_file(lock_path, "a+", private=True):
+            path = _within(path, root, "agent")
+            contents = data() if callable(data) else data
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+            ) as temp:
+                temporary = Path(temp.name)
+                temp.write(contents)
+                temp.flush()
+                os.fsync(temp.fileno())
+            temporary = _within(temporary, root, "agent temporary")
+            os.replace(temporary, path)
+            temporary = None
+    except HTTPException:
+        raise
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Could not save agent definition") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _copy_agent_definition(source: Path, source_root: Path, target: Path, target_root: Path) -> None:
+    """Copy an effective agent into a writable tier without following paths outside its root."""
+    source_root = source_root.resolve()
+    source = _within(source, source_root, "agent")
+    target = _within(target, target_root, "agent")
+    target.mkdir(parents=True, exist_ok=True)
+    target = _within(target, target_root, "agent")
+    for current, directories, files in os.walk(source, followlinks=False):
+        directories[:] = [dirname for dirname in directories if dirname != "__pycache__"]
+        source_dir = _within(Path(current), source_root, "agent")
+        relative_dir = source_dir.relative_to(source.resolve())
+        target_dir = _within(target / relative_dir, target_root, "agent")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for index, dirname in enumerate(directories[:]):
+            child = source_dir / dirname
+            if child.is_symlink():
+                directories.remove(dirname)
+                continue
+            child = _within(child, source_root, "agent directory")
+            directories[index] = child.name
+        for filename in files:
+            if filename in {".agent-definition.lock", "__init__.py"}:
+                continue
+            source_file = _within(source_dir / filename, source_root, "agent file")
+            destination = _within(target_dir / filename, target_root, "agent file")
+            if destination.exists():
+                continue
+            try:
+                contents = source_file.read_bytes()
+            except OSError as exc:
+                raise HTTPException(status_code=500, detail="Could not copy agent definition") from exc
+            _atomic_agent_write(destination, target_root, contents, lock_dir=target)
+
+
+def _write_scope(scope: Any, workspace: Optional[str]) -> tuple[Path, Path, str]:
+    """Return the validated tier root, folder used to resolve source, and layer."""
+    if not isinstance(scope, str) or scope not in {"global", "project"}:
+        raise HTTPException(status_code=400, detail="scope must be 'global' or 'project'")
+    if workspace is not None and not isinstance(workspace, str):
+        raise HTTPException(status_code=400, detail="workspace must be a folder path")
+    from kollabor_config.config_utils import get_global_agents_dir, get_local_agents_path
+
+    source_workspace = _workspace_path(workspace) if workspace else Path(os.getcwd())
+    if scope == "global":
+        root = get_global_agents_dir()
+        layer = "global"
+    else:
+        if not workspace:
+            raise HTTPException(status_code=400, detail="workspace is required for project scope")
+        root = get_local_agents_path(source_workspace)
+        layer = "project"
+    return root, source_workspace, layer
+
+
+async def _reload_definition_in_running_sessions(
+    name: str, scope: str, workspace: Path
+) -> tuple[bool, int]:
+    """Reload definitions and recompose matching local chats' engine prompts."""
+    from ..server import get_session_registry
+
+    failed = False
+    skipped = 0
+    target_folder = os.path.realpath(workspace)
+    for session in get_session_registry().values():
+        if not getattr(session, "alive", False):
+            continue
+        daemon = getattr(session, "daemon", None)
+        session_agent = getattr(session, "agent", None) or getattr(
+            daemon, "agent_name", ""
+        )
+        if session_agent != name:
+            continue
+        if scope == "project" and os.path.realpath(
+            getattr(session, "workspace", None) or ""
+        ) != target_folder:
+            continue
+        try:
+            if scope == "global":
+                active = await session.state.get_active_agent()
+                if getattr(active, "source", "") == "local":
+                    continue
+            if getattr(session, "device", ""):
+                skipped += 1
+                continue
+            await session.state.reload_agent(name)
+            from .sessions import _rebuild_agent_session_prompt
+
+            result = await _rebuild_agent_session_prompt(
+                session, getattr(session, "session_id", "?")
+            )
+            if result is not None and result.get("warning"):
+                failed = True
+        except Exception as exc:
+            failed = True
+            logger.warning(
+                "Session %s agent definition reload failed: %s",
+                getattr(session, "session_id", "?"),
+                type(exc).__name__,
+            )
+    return failed, skipped
 
 
 def _hub_dir(folder: str) -> Path:
@@ -396,3 +630,255 @@ async def list_agent_bundles(
 
     bundles.sort(key=lambda bundle: bundle["name"])
     return {"bundles": bundles, "count": len(bundles)}
+
+
+@router.get("/bundles/{name}")
+async def get_agent_definition(
+    name: str,
+    workspace: Optional[str] = Query(None, description="Workspace whose project-local agent takes precedence"),
+) -> Dict[str, Any]:
+    """Return the effective prompt and editable metadata for one bundle."""
+    name, agent_dir, tier, tier_root, _manager = _resolved_agent(name, workspace)
+    metadata_path = _within(agent_dir / "agent.json", tier_root, "agent metadata")
+    metadata = _read_agent_metadata(metadata_path)
+    description = metadata.get("description")
+    tools = metadata.get("tools")
+    skills = metadata.get("skills", [])
+    assigned_type = metadata.get("type")
+    if assigned_type is not None and not isinstance(assigned_type, str):
+        raise HTTPException(status_code=500, detail="Agent type must be a string or null")
+    type_data = _type_snapshot(assigned_type)
+    if description is not None and not isinstance(description, str):
+        raise HTTPException(status_code=500, detail="Agent description must be a string")
+    if tools is not None and (not isinstance(tools, list) or not all(isinstance(item, str) for item in tools)):
+        raise HTTPException(status_code=500, detail="Agent tools must be a list of strings")
+    if not isinstance(skills, list) or not all(isinstance(item, str) for item in skills):
+        raise HTTPException(status_code=500, detail="Agent skills must be a list of strings")
+    prompt_path = _within(agent_dir / "system_prompt.md", tier_root, "agent prompt")
+    try:
+        prompt = prompt_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise HTTPException(status_code=500, detail="Could not read agent prompt") from exc
+    layer = {"local": "project", "global": "global", "bundled": "bundled"}[tier]
+    return {
+        "name": name,
+        "system_prompt": prompt,
+        "description": description,
+        "tools": tools,
+        "skills": skills,
+        **_type_fields(metadata, type_data),
+        "layer": layer,
+    }
+
+
+@router.put("/bundles/{name}/prompt")
+async def put_agent_prompt(name: str, body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Copy the effective prompt into the selected writable tier and replace it."""
+    name = _agent_name(name)
+    text = body.get("text")
+    if not isinstance(text, str):
+        raise HTTPException(status_code=400, detail="text must be a string")
+    root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
+    source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
+    source_prompt = _within(source_dir / "system_prompt.md", source_root, "agent prompt")
+    try:
+        source_prompt.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise HTTPException(status_code=500, detail="Could not read agent prompt") from exc
+    target_prompt = root / source_name / "system_prompt.md"
+    target_prompt = _within(target_prompt, root, "agent prompt")
+    if not target_prompt.exists():
+        _copy_agent_definition(source_dir, source_root, target_prompt.parent, root)
+    _atomic_agent_write(target_prompt, root, text.encode("utf-8"), lock_dir=target_prompt.parent)
+    return {"name": source_name, "system_prompt": text, "layer": layer}
+
+
+@router.put("/bundles/{name}/definition")
+async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Merge editable metadata into the selected tier, preserving unknown keys."""
+    import json
+
+    name = _agent_name(name)
+    editable = ("description", "tools", "skills")
+    changes = {key: body[key] for key in editable if key in body}
+    if not any(key in body for key in (*editable, "type", "sections")):
+        raise HTTPException(status_code=400, detail="At least one definition field is required")
+    if "description" in changes and not isinstance(changes["description"], str):
+        raise HTTPException(status_code=400, detail="description must be a string")
+    for key in ("tools", "skills"):
+        if key in changes and (
+            not isinstance(changes[key], list)
+            or not all(isinstance(item, str) for item in changes[key])
+        ):
+            raise HTTPException(status_code=400, detail=f"{key} must be a list of strings")
+    if "type" in body and body["type"] is not None and (
+        not isinstance(body["type"], str) or not AgentTypeStore.valid_identifier(body["type"])
+    ):
+        raise HTTPException(status_code=400, detail="type must be a valid slug or null")
+    requested_sections = body.get("sections")
+    if requested_sections is not None and (
+        not isinstance(requested_sections, list)
+        or not all(AgentTypeStore.valid_identifier(item) for item in requested_sections)
+        or len(set(requested_sections)) != len(requested_sections)
+    ):
+        raise HTTPException(status_code=400, detail="sections must contain unique valid section IDs")
+
+    root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
+    source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
+    target_dir = _within(root / source_name, root, "agent")
+    target_metadata = _within(target_dir / "agent.json", root, "agent metadata")
+    merged: Dict[str, Any] = {}
+
+    source_metadata = _within(source_dir / "agent.json", source_root, "agent metadata")
+    current_metadata = _read_agent_metadata(
+        target_metadata if target_metadata.exists() else source_metadata
+    )
+    assigned_type = body.get("type", current_metadata.get("type"))
+    if assigned_type is not None and not isinstance(assigned_type, str):
+        raise HTTPException(status_code=500, detail="Agent type must be a string or null")
+    type_data = None
+    type_lock = None
+    if assigned_type is not None:
+        if not AgentTypeStore.valid_identifier(assigned_type):
+            raise HTTPException(status_code=400, detail="type must be a valid slug or null")
+        store = AgentTypeStore()
+        try:
+            type_folder = store._type_dir(assigned_type)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=400, detail="Unknown agent type") from exc
+        type_lock = type_folder / ".lock"
+    elif requested_sections is not None:
+        raise HTTPException(status_code=400, detail="sections require an assigned type")
+
+    sections_override = requested_sections
+
+    def serialize_metadata() -> bytes:
+        metadata_path = (
+            _within(target_metadata, root, "agent metadata")
+            if target_metadata.exists()
+            else source_metadata
+        )
+        metadata = _read_agent_metadata(metadata_path)
+        current_assignment = body.get("type", metadata.get("type"))
+        if current_assignment != assigned_type:
+            raise HTTPException(status_code=409, detail="Agent type changed concurrently; retry")
+        if assigned_type is not None:
+            assert type_lock is not None
+            # The outer type lock is held before _atomic_agent_write takes the
+            # per-agent definition lock.
+            type_data_holder = type_data
+        else:
+            type_data_holder = None
+        if sections_override is not None:
+            if type_data_holder is None:
+                raise HTTPException(status_code=400, detail="sections require an assigned type")
+            available = set(type_data_holder.get("section_order", []))
+            if any(section_id not in available for section_id in sections_override):
+                raise HTTPException(status_code=400, detail="sections reference an unknown type section")
+        metadata.update(changes)
+        if "type" in body:
+            if body["type"] is None:
+                metadata.pop("type", None)
+            else:
+                metadata["type"] = body["type"]
+        # Omitted and null both clear the override; [] remains a stored value.
+        if sections_override is None:
+            metadata.pop("sections", None)
+        else:
+            metadata["sections"] = sections_override
+        merged.update(metadata)
+        try:
+            return (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid agent metadata") from exc
+
+    if type_lock is not None:
+        try:
+            with locked_file(type_lock, "a+", private=True):
+                type_data = store.get(assigned_type)
+                if not (target_dir / "system_prompt.md").exists():
+                    _copy_agent_definition(source_dir, source_root, target_dir, root)
+                _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=400, detail="Unknown agent type") from exc
+    else:
+        if not (target_dir / "system_prompt.md").exists():
+            _copy_agent_definition(source_dir, source_root, target_dir, root)
+        _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
+    metadata = merged
+    response = {
+        "name": source_name,
+        **{key: metadata.get(key) for key in editable},
+        **_type_fields(metadata, type_data),
+        "layer": layer,
+    }
+    reload_failed, reload_skipped = await _reload_definition_in_running_sessions(
+        source_name, body["scope"], workspace
+    )
+    response["reload_skipped"] = reload_skipped
+    if reload_failed:
+        response["reload_warning"] = (
+            "Some running chats could not be updated; start a new chat or retry."
+        )
+    return response
+
+
+@skills_router.get("/skills")
+async def list_skills(
+    workspace: Optional[str] = Query(None, description="Workspace whose project-local skills take precedence"),
+) -> Dict[str, Any]:
+    """List validated skills from the bundled, global and project libraries."""
+    from kollabor_agent.agent_manager import Skill
+    from kollabor_config.config_utils import (
+        get_bundled_skills_dir,
+        get_global_skills_dir,
+        get_local_skills_dir,
+    )
+
+    project = _workspace_path(workspace)
+    tiers = [
+        ("bundled", get_bundled_skills_dir()),
+        ("global", get_global_skills_dir()),
+        ("project", get_local_skills_dir(project)),
+    ]
+    skills: Dict[str, Dict[str, str]] = {}
+    for layer, root in tiers:
+        if root is None or not root.is_dir():
+            continue
+        try:
+            resolved_root = root.resolve()
+            directories = sorted(root.iterdir(), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for directory in directories:
+            if directory.name.startswith(".") or not directory.is_dir():
+                continue
+            try:
+                checked_directory = _within(directory, resolved_root, "skill")
+                skill_file = _within(checked_directory / "SKILL.md", resolved_root, "skill file")
+                if not skill_file.is_file():
+                    continue
+                skill = Skill.from_file(skill_file, source=layer)
+            except (OSError, ValueError, HTTPException):
+                continue
+            if skill is None:
+                continue
+            skills[skill.name] = {
+                "name": skill.name,
+                "description": skill.description,
+                "layer": layer,
+            }
+    result = sorted(skills.values(), key=lambda item: item["name"])
+    return {"skills": result, "count": len(result)}
+
+
+@skills_router.get("/tools")
+async def list_tools() -> Dict[str, Any]:
+    """List every built-in tool definition available to agent bundles."""
+    from kollabor_agent.tool_registry import get_registry
+
+    tools = [
+        {"name": tool.name, "description": tool.description, "category": tool.category}
+        for tool in get_registry().list()
+    ]
+    return {"tools": tools, "count": len(tools)}

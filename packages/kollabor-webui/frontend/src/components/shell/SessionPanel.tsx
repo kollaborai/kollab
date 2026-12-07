@@ -11,16 +11,18 @@ import {
   InfoCircleFilled,
   CodeFilled,
   Hierarchy2Filled,
-  EraserFilled,
+  ElectricityFilled,
   MessageTextFilled,
   SidebarRightFilled,
   Edit2Filled,
-  RoutingFilled,
+  MessageAddFilled,
   AddFilled,
   RefreshFilled,
   Setting2Filled,
   ShieldTickFilled,
   ShieldSlashFilled,
+  TickCircleFilled,
+  CpuFilled,
   GalleryFilled,
   Code1Filled,
   TrashFilled,
@@ -63,6 +65,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { CliBadge } from "@/components/shell/CliBadge";
 import { TodoCard } from "@/components/shell/TodoCard";
+import { SessionContextMeter } from "@/components/shell/SessionContextMeter";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { cliHarness } from "@/utils/cli-harness";
@@ -75,13 +78,6 @@ import {
 import { formatSessionName, sessionHeading } from "@/utils/session-display";
 import { usePlugins, type PluginViewKey } from "@/plugins/registry";
 import { PluginMenuRows, pluginViews } from "@/plugins/surfaces";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
 export type SessionView =
   | "chat"
@@ -101,6 +97,9 @@ const VIEWS = [
   ["terminal", "Terminal", Code1Filled],
   ["gallery", "Gallery", GalleryFilled],
 ] as const;
+
+// Ctrl+` (App.tsx) is the only view shortcut currently bound on main.
+const VIEW_SHORTCUTS: Partial<Record<string, string>> = { terminal: "⌃`" };
 
 function viewCard(id: string, label: string, Icon: ComponentType<{ className?: string }>): MenuCard {
   if (id in MENU_CARDS) return MENU_CARDS[id as keyof typeof MENU_CARDS];
@@ -242,7 +241,6 @@ function storeOpen(open: boolean) {
 
 // A panel row: small text, the width of the panel. 44px tall on a touch screen.
 const ROW = "h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11";
-
 /**
  * The session's own column: who it is, Chat or Trajectory, and its controls.
  * Docked at the chat's right edge and open by default; closed, it leaves a
@@ -256,6 +254,7 @@ export function SessionPanel({
   usage,
   status,
   statusError = false,
+  refreshSignal,
   onStatus,
   onSessionUpdated,
   onOpenSettings,
@@ -274,6 +273,7 @@ export function SessionPanel({
   usage?: string | null;
   status?: string | null;
   statusError?: boolean;
+  refreshSignal?: number;
   onStatus: (message: string) => void;
   /** `failed`: the session is read back after a change that did not apply; it still runs what it ran. */
   onSessionUpdated: (session: Session) => void;
@@ -297,11 +297,12 @@ export function SessionPanel({
     ...pluginViews(plugins, hasFolder),
   ];
   const [open, setOpen] = useState(storedOpen);
-  const [clearOpen, setClearOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const [mode, setMode] = useState(() =>
     normalizeApprovalMode(session.approval_mode),
   );
+  const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
+  const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
   const [mcpDefinitions, setMcpDefinitions] = useState<
     Record<string, McpServerConfig>
@@ -375,8 +376,11 @@ export function SessionPanel({
 
   useEffect(() => {
     setMode(normalizeApprovalMode(session.approval_mode));
+  }, [session.approval_mode]);
+
+  useEffect(() => {
     void loadMcp(session.session_id);
-  }, [loadMcp, session.approval_mode, session.session_id]);
+  }, [loadMcp, session.session_id]);
 
 
   const changeMode = async (next: string) => {
@@ -538,7 +542,7 @@ export function SessionPanel({
     opener.current.focus();
   };
 
-  const body = (action: ReactNode) => (
+  const body = (action: ReactNode, cardSurface: "sheet" | "panel" | "peek" = "peek") => (
     <div className="flex min-w-0 flex-col gap-3 text-xs">
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
@@ -555,7 +559,7 @@ export function SessionPanel({
       {usage && <p className="text-muted-foreground break-words tabular-nums" title="Current harness context usage">{usage}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">
         {views.map(([id, label, Icon]) => (
-          <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
+          <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
             <Button
               type="button"
               variant="ghost"
@@ -580,52 +584,64 @@ export function SessionPanel({
         </p>
       ) : null}
       <Separator />
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-muted-foreground font-medium">Model and Profile</p>
-        <MenuHoverCard card={MENU_CARDS.model}>
-          <div className="contents">
-            <ModelPicker
-              api={api}
-              profiles={profiles}
-              value={{
-                profile: session.profile || profiles[0]?.name || "default",
-                model: session.model || "",
-                effort: session.effort || "",
-              }}
-              onPick={(choice) => void changeProfile(choice)}
-              disabled={!profiles.length}
-              className="h-7 text-xs pointer-coarse:min-h-11"
-              folder={session.workspace || ""}
-            />
-          </div>
-        </MenuHoverCard>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <ModelPicker
+          api={api}
+          profiles={profiles}
+          value={{
+            profile: session.profile || profiles[0]?.name || "default",
+            model: session.model || "",
+            effort: session.effort || "",
+          }}
+          onPick={(choice) => void changeProfile(choice)}
+          disabled={!profiles.length}
+          row
+          icon={<CpuFilled className="size-3.5" />}
+          className={ROW}
+          folder={session.workspace || ""}
+          wrapTrigger={(trigger, pickerOpen) => (
+            <MenuHoverCard card={MENU_CARDS.model} off={pickerOpen}>
+              {trigger}
+            </MenuHoverCard>
+          )}
+        />
       </div>
-      <MenuHoverCard card={mode === "trust_all" ? MENU_CARDS.approvalOpen : MENU_CARDS.approval}>
-        <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-muted-foreground font-medium">Approval Mode</p>
-          <Select value={mode} onValueChange={(next) => void changeMode(next)}>
-          <SelectTrigger
+      <MenuHoverCard card={mode === "trust_all" ? MENU_CARDS.approvalOpen : MENU_CARDS.approval} off={approvalOptionsOpen}>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <Button
+            type="button"
+            variant="ghost"
             size="sm"
-            className="h-7 w-full text-xs pointer-coarse:min-h-11"
-            aria-label="Approval mode"
-            title={formatApprovalMode(mode)}
+            aria-label={`Approval mode: ${formatApprovalMode(mode)}`}
+            aria-expanded={approvalOptionsOpen}
+            aria-controls="approval-mode-options"
+            className={cn(ROW, approvalOptionsOpen && "bg-accent text-accent-foreground")}
+            onClick={() => setApprovalOptionsOpen((isOpen) => !isOpen)}
           >
-            {/* Trust All skips every approval prompt: an open shield says so. */}
-            {mode === "trust_all" ? (
-              <ShieldSlashFilled className="size-3.5 text-amber-500" />
-            ) : (
-              <ShieldTickFilled className="size-3.5" />
-            )}
-            <SelectValue>{formatApprovalMode(mode)}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {APPROVAL_MODE_OPTIONS.map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-          </Select>
+            {mode === "trust_all" ? <ShieldSlashFilled className="size-3.5 text-amber-500" /> : <ShieldTickFilled className="size-3.5" />}
+            <span className={mode === "trust_all" ? "text-amber-500" : undefined}>{formatApprovalMode(mode)}</span>
+          </Button>
+          {approvalOptionsOpen ? (
+            <div id="approval-mode-options" role="group" aria-label="Approval mode" className="bg-foreground/[0.04] flex flex-col gap-0.5 rounded-lg p-1">
+              {APPROVAL_MODE_OPTIONS.map(({ value, label }) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={mode === value}
+                  className={cn(ROW, "pl-7", mode === value && "text-foreground font-medium")}
+                  onClick={() => {
+                    setApprovalOptionsOpen(false);
+                    if (value !== mode) void changeMode(value);
+                  }}
+                >
+                  <span>{label}</span>
+                  {mode === value ? <span className="ml-auto"><TickCircleFilled className="text-highlight size-3.5" /></span> : null}
+                </Button>
+              ))}
+            </div>
+          ) : null}
         </div>
       </MenuHoverCard>
       {[
@@ -651,9 +667,9 @@ export function SessionPanel({
       <div className="flex flex-col gap-0.5">
         <MenuHoverCard card={MENU_CARDS.mcp}>
           <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => { setMcpOpen(true); void loadMcp(); })}>
-            <RoutingFilled className="size-3.5" /><span>MCP Servers</span>
+            <ElectricityFilled className="size-3.5" /><span>MCP Servers</span>
             <span className="text-muted-foreground ml-auto tabular-nums" title={mcpSummary}>
-              {connectedCount === null ? "?" : connectedCount} connected
+              {connectedCount === null ? "?" : connectedCount}/{allServerNames.length}
             </span>
           </Button>
         </MenuHoverCard>
@@ -663,10 +679,13 @@ export function SessionPanel({
             <Setting2Filled className="size-3.5" /><span>Settings</span>
           </Button>
         </MenuHoverCard>
-        <MenuHoverCard card={MENU_CARDS.clearHistory}>
-          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => openDialog(() => setClearOpen(true))}>
-            <EraserFilled className="size-3.5" /><span>Clear History</span>
+        <MenuHoverCard card={MENU_CARDS.newChat}>
+          <Button type="button" variant="ghost" size="sm" className={ROW} onClick={() => void clearHistory()}>
+            <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
+        </MenuHoverCard>
+        <MenuHoverCard card={MENU_CARDS.context}>
+          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
         </MenuHoverCard>
       </div>
     </div>
@@ -680,7 +699,7 @@ export function SessionPanel({
           <SheetContent side="right" className="bg-sidebar top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg">
             <SheetTitle className="sr-only">Session Controls</SheetTitle>
             <SheetDescription className="sr-only">{sessionLabel}</SheetDescription>
-            {body(null)}
+            {body(null, "sheet")}
             {todo ? <TodoCard block={todo} className="bg-sidebar-accent mt-3 shadow-none" /> : null}
           </SheetContent>
         </Sheet>
@@ -696,8 +715,10 @@ export function SessionPanel({
               <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
                 <SidebarRightFilled className="size-4" />
               </TooltipIconButton>,
+              "panel",
             )}
           </aside>
+          <div ref={setContextCardHost} />
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (
@@ -706,6 +727,7 @@ export function SessionPanel({
             <TooltipIconButton tooltip="Keep Session Panel Open" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(true)}>
               <SidebarRightFilled className="size-4" />
             </TooltipIconButton>,
+            "peek",
           )}
           rail={
             <>
@@ -713,7 +735,7 @@ export function SessionPanel({
                 {statusError ? <InfoCircleFilled className="text-destructive size-4" /> : <SidebarRightFilled className="size-4" />}
               </TooltipIconButton>
               {views.map(([id, label, Icon]) => (
-                <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
+                <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
                   <Button
                     type="button"
                     variant="ghost"
@@ -1040,24 +1062,6 @@ export function SessionPanel({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Clear history */}
-      <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
-        <AlertDialogContent onCloseAutoFocus={restoreFocus}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Clear Conversation History?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Removes every message from {sessionLabel}. The session keeps
-              running. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void clearHistory()}>
-              Clear History
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

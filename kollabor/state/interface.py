@@ -178,6 +178,12 @@ class StateService(Protocol):
         """Return current context usage and compaction-policy status."""
         ...
 
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        """Set or clear the running session's context threshold."""
+        ...
+
 
     # === Profile ===
 
@@ -366,6 +372,10 @@ class StateService(Protocol):
         Raises:
             ValueError: if the agent name doesn't exist.
         """
+        ...
+
+    async def reload_agent(self, name: str) -> AgentSnapshot:
+        """Reload the active agent's definition from disk for the next turn."""
         ...
 
     async def clear_agent(self) -> AgentSnapshot:

@@ -149,6 +149,17 @@ export default defineConfig(({ mode }) => {
     ...mainConfig,
     plugins: phone.plugins,
     publicDir: false,
+    ...(mode === "phone-app"
+      ? {
+          resolve: {
+            ...mainConfig.resolve,
+            alias: {
+              ...(mainConfig.resolve?.alias as Record<string, string>),
+              "livekit-client": path.resolve(frontendDir, "src/phonelink/livekit-phone-stub.ts"),
+            },
+          },
+        }
+      : {}),
     define: {
       __APP_VERSION__: __APP_VERSION__,
       ...(mode === "phone-app"
