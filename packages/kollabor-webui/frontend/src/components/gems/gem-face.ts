@@ -55,9 +55,21 @@ export type HatStyle =
   | "pumpkin"
   | "santa"
   | "antlers"
-  | "elf";
+  | "elf"
+  | "heartband"
+  | "rose"
+  | "leprechaun"
+  | "shamrock"
+  | "bunny"
+  | "eggshell"
+  | "starsstripes"
+  | "liberty"
+  | "pilgrim"
+  | "leafcrown"
+  | "newyearhat"
+  | "tiara";
 
-export type Season = "none" | "halloween" | "xmas";
+export type Season = "none" | "halloween" | "xmas" | "valentines" | "stpatricks" | "easter" | "july4" | "thanksgiving" | "newyear";
 
 export type Activity =
   | "idle"
@@ -122,6 +134,18 @@ export const HAT_STYLES: Option<HatStyle>[] = [
   { id: "flower", label: "Flower", group: "Everyday" },
   { id: "halo", label: "Halo", group: "Everyday" },
   { id: "propeller", label: "Propeller", group: "Everyday" },
+  { id: "heartband", label: "Heart Springs", group: "Valentine's Day" },
+  { id: "rose", label: "Rose", group: "Valentine's Day" },
+  { id: "leprechaun", label: "Leprechaun", group: "St. Patrick's Day" },
+  { id: "shamrock", label: "Shamrock Band", group: "St. Patrick's Day" },
+  { id: "bunny", label: "Bunny Ears", group: "Easter" },
+  { id: "eggshell", label: "Eggshell", group: "Easter" },
+  { id: "starsstripes", label: "Stars and Stripes", group: "Fourth of July" },
+  { id: "liberty", label: "Liberty Crown", group: "Fourth of July" },
+  { id: "pilgrim", label: "Pilgrim", group: "Thanksgiving" },
+  { id: "leafcrown", label: "Autumn Leaves", group: "Thanksgiving" },
+  { id: "newyearhat", label: "New Year Top Hat", group: "New Year" },
+  { id: "tiara", label: "Glitter Tiara", group: "New Year" },
   { id: "witch", label: "Witch", group: "Halloween" },
   { id: "horns", label: "Horns", group: "Halloween" },
   { id: "pumpkin", label: "Pumpkin", group: "Halloween" },
@@ -204,7 +228,13 @@ export const SPARKLES: { id: Sparkle; label: string }[] = [
 
 export const SEASONS: Option<Season>[] = [
   { id: "none", label: "None", group: "" },
+  { id: "valentines", label: "Valentine's Day", group: "" },
+  { id: "stpatricks", label: "St. Patrick's Day", group: "" },
+  { id: "easter", label: "Easter", group: "" },
+  { id: "july4", label: "Fourth of July", group: "" },
   { id: "halloween", label: "Halloween", group: "" },
+  { id: "thanksgiving", label: "Thanksgiving", group: "" },
+  { id: "newyear", label: "New Year", group: "" },
   { id: "xmas", label: "Christmas", group: "" },
 ];
 
@@ -259,14 +289,43 @@ const CASTE_HATS: Record<string, HatStyle> = {
 };
 
 const SEASON_HATS: Record<Exclude<Season, "none">, HatStyle[]> = {
+  valentines: ["heartband", "rose"],
+  stpatricks: ["leprechaun", "shamrock"],
+  easter: ["bunny", "eggshell"],
+  july4: ["starsstripes", "liberty"],
+  thanksgiving: ["pilgrim", "leafcrown"],
+  newyear: ["newyearhat", "tiara"],
   halloween: ["witch", "horns", "pumpkin"],
   xmas: ["santa", "antlers", "elf"],
 };
 
-/** Spooky all October, festive all December. */
+/** Gregorian Easter, in local calendar days (avoids DST-length arithmetic). */
+function easterSunday(year: number): Date {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), j = c % 4, l = (32 + 2 * e + 2 * i - h - j) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return new Date(year, Math.floor(n / 31) - 1, n % 31 + 1);
+}
+
 export function seasonFor(date = new Date()): Season {
-  const month = date.getMonth();
-  return month === 9 ? "halloween" : month === 11 ? "xmas" : "none";
+  const year = date.getFullYear(), month = date.getMonth(), day = date.getDate();
+  if ((month === 11 && day === 31) || (month === 0 && day === 1)) return "newyear";
+  if (month === 1 && day <= 14) return "valentines";
+  if (month === 2 && day <= 17) return "stpatricks";
+  const easter = easterSunday(year);
+  const ordinal = Date.UTC(year, month, day);
+  const easterOrdinal = Date.UTC(year, easter.getMonth(), easter.getDate());
+  if (ordinal >= easterOrdinal - 7 * 86400000 && ordinal <= easterOrdinal + 86400000) return "easter";
+  if ((month === 5 && day >= 27) || (month === 6 && day <= 4)) return "july4";
+  if (month === 9) return "halloween";
+  if (month === 10) {
+    const fourthThursday = 1 + (4 - new Date(year, 10, 1).getDay() + 7) % 7 + 21;
+    if (day <= fourthThursday) return "thanksgiving";
+  }
+  return month === 11 ? "xmas" : "none";
 }
 
 /**
@@ -335,6 +394,17 @@ export type FaceFrame = {
   mouthOpen?: number;
   /** 0..1 while a finished activity's tool goes back into the gem (gem-props.ts). */
   leave?: number;
+  /** Which side the laptop is on, 1 right .. -1 left, and how far a second laptop is out on the other side (0..1). */
+  deskSide?: number;
+  dual?: number;
+  /** False when a routine draws its own hands at the laptop. */
+  keyHands?: boolean;
+  /** Where a routine (gem-routines.ts) points the eyes, over the activity's own. */
+  gaze?: { x: number; y: number };
+  /** A routine set the eye mix: every eye style reads shut, happy and wide from it, not from the activity. */
+  eyesFromMix?: boolean;
+  /** A routine hides the activity's own effects (the zzz, the "?" badge, the notes). */
+  quiet?: boolean;
 };
 
 /**
@@ -389,11 +459,12 @@ type FaceMood = {
 };
 
 /** Where the eyes look for each activity; otherwise they follow the pointer. */
-export function gazeFor(f: Pick<FaceFrame, "activity" | "look" | "t" | "desk">): { x: number; y: number } {
+export function gazeFor(f: Pick<FaceFrame, "activity" | "look" | "t" | "desk" | "deskSide">): { x: number; y: number } {
   const { activity, look, t } = f;
   if (f.desk > 0.5) {
-    // Side-on at the laptop: on the screen, scanning down lines while reading.
-    return activity === "reading" ? { x: 0.8, y: -0.2 + 0.55 * ((t * 0.55) % 1) } : { x: 0.85, y: 0.3 };
+    // Side-on at the laptop (on its right or its left): on the screen, scanning down lines while reading.
+    const side = f.deskSide ?? 1;
+    return activity === "reading" ? { x: 0.8 * side, y: -0.2 + 0.55 * ((t * 0.55) % 1) } : { x: 0.85 * side, y: 0.3 };
   }
   switch (activity) {
     case "thinking":
@@ -418,13 +489,14 @@ export function drawFace(f: FaceFrame) {
   const ay = box.y + anchor.y * s + shift.y;
   const offline = activity === "offline";
   const angry = activity === "error";
+  const mixed = f.eyesFromMix && f.eyeShape ? f.eyeShape : null;
   const m: FaceMood = {
-    closed: offline || activity === "dreaming" || activity === "booting",
-    happy: activity === "dance",
+    closed: mixed ? mixed[3] > 0.5 : offline || activity === "dreaming" || activity === "booting",
+    happy: mixed ? mixed[2] > 0.5 : activity === "dance",
     angry,
-    gaze: gazeFor(f),
+    gaze: f.gaze ?? gazeFor(f),
     squint: angry ? 0.72 : 1,
-    wide: activity === "waiting" ? 1.15 : 1,
+    wide: mixed ? 1 + 0.2 * mixed[1] : activity === "waiting" ? 1.15 : 1,
     ink: offline ? "rgba(120,124,136,0.9)" : f.dark ? "rgba(236,242,255,0.95)" : "rgba(8,10,18,0.92)",
   };
   const gap = eyeGap(f);

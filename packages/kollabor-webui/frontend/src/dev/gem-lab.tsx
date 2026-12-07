@@ -4,6 +4,7 @@ import { REDACTED_ROOT_ERROR_OPTIONS } from "@/plugins/plugin-errors";
 import "../styles.css";
 import { GemAvatar } from "@/components/gems/GemAvatar";
 import { GEM_MOTIONS, gemEngine, type GemMotion } from "@/components/gems/gem-engine";
+import { ACTIVITY_OF, ROUTINES, ROUTINE_MODES, type RoutineMode } from "@/components/gems/gem-routines";
 import { GEM_CUTS, type GemCut } from "@/components/gems/gem-specs";
 import {
   EYE_STYLES,
@@ -43,6 +44,12 @@ const ACTIVITIES: Activity[] = [
   "tasking", "error", "waiting", "dreaming", "dance", "booting", "offline",
 ];
 const EYE_GROUPS = [...new Set(EYE_STYLES.map((e) => e.group))];
+// ?view=routines&mode=dreaming opens one mode's routines, for screenshots.
+const PARAMS = new URLSearchParams(location.search);
+const START_VIEW = (["routines", "hats", "seasons"] as const).find((v) => v === PARAMS.get("view")) ?? "styles";
+const START_MODE = (ROUTINE_MODES as readonly string[]).includes(PARAMS.get("mode") ?? "") ? (PARAMS.get("mode") as RoutineMode) : "resting";
+// Each routine tile wears a different gem, so the page reads as a roster.
+const ROUTINE_GEMS = ["sapphire", "ruby", "peridot", "amethyst", "topaz", "lapis", "quartz", "jasper", "pearl", "aquamarine", "spinel", "citrine"];
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
   return (
@@ -70,18 +77,20 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 const MOTION_LABELS: Record<GemMotion, string> = { mood: "Mood Morph", jelly: "Jelly", cycle: "Shape Cycle" };
 
 function Lab() {
-  const [size, setSize] = useState(96);
+  const [size, setSize] = useState(Number(PARAMS.get("size")) || 96);
   const [activity, setActivity] = useState<Activity>("idle");
-  const [hat, setHat] = useState<HatStyle | "auto">("auto");
+  const [hat, setHat] = useState<HatStyle | "auto">((PARAMS.get("hat") as HatStyle | null) ?? "auto");
   const [cut, setCut] = useState<GemCut | null>(null);
-  const [season, setSeason] = useState<Season | "auto">("auto");
-  const [face, setFace] = useState<EyeStyle>("disney");
+  const [season, setSeason] = useState<Season | "auto">((PARAMS.get("season") as Season | null) ?? "auto");
+  const [face, setFace] = useState<EyeStyle>((PARAMS.get("face") as EyeStyle | null) ?? "disney");
   const [motion, setMotion] = useState<GemMotion | null>(null);
   const [group, setGroup] = useState("All");
   const [light, setLight] = useState(false);
-  const [view, setView] = useState<"styles" | "pool" | "crowd">("styles");
-  const gem = (name: string, style: EyeStyle, key: string = name, gemSize = size) => {
+  const [view, setView] = useState<"styles" | "pool" | "crowd" | "routines" | "hats" | "seasons">(START_VIEW);
+  const [mode, setMode] = useState<RoutineMode>(START_MODE);
+  const gem = (name: string, style: EyeStyle, key: string = name, gemSize = size, routine: number | null = null) => {
     const [, color, caste] = POOL.find(([n]) => n === name)!;
+    const shown = view === "routines" ? ACTIVITY_OF[mode] : activity;
     return (
       <div key={key} className="flex flex-col items-center gap-2">
         <GemAvatar
@@ -93,12 +102,13 @@ function Lab() {
           cut={cut}
           season={season}
           motion={motion}
-          activity={activity === "offline" || activity === "booting" ? null : activity}
-          state={activity === "booting" ? "booting" : activity === "offline" ? "" : "working"}
-          live={activity !== "offline"}
+          activity={shown === "offline" || shown === "booting" ? null : shown}
+          state={shown === "booting" ? "booting" : shown === "offline" ? "" : "working"}
+          live={shown !== "offline"}
           size={gemSize}
+          routine={routine}
         />
-        {view === "crowd" ? null : <span className="text-muted-foreground text-[11px] capitalize">{name}</span>}
+        {view === "crowd" || view === "routines" ? null : <span className="text-muted-foreground text-[11px] capitalize">{name}</span>}
       </div>
     );
   };
@@ -110,17 +120,28 @@ function Lab() {
           <Chip active={view === "styles"} onClick={() => setView("styles")}>Eye Styles</Chip>
           <Chip active={view === "pool"} onClick={() => setView("pool")}>Whole Pool</Chip>
           <Chip active={view === "crowd"} onClick={() => setView("crowd")}>Crowd</Chip>
+          <Chip active={view === "routines"} onClick={() => setView("routines")}>Routines</Chip>
+          <Chip active={view === "hats"} onClick={() => setView("hats")}>Hats</Chip>
+          <Chip active={view === "seasons"} onClick={() => setView("seasons")}>Seasons</Chip>
           <span className="mx-2" />
           {[28, 40, 64, 96, 140].map((s) => (
             <Chip key={s} active={s === size} onClick={() => setSize(s)}>{s}px</Chip>
           ))}
           <Chip active={light} onClick={() => setLight((v) => !v)}>Light</Chip>
         </Row>
-        <Row label="Activity">
-          {ACTIVITIES.map((a) => (
-            <Chip key={a} active={a === activity} onClick={() => setActivity(a)}>{a}</Chip>
-          ))}
-        </Row>
+        {view === "routines" ? (
+          <Row label="Mode">
+            {ROUTINE_MODES.map((m) => (
+              <Chip key={m} active={m === mode} onClick={() => setMode(m)}>{m} {ROUTINES[m].length}</Chip>
+            ))}
+          </Row>
+        ) : (
+          <Row label="Activity">
+            {ACTIVITIES.map((a) => (
+              <Chip key={a} active={a === activity} onClick={() => setActivity(a)}>{a}</Chip>
+            ))}
+          </Row>
+        )}
         <Row label="Motion">
           <Chip active={motion === null} onClick={() => setMotion(null)}>Born</Chip>
           {GEM_MOTIONS.map((m) => (
@@ -163,7 +184,61 @@ function Lab() {
             ))}
           </Row>
         )}
-        {view === "styles" ? (
+        {view === "seasons" ? (
+          <div data-view="seasons" className="mt-6 flex flex-col gap-8">
+            {([
+              ["newyear", "Dec 31 – Jan 1"], ["valentines", "Feb 1 – 14"], ["stpatricks", "Mar 1 – 17"],
+              ["easter", "7 days before Easter through Easter Monday"], ["july4", "Jun 27 – Jul 4"],
+              ["halloween", "October"], ["thanksgiving", "Nov 1 – fourth Thursday"], ["xmas", "Dec 1 – 30"],
+            ] as [Season, string][]).map(([id, window]) => (
+              <div key={id} data-season={id} className="flex flex-wrap items-center gap-5 border-b pb-5">
+                <div className="w-40 shrink-0"><div className="text-sm font-medium">{SEASONS.find((s) => s.id === id)?.label}</div><div className="text-muted-foreground text-xs">{window}</div></div>
+                {["sapphire", "ruby", "peridot", "amethyst", "diamond"].map((name, i) => {
+                  const [, color, caste] = POOL.find(([n]) => n === name)!;
+                  return <GemAvatar key={name} gem={name} color={color} caste={caste} face={face} hat="auto" season={id} activity="idle" state="working" live size={i === 4 ? 200 : size} routine={0} />;
+                })}
+              </div>
+            ))}
+          </div>
+        ) : view === "hats" ? (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-x-4 gap-y-8 pt-6" data-view="hats">
+            {HAT_STYLES.filter((o) => o.id !== "none").map((o, i) => (
+              <div key={o.id} className="flex flex-col items-center gap-1 text-center" data-hat={o.id}>
+                <GemAvatar
+                  gem={ROUTINE_GEMS[i % ROUTINE_GEMS.length]}
+                  color={POOL.find(([n]) => n === ROUTINE_GEMS[i % ROUTINE_GEMS.length])![1]}
+                  face={face}
+                  hat={o.id}
+                  cut={cut}
+                  season="none"
+                  motion={motion}
+                  activity={activity === "offline" || activity === "booting" ? null : activity}
+                  state="working"
+                  live
+                  size={size}
+                  routine={0}
+                />
+                <span className="text-xs font-medium">{o.label}</span>
+                <span className="text-muted-foreground text-[10px] uppercase tracking-wide">{o.group}</span>
+              </div>
+            ))}
+          </div>
+        ) : view === "routines" ? (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-x-6 gap-y-10 pt-6" data-mode={mode}>
+            <div className="flex flex-col items-center gap-1.5 text-center">
+              {gem("diamond", face, `${mode}-shuffle`, size, null)}
+              <span className="text-xs font-medium">Shuffle</span>
+              <span className="text-muted-foreground text-[11px] leading-snug">Random pick, a new one every few seconds</span>
+            </div>
+            {ROUTINES[mode].map((r, i) => (
+              <div key={`${mode}-${r.id}`} className="flex flex-col items-center gap-1.5 text-center" data-routine={r.id}>
+                {gem(ROUTINE_GEMS[i % ROUTINE_GEMS.length], face, `${mode}-${r.id}`, size, i)}
+                <span className="text-xs font-medium">{i}. {r.label}</span>
+                <span className="text-muted-foreground text-[11px] leading-snug">{r.idea}</span>
+              </div>
+            ))}
+          </div>
+        ) : view === "styles" ? (
           <div className="mt-8 flex flex-col gap-10">
             {styles.map((style) => (
               <div key={style.id} className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:gap-8">
