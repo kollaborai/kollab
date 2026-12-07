@@ -68,6 +68,8 @@ class PermissionManager:
 
         # Project-scoped approvals (persistent, loaded from project data dir)
         self._project_approvals: Set[str] = set()
+        # A plugin run in "ask" mode turns this off: nothing saved earlier answers for the user.
+        self.use_saved_approvals = True
         # ACP grants are namespaced separately from native approval keys.
         self._acp_project_grants: Set[str] = set()
         self._acp_session_grants: Set[str] = set()
@@ -669,6 +671,8 @@ class PermissionManager:
         - terminal:<cmd> matches exact command, but NOT chained commands
         - fnmatch patterns supported (*, ?)
         """
+        if not self.use_saved_approvals:
+            return None
         import fnmatch
 
         # Exact match first

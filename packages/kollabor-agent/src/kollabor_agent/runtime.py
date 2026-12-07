@@ -111,6 +111,8 @@ def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
     if raw is None:
         return scope
     limit = json.loads(raw)
+    if "*" in limit:
+        return scope
     return limit if scope is None else [name for name in scope if name in limit]
 
 

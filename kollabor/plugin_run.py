@@ -66,15 +66,19 @@ async def drive(app) -> None:
     try:
         left = guard.check()
         brief = guard.row()["brief"]
-        mode = "TRUST_ALL" if os.environ.get("KOLLAB_PLUGIN_RUN_APPROVAL") == "trust_all" else "DEFAULT"
+        mode = "TRUST_ALL" if os.environ.get("KOLLAB_PLUGIN_RUN_APPROVAL") == "trust_all" else "CONFIRM_ALL"
+        if mode == "CONFIRM_ALL":  # "ask" means ask: approvals saved in this project do not count
+            app.event_bus.get_service("permission_manager").use_saved_approvals = False
         await app._local_state_service.set_approval_mode(mode, persist=False)
         tools = os.environ.get("KOLLAB_PLUGIN_RUN_TOOLS")
         if tools is not None:
-            app.llm_service.tool_executor.set_bundle_scope(json.loads(tools))
+            app.llm_service.tool_executor.set_run_tool_scope(json.loads(tools))
         end = await _one_turn(app, brief, left)
         failed = end.get("stop_reason") in {"error", "cancelled"}
+        row = guard.row()
+        over = row["input"] + row["output"] > row["max_tokens"]
         guard.finish(
-            "failed" if failed else "done",
+            "failed" if failed else "capped" if over else "done",
             final_text=_final_text(app.llm_service),
             transcript=_transcript(app.llm_service),
             error=str(end.get("error") or ""),

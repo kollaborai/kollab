@@ -7,6 +7,7 @@ end (kollabor.plugin_run), so nothing here has to stay alive for a run to end.
 import asyncio
 import logging
 import os
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -34,12 +35,27 @@ def _table(context) -> Path:
     return path
 
 
+def _kill(process) -> None:
+    try:
+        process.kill()
+    except psutil.Error:
+        pass  # already gone
+
+
 def _stop_process(row: dict) -> None:
     pid, started = row.get("pid"), row.get("started_at")
-    if pid and _pid_matches_start_time(pid, started):
-        try:
-            psutil.Process(pid).terminate()
-        except psutil.Error as exc:
+    if not pid:
+        return
+    try:
+        process = psutil.Process(pid)  # opened before the check: psutil refuses a pid reused after this
+        if _pid_matches_start_time(pid, started):
+            process.terminate()
+            # A daemon takes up to a minute to stop by itself; one that ignores SIGTERM is killed.
+            # ponytail: in-process timer, lost if the engine exits first
+            timer = threading.Timer(90, lambda: _kill(process))
+            timer.daemon = True
+            timer.start()
+    except psutil.Error as exc:
             logger.warning("could not stop plugin run daemon %s: %s", pid, type(exc).__name__)
 
 

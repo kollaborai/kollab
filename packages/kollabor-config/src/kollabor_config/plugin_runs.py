@@ -112,9 +112,11 @@ class RunGuard:
     def add(self, input_tokens: int, output_tokens: int, model: str = "", provider: str = "") -> None:
         def change(rows):
             for row in rows:
-                if row["run_id"] == self.run_id and row["status"] == "running":
+                if row["run_id"] == self.run_id:  # tokens spent count even after a cancel
                     row["input"] += max(0, int(input_tokens))
                     row["output"] += max(0, int(output_tokens))
+                    if "result" in row:
+                        row["result"]["usage"] = {"input": row["input"], "output": row["output"]}
                     if model:
                         row["model"], row["provider"] = model, provider
                     return None, True

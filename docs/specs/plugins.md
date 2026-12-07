@@ -456,7 +456,8 @@ their plugin token.
   `GET .../agents/{run_id}`: `{status: "running" | "done" | "timeout" | "capped" | "failed" | "cancelled",
   final_text, transcript, error, usage: {input, output, cost, model}, session_id, started}`; `model` is the one that answered
   last, and `cost` is USD from the usage ledger's price list, or `null` for a model with no price. `DELETE .../agents/{run_id}` cancels.
-- `folder` goes through `folder_or_400`. `approval` is `ask` when absent; `trust_all` needs
+- `folder` goes through `folder_or_400`. `approval` is `ask` when absent, which confirms every tool call and ignores
+  approvals saved for the project; `trust_all` needs
   `agents:unattended`. Each name in `secrets` needs `secret:<NAME>`, and secrets are refused for a run
   unless `tools` is a list holding only `file-read`, `file-grep` and `file-glob`.
 - Plugin run daemons are detached: an engine shutdown or crash leaves them running. Reading a run checks
