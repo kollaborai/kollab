@@ -256,6 +256,12 @@ async def _engine_lifespan(app: FastAPI):
                 logger.warning("PhoneLink is unavailable in this engine; local chat remains available")
         yield
     finally:
+        try:
+            from .routes.code import shutdown_terminal_links
+
+            await shutdown_terminal_links(app)
+        except Exception:
+            logger.exception("terminal link cleanup failed")
         if supervisor_task is not None:
             supervisor_task.cancel()
             await asyncio.gather(supervisor_task, return_exceptions=True)
@@ -511,7 +517,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
 
     from .routes.code import router as code_router
 
-    app.include_router(code_router)
+    app.include_router(code_router, dependencies=opens)
 
     @app.get("/health")
     async def health():
