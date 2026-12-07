@@ -880,7 +880,9 @@ class PhoneLink:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return  # no loop: nothing could have opened a call yet
-        stop = loop.create_task(self.audio.invalidate(identifier, cause=cause))
+        stop = loop.create_task(
+            self.audio.invalidate(identifier, cause=cause, session=session)
+        )
         self._call_stops.add(stop)
         stop.add_done_callback(self._call_stops.discard)
 

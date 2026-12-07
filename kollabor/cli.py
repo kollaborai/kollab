@@ -2231,12 +2231,13 @@ async def _handle_cli_hub(hub_args: list) -> None:
 
     presence_dir = get_presence_dir()
 
-    def _get_live_agents(paths=None, cleanup: bool = True) -> List[dict]:
+    def _get_live_agents(
+        paths=None, cleanup: bool = True, probe_sockets: bool = False
+    ) -> List[dict]:
         """Live agents in this folder's hub, or in ``paths`` (read-only when
         ``cleanup`` is False: another folder's dead rows are not ours, #875)."""
         import socket as _socket
         import time as _time
-
         def _drop(path, snapshot=None) -> None:
             """Remove a dead row, unless a newer agent replaced the file since
             ``snapshot`` was read (#1408)."""
@@ -2287,29 +2288,32 @@ async def _handle_cli_hub(hub_args: list) -> None:
                 if current is not None and current != recorded:
                     _drop(f, data)
                     continue
-                # Pid alive but heartbeat stale = recycled pid, clean up -- unless
-                # the kernel start proves the writer still runs (stuck, #575).
+                # A fresh heartbeat cannot prove the socket pathname still
+                # has a listener behind it, so status probes it directly.
                 heartbeat_age = _time.time() - (data.get("last_heartbeat") or 0)
-                if heartbeat_age > 30 and current is None:
-                    sock = data.get("socket_path", "")
-                    alive = False
-                    if sock:
-                        try:
-                            if os.name == "nt":  # an endpoint file, not a socket (#268)
-                                from kollabor_config import local_ipc
+                reachable = None
+                sock = data.get("socket_path", "")
+                stale_without_generation = heartbeat_age > 30 and current is None
+                if (probe_sockets or stale_without_generation) and sock:
+                    reachable = False
+                    try:
+                        if os.name == "nt":  # an endpoint file, not a socket (#268)
+                            from kollabor_config import local_ipc
 
-                                local_ipc.connect_blocking(sock, 1.0).close()
-                            else:
-                                s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
-                                s.settimeout(1.0)
-                                s.connect(sock)
-                                s.close()
-                            alive = True
-                        except Exception:
-                            pass
-                    if not alive:
-                        _drop(f, data)
-                        continue
+                            local_ipc.connect_blocking(sock, 1.0).close()
+                        else:
+                            s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+                            s.settimeout(1.0)
+                            s.connect(sock)
+                            s.close()
+                        reachable = True
+                    except Exception:
+                        pass
+                if probe_sockets:
+                    data["_socket_reachable"] = bool(reachable)
+                elif stale_without_generation and not reachable:
+                    _drop(f, data)
+                    continue
                 data["_presence_path"] = str(f)
                 agents.append(data)
             except Exception:
@@ -2360,11 +2364,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
                 return a
         return None
 
-    def _pick_relay_agent() -> Optional[dict]:
+    def _pick_relay_agent(agents: Optional[List[dict]] = None) -> Optional[dict]:
         """One online local agent to ask about the network: prefer the
         coordinator, else the first with a socket (docs/specs/
         agent-network-simple-flow.md, CLI bullet)."""
-        candidates = [a for a in _get_live_agents() if a.get("socket_path")]
+        candidates = [
+            a
+            for a in (agents if agents is not None else _get_live_agents())
+            if a.get("socket_path")
+        ]
         for a in candidates:
             if a.get("is_coordinator"):
                 return a
@@ -2491,23 +2499,26 @@ async def _handle_cli_hub(hub_args: list) -> None:
     if subcmd in ("status", "agents", "list"):
         from plugins.hub.presence import stall_status
 
-        agents = _get_live_agents()
+        agents = _get_live_agents(probe_sockets=True)
         if not agents:
             print("no agents in this folder")
         else:
-            print(f"{len(agents)} agent(s) online:\n")
+            print(f"{len(agents)} agent(s) online or unreachable:\n")
             for a in sorted(agents, key=lambda x: x.get("identity", "")):
                 desig = a.get("identity", "?")
                 tags = a.get("tags") or {}
                 harness = a.get("harness") or tags.get("harness")
                 if harness:
                     desig += f" ({harness})"
-                state = a.get("state", "?")
-                if tags.get("acp_waiting"):
-                    state = "waiting for your OK"
-                stall = stall_status(a)
-                if stall:
-                    state = stall
+                if a.get("_socket_reachable"):
+                    state = a.get("state", "?")
+                    if tags.get("acp_waiting"):
+                        state = "waiting for your OK"
+                    stall = stall_status(a)
+                    if stall:
+                        state = stall
+                else:
+                    state = "unreachable"
                 pid = a.get("pid", "?")
                 coord = " *" if a.get("is_coordinator") else ""
                 task = a.get("current_task", "")
@@ -2518,7 +2529,7 @@ async def _handle_cli_hub(hub_args: list) -> None:
         # Agent network (docs/specs/agent-network-simple-flow.md, CLI bullet):
         # ask one online local agent for its network section. Never print
         # keys or relay: addresses -- the daemon's answer never contains any.
-        asker = _pick_relay_agent()
+        asker = _pick_relay_agent(agents)
         network = (
             await AgentMessenger.request_network_status(asker["socket_path"])
             if asker
