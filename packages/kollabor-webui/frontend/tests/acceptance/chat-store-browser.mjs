@@ -25,18 +25,26 @@ export async function openChatStoreHarness(fixture, options = {}) {
     const page = await browser.newPage(pageOptions);
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.setDefaultTimeout(pageOptions.readyTimeoutMs ?? 30_000);
     const suffix = pageOptions.search ? `?${pageOptions.search}` : "";
     await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
-      waitUntil: "commit",
-      timeout: 120_000,
+      waitUntil: "domcontentloaded",
+      timeout: pageOptions.navigationTimeoutMs ?? 30_000,
     });
-    await page.waitForFunction(
-      (expected) => document.getElementById("connection")?.textContent === expected,
-      pageOptions.expectedConnection ?? "live",
-      { timeout: 120_000 },
-    );
-    await page.getByRole("textbox", { name: "Message input" }).waitFor({ timeout: 120_000 });
-    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1, null, { timeout: 120_000 });
+    try {
+      await page.waitForFunction(
+        (expected) => document.getElementById("connection")?.textContent === expected,
+        pageOptions.expectedConnection ?? "live",
+      );
+    } catch (error) {
+      const connection = await page.locator("#connection").textContent().catch(() => null);
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; ` +
+          `connection=${connection ?? "missing"}; page errors=${pageErrors.join(" | ") || "none"}`,
+      );
+    }
+    await page.getByRole("textbox", { name: "Message input" }).waitFor();
+    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1);
     return { page, pageErrors };
   };
   let address;
