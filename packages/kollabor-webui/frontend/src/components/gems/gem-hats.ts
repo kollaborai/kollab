@@ -224,19 +224,25 @@ function headphones(f: FaceFrame, fit: HatFit) {
   const w = Math.hypot(rx - lx, ry - ly);
   const cup = w * 0.13;
   const shell = hex("#24252c");
-  // The band arcs over the crown from cup to cup: a dark core with a lit top edge.
+  // The band arcs over the crown from cup to cup and rests on it: a cubic's midpoint is (P0 + 3 C1 + 3 C2 + P3) / 8,
+  // so the controls sit where the arc's top lands on the crown instead of a cup's height above it.
+  const band = Math.max(1.4, w * 0.075);
+  const y0 = (ly + ry) / 2 - cup * 0.9;
+  const top = ty + band * 0.3;
+  const yc = (8 * top - 2 * y0) / 6;
   ctx.lineCap = "round";
   ctx.strokeStyle = "#141519";
-  ctx.lineWidth = Math.max(1.2, w * 0.065);
+  ctx.lineWidth = band;
   ctx.beginPath();
   ctx.moveTo(lx, ly - cup * 0.9);
-  ctx.bezierCurveTo(lx - cup * 0.2, ty - cup * 1.2, rx + cup * 0.2, ty - cup * 1.2, rx, ry - cup * 0.9);
+  ctx.bezierCurveTo(lx - cup * 0.2, yc, rx + cup * 0.2, yc, rx, ry - cup * 0.9);
   ctx.stroke();
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
-  ctx.lineWidth = Math.max(0.6, w * 0.016);
+  // A lit edge along the band's top.
+  ctx.strokeStyle = "rgba(255,255,255,0.24)";
+  ctx.lineWidth = Math.max(0.6, band * 0.22);
   ctx.beginPath();
-  ctx.moveTo(lx + cup * 0.1, ly - cup * 1.1);
-  ctx.bezierCurveTo(lx - cup * 0.05, ty - cup * 1.35, rx + cup * 0.05, ty - cup * 1.35, rx - cup * 0.4, ty - cup * 0.6);
+  ctx.moveTo(lx, ly - cup * 0.9 - band * 0.3);
+  ctx.bezierCurveTo(lx - cup * 0.2, yc - band * 0.3, rx + cup * 0.2, yc - band * 0.3, rx, ry - cup * 0.9 - band * 0.3);
   ctx.stroke();
   for (const [x, y, side] of [[lx, ly, -1], [rx, ry, 1]] as const) {
     ctx.save();
