@@ -129,6 +129,8 @@ export function toThreadMessageLike(row: ChatRow, turns: Readonly<Record<string,
     metadata: { custom: {
       chatRowKind: row.kind,
       chatRowStatus: row.status,
+      // A row this page added for a send (seq -1) is not on the stream yet; every other row is one the daemon has.
+      chatRowLocal: row.seq < 0,
       chatTurnId: row.turn_id,
       chatRowRole: row.role,
       ...(row.chat_stream_parts_preview ? { chatStreamPartsPreview: row.chat_stream_parts_preview } : {}),

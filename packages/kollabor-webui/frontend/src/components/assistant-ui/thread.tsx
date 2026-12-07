@@ -2080,6 +2080,8 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
 export const UserMessage: FC = () => {
   const id = useAuiState((s) => s.message.id);
   const failed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed");
+  // A failed row the page added itself never reached the daemon; a failed row from the stream did, and its turn failed.
+  const sendFailed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed" && s.message.metadata.custom.chatRowLocal === true);
   const chat = useChatStore();
   const goalReply = chat.goalReplies[id];
   return (
@@ -2097,9 +2099,13 @@ export const UserMessage: FC = () => {
             components={{ Text: UserText, Image: AuthenticatedMessageImage }}
           />
         </div>
-        {failed ? (
+        {sendFailed ? (
           <p data-slot="aui_user-send-failure" role="alert" className="text-destructive mt-1 text-xs">
             Send was not confirmed. Retry this draft to avoid a duplicate.
+          </p>
+        ) : failed ? (
+          <p data-slot="aui_user-turn-failure" role="alert" className="text-destructive mt-1 text-xs">
+            The agent hit an error on this message.
           </p>
         ) : null}
         {goalReply?.state === "pending" ? (
