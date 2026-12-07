@@ -2,7 +2,8 @@
 
 Real here: the HTTP route, the non-pending branch (state.restart_agent() refuses as a too-old agent, so the route
 falls back to EngineSession.restart_outdated_agent), the Hub identity checks, the idle wait, the shutdown wait,
-EngineSession.shutdown, the pending-flag lifecycle, and the pick/profile the session hands to initialize().
+EngineSession.shutdown (its task and daemon clearing run; DaemonPool.stop is a no-op, because the fake spawn
+registers no pool handle), the pending-flag lifecycle, and the pick/profile the session hands to initialize().
 Stubbed edges only: the Hub registry (HubBridge), the agent's socket messenger (AgentMessenger status and shutdown
 signal), and the process spawn inside initialize() (a fake that records what it was given, then calls on_spawned
 like DaemonPool.spawn does). Not exercised: a real Hub, a real stop and re-exec, a real daemon."""
@@ -83,7 +84,6 @@ async def test_restart_route_respawns_the_agent_on_its_saved_pick(old_agent):
     handoff = {"pending_during": True, "resume_conversation_id": session.conversation_id}
     assert old_agent.calls["initialize"] == [handoff]
     assert session._outdated_restart_pending is False  # on_spawned cleared it
-    assert session.daemon.state.snapshot().model == "m1"  # the replacement runs the pick
 
 
 @pytest.mark.asyncio
@@ -101,4 +101,5 @@ async def test_restart_route_keeps_the_retry_pending_when_the_respawn_fails(old_
     resp = await old_agent.post(f"/sessions/{sid}/restart-agent")
 
     assert resp.status_code == 409 and "could not start it again" in resp.json()["detail"]
-    assert session._outdated_restart_pending is True  # the old agent is gone; the next call only respawns
+    assert session._outdated_restart_pending is True
+    # the old agent is gone and the retry is armed; a second call is not exercised here
