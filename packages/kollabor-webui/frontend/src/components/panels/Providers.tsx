@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AddProviderDialog } from "./AddProviderDialog";
 
 type JobState = "Use" | "Fallback" | "off";
 type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
@@ -27,7 +28,9 @@ const messageOf = (reason: unknown) => {
 const isHarness = (profile: Profile) => profile.provider?.toLowerCase() === "acp";
 const isCustom = (profile: Profile) => {
   const provider = profile.provider?.toLowerCase() ?? "";
-  return provider.includes("compatible") || provider === "custom" || profile.base_url?.includes("localhost") === true;
+  const url = profile.base_url?.toLowerCase() ?? "";
+  return provider.includes("compatible") || provider === "custom" || profile.base_url?.includes("localhost") === true ||
+    (provider === "anthropic" && !!url && !url.includes("api.anthropic.com"));
 };
 const providerLabel = (profile: Profile) => {
   if (isHarness(profile)) return "Harness";
@@ -60,6 +63,9 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [providerDialogOpen, setProviderDialogOpen] = useState(false);
+  const [editingProvider, setEditingProvider] = useState<Profile | null>(null);
+  const openAddProvider = () => { setEditingProvider(null); setProviderDialogOpen(true); onAddProvider?.(); };
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -205,14 +211,17 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   }
   if (!profiles.length && !loading) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
-        {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
-        <section className="bg-muted/50 flex max-w-2xl flex-col items-start gap-3 rounded-xl p-6">
-          <h2 className="text-sm font-semibold">No Providers Yet</h2>
-          <p className="text-muted-foreground text-sm">Add an agent app you already use, or connect Kollab straight to a model API.</p>
-          <Button type="button" onClick={() => onAddProvider?.()}>Add Provider</Button>
-        </section>
-      </div>
+      <>
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
+          {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
+          <section className="bg-muted/50 flex max-w-2xl flex-col items-start gap-3 rounded-xl p-6">
+            <h2 className="text-sm font-semibold">No Providers Yet</h2>
+            <p className="text-muted-foreground text-sm">Add an agent app you already use, or connect Kollab straight to a model API.</p>
+            <Button type="button" onClick={openAddProvider}>Add Provider</Button>
+          </section>
+        </div>
+        <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reload} />
+      </>
     );
   }
 
@@ -224,7 +233,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
         <div className="flex min-w-0 flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">Providers</h2>
-            <Button type="button" size="sm" variant="secondary" aria-label="Add Provider" onClick={() => onAddProvider?.()}>＋ Add Provider</Button>
+            <Button type="button" size="sm" variant="secondary" aria-label="Add Provider" onClick={openAddProvider}>＋ Add Provider</Button>
           </div>
           {harnesses.length ? <div className="flex flex-col gap-1.5"><h3 className="text-muted-foreground text-xs font-semibold">Harnesses</h3>{providerRows(harnesses)}</div> : null}
           {direct.length ? <div className="flex flex-col gap-1.5"><h3 className="text-muted-foreground text-xs font-semibold">Direct Connections</h3>{providerRows(direct)}</div> : null}
@@ -237,7 +246,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
                 <p className="text-muted-foreground text-xs">{providerLabel(selected)}{selected.description ? ` · ${selected.description}` : ""}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" size="sm" variant="secondary" onClick={() => setNotice("Edit Provider details are managed in the provider setup flow.")}>Edit</Button>
+                <Button type="button" size="sm" variant="secondary" onClick={() => { setEditingProvider(selected); setProviderDialogOpen(true); }}>Edit</Button>
                 <Button type="button" size="sm" variant="secondary" onClick={() => void checkConnection()}>Check Connection</Button>
                 <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void removeProvider()}>Remove</Button>
               </div>
@@ -336,6 +345,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             </div>
         </DialogContent>
       </Dialog> : null}
+      <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} initialStep={editingProvider ? "name" : "provider"} onOpenChange={setProviderDialogOpen} onSaved={reload} />
     </div>
   );
 }

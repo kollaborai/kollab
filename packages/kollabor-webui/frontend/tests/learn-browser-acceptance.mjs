@@ -657,13 +657,12 @@ async function main() {
     await manageProfiles.locator("..").getByRole("button", { name: "What is this?", exact: true }).click();
     await shell.page.getByRole("tooltip").filter({ hasText: "A profile picks the provider" }).first().waitFor({ state: "visible" });
 
-    // Exercise App -> AppSidebar -> ProfilesDialog, not just the isolated dialog fixture.
+    // Exercise App -> AppSidebar -> Settings Providers, including its Profiles table.
     await manageProfiles.click();
-    const profilesDialog = shell.page.getByRole("dialog", { name: "Profiles", exact: true });
-    await profilesDialog.waitFor({ state: "visible" });
-    await profilesDialog.getByText("default", { exact: true }).waitFor({ state: "visible" });
-    await profilesDialog.getByText("openai_responses · gpt-6-luna", { exact: true }).waitFor({ state: "visible" });
-    await profilesDialog.getByRole("button", { name: "Close", exact: true }).click();
+    const providersArea = shell.page.getByRole("tabpanel", { name: "Providers", exact: true });
+    await providersArea.waitFor({ state: "visible" });
+    await providersArea.getByRole("heading", { name: "Profiles", exact: true }).waitFor({ state: "visible" });
+    await providersArea.getByText("default", { exact: true }).waitFor({ state: "visible" });
 
     await shell.page.getByRole("button", { name: "Agents", exact: true }).first().click();
     const agentLibrary = shell.page.getByRole("dialog", { name: "Agents", exact: true });

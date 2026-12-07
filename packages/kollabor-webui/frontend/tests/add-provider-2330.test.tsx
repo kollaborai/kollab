@@ -8,6 +8,16 @@ import { AddProviderDialog } from "@/components/panels/AddProviderDialog";
 import { Providers } from "@/components/panels/Providers";
 import { APP_SETTINGS_TABS, SETTINGS_TABS, sessionlessTabs } from "@/components/panels/panel-model";
 
+vi.mock("@/components/ui/dialog", async () => {
+  const React = await import("react");
+  const block = ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children);
+  return {
+    Dialog: ({ open, children }: { open?: boolean; children?: React.ReactNode }) => open ? React.createElement("div", null, children) : null,
+    DialogContent: block, DialogDescription: block, DialogFooter: block, DialogHeader: block,
+    DialogTitle: ({ children }: { children?: React.ReactNode }) => React.createElement("h2", null, children),
+  };
+});
+
 const emptyJobs = {
   default: { use: "", fallback: "" },
   voice: { use: "", fallback: "" },
@@ -34,7 +44,7 @@ async function renderDialog(props: Record<string, unknown> = {}) {
 }
 async function click(label: string) {
   const target = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
-    item.getAttribute("aria-label") === label || item.textContent?.trim() === label,
+    item.getAttribute("aria-label") === label || item.textContent?.trim().includes(label),
   );
   if (!target) throw new Error(`Missing button: ${label}`);
   await act(async () => target.click());
@@ -64,6 +74,7 @@ beforeEach(() => {
     updateProfile: vi.fn().mockResolvedValue({ name: "Anthropic", provider: "anthropic" }),
     testProfile: vi.fn().mockResolvedValue({ success: true, message: "Connected" }),
     createLoadout: vi.fn().mockResolvedValue({ name: "claude-sonnet-5-5" }),
+    listLoadouts: vi.fn().mockResolvedValue({ loadouts: [], count: 0 }),
     getJobs: vi.fn().mockResolvedValue(structuredClone(emptyJobs)),
     putJobs: vi.fn().mockResolvedValue(emptyJobs),
     panelAction: vi.fn().mockResolvedValue({ ok: true, panel: { context: { oauth_flow_id: "flow-1" } } }),
@@ -126,7 +137,7 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Next");
     await click("Sign In With ChatGPT");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_start", expect.anything());
-    await act(async () => onOpenChange.mock.calls[0]?.[0] === false);
+    await click("Cancel");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_cancel", { flow_id: "flow-1" });
   });
 
@@ -141,7 +152,7 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("API Key", "local-secret");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Local Models", provider: "custom", api_format: "anthropic",
+      name: "Local Models", provider: "anthropic", api_format: "anthropic",
       base_url: "http://localhost:1234/v1", api_key: "local-secret",
     }));
   });
@@ -162,7 +173,11 @@ describe("Add Provider dialog (#2330)", () => {
   });
 
   it("edits an existing provider through updateProfile", async () => {
-    await renderDialog({ initialStep: "name", profile: existing[0] });
+    await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
+    await act(async () => {});
+    await click("Anthropic");
+    await click("Edit");
+    expect(host.textContent).toContain("2 Name");
     await fill("Name", "Anthropic Renamed");
     await click("Next");
     await fill("API Key", "replacement-key");
@@ -170,6 +185,22 @@ describe("Add Provider dialog (#2330)", () => {
     expect(api.updateProfile).toHaveBeenCalledWith("Anthropic", expect.objectContaining({
       new_name: "Anthropic Renamed", api_key: "replacement-key",
     }));
+  });
+
+  it("checks a saved provider and displays the discovered model count", async () => {
+    api.listModelChoices.mockResolvedValue({ choices: [
+      { profile: "Anthropic Two", provider: "anthropic", model: "claude-sonnet-5-5", effort: "" },
+    ] });
+    await renderDialog();
+    await click("Anthropic API");
+    await click("Next");
+    await fill("Name", "Anthropic Two");
+    await click("Next");
+    await fill("API Key", "secret-key");
+    await click("Check Connection");
+    expect(api.createProfile).toHaveBeenCalledOnce();
+    expect(api.testProfile).toHaveBeenCalledWith("Anthropic Two");
+    expect(host.textContent).toContain("Connected · 1 model found");
   });
 
   it("opens Add Provider from Providers and retires the old Settings areas", async () => {

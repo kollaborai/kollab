@@ -1,0 +1,226 @@
+import { useEffect, useMemo, useState } from "react";
+import type { EngineApi, Profile, ProfileUpdate, ProfileWrite } from "@/api";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+type Step = "provider" | "name" | "connect";
+type ProviderKind = "claude-code" | "codex" | "acp" | "anthropic" | "openai" | "openai_responses" | "openrouter" | "gemini" | "azure" | "custom";
+type ProviderChoice = { id: ProviderKind; label: string; subtitle: string; kind: "harness" | "key" | "signin" | "custom"; provider: string; adapter?: string };
+
+const CHOICES: ProviderChoice[] = [
+  { id: "claude-code", label: "Claude Code", subtitle: "Anthropic agent app", kind: "harness", provider: "acp", adapter: "claude-agent-acp" },
+  { id: "codex", label: "Codex", subtitle: "OpenAI agent app", kind: "harness", provider: "acp", adapter: "codex-acp" },
+  { id: "acp", label: "Local ACP Command", subtitle: "Any agent app started by a command", kind: "harness", provider: "acp" },
+  { id: "anthropic", label: "Anthropic API", subtitle: "API key", kind: "key", provider: "anthropic" },
+  { id: "openai", label: "OpenAI API", subtitle: "API key", kind: "key", provider: "openai" },
+  { id: "openai_responses", label: "ChatGPT", subtitle: "Sign in with your plan", kind: "signin", provider: "openai_responses" },
+  { id: "openrouter", label: "OpenRouter", subtitle: "One key, many models", kind: "key", provider: "openrouter" },
+  { id: "gemini", label: "Gemini API", subtitle: "API key", kind: "key", provider: "gemini" },
+  { id: "azure", label: "Azure OpenAI", subtitle: "Your Azure deployment", kind: "key", provider: "azure_openai" },
+  { id: "custom", label: "Custom Endpoint", subtitle: "OpenAI or Anthropic format", kind: "custom", provider: "custom" },
+];
+const DEFAULTS: Record<string, string> = {
+  "claude-code": "Claude Code", codex: "Codex", acp: "Local ACP Command", anthropic: "Anthropic API",
+  openai: "OpenAI API", openai_responses: "ChatGPT", openrouter: "OpenRouter", gemini: "Gemini API",
+  azure: "Azure OpenAI", custom: "Local Models",
+};
+const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+
+export function AddProviderDialog({
+  api, profiles, open, onOpenChange, onSaved, initialStep = "provider", profile,
+}: {
+  api: EngineApi;
+  profiles: Profile[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void | Promise<void>;
+  initialStep?: Step;
+  profile?: Profile | null;
+}) {
+  const [step, setStep] = useState<Step>(initialStep);
+  const [choiceId, setChoiceId] = useState<ProviderKind>("anthropic");
+  const [name, setName] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [command, setCommand] = useState("");
+  const [args, setArgs] = useState("");
+  const [environment, setEnvironment] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiFormat, setApiFormat] = useState<"openai" | "anthropic">("openai");
+  const [flowId, setFlowId] = useState("");
+  const [oauthContext, setOauthContext] = useState<Record<string, unknown>>({});
+  const [savedName, setSavedName] = useState("");
+  const [modelCount, setModelCount] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const choice = CHOICES.find((item) => item.id === choiceId) ?? CHOICES[3];
+  const editing = Boolean(profile);
+  const duplicate = useMemo(() => profiles.some((item) =>
+    item.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase() && item.name !== profile?.name,
+  ), [profiles, name, profile?.name]);
+
+  useEffect(() => {
+    if (!open) return;
+    const customAnthropic = profile?.provider === "anthropic" && !!profile.base_url && !profile.base_url.toLowerCase().includes("api.anthropic.com");
+    const match = profile && (customAnthropic ? CHOICES.find((item) => item.id === "custom") : CHOICES.find((item) => item.provider === profile.provider && (item.kind !== "harness" || !profile.acp_adapter || item.adapter === profile.acp_adapter)));
+    setChoiceId(match?.id ?? "anthropic");
+    setName(profile?.name ?? "");
+    setCommand(profile?.acp_adapter ?? "");
+    setArgs("");
+    setEnvironment("");
+    setApiKey("");
+    setBaseUrl(profile?.base_url ?? "");
+    setApiFormat(profile?.provider === "anthropic" ? "anthropic" : "openai");
+    setStep(initialStep);
+    setFlowId("");
+    setOauthContext({});
+    setSavedName("");
+    setModelCount(null);
+    setError("");
+    setStatus("");
+  }, [open, profile, initialStep]);
+
+  useEffect(() => {
+    if (!open || !flowId || oauthContext.oauth_status === "signed_in") return;
+    const timer = window.setTimeout(() => {
+      void api.panelAction("", "setup", "oauth_poll", { flow_id: flowId }).then((result) => {
+        const context = (result.panel?.context ?? {}) as Record<string, unknown>;
+        setOauthContext(context);
+        setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
+        if (context.oauth_status === "signed_in") setStatus("Signed In");
+      }).catch((reason: unknown) => setError(errorText(reason)));
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [api, flowId, oauthContext, open]);
+
+  const close = (next: boolean) => {
+    if (!next && flowId) {
+      void api.panelAction("", "setup", "oauth_cancel", { flow_id: flowId }).catch(() => {});
+      setFlowId("");
+    }
+    onOpenChange(next);
+  };
+  const startSignIn = async () => {
+    setBusy(true); setError("");
+    try {
+      const result = await api.panelAction("", "setup", "oauth_start", {
+        values: { provider: "OpenAI (sign in with ChatGPT)" }, step: "oauth_sign_in",
+      });
+      const context = (result.panel?.context ?? {}) as Record<string, unknown>;
+      setOauthContext(context);
+      setFlowId(String(context.oauth_flow_id ?? ""));
+      setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
+    } catch (reason) { setError(errorText(reason)); }
+    finally { setBusy(false); }
+  };
+
+  const validateName = () => {
+    if (!name.trim()) { setError("Enter a provider name."); return false; }
+    if (duplicate) { setError("A provider with this name already exists."); return false; }
+    setError("");
+    return true;
+  };
+  const save = async (): Promise<string | null> => {
+    if (!validateName()) { setStep("name"); return null; }
+    if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
+    if (choice.kind === "key" && !editing && !apiKey.trim()) { setError("Enter an API key."); return null; }
+    if (choice.kind === "harness" && !command.trim()) { setError("Enter an ACP command."); return null; }
+    setBusy(true); setError("");
+    try {
+      const body: ProfileWrite & Record<string, unknown> = {
+        name: name.trim(), provider: choice.provider,
+        ...(choice.kind === "harness" ? { acp_adapter: choice.adapter ?? command.trim(), command: command.trim(), args: args.trim(), env: Object.fromEntries(environment.split("\n").map((line) => line.split("=", 2)).filter((pair) => pair.length === 2)) } : {}),
+        ...(choice.kind === "key" || choice.kind === "custom" ? { api_key: apiKey || undefined } : {}),
+        ...(choice.kind === "custom" ? { provider: apiFormat === "anthropic" ? "anthropic" : "custom", api_format: apiFormat, base_url: baseUrl.trim() } : {}),
+      };
+      let saved = name.trim();
+      if (profile) {
+        const update: ProfileUpdate & Record<string, unknown> = {
+          ...(name.trim() !== profile.name ? { new_name: name.trim() } : {}),
+          ...(apiKey ? { api_key: apiKey } : {}),
+          ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider, api_format: apiFormat } : {}),
+          ...(choice.kind === "harness" ? { acp_adapter: choice.adapter ?? command.trim(), command: command.trim(), args: args.trim(), env: Object.fromEntries(environment.split("\n").map((line) => line.split("=", 2)).filter((pair) => pair.length === 2)) } : {}),
+        };
+        await api.updateProfile(profile.name, update);
+      } else {
+        await api.createProfile(body);
+      }
+      setSavedName(saved);
+      setStatus("Provider saved");
+      const [choices] = await Promise.all([api.listModelChoices("", true)]);
+      const models = choices.choices.filter((item) => item.profile === saved);
+      setModelCount(models.length);
+      if (!profile && profiles.length === 0 && models[0]) {
+        const profileName = saved;
+        const firstModel = models[0];
+        const defaultProfile = `${firstModel.model || profileName}`;
+        const created = await api.createLoadout({ name: defaultProfile, provider_profile: profileName, model: firstModel.model });
+        await api.putJobs({ default: { use: created.name ?? defaultProfile } });
+      }
+      await onSaved();
+      return saved;
+    } catch (reason) { setError(errorText(reason)); return null; }
+    finally { setBusy(false); }
+  };
+  const checkConnection = async () => {
+    try {
+      const target = savedName || await save();
+      if (!target) return;
+      setBusy(true); setError("");
+      const result = await api.testProfile(target);
+      if (!result.success) throw new Error(result.message ?? result.error ?? "Connection failed");
+      const choices = await api.listModelChoices("", true);
+      setModelCount(choices.choices.filter((item) => item.profile === target).length);
+      setStatus("Connected");
+    } catch (reason) { setError(errorText(reason)); }
+    finally { setBusy(false); }
+  };
+
+  return <Dialog open={open} onOpenChange={close}>
+    <DialogContent className="flex max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogHeader className="shrink-0 px-6 pt-6 pb-3 text-left">
+        <DialogTitle>{editing ? "Edit Provider" : "Add Provider"}</DialogTitle>
+        <DialogDescription className="sr-only">Choose a provider, name it, and connect.</DialogDescription>
+        <ol aria-label="Add Provider steps" className="flex gap-6 pt-2 text-xs text-muted-foreground">
+          {(["provider", "name", "connect"] as const).map((item, index) => <li key={item} aria-current={step === item ? "step" : undefined} className={step === item ? "border-b-2 border-highlight pb-2 font-semibold text-foreground" : "pb-2"}>{index + 1} {item[0].toUpperCase() + item.slice(1)}</li>)}
+        </ol>
+      </DialogHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
+        {step === "provider" ? <div className="space-y-5">
+          <section><h3 className="text-sm font-semibold">Harnesses</h3><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind === "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { setChoiceId(item.id); setCommand(item.adapter ?? ""); }} className={`rounded-lg bg-muted/50 p-3 text-left hover:bg-muted ${choiceId === item.id ? "ring-1 ring-highlight" : ""}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span></button>)}</div></section>
+          <section><h3 className="text-sm font-semibold">Direct Connections</h3><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => setChoiceId(item.id)} className={`rounded-lg bg-muted/50 p-3 text-left hover:bg-muted ${choiceId === item.id ? "ring-1 ring-highlight" : ""}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span></button>)}</div></section>
+        </div> : null}
+        {step === "name" ? <div className="max-w-xl space-y-2"><div className="rounded-lg bg-muted/50 p-3 text-sm"><span className="font-medium">{choice.label}</span><span className="ml-2 text-muted-foreground">{choice.kind === "harness" ? "Harness" : "Direct Connection"}</span><Button className="float-right" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /></div> : null}
+        {step === "connect" ? <div className="max-w-2xl space-y-4">
+          <div><h3 className="font-semibold">{choice.label}</h3><p className="text-xs text-muted-foreground">{choice.kind === "harness" ? "Harness · Kollab starts this command and talks to it over ACP." : "Direct Connection · Kollab runs the model on its own engine."}</p></div>
+          {choice.kind === "harness" ? <>
+            <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input id="provider-command" aria-label="Command" value={command || choice.adapter || ""} onChange={(event) => setCommand(event.target.value)} /></div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" value={args} onChange={(event) => setArgs(event.target.value)} placeholder="None" /></div></div>
+            <div className="space-y-1"><Label htmlFor="provider-env">Environment Variables</Label><textarea id="provider-env" aria-label="Environment Variables" className="min-h-20 w-full rounded-lg bg-muted px-3 py-2 font-mono text-sm" value={environment} onChange={(event) => setEnvironment(event.target.value)} placeholder="KEY=value" /><p className="text-xs text-muted-foreground">Values stay on this computer and are never shown again after saving.</p></div>
+          </> : choice.kind === "signin" ? <div className="rounded-lg bg-muted/50 p-4"><p className="mb-3 text-sm">Sign in with the ChatGPT account whose plan you want Kollab to use. A browser tab opens; come back here when it says you are done.</p><Button onClick={() => void startSignIn()} disabled={busy || Boolean(flowId)}>{flowId ? "Waiting for Sign-In" : "Sign In With ChatGPT"}</Button>{oauthContext.user_code ? <p className="mt-2 font-mono text-sm">{String(oauthContext.user_code)}</p> : null}{status ? <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p> : null}{typeof oauthContext.verification_url === "string" ? <a className="block text-sm underline" href={oauthContext.verification_url} target="_blank" rel="noreferrer">Open Sign-In Page</a> : null}</div> : <>
+            {choice.kind === "custom" ? <div className="space-y-2"><Label>API Format</Label><div className="flex gap-4">{(["openai", "anthropic"] as const).map((format) => <button type="button" aria-pressed={apiFormat === format} key={format} onClick={() => setApiFormat(format)} className={apiFormat === format ? "border-b-2 border-highlight pb-1" : "pb-1 text-muted-foreground"}>{format === "openai" ? "OpenAI Format" : "Anthropic Format"}</button>)}</div></div> : null}
+            <div className="max-w-lg space-y-1"><Label htmlFor="provider-api-key">API Key</Label><Input id="provider-api-key" aria-label="API Key" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? "Leave blank to keep the saved key" : choice.kind === "custom" ? "Optional" : ""} /></div>
+            {choice.kind === "custom" || choice.id === "azure" ? <div className="max-w-lg space-y-1"><Label htmlFor="provider-base-url">{choice.id === "azure" ? "Server Address" : "Base URL"}</Label><Input id="provider-base-url" aria-label="Base URL" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://..." /></div> : null}
+          </>}
+          {modelCount !== null ? <p role="status" className="text-sm text-highlight">✓ Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
+          {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
+          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        </div> : null}
+        {error && step !== "connect" ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
+      </div>
+      <DialogFooter className="shrink-0 flex-row items-center justify-between border-t bg-muted/30 px-6 py-3">
+        <div className="flex gap-2"><Button type="button" variant="ghost" onClick={() => close(false)}>Cancel</Button>{step === "provider" ? null : <Button type="button" variant="ghost" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
+        <div className="flex gap-2">{step === "connect" ? <Button type="button" variant="secondary" disabled={busy || (!savedName && !profile && !apiKey && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
+          {step !== "connect" ? <Button type="button" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in")} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}

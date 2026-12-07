@@ -98,13 +98,8 @@ async function main() {
       await fresh.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
       await fresh.page.getByRole("button", { name: "Guided setup", exact: true }).click();
       await fresh.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
-      const setupPanelRequest = fresh.page.waitForRequest(
-        (request) => new URL(request.url()).pathname === "/setup/panels/setup",
-        { timeout: 5000 },
-      );
       await fresh.page.getByTestId("setup-guide-next").click();
-      await setupPanelRequest;
-      assert.equal(await fresh.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
+      await fresh.page.getByRole("tabpanel", { name: "Providers", exact: true }).waitFor({ state: "visible" });
     } finally {
       await fresh.context.close();
     }
@@ -139,9 +134,9 @@ async function main() {
       await pending.page.getByTestId("guided-setup-open").click();
       await pending.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
       assert.equal(
-        await pending.page.getByRole("button", { name: "Open provider setup", exact: true }).isVisible(),
+        await pending.page.getByRole("button", { name: "Open Providers", exact: true }).isVisible(),
         true,
-        "provider setup should remain directly reachable while /profiles is pending",
+        "Providers should remain directly reachable while /profiles is pending",
       );
       const start = pending.page.getByTestId("setup-guide-next");
       assert.equal(await start.isDisabled(), false, "Get Started should remain available while /profiles is pending");
@@ -153,13 +148,9 @@ async function main() {
       await pending.page.waitForTimeout(200);
       assert.equal(setupPanelRequests, 0, "Setup should wait until /profiles identifies the provider");
       assert.equal(await pending.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
-      const setupPanelRequest = pending.page.waitForRequest(
-        (request) => new URL(request.url()).pathname === "/setup/panels/setup",
-        { timeout: 5000 },
-      );
       releaseProfiles();
-      await setupPanelRequest;
-      assert.equal(setupPanelRequests, 1);
+      await pending.page.getByTestId("setup-step-network").waitFor({ state: "visible" });
+      assert.equal(setupPanelRequests, 0);
       assert.equal(await pending.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
     } finally {
       releaseProfiles();
@@ -261,15 +252,11 @@ async function main() {
       await failedProfiles.page.waitForTimeout(200);
       assert.equal(setupPanelRequests, 0, "a failed profile check must not be treated as an unconfigured profile");
       assert.equal(await failedProfiles.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
-      const recovery = failedProfiles.page.getByRole("button", { name: "Open provider setup", exact: true });
-      assert.equal(await recovery.isVisible(), true, "provider setup should remain directly reachable after /profiles fails");
-      const setupPanelRequest = failedProfiles.page.waitForRequest(
-        (request) => new URL(request.url()).pathname === "/setup/panels/setup",
-        { timeout: 5000 },
-      );
+      const recovery = failedProfiles.page.getByRole("button", { name: "Open Providers", exact: true });
+      assert.equal(await recovery.isVisible(), true, "Providers should remain directly reachable after /profiles fails");
       await recovery.click();
-      await setupPanelRequest;
-      assert.equal(setupPanelRequests, 1, "the recovery action should open Settings > Setup");
+      await failedProfiles.page.getByRole("tabpanel", { name: "Providers", exact: true }).waitFor({ state: "visible" });
+      assert.equal(setupPanelRequests, 0, "the recovery action should open Settings > Providers without routing through Setup");
     } finally {
       await failedProfiles.context.close();
     }

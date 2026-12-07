@@ -97,7 +97,7 @@ describe("Settings Providers area (#2330)", () => {
   it("adds Providers immediately after Agent Types in Settings", () => {
     expect(SETTINGS_TABS.findIndex(({ id }) => id === "providers")).toBe(SETTINGS_TABS.findIndex(({ id }) => id === "agent-types") + 1);
     expect(SETTINGS_TABS.find(({ id }) => id === "providers")?.label).toBe("Providers");
-    expect(APP_SETTINGS_TABS.some(({ id }) => id === "loadouts")).toBe(true);
+    expect(APP_SETTINGS_TABS.some(({ id }) => id === "loadouts" || id === "model" || id === "setup")).toBe(false);
   });
 
   it("groups harnesses and direct connections and shows their details", async () => {

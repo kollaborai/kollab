@@ -5,9 +5,6 @@ export type SettingsTab =
   | "providers"
   | "session"
   | "configuration"
-  | "loadouts"
-  | "model"
-  | "setup"
   | "network"
   | "phonelink"
   | "voice"
@@ -22,8 +19,6 @@ export type SettingsIconKey =
   | "agent-types"
   | "play-circle"
   | "setting-2"
-  | "layer"
-  | "cpu"
   | "key"
   | "global"
   | "mobile"
@@ -52,25 +47,6 @@ export const SETTINGS_TABS: readonly {
     scope: "Saved to the Project or Global config file",
     icon: "setting-2",
   },
-  {
-    id: "loadouts",
-    label: "Loadouts",
-    scope: "Saved to the provider profile; applies to every session using it",
-    icon: "layer",
-  },
-  {
-    id: "model",
-    label: "Model",
-    scope:
-      "Saved to the active provider profile; applies to every session using it",
-    icon: "cpu",
-  },
-  {
-    id: "setup",
-    label: "Setup",
-    scope: "Adds a provider profile and makes it the active one",
-    icon: "key",
-  },
   { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
   { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
   { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
@@ -95,19 +71,16 @@ export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "ses
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
   configuration: "config",
-  loadouts: "llm",
-  model: "model",
-  setup: "setup",
   network: "connect",
   voice: "voice",
   prompts: "prompts",
 };
 
-const TAB_FOR_PANEL: Record<string, PanelTab> = {
+const TAB_FOR_PANEL: Record<string, SettingsTab> = {
   config: "configuration",
-  llm: "loadouts",
-  model: "model",
-  setup: "setup",
+  llm: "providers",
+  model: "providers",
+  setup: "providers",
   connect: "network",
   voice: "voice",
   prompts: "prompts",
@@ -329,6 +302,6 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 /** The tabs a sessionless Settings mount offers. */
 export function sessionlessTabs(haltedFolder: boolean): readonly SettingsTab[] {
   return haltedFolder
-    ? ["agent-types", "providers", "network", "plugins"]
-    : ["agent-types", "providers", "setup", "network", "plugins"];
+    ? ["providers", "agent-types", "network", "plugins"]
+    : ["providers", "agent-types", "network", "plugins"];
 }

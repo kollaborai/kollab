@@ -74,7 +74,6 @@ import type {
   SettingsTab,
 } from "@/components/panels/panel-model";
 import type { AgentSettingsTab } from "@/components/panels/AgentSettings";
-import { ProfilesDialog } from "@/components/shell/ProfilesDialog";
 import { SetupGuide } from "@/setup/SetupGuide";
 import {
   STORAGE_KEY,
@@ -582,7 +581,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
   const [studioOpen, setStudioOpen] = useState(false);
-  const [profilesOpen, setProfilesOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [agentLibraryInitialTab, setAgentLibraryInitialTab] = useState<"rosters" | "teams">("rosters");
@@ -609,7 +607,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setPageRoute(nextRoute);
       if (nextRoute.kind !== "chat") {
         setStudioOpen(false);
-        setProfilesOpen(false);
         setAppsOpen(false);
         setAgentsOpen(false);
         setSetupGuideOpen(false);
@@ -1640,7 +1637,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onStudio={() => {
             setStudioOpen(true);
           }}
-          onManageProfiles={() => setProfilesOpen(true)}
+          onManageProfiles={() => openSettings({ tab: "providers" })}
           onSelectSession={(sessionId) => {
             returnToChat();
             return selectSession(sessionId);
@@ -1703,15 +1700,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             }}
           />
         ) : null}
-        <ProfilesDialog
-          api={api}
-          profiles={profiles}
-          open={profilesOpen}
-          onOpenChange={setProfilesOpen}
-          onSaved={async () => {
-            await Promise.all([loadSessions(), loadProfiles()]);
-          }}
-        />
         {host.mount ? (
           <PanelHost
             key={host.key}
@@ -1730,7 +1718,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               void loadProfiles();
             }}
             onSessionUpdated={handleSessionUpdated}
-            onManageProfiles={() => setProfilesOpen(true)}
             mode={settingsMode}
             onModeChange={switchSettingsMode}
             agentTab={agentSettingsTab}
