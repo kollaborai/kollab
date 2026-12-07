@@ -36,7 +36,7 @@ sections/
     ├── resource-limits.md          # Tool call limits & token budget
     ├── quality-assurance.md        # QA checklists
     ├── thoroughness-mandate.md     # Completeness requirements
-    ├── terminal-formatting.md      # Plain text output formatting
+    ├── output-formatting.md        # Reply formatting for the terminal and web UI
     └── final-reminders.md          # Summary principles
 ```
 
