@@ -1,10 +1,10 @@
 """A create that fails because its chosen pick could not launch says so in a structured field (#2312), so the
 client retries on the profile's own only for that, never for an unrelated or ambiguous failure."""
 
+# ruff: noqa: F811  (the engine fixture is imported, then named as a test argument)
 import pytest
 from kollabor_engine import server  # type: ignore[import-not-found]
 from kollabor_engine.session import EngineSession  # type: ignore[import-not-found]
-
 from test_issue_2312_agent_model_persistence import engine, start  # noqa: F401  (the fixture and helper)
 
 

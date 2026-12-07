@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
+from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
 from kollabor_ai import LLMProfile
@@ -555,6 +556,8 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 "model": body.model or "",
                 "effort": body.effort or "",
             }
+        # A launch that carried a pick the user chose just now: if it fails, the client may start again without it.
+        chosen_pick = bool(launch) and saved_pick is None
         if launch:
             session.launch_pick = {"model": launch["model"], "effort": launch["effort"]}
             session.launch_pick_profile = launch["profile"]
@@ -589,12 +592,16 @@ async def create_session(body: CreateSessionRequest, request: Request):
             await _shutdown_failed_session(session, session_id)
             if handover_store is not None and session.daemon is None:
                 handover_store.remove_session(session_id)
+            if chosen_pick:
+                return _pick_refused(409, str(e))
             raise HTTPException(status_code=409, detail=str(e)) from e
         except Exception as e:
             logger.exception("Session %s daemon failed to start", session_id)
             await _shutdown_failed_session(session, session_id)
             if handover_store is not None and session.daemon is None:
                 handover_store.remove_session(session_id)
+            if chosen_pick:
+                return _pick_refused(503, f"daemon failed to start: {e}")
             raise HTTPException(
                 status_code=503,
                 detail=f"daemon failed to start: {e}",
@@ -616,6 +623,12 @@ async def create_session(body: CreateSessionRequest, request: Request):
         }
     finally:
         _release_session_id(session_id)
+
+
+def _pick_refused(status: int, detail: str) -> JSONResponse:
+    """A launch carrying a chosen pick failed and its daemon is already stopped: no session exists, so the client may
+    start the agent once more on the profile's own. Any other failure carries no such mark and is never retried."""
+    return JSONResponse(status_code=status, content={"detail": detail, "pick_refused": True})
 
 
 def _remember_snapshot(session: Any, snapshot: Any, fallback_name: str) -> Optional[str]:
