@@ -25,7 +25,7 @@ const controlPort = await freePort();
 const origin = "https://relay.example";
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "phonelink-e2e-"));
 const packages = ["", ...["ai", "tui", "events", "config", "agent", "plugins", "engine"].map((n) => `packages/kollabor-${n}/src`), "packages/kollabor-webui/src"];
-const harness = spawn("python", ["tests/live/phonelink_harness.py", relayPort, controlPort, path.join(scratch, "s")], {
+const harness = spawn(process.env.PYTHON || "python", ["tests/live/phonelink_harness.py", relayPort, controlPort, path.join(scratch, "s")], {
   cwd: repo,
   env: { ...process.env, HOME: scratch, KOLLAB_NO_KEYRING: "1", PYTHONPATH: packages.map((p) => path.join(repo, p)).join(":") },
   stdio: ["ignore", "pipe", "inherit"],
@@ -155,6 +155,44 @@ try {
       return { seed: typeof identity?.seed === "string", key: identity?.key ?? null, ...keys };
     });
   const shot = async (name) => shots && (fs.mkdirSync(shots, { recursive: true }), page.screenshot({ path: path.join(shots, `${name}.png`) }));
+  const readPhoneAppCache = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open("kollab-phonelink-app", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const get = db.transaction("app").objectStore("app").get("current");
+      get.onerror = () => reject(get.error);
+      get.onsuccess = () => {
+        const stored = get.result;
+        db.close();
+        resolve({
+          manifestFiles: stored?.manifest?.files?.map((file) => file.name) ?? [],
+          cachedFiles: Object.keys(stored?.files ?? {}),
+        });
+      };
+    };
+  }));
+  const waitForSignedPhoneAppChunk = async (fragment) => {
+    await page.waitForFunction((namePart) => new Promise((resolve, reject) => {
+      const open = indexedDB.open("kollab-phonelink-app", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const get = db.transaction("app").objectStore("app").get("current");
+        get.onerror = () => reject(get.error);
+        get.onsuccess = () => {
+          const found = Object.keys(get.result?.files ?? {}).some((file) => file.includes(namePart));
+          db.close();
+          resolve(found);
+        };
+      };
+    }), fragment, { timeout: 30000 });
+    const cache = await readPhoneAppCache();
+    const name = cache.cachedFiles.find((file) => file.includes(fragment));
+    assert.ok(name, `opening the ${fragment} view must cache its signed chunk`);
+    assert.ok(cache.manifestFiles.includes(name), `${name} must be listed in the verified manifest`);
+    return name;
+  };
 
   console.error("page ready");
   const offer = await control("POST", "/offer");
@@ -334,12 +372,28 @@ try {
   assert.deepEqual([...new Set(scripts)], ["/relay/v1/phone/loader.js"], "relay supplied only the loader");
   assert.ok(await page.evaluate(() => [...document.querySelectorAll("style")].some((style) => style.textContent.length > 1000)), "app styles ran");
   await shot("phonelink-app-390");
+  const initialAppCache = await readPhoneAppCache();
+  const signedCodeChunk = initialAppCache.manifestFiles.find((name) => name.includes("CodeEditorView"));
+  const signedTerminalChunk = initialAppCache.manifestFiles.find((name) => name.includes("TerminalView"));
+  assert.ok(signedCodeChunk, "the host-signed manifest lists the Code view chunk");
+  assert.ok(signedTerminalChunk, "the host-signed manifest lists the Terminal view chunk");
+  assert.ok(!initialAppCache.cachedFiles.includes(signedCodeChunk), "Code stays unloaded during phone app boot");
+  assert.ok(!initialAppCache.cachedFiles.includes(signedTerminalChunk), "Terminal stays unloaded during phone app boot");
   for (const [w, h] of [[820, 1180], [1280, 800]]) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(400);
     await shot(`phonelink-app-${w}`);
   }
+  await page.getByTestId("code-tab").click();
+  assert.equal(await waitForSignedPhoneAppChunk("CodeEditorView"), signedCodeChunk);
+  const afterCodeCache = await readPhoneAppCache();
+  assert.ok(!afterCodeCache.cachedFiles.includes(signedTerminalChunk), "opening Code does not load Terminal");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot("phonelink-code-390");
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByTestId("terminal-tab").click();
+  assert.equal(await waitForSignedPhoneAppChunk("TerminalView"), signedTerminalChunk);
+  console.log("PHONE_APP_CHUNKS", JSON.stringify({ code: signedCodeChunk, terminal: signedTerminalChunk }));
   const attachedTerminal = page.locator('[data-terminal-view][data-status="attached"]');
   await attachedTerminal.waitFor();
   await waitForMetrics((metrics) => metrics.terminal_active === 1);
