@@ -30,15 +30,21 @@ def scratch_home(tmp_path, monkeypatch):
 def test_every_bundled_section_has_a_title_case_name(agent):
     sections = PromptSectionWalker().walk(agent)
     assert sections
-    bad = {s.key: s.title for s in sections if not re.fullmatch(r"[A-Z0-9][\w ()&/'-]*", s.title)}
+    title_case = r"[A-Z0-9][\w()&/'-]*( [A-Z0-9][\w()&/'-]*)*"
+    bad = {s.key: s.title for s in sections if not re.fullmatch(title_case, s.title)}
     assert bad == {}
 
 
 def test_title_prefers_heading_then_key():
     assert _section_title("# Short Rules\nbody\n", "short") == "Short Rules"
-    assert _section_title('<trender type="include" path="a.md" />\n', "base_prompt") == "Base Prompt"
+    assert (
+        _section_title('<trender type="include" path="a.md" />\n', "base_prompt")
+        == "Base Prompt"
+    )
     assert _section_title("", "shared-header") == "Shared Header"
-    assert _section_title("plain first line\n", "01-session-context") == "Session Context"
+    assert (
+        _section_title("plain first line\n", "01-session-context") == "Session Context"
+    )
 
 
 def test_output_rules_use_markdown_both_surfaces_render():
@@ -55,7 +61,11 @@ def test_output_rules_use_markdown_both_surfaces_render():
 
 
 def test_todo_example_matches_the_web_task_panel():
-    lines = (SECTIONS / "protocols" / "task-planning.md").read_text(encoding="utf-8").splitlines()
+    lines = (
+        (SECTIONS / "protocols" / "task-planning.md")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
     starts = [i for i, line in enumerate(lines) if TODO_LABEL.match(line)]
     assert starts, "task-planning.md must show the todo: label the web task panel reads"
     assert TODO_ITEM.match(lines[starts[0] + 1])
