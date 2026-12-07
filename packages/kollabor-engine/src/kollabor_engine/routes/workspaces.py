@@ -1,5 +1,6 @@
 """Folders a new web session can run in: the recent ones, and a folder browser."""
 
+import asyncio
 import json
 import logging
 import os
@@ -57,7 +58,8 @@ async def list_workspaces() -> Dict[str, Any]:
     """
     home = os.path.realpath(os.getcwd())
     live: Dict[str, int] = {}
-    for agent in HubBridge().get_agents(use_cache=False):
+    agents = await asyncio.to_thread(HubBridge().get_agents, use_cache=False)
+    for agent in agents:
         folder = agent.get("project") if isinstance(agent, dict) else None
         if folder:
             key = os.path.realpath(str(folder))

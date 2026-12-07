@@ -1,5 +1,6 @@
 """Team routes: list the teams and launch one into a folder (docs/specs/rosters-and-teams.md)."""
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -97,9 +98,10 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
     notes: List[str] = []
     for member in team_launch_order(team):
         persona = member.persona
+        live_agents = await asyncio.to_thread(_bridge.get_agents, use_cache=False)
         if any(
             a.get("identity") == persona.name
-            for a in agents_in_folder(_bridge.get_agents(use_cache=False), folder)
+            for a in agents_in_folder(live_agents, folder)
         ):
             result["skipped"].append({"persona": persona.name, "reason": "live"})
             if persona.name == team.lead and body.mission:
