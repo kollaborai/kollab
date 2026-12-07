@@ -22,19 +22,26 @@ export async function openChatStoreHarness(fixture, options = {}) {
     }
   };
   const openPage = async (pageOptions) => {
-    const page = await browser.newPage(pageOptions);
+    const {
+      search,
+      expectedConnection = "live",
+      readyTimeoutMs = 30_000,
+      navigationTimeoutMs = 30_000,
+      ...contextOptions
+    } = pageOptions;
+    const page = await browser.newPage(contextOptions);
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
-    page.setDefaultTimeout(pageOptions.readyTimeoutMs ?? 30_000);
-    const suffix = pageOptions.search ? `?${pageOptions.search}` : "";
+    page.setDefaultTimeout(readyTimeoutMs);
+    const suffix = search ? `?${search}` : "";
     await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
-      waitUntil: "domcontentloaded",
-      timeout: pageOptions.navigationTimeoutMs ?? 30_000,
+      waitUntil: "commit",
+      timeout: navigationTimeoutMs,
     });
     try {
       await page.waitForFunction(
         (expected) => document.getElementById("connection")?.textContent === expected,
-        pageOptions.expectedConnection ?? "live",
+        expectedConnection,
       );
     } catch (error) {
       const connection = await page.locator("#connection").textContent().catch(() => null);

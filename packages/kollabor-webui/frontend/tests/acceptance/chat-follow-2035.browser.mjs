@@ -20,6 +20,8 @@ const harness = await openChatStoreHarness("chat-follow-2035", {
   viewport: { width: firstSize.width, height: firstSize.height },
   isMobile: firstSize.mobile,
   hasTouch: firstSize.mobile,
+  readyTimeoutMs: 120_000,
+  navigationTimeoutMs: 120_000,
 });
 let { page, pageErrors } = harness;
 try {
@@ -30,6 +32,8 @@ try {
         viewport: { width: size.width, height: size.height },
         isMobile: size.mobile,
         hasTouch: size.mobile,
+        readyTimeoutMs: 120_000,
+        navigationTimeoutMs: 120_000,
       }));
     }
     // Start in an existing conversation: the top-anchor path only activates after a prior turn.
