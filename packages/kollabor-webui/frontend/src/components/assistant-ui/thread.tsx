@@ -2200,7 +2200,8 @@ export const UserMessage: FC = () => {
             role={goalReply.success ? "status" : "alert"}
             className={cn("mt-1 text-xs", goalReply.success ? "text-muted-foreground" : "text-destructive")}
           >
-            <p>{goalReply.success ? "Goal completed" : "Goal failed"}</p>
+            {/* The /goal command's own reply: success means the command ran (a new goal is only started), not that the goal ended (#2232). */}
+            {goalReply.success ? null : <p>Goal failed</p>}
             <p className="whitespace-pre-wrap">{goalReply.message}</p>
           </div>
         ) : goalReply?.state === "cancelled" ? (
