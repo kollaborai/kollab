@@ -2957,6 +2957,9 @@ class ProfileManager:
         Returns:
             Created LLMProfile if successful, None if name already exists
         """
+        if not name.isprintable():
+            logger.error("Cannot create a profile whose name contains control characters")
+            return None
         if name in self._profiles:
             logger.warning(f"Profile already exists: {name}")
             return None
@@ -3309,6 +3312,9 @@ class ProfileManager:
         Returns:
             True if updated successfully, False otherwise
         """
+        if new_name and not new_name.isprintable():
+            logger.error("Cannot rename: a profile name cannot contain control characters")
+            return False
         if original_name not in self._profiles:
             logger.error(f"Profile not found: {original_name}")
             return False
