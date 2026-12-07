@@ -637,10 +637,11 @@ def _unlaunchable_pick(profile: Any, name: Any, model: str, effort: str) -> str:
         return f"{model} is retired from the model catalog for profile '{name}'."
     from kollabor_ai.model_registry import effort_levels
 
-    levels = effort_levels(model or getattr(profile, "model", "") or "")
+    # No model named: the launch model is not known here (a loadout may change it), so an effort alone is not judged.
+    levels = effort_levels(model) if model else None
     if effort and levels is not None and effort not in levels:
         taken = ", ".join(levels) or "none"
-        return f"{model or getattr(profile, 'model', '')} takes no reasoning effort '{effort}' (it takes: {taken})."
+        return f"{model} takes no reasoning effort '{effort}' (it takes: {taken})."
     return ""
 
 
