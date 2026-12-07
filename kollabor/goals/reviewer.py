@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -10,6 +11,13 @@ from pathlib import Path
 from typing import Literal
 
 logger = logging.getLogger(__name__)
+
+# Appended to every reviewer prompt, the user's own included, so an edited prompt
+# cannot break the verdict the driver reads from the first line.
+VERDICT_FORMAT = (
+    "Answer with exactly one verdict on the first line: MET, NOT MET, or IMPOSSIBLE."
+)
+ATTEMPTS = 3  # one call plus two retries for a transient provider error
 
 
 @dataclass
@@ -42,6 +50,7 @@ async def review_goal(
     evidence: list[dict],
     prompt: str,
     profile_data: dict,
+    sleep=asyncio.sleep,
 ) -> ReviewResult:
     from kollabor_ai.providers.registry import (
         ProviderRegistry,
@@ -55,18 +64,27 @@ async def review_goal(
         provider = await ProviderRegistry.get_provider(
             create_config_from_profile(dict(profile_data))
         )
-        response = await provider.call(
-            messages=[
-                {"role": "system", "content": prompt},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Objective:\n{objective}\n\nCited evidence:\n"
-                        f"{json.dumps(evidence, default=str)}\n\nTranscript:\n{transcript[-60000:]}"
-                    ),
-                },
-            ]
-        )
+        messages = [
+            {"role": "system", "content": f"{prompt.rstrip()}\n\n{VERDICT_FORMAT}"},
+            {
+                "role": "user",
+                "content": (
+                    f"Objective:\n{objective}\n\nCited evidence:\n"
+                    f"{json.dumps(evidence, default=str)}\n\nTranscript:\n{transcript[-60000:]}"
+                ),
+            },
+        ]
+        for attempt in range(ATTEMPTS):
+            try:
+                response = await provider.call(messages=messages)
+                break
+            except (
+                Exception
+            ) as exc:  # noqa: BLE001 - any provider failure is retried, then reported
+                if attempt == ATTEMPTS - 1:
+                    raise
+                logger.warning("goal reviewer call failed (%s); retrying", exc)
+                await sleep(2 * (attempt + 1))
         content = (
             response.get_text_content()
             if hasattr(response, "get_text_content")

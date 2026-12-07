@@ -36,7 +36,7 @@ async def test_provider_verdict(monkeypatch, text, verdict):
         "objective", "x" * 60001 + "end", [{"ref": "proof"}], "custom", {"model": "m"}
     )
     assert result.verdict == verdict
-    assert call.await_args.kwargs["messages"][0]["content"] == "custom"
+    assert call.await_args.kwargs["messages"][0]["content"].startswith("custom\n")
     assert "end" in call.await_args.kwargs["messages"][1]["content"]
     assert "x" * 60001 not in call.await_args.kwargs["messages"][1]["content"]
 
