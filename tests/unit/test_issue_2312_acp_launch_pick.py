@@ -171,3 +171,27 @@ async def test_no_turn_is_admitted_between_the_hub_join_and_ready(tmp_path, monk
     await orchestrator.start(LLMProfile(name="harness", provider="acp", command=("fake",)))
     assert refused and all("not active" in reason for reason in refused)  # refused, never run on the default model
     assert orchestrator.active  # and admitted once it is ready
+
+
+def test_a_pick_naming_only_the_effort_keeps_the_startup_loadouts_model(monkeypatch):
+    orchestrator = SimpleNamespace(_session_options={})
+    monkeypatch.setenv("KOLLAB_ACP_LAUNCH_PICK", json.dumps({"profile": "harness", "model": "", "effort": "max"}))
+    assert TerminalLLMChat._seed_acp_launch_pick(orchestrator, "harness", ("loadout-model", "low")) is True
+    # the explicit field wins, the other is inherited: the harness is never left on its own default model
+    assert orchestrator._session_options == {"harness": {"effort": "max", "model": "loadout-model"}}
+
+
+def test_a_pick_naming_only_the_model_keeps_the_startup_loadouts_effort(monkeypatch):
+    orchestrator = SimpleNamespace(_session_options={})
+    monkeypatch.setenv("KOLLAB_ACP_LAUNCH_PICK", json.dumps({"profile": "harness", "model": "opus-x", "effort": ""}))
+    TerminalLLMChat._seed_acp_launch_pick(orchestrator, "harness", ("loadout-model", "low"))
+    assert orchestrator._session_options == {"harness": {"model": "opus-x", "effort": "low"}}
+
+
+def test_a_full_pick_ignores_the_loadout_and_no_loadout_adds_nothing(monkeypatch):
+    full = json.dumps({"profile": "harness", "model": "opus-x", "effort": "high"})
+    for loadout in (("loadout-model", "low"), None):
+        orchestrator = SimpleNamespace(_session_options={})
+        monkeypatch.setenv("KOLLAB_ACP_LAUNCH_PICK", full)
+        TerminalLLMChat._seed_acp_launch_pick(orchestrator, "harness", loadout)
+        assert orchestrator._session_options == {"harness": {"model": "opus-x", "effort": "high"}}

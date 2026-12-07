@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyModelChoice } from "../src/components/shell/model-choice";
-import { createRequestPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "../src/components/shell/pick-start";
+import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "../src/components/shell/pick-start";
 
 const formPick = { profile: "alpha", provider: "custom", model: "m-hand", effort: "high" };
 const folderDefault = { profile: "alpha", provider: "custom", model: "m-folder", effort: "" };
@@ -90,5 +90,41 @@ describe("Try Again after a pick was not taken (#2312)", () => {
   it("an unreadable store names no pick: Try Again re-applies what the chat runs", () => {
     const failed = pickNotTaken({ ...session, pick_restore: { profile: "", model: "", effort: "", error: "store unreadable" } }, false)!;
     expect(failed.pick).toEqual({ profile: "alpha", provider: "custom", model: "m-default", effort: "" });
+  });
+});
+
+describe("a New Session start with a chosen model keeps an actionable failure (#2312)", () => {
+  const made = { session_id: "s1" } as never;
+  const body = { profile: "alpha", model: "m-hand", effort: "high", remember: true, identity: "lapis" };
+
+  it("a start that works carries the pick and raises nothing", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const out = await createWithPick(async (b) => (seen.push(b), made), body);
+    expect(out).toEqual({ session: made });
+    expect(seen).toEqual([body]);
+  });
+
+  it("a start the pick breaks is retried on the profile's own and says why, so the chat and Try Again still exist", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const out = await createWithPick(async (b) => {
+      seen.push(b);
+      if (b.model) throw new Error("daemon failed to start: model takes no reasoning effort");
+      return made;
+    }, body);
+    expect(out.session).toBe(made);
+    expect(out.pickError).toContain("takes no reasoning effort");
+    expect(seen[1]).toEqual({ profile: "alpha", identity: "lapis" }); // no model, effort or remember
+  });
+
+  it("a saved-pick restore is never retried on a default", async () => {
+    let calls = 0;
+    await expect(
+      createWithPick(async () => (calls++, Promise.reject(new Error("profile no longer exists"))), { ...body, restore_pick: true }),
+    ).rejects.toThrow("profile no longer exists");
+    expect(calls).toBe(1);
+  });
+
+  it("a failure that is not about the pick is raised as it was", async () => {
+    await expect(createWithPick(async () => Promise.reject(new Error("hub identity in use")), body)).rejects.toThrow("hub identity in use");
   });
 });

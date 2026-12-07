@@ -391,7 +391,7 @@ async def test_a_hand_picked_harness_model_rides_on_the_start_in_the_environment
 async def test_a_chosen_pick_the_daemon_ignored_is_reported_and_not_kept(engine):
     FakeState.panel_ok = False  # the fake harness keeps its own default
     body = (await start(engine, profile="harness", model="opus-x", effort="max", remember=True)).json()
-    assert "instead of the saved pick" in body["pick_restore"]["error"]
+    assert "instead of the chosen pick" in body["pick_restore"]["error"]
     assert not agent_models.store_path().exists()
 
 
@@ -488,3 +488,37 @@ async def test_spawn_signals_the_clear_in_the_environment_for_a_native_daemon_on
     envs = [c.kwargs["env"] for c in popen.call_args_list if "--detached" in c.args[0]]
     assert envs[0]["KOLLAB_LAUNCH_CLEAR_EFFORT"] == "1"
     assert "KOLLAB_LAUNCH_CLEAR_EFFORT" not in envs[1] and "KOLLAB_LAUNCH_CLEAR_EFFORT" not in envs[2]
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_pick_the_daemon_ignored_says_chosen_not_saved(engine):
+    FakeState.panel_ok = False
+    chosen = (await start(engine, profile="harness", model="opus-x", effort="max", remember=True)).json()
+    assert "instead of the chosen pick" in chosen["pick_restore"]["error"]
+    agent_models.remember("lapis", engine.workspace, "harness", "opus-x", "max")
+    again = (await start(engine, profile="default", restore_pick=True)).json()
+    assert "instead of the saved pick" in again["pick_restore"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_switch_that_is_not_remembered_leaves_no_old_pick_for_a_restart_agent(engine):
+    first = (await start(engine)).json()
+    sid = first["session_id"]
+    await pick(engine, sid, "m1")  # remembered: alpha-or-beta / m1 (the helper picks on beta)
+    session = server.get_session_registry()[sid]
+    assert session.launch_pick == {"model": "m1", "effort": ""}
+    # an automatic switch to alpha is not a pick; Restart Agent must use alpha's own defaults, not beta's m1
+    resp = await engine.post(f"/sessions/{sid}/profile", json={"name": "alpha", "remember": False})
+    assert resp.status_code == 200
+    await session.initialize()
+    assert engine.spawned[-1] == {"profile": "alpha"}
+
+
+@pytest.mark.asyncio
+async def test_a_harness_pick_does_not_leave_the_harness_flag_on_a_native_respawn(engine):
+    first = (await start(engine, profile="harness", model="opus-x", effort="max", remember=True)).json()
+    sid = first["session_id"]
+    session = server.get_session_registry()[sid]
+    await engine.post(f"/sessions/{sid}/profile", json={"name": "alpha", "remember": False})
+    await session.initialize()
+    assert engine.spawned[-1] == {"profile": "alpha"}  # no pick, and no harness flag, on the native profile
