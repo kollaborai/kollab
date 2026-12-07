@@ -1419,11 +1419,15 @@ async def get_session_token(session_id: str, request: Request):
 
 
 @router.delete("/{session_id}")
-async def delete_session(session_id: str):
+async def delete_session(session_id: str, request: Request):
     registry = get_session_registry()
-    session = registry.pop(session_id, None)
+    session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    from .code import close_terminal_links_for_session
+
+    await close_terminal_links_for_session(request, session_id)
+    registry.pop(session_id, None)
     # A Delete whose owner-record removal failed already stopped the daemon:
     # retry only the durable part, never stop a stopped agent again.
     if not getattr(session, "deletion_pending", False):
