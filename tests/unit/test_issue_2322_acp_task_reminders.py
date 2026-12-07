@@ -7,10 +7,13 @@ told the kollab-hub task tools instead; native workers keep the tags.
 """
 
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from kollabor.llm.acp_bridge import ACPResult
+from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor_agent.runtime import AgentRuntime
 from plugins.hub.models import HubMessage, MessageScope
 from plugins.hub.plugin import HubPlugin
@@ -100,3 +103,47 @@ async def test_task_reminder_names_calls_the_assignee_can_run(tags, acp):
     sent = plugin._deliver_to_agent.await_args.args[1]
     assert sent.content.startswith("[task reminder: task-1] inspect the harness\n")
     _assert_names_runnable_calls(sent.content, "task-1", acp)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw", "tool", "payload"),
+    [
+        (
+            '<task_checkpoint id="task-1">progress</task_checkpoint>',
+            "task_checkpoint",
+            "progress",
+        ),
+        (
+            '<task_complete id="task-1">finished</task_complete>',
+            "task_complete",
+            "finished",
+        ),
+    ],
+)
+async def test_acp_reply_does_not_show_unexecuted_task_markup_in_history(raw, tool, payload):
+    llm = SimpleNamespace(conversation_history=[])
+    orchestrator = object.__new__(ACPOrchestrator)
+    orchestrator.event_bus = SimpleNamespace(get_service=lambda _name: llm)
+    orchestrator._turn_parents = {}
+    orchestrator._turn_conversations = {}
+    orchestrator._profile_name = ""
+    result = ACPResult(
+        1,
+        "session",
+        raw,
+        "end_turn",
+        ({"kind": "text", "text": raw},),
+        {},
+        1,
+        "request",
+        "rpc",
+    )
+
+    await orchestrator._record_result(result, (1, 1))
+
+    reply = llm.conversation_history[-1].content
+    assert raw not in reply
+    assert "not executed" in reply
+    assert tool in reply
+    assert payload in reply
