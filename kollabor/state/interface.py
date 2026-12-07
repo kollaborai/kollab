@@ -374,6 +374,10 @@ class StateService(Protocol):
         """
         ...
 
+    async def reload_agent(self, name: str) -> AgentSnapshot:
+        """Reload the active agent's definition from disk for the next turn."""
+        ...
+
     async def clear_agent(self) -> AgentSnapshot:
         """Clear the active agent, reverting to the default system prompt.
 

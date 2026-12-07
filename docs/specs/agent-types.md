@@ -57,7 +57,9 @@ Assignment validation/write and session type resolution coordinate with the same
 
 Slugs, section IDs, and provider names must match `^[a-z0-9][a-z0-9-]{0,63}$`; reject invalid values with `400`. Limit a type to 100 sections and each section text/provider variant to 64 KiB UTF-8. Validate all references and types before writing. Never build a path from unchecked input; resolve and contain paths under the expected type root. These follow the safety boundary and atomic-write approach already used for #1677 agent files (`docs/specs/agent-definition-api.md:57-78`, `packages/kollabor-engine/src/kollabor_engine/routes/agents.py:84-118`).
 
-Running chats retain the prompt/config built at launch until restart or the existing `POST /sessions/{id}/system-prompt/rebuild`, which composes an agent session again from the agent's current files (installing the result on the session daemon fails today: #2133). The engine resolves the agent prompt before constructing an `EngineSession` and stores it on the session (`packages/kollabor-engine/src/kollabor_engine/routes/sessions.py:323-340, 473-487`; `packages/kollabor-engine/src/kollabor_engine/session.py:157-190`). #1677 already specifies no silent prompt rebuild (`docs/specs/agent-definition-api.md:23-29, 103-105`).
+Apart from the definition-save exception below, running chats retain the prompt/config built at launch until restart or the existing `POST /sessions/{id}/system-prompt/rebuild`, which composes an agent session again from the agent's current files and installs the rendered prompt on the session daemon. The daemon keeps that text as the base and adds its own plugin, tool-reference, and MCP prompt additions once. The engine resolves the agent prompt before constructing an `EngineSession` and stores it on the session (`packages/kollabor-engine/src/kollabor_engine/routes/sessions.py:323-340, 473-487`; `packages/kollabor-engine/src/kollabor_engine/session.py:157-190`). #1677 already specifies the explicit rebuild/restart boundary for other prompt changes (`docs/specs/agent-definition-api.md`).
+
+Definition saves through `PUT /agents/bundles/{name}/definition` recompose matching local running chats from their next turn, using the same agent resolution and prompt composition as `POST /sessions/{id}/system-prompt/rebuild`. Matching chats with `session.device` set are skipped and counted in `reload_skipped`. Other prompt changes keep the explicit rebuild/restart boundary.
 
 ## Scenarios
 
@@ -69,7 +71,7 @@ Running chats retain the prompt/config built at launch until restart or the exis
 - If a type save uses a stale `base_version`, it returns `409` and does not overwrite the newer type.
 - If a type is saved or restored, the prior state remains in versions and the new state has a higher version.
 - If a type folder referenced by an agent is missing, the agent renders untyped, a warning is logged once for that session start, and the bundle route exposes `type_missing: true` with the stored type value.
-- If a type changes while a chat is running, that chat keeps its current prompt until restart or explicit prompt rebuild.
+- If a type is saved directly while a chat is running, that chat keeps its current prompt until restart or explicit prompt rebuild; saving the agent definition recomposes matching local chats as specified above.
 
 ## Failure modes
 
@@ -93,7 +95,7 @@ Running chats retain the prompt/config built at launch until restart or the exis
 - **Section serialization:** each section requires a base Markdown file with exactly one string title frontmatter field; parse the body verbatim after the closing delimiter. Provider variants require a base and replace only body. Order lists each section exactly once; enabled IDs must refer to sections.
 - **Creation:** POST takes name, description, optional `copy_from`, and optional editable fields; omitted fields inherit from `copy_from` (or are empty), supplied fields replace them, and version 1 is written. POST does not assign; the client assigns through the definition route, and a failed assignment leaves the new type unassigned. This is decisions.md item 10's "Create A New Agent Type" (`copy_from` plus the edits, then assign).
 - **Versions and safety:** immutable `versions/<n>` snapshots and a `current` pointer; every write uses a cross-process per-type lock, create also locks the root during slug allocation, and assignment/session resolution share the per-type lock. Publish the pointer only after writing and fsyncing the snapshot; keep the latest 20 version directories. Restore writes a new version. The root lock precedes a type lock; the type lock precedes a per-agent definition lock.
-- **Running chats:** do not rebuild them silently; keep #1677's explicit rebuild/restart boundary.
+- **Running chats:** definition saves recompose matching local chats as specified above; other prompt changes keep #1677's explicit rebuild/restart boundary.
 - **Missing type folder:** treat the agent as untyped for rendering, warn once per session start, and return stored `type` plus `type_missing: true` from the bundle route.
 - **Delete:** out of scope because the prototype has no delete affordance; adding a control and its copy requires approval. No delete route or control is specified.
 - **MCP and plugins:** per-agent MCP servers and plugin defaults are deferred to a later phase, tracked in #2129 with its own spec.
