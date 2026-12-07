@@ -420,10 +420,12 @@ class TestBirths:
             return text.split(f"export const {const}", 1)[1].split("export const", 1)[0]
 
         def everyday(const):
+            # The web UI's rule (gem-appearance.tsx): only the Everyday group,
+            # so a holiday group added later never counts as a birth hat.
             return {
                 id_
                 for id_, group in entry.findall(block(const))
-                if group not in ("Halloween", "Christmas")
+                if group == "Everyday"
             }
 
         appearance_ts = GEM_FACE_TS.with_name("gem-appearance.tsx").read_text(encoding="utf-8")
