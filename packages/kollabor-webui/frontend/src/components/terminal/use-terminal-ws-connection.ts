@@ -374,6 +374,16 @@ export function createTerminalWsClient(
   };
 }
 
+export function flushTerminalOutputBuffer(
+  buffer: string[],
+  listeners: Set<(data: string) => void>,
+): void {
+  const pending = buffer.splice(0);
+  for (const data of pending) {
+    for (const listener of listeners) listener(data);
+  }
+}
+
 export function useTerminalWsConnection({
   sessionId: engineSessionId,
   workspace,
@@ -463,6 +473,9 @@ export function useTerminalWsConnection({
       },
     };
     entry.listeners.add(listener);
+    // A child TerminalViewer effect may subscribe before this parent effect runs.
+    // Flush after setup so saved output reaches either ordering.
+    flushTerminalOutputBuffer(viewOutputBufferRef.current, outputListenersRef.current);
     // TerminalViewer subscribes to output separately; keep this listener attached so state remains live.
     return () => {
       entry?.listeners.delete(listener);
@@ -481,8 +494,7 @@ export function useTerminalWsConnection({
 
   const onOutput = useCallback((cb: (data: string) => void) => {
     outputListenersRef.current.add(cb);
-    const buffered = viewOutputBufferRef.current.splice(0);
-    for (const data of buffered) cb(data);
+    flushTerminalOutputBuffer(viewOutputBufferRef.current, outputListenersRef.current);
     return () => outputListenersRef.current.delete(cb);
   }, []);
 

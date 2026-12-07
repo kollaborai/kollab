@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 import { usePersistentTerminalViewState } from "../src/components/terminal/TerminalView";
-import { terminalIdentity } from "../src/components/terminal/use-terminal-ws-connection";
+import {
+  flushTerminalOutputBuffer,
+  terminalIdentity,
+} from "../src/components/terminal/use-terminal-ws-connection";
 
 
 let host: HTMLDivElement;
@@ -57,6 +60,17 @@ describe("terminal persistence (#2255)", () => {
 
     act(() => root.render(createElement(PersistenceProbe, { key: "agent-a", session: "agent-a" })));
     expect(host.querySelector("output")?.dataset.tabs).toBe("7");
+  });
+
+  it("replays saved output when the viewer subscribes before connection setup", () => {
+    const buffer = ["old output\r\n"];
+    const received: string[] = [];
+    const listeners = new Set([(data: string) => received.push(data)]);
+
+    flushTerminalOutputBuffer(buffer, listeners);
+
+    expect(received).toEqual(["old output\r\n"]);
+    expect(buffer).toEqual([]);
   });
 
   it("keys the mounted terminal view by session to prevent cross-agent state bleed", () => {
