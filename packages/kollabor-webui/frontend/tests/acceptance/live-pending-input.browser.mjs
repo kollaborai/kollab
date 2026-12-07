@@ -48,7 +48,11 @@ try {
   await waitForHarnessValue(page, "assistant", "AlphaBeta");
   assert.equal((await harnessValue(page, "ids")).split("|").filter((id) => id === inputId).length, 1,
     "the stream row replaces the pending row without making a second bubble");
-  await page.getByRole("button", { name: "Send Now" }).click();
+  // A queued message shows in the queue box only, not as a bubble in the thread (#2254).
+  await page.getByRole("list", { name: "Queued messages" }).getByText("A page send during the remote turn").waitFor();
+  assert.equal(await page.locator('[data-role="user"]', { hasText: "A page send during the remote turn" }).count(), 0,
+    "the queued message has no bubble in the thread");
+  await page.getByRole("button", { name: "Send 1 queued message now" }).click();
   await page.waitForFunction((id) => window.chatHarness.requests.some((request) =>
     request.path === `/sessions/s1/inputs/${id}/send-now` && request.method === "POST"), inputId);
 
