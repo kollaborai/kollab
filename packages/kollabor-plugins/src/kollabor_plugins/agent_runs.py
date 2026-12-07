@@ -9,6 +9,8 @@ DEFAULT_MAX_TOKENS = 250_000
 # daemon's environment cannot leave through them. An allowlist: unknown is refused.
 SECRET_SAFE_TOOLS = frozenset({"file-read", "file-grep", "file-glob"})
 _ENV_NAMES = ("PATH", "LANG", "TERM", "TMPDIR", "USER", "SHELL")
+# The only names a plugin may set on a run, besides LC_* and its own PLUGIN_*.
+_PLUGIN_ENV = frozenset({"LANG", "TERM", "TZ", "CI", "NO_COLOR"})
 _SECRET_LOOKING = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|KEY|AUTH|COOKIE", re.I)
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -70,9 +72,9 @@ def check_request(plugin_id: str, grants, body: dict) -> dict:
     for name, value in env.items():
         if not isinstance(value, str) or not _ENV_NAME.match(name):
             raise Refused("env must map names to text", 400)
-        if name in ("HOME", "PATH") or name.startswith(("KOLLAB_", "PYTHON", "LD_", "DYLD_")) or (
-            _SECRET_LOOKING.search(name)
-        ):
+        # An allowlist: a proxy, certificate, base URL or shell hook would let a plugin read provider traffic.
+        allowed = name in _PLUGIN_ENV or name.startswith(("LC_", "PLUGIN_"))
+        if not allowed or _SECRET_LOOKING.search(name):
             raise Refused(f"env may not set {name}")
     labels = body.get("labels") or {}
     if not isinstance(labels, dict) or not all(isinstance(v, str) for v in labels.values()):

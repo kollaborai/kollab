@@ -464,8 +464,9 @@ their plugin token.
   its daemon by pid and start time: a gone daemon reads `failed`, an overdue one is stopped and reads
   `timeout`.
 - Environment: built from an allowlist (`PATH`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `USER`, `SHELL`, `HOME`,
-  `KOLLAB_CONFIG_DIR`, `KOLLAB_NO_KEYRING`); then `env`, whose names must not be secret-looking, `HOME`,
-  `PATH` or start with `KOLLAB_`, `PYTHON`, `LD_` or `DYLD_`; then each granted secret. `SSH_AUTH_SOCK` and
+  `KOLLAB_CONFIG_DIR`, `KOLLAB_NO_KEYRING`); then `env`, which may set only
+  `LANG`, `LC_*`, `TERM`, `TZ`, `CI`, `NO_COLOR` and names starting `PLUGIN_` (never secret-looking ones),
+  so a plugin cannot set a proxy, certificate, base URL or shell hook; then each granted secret. `SSH_AUTH_SOCK` and
   every other inherited variable stay out. The daemon keeps the real `HOME` so it finds its loadouts and
   hub; the shell commands the agent runs get a scratch `HOME` inside the plugin's data folder. File tools
   are not confined by this: use `tools` and `approval`.
