@@ -18,6 +18,7 @@ declare global {
     chatHarness: {
       requests: RequestRecord[];
       streamConnects: number;
+      cacheSaves: number;
       threadMounts: number;
       permissionResponses: PermissionResponseRecord[];
       acceptedInputIds: string[];
@@ -174,14 +175,24 @@ class ChatStoreTransport implements ChatTransport {
 }
 
 const transport = new ChatStoreTransport();
+const cacheProof = new URLSearchParams(window.location.search).has("cache-proof");
+let cacheSaveCount = 0;
+const cache = cacheProof
+  ? {
+      load: async () => null,
+      save: async () => { cacheSaveCount += 1; },
+    }
+  : undefined;
 const store = new LiveChatStore(transport, "s1", {
   retryBaseMs: 0,
   maxAttempts: new URLSearchParams(window.location.search).has("fail-stream") ? 1 : 20,
+  cache,
 });
 const permissionResponses: PermissionResponseRecord[] = [];
 window.chatHarness = {
   requests: transport.requests,
   streamConnects: 0,
+  cacheSaves: 0,
   threadMounts: new URLSearchParams(window.location.search).has("prior-thread-mount") ? 1 : 0,
   permissionResponses,
   acceptedInputIds: [],
@@ -190,6 +201,9 @@ window.chatHarness = {
 
 Object.defineProperty(window.chatHarness, "streamConnects", {
   get: () => transport.streamConnects,
+});
+Object.defineProperty(window.chatHarness, "cacheSaves", {
+  get: () => cacheSaveCount,
 });
 
 function StoreProbe() {
