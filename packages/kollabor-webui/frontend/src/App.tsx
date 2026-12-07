@@ -1522,6 +1522,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     },
   } : undefined;
 
+  // An agent on another computer: its daemon resolves a profile pick, so its Session settings list its profiles (#2304).
+  const remoteSettingsId = settingsOpen && settingsMode === "agent" && settingsSession?.device ? settingsSession.session_id : "";
+  const [remoteProfiles, setRemoteProfiles] = useState<{ session: string; profiles: Profile[] }>({ session: "", profiles: [] });
+  useEffect(() => {
+    if (!remoteSettingsId) return;
+    let live = true;
+    api.listProfiles("", remoteSettingsId).then(
+      (result) => live && setRemoteProfiles({ session: remoteSettingsId, profiles: result.profiles }),
+      () => live && setRemoteProfiles({ session: remoteSettingsId, profiles: [] }),
+    );
+    return () => { live = false; };
+  }, [remoteSettingsId]);
+  const settingsProfiles = settingsMode === "agent" && settingsSession?.device
+    ? remoteProfiles.session === settingsSession.session_id ? remoteProfiles.profiles : []
+    : profiles;
+
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
@@ -1713,7 +1729,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
             session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
-            profiles={profiles}
+            profiles={settingsProfiles}
             open={settingsOpen}
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
             tab={settingsTab}
