@@ -1297,7 +1297,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (start.model || start.effort) {
         // A session starts on a profile; the picked model and effort go on next.
         const pick = { ...start };
-        await applyModelChoice(api, session, pick, false).catch((reason) =>
+        // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).
+        await applyModelChoice(api, session, pick, pickedByHandRef.current)
+          .then((applied) => {
+            if (applied.pick_save_warning) setError(applied.pick_save_warning);
+          })
+          .catch((reason) =>
           setPickFailure({
             sessionId: session.session_id,
             pick,

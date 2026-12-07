@@ -59,4 +59,18 @@ describe("which picks are kept for the agent (#2312)", async () => {
     await applyModelChoice(rig.api, session, { ...choice, provider: "acp" }, false);
     expect(rig.panels[0][3]).toMatchObject({ model: "m-two", _remember: false });
   });
+
+  it("a harness pick that applied but could not be kept shows its warning on the returned session", async () => {
+    const rig = api();
+    (rig.api as { panelAction: unknown }).panelAction = async () => ({ ok: true, pick_save_warning: "not kept" });
+    const shown = await applyModelChoice(rig.api, session, { ...choice, provider: "acp" });
+    expect(shown.pick_save_warning).toBe("not kept");
+  });
+});
+
+describe("New Session keeps only a hand-picked model (#2312)", () => {
+  it("passes whether the model was picked by hand as the remember flag, and shows a save warning", () => {
+    expect(app).toContain("applyModelChoice(api, session, pick, pickedByHandRef.current)");
+    expect(app).toContain("if (applied.pick_save_warning) setError(applied.pick_save_warning)");
+  });
 });

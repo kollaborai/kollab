@@ -21,6 +21,10 @@ PROFILES = {
 }
 
 
+PROFILES["oai"] = {"provider": "openai", "model": "gpt-5.6-luna", "api_key": "sk-x", "base_url": "http://127.0.0.1:9/v1"}
+PROFILES["harness"] = {"provider": "acp", "command": ["/bin/true"]}
+
+
 def write_config(home: Path, profiles: dict) -> None:
     (home / ".kollab").mkdir(exist_ok=True)
     (home / ".kollab" / "config.json").write_text(json.dumps({"kollabor": {"llm": {"profiles": profiles}}}))
@@ -32,8 +36,18 @@ class FakeState:
     def __init__(self, profile: str, model: str, effort: str = ""):
         self.profile, self.model, self.effort = profile, model, effort
 
+    panel_calls: list = []
+    panel_ok = True
+
     def snapshot(self):
-        return SimpleNamespace(name=self.profile, model=self.model, effort=self.effort, provider="custom")
+        provider = PROFILES.get(self.profile, {}).get("provider", "custom")
+        return SimpleNamespace(name=self.profile, model=self.model, effort=self.effort, provider=provider)
+
+    async def panel_action(self, name, action, payload):
+        FakeState.panel_calls.append((name, action, payload))
+        if FakeState.panel_ok:
+            self.model, self.effort = payload["model"] or self.model, payload["level"]
+        return {"ok": FakeState.panel_ok, "message": None if FakeState.panel_ok else "harness refused the model"}
 
     async def get_active_profile(self):
         return self.snapshot()
@@ -44,12 +58,15 @@ class FakeState:
         self.profile = name
         self.model = model or PROFILES[name]["model"]
         self.effort = effort or ""
+        if getattr(self, "silent_model", False):
+            self.model = ""
         return self.snapshot()
 
 
 @pytest_asyncio.fixture
 async def engine(tmp_path, monkeypatch):
     write_config(tmp_path, PROFILES)
+    FakeState.panel_calls, FakeState.panel_ok = [], True
     spawned = []
 
     async def fake_initialize(self, on_spawned=None, **_):
@@ -217,3 +234,65 @@ async def test_outdated_agent_restart_respawns_on_the_live_pick(engine):
     assert session.launch_pick == {"model": "m-two", "effort": "high"}
     await session.initialize()
     assert engine.spawned[-1] == {"profile": "beta", "model": "m-two", "effort": "high"}  # the picked profile too
+
+
+def key(engine, name="lapis"):
+    return f"{Path(engine.workspace).resolve()}\n{name}"
+
+
+@pytest.mark.asyncio
+async def test_harness_pick_is_applied_after_start_never_as_launch_flags(engine):
+    agent_models.remember("lapis", engine.workspace, "harness", "opus-x", "max")
+    body = (await start(engine, profile="default", restore_pick=True)).json()
+    assert engine.spawned[-1] == {"profile": "harness"}  # --model/--effort would crash an ACP daemon
+    assert FakeState.panel_calls == [("model", "pick", {"model": "opus-x", "level": "max", "profile": "harness"})]
+    assert body["pick_restore"]["profile"] == "harness"
+
+
+@pytest.mark.asyncio
+async def test_harness_that_refuses_the_saved_pick_is_reported(engine):
+    agent_models.remember("lapis", engine.workspace, "harness", "opus-x", "max")
+    FakeState.panel_ok = False
+    body = (await start(engine, profile="default", restore_pick=True)).json()
+    assert "harness refused the model" in body["pick_restore"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_harness_pick_never_becomes_a_launch_flag_on_respawn(engine):
+    first = (await start(engine, profile="harness")).json()
+    resp = await engine.post(f"/sessions/{first['session_id']}/profile", json={"name": "harness", "model": "opus-x"})
+    assert resp.status_code == 200
+    assert server.get_session_registry()[first["session_id"]].launch_pick == {}
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_model_is_not_recorded_and_says_so(engine, monkeypatch):
+    first = (await start(engine)).json()
+    monkeypatch.setattr(FakeState, "silent_model", True, raising=False)
+    saved = (await pick(engine, first["session_id"], "m-two", "high")).json()
+    assert "did not confirm" in saved["pick_save_warning"]
+    assert not agent_models.store_path().exists()
+
+
+@pytest.mark.asyncio
+async def test_retired_catalog_model_stops_the_start(engine):
+    agent_models.remember("lapis", engine.workspace, "oai", "gpt-4.1", "")
+    before = len(engine.spawned)
+    response = await start(engine, profile="default", restore_pick=True)
+    assert response.status_code == 409 and "retired" in response.json()["detail"]
+    assert len(engine.spawned) == before
+
+
+@pytest.mark.asyncio
+async def test_a_model_the_catalog_does_not_know_still_starts(engine):
+    agent_models.remember("lapis", engine.workspace, "alpha", "my-own-finetune", "")
+    assert (await start(engine, profile="default", restore_pick=True)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_session_without_an_identity_says_its_pick_cannot_be_kept(engine):
+    first = (await start(engine)).json()
+    session = server.get_session_registry()[first["session_id"]]
+    session.daemon.identity, session.requested_identity = "", None
+    saved = (await pick(engine, first["session_id"], "m-two")).json()
+    assert "no agent identity" in saved["pick_save_warning"]

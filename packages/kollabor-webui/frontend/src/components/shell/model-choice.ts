@@ -98,6 +98,7 @@ export async function applyModelChoice(
     }
     return next;
   }
+  let result_warning: string | undefined; // set by a harness pick that applied but could not be kept
   const switched = session.profile !== choice.profile;
   if (switched) await switchProfile(api, session.session_id, choice.profile);
   if (choice.model || choice.effort) {
@@ -105,9 +106,10 @@ export async function applyModelChoice(
     // model back when it refuses the level, so a pick never half-applies or mixes with one made in
     // another window. It names its profile: the agent refuses it once a switch elsewhere moved the session.
     const pick = { model: choice.model, level: choice.effort, profile: choice.profile, ...(remember ? {} : { _remember: false }) };
-    const result: { ok: boolean; message?: string } = await api
+    const result: { ok: boolean; message?: string; pick_save_warning?: string } = await api
       .panelAction(session.session_id, "model", "pick", pick)
       .catch((error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }));
+    result_warning = result.pick_save_warning;
     if (!result.ok) {
       // A request that fails (a 502, a dropped connection) may still have applied, and a switch did.
       const failed = (result.message || `${choice.profile} refused ${label(choice)}`).replace(/\.?$/, ".");
@@ -118,7 +120,9 @@ export async function applyModelChoice(
   }
   // The engine reads the harness's options back before an action answers, so the record is what runs,
   // a newer pick made elsewhere meanwhile included.
-  return api.getSession(session.session_id);
+  const shown = await api.getSession(session.session_id);
+  // A pick that applied but could not be kept for a restart travels with the session it describes (#2312).
+  return result_warning ? { ...shown, pick_save_warning: result_warning } : shown;
 }
 
 export const sameChoice = (a: Partial<ModelChoice>, b: Partial<ModelChoice>) =>
