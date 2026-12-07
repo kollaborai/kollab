@@ -60,3 +60,17 @@ def test_a_profile_named_like_a_plugin_slot_stays_apart(tmp_path, monkeypatch):
     assert _keyring_set("plugin:demo:DEMO_TOKEN", "a-model-key")
     context = PluginContext("demo", tmp_path, tmp_path, {}, grants=("secret:DEMO_TOKEN",))
     assert context.secrets.get("DEMO_TOKEN") is None
+
+
+def test_a_profile_name_with_control_characters_is_not_loaded(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    from kollabor_ai.profile_manager import ProfileManager
+
+    manager = ProfileManager.__new__(ProfileManager)
+    manager.DEFAULT_PROFILES, manager._profiles = {}, {}
+    manager._read_profiles_from_file = lambda: ({"\x1fplugin:demo:DEMO_TOKEN": {}}, None, None)
+    try:
+        manager._load_profiles()
+    except AttributeError:
+        pass  # later steps need a full manager; the name check has already run
+    assert manager._invalid_profile_errors and not manager._profiles

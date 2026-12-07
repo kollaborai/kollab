@@ -1989,7 +1989,8 @@ class ProfileManager:
             user_profiles = {}
 
         for name, data in (user_profiles or {}).items():
-            if not isinstance(name, str) or not name.strip():
+            # Control characters are refused: plugin secrets are stored under names that start with one (#2357).
+            if not isinstance(name, str) or not name.strip() or not name.isprintable():
                 invalid_name = (
                     name if isinstance(name, str) and name.strip() else "<blank-name>"
                 )
