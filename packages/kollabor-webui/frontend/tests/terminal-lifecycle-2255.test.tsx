@@ -220,6 +220,20 @@ describe("terminal lifecycle (#2255)", () => {
     expect(viewerText()).toBe("fresh");
   });
 
+  it("replays only the newest 256000 characters after one oversized frame", async () => {
+    await show("big-a");
+    const a = sockets[0];
+    await attach(a, "shell-big");
+    await output(a, "H".repeat(100_000) + "M".repeat(200_000) + "END", 0);
+    await show("big-b");
+    await show("big-a");
+    const text = viewerText();
+    expect(text).toHaveLength(256_000);
+    expect(text.endsWith("END")).toBe(true);
+    // 300003 characters came in; the oldest 44003 (all "H") are gone, 55997 "H" remain.
+    expect(text.split("H").length - 1).toBe(55_997);
+  });
+
   it("unmounting the view without closing does not send close", async () => {
     await show("keep-a");
     const a = sockets[0];

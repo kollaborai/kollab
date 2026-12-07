@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { usePersistentTerminalViewState } from "../src/components/terminal/TerminalView";
 import {
   flushTerminalOutputBuffer,
+  retainOutputHistory,
   terminalIdentity,
 } from "../src/components/terminal/use-terminal-ws-connection";
 
@@ -88,5 +89,22 @@ describe("terminal persistence (#2255)", () => {
     expect(tab).not.toBe(terminalIdentity("session-b", "/repo", "device-a|tab-1"));
     expect(tab).not.toBe(terminalIdentity("session-a", "/other", "device-a|tab-1"));
     expect(tab).toBe(terminalIdentity("session-a", "/repo", "device-a|tab-1"));
+  });
+
+  it("bounds replay history, even when one frame is larger than the cap", () => {
+    const history: string[] = [];
+    retainOutputHistory(history, "x".repeat(25), 10);
+    expect(history.join("")).toBe("x".repeat(10));
+    retainOutputHistory(history, "tail", 10);
+    expect(history.join("").length).toBeLessThanOrEqual(10);
+    expect(history.join("").endsWith("tail")).toBe(true);
+  });
+
+  it("keeps chunk order and drops the oldest chunks first", () => {
+    const history: string[] = [];
+    for (const chunk of ["aaaa", "bbbb", "cccc"]) retainOutputHistory(history, chunk, 10);
+    expect(history).toEqual(["bbbb", "cccc"]);
+    retainOutputHistory(history, "dd", 10);
+    expect(history).toEqual(["bbbb", "cccc", "dd"]);
   });
 });

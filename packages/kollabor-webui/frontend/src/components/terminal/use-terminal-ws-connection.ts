@@ -374,6 +374,22 @@ export function createTerminalWsClient(
   };
 }
 
+export const OUTPUT_HISTORY_LIMIT = 256_000;
+
+/** Keeps the newest output, at most `limit` characters in all: old chunks go first, then the head of one oversized chunk. */
+export function retainOutputHistory(
+  history: string[],
+  data: string,
+  limit = OUTPUT_HISTORY_LIMIT,
+): void {
+  history.push(data);
+  let size = history.reduce((total, chunk) => total + chunk.length, 0);
+  while (size > limit && history.length > 1) {
+    size -= history.shift()?.length ?? 0;
+  }
+  if (size > limit) history[0] = history[0].slice(-limit);
+}
+
 export function flushTerminalOutputBuffer(
   buffer: string[],
   listeners: Set<(data: string) => void>,
@@ -430,14 +446,7 @@ export function useTerminalWsConnection({
         onOutput: (data) => {
           const current = persistentTerminals.get(key);
           if (!current) return;
-          current.outputHistory.push(data);
-          let historySize = current.outputHistory.reduce(
-            (total, chunk) => total + chunk.length,
-            0,
-          );
-          while (historySize > 256_000 && current.outputHistory.length > 1) {
-            historySize -= current.outputHistory.shift()?.length ?? 0;
-          }
+          retainOutputHistory(current.outputHistory, data);
           if (current.listeners.size === 0) return;
           for (const listener of current.listeners) listener.onOutput(data);
         },
