@@ -3,30 +3,35 @@
 import asyncio
 import sys
 from pathlib import Path
+from typing import Any
 
-from mcp.server import NotificationOptions, Server
-from mcp.server.models import InitializationOptions
+from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import Tool
+from mcp.types import ListToolsResult, PaginatedRequestParams, Tool
 
-server = Server("slow-discovery-test")
 marker_dir = Path(sys.argv[1])
 delay_seconds = float(sys.argv[2])
 (marker_dir / "server-process-started").write_text("started", encoding="utf-8")
 
 
-@server.list_tools()
-async def list_tools() -> list[Tool]:
+async def list_tools(
+    _context: Any, _params: PaginatedRequestParams | None
+) -> ListToolsResult:
     (marker_dir / "tools-list-started").write_text("started", encoding="utf-8")
     await asyncio.sleep(delay_seconds)
     (marker_dir / "tools-list-finished").write_text("finished", encoding="utf-8")
-    return [
-        Tool(
-            name="slow_mcp_probe",
-            description="A tool exposed after delayed discovery.",
-            inputSchema={"type": "object", "properties": {}, "required": []},
-        )
-    ]
+    return ListToolsResult(
+        tools=[
+            Tool(
+                name="slow_mcp_probe",
+                description="A tool exposed after delayed discovery.",
+                inputSchema={"type": "object", "properties": {}, "required": []},
+            )
+        ]
+    )
+
+
+server = Server("slow-discovery-test", version="1.0.0", on_list_tools=list_tools)
 
 
 async def main() -> None:
@@ -34,14 +39,7 @@ async def main() -> None:
         await server.run(
             read_stream,
             write_stream,
-            InitializationOptions(
-                server_name="slow-discovery-test",
-                server_version="1.0.0",
-                capabilities=server.get_capabilities(
-                    notification_options=NotificationOptions(),
-                    experimental_capabilities={},
-                ),
-            ),
+            server.create_initialization_options(),
         )
 
 

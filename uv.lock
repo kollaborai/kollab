@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -1225,7 +1225,7 @@ requires-dist = [
     { name = "kollabor-rpc", editable = "packages/kollabor-rpc" },
     { name = "kollabor-tui", editable = "packages/kollabor-tui" },
     { name = "kollabor-webui", editable = "packages/kollabor-webui" },
-    { name = "mcp", specifier = ">=1.0,<3" },
+    { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "packaging", specifier = ">=23.0" },
     { name = "psutil", specifier = ">=5.9.0" },
