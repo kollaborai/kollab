@@ -26,7 +26,7 @@ def test_saves_from_stdin_without_echo(tmp_path, monkeypatch, capsys):
     _install(tmp_path, monkeypatch)
     monkeypatch.setattr("sys.stdin", io.StringIO("test-value-not-real\n"))
     assert main(["secret", "demo", "DEMO_TOKEN"]) == 0
-    assert _keyring_get("plugin:demo:DEMO_TOKEN") == "test-value-not-real"
+    assert _keyring_get("\x1fplugin:demo:DEMO_TOKEN") == "test-value-not-real"
     assert "test-value-not-real" not in capsys.readouterr().out
 
 
@@ -35,7 +35,7 @@ def test_refuses_a_name_the_plugin_was_not_granted(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
     with pytest.raises(ValueError, match="not granted"):
         main(["secret", "demo", "OTHER_TOKEN"])
-    assert _keyring_get("plugin:demo:OTHER_TOKEN") is None
+    assert _keyring_get("\x1fplugin:demo:OTHER_TOKEN") is None
 
 
 def test_a_plugin_secret_never_touches_a_credential_of_the_same_name(tmp_path, monkeypatch):
@@ -53,3 +53,10 @@ def test_a_closed_vault_refuses_the_write(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
     with pytest.raises(ValueError, match="cannot be opened"):
         main(["secret", "demo", "DEMO_TOKEN"])
+
+
+def test_a_profile_named_like_a_plugin_slot_stays_apart(tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch)
+    assert _keyring_set("plugin:demo:DEMO_TOKEN", "a-model-key")
+    context = PluginContext("demo", tmp_path, tmp_path, {}, grants=("secret:DEMO_TOKEN",))
+    assert context.secrets.get("DEMO_TOKEN") is None

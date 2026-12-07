@@ -33,7 +33,7 @@ def test_granted_secret_is_given_only_to_child(tmp_path, monkeypatch):
     monkeypatch.setenv("UNRELATED", "not-for-plugin")
 
     def get_key(name):
-        assert name == "plugin:hello:TEST_TOKEN"
+        assert name == "\x1fplugin:hello:TEST_TOKEN"
         return "secret-test-value"
 
     monkeypatch.setattr(profile_manager, "_keyring_get", get_key)

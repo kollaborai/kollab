@@ -31,8 +31,12 @@ _SCP_SOURCE = re.compile(r"git@[A-Za-z0-9.-]+:[^\s?#]+\Z", re.ASCII)
 
 
 def secret_key(plugin_id: str, name: str) -> str:
-    """Where a plugin's secret is stored: its own slot, never a model key or another plugin's."""
-    return f"plugin:{plugin_id}:{name}"
+    """Where a plugin's secret is stored: its own slot, never a model key or another plugin's.
+
+    Model keys are stored under the profile's name; the leading unit separator is a character nobody
+    can type into one, so the two can never meet.
+    """
+    return f"\x1fplugin:{plugin_id}:{name}"
 
 
 def parse_git_source(source: str) -> tuple[str, str | None]:
