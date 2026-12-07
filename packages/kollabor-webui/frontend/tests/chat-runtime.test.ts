@@ -61,6 +61,7 @@ describe("toThreadMessageLike", () => {
     expect(message.metadata?.custom).toEqual({
       chatRowKind: "reply",
       chatRowStatus: "complete",
+      chatRowLocal: false,
       chatTurnId: "turn-1",
       chatRowRole: "assistant",
     });
@@ -392,6 +393,7 @@ describe("toThreadMessageLike", () => {
     expect(message.metadata?.custom).toEqual({
       chatRowKind: "reply",
       chatRowStatus: "failed",
+      chatRowLocal: false,
       chatTurnId: null,
       chatRowRole: "user",
     });
