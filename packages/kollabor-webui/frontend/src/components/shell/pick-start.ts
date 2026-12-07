@@ -26,7 +26,8 @@ export async function resolveStartChoice(input: {
   try {
     return await folderDefault();
   } catch {
-    return shown;
+    // An offline agent never runs another agent's hand pick: with no default to read it starts on the profile's own.
+    return forOfflineAgent ? { profile: "", provider: "", model: "", effort: "" } : shown;
   }
 }
 
