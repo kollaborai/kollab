@@ -13,6 +13,7 @@ import sys
 import time
 
 import httpx
+from plugins.hub.network_control import NO_COUNT_REFUSAL
 
 H = os.environ["HOME"]
 PORT = int(os.environ.get("KOLLAB_LIVE_ENGINE_PORT", "7496"))
@@ -94,7 +95,7 @@ log("home state:", summary(p).get("Network State"))
 body = halt(home_dir, "no_count")
 message = str(body.get("message") or body.get("errors"))
 log("Do Not Count Here: ok =", body.get("ok"), "|", message)
-refused = body.get("ok") is False and CONFIRM_PROMPT not in message
+refused = body.get("ok") is False and body.get("message") == NO_COUNT_REFUSAL
 this_machine = summary(halt(home_dir)).get("This Machine")
 log("This Machine after:", this_machine)
 
