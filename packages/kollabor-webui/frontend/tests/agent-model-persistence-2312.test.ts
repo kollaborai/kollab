@@ -15,6 +15,7 @@ describe("sidebar Start restores the agent's last model pick (#2312)", () => {
 
   it("shows the existing pick-failure notice when the pick could not be restored", () => {
     expect(app).toMatch(/session\.pick_restore\?\.error/);
-    expect(app).toMatch(/setPickFailure\(\{\s*sessionId: session\.session_id,\s*pick: \{ profile: lost\.profile/);
+    expect(app).toMatch(/setPickFailure\(\{\s*sessionId: session\.session_id/);
+    expect(app).toContain("lost.profile");
   });
 });

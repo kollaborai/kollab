@@ -1312,7 +1312,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         const lost = session.pick_restore;
         setPickFailure({
           sessionId: session.session_id,
-          pick: { profile: lost.profile, provider: session.provider ?? "", model: lost.model, effort: lost.effort },
+          // A store that could not be read names no pick: Try Again then re-applies what the chat runs.
+          pick: lost.profile
+            ? { profile: lost.profile, provider: session.provider ?? "", model: lost.model, effort: lost.effort }
+            : { profile: session.profile ?? "default", provider: session.provider ?? "", model: session.model ?? "", effort: session.effort ?? "" },
           reason: lost.error ?? "",
           ran: runningKey(session),
           retrying: false,

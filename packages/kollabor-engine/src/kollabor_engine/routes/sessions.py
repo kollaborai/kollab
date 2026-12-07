@@ -563,11 +563,11 @@ async def create_session(body: CreateSessionRequest, request: Request):
         _release_session_id(session_id)
 
 
-def remember_pick(session: Any) -> None:
+def remember_pick(session: Any) -> Optional[str]:
     """Keep what a session now runs as its agent's last pick (#2312). Call after an explicit pick only."""
     identity = getattr(getattr(session, "daemon", None), "identity", "") or session.requested_identity
     profile = session.profile
-    agent_models.remember(
+    return agent_models.remember(
         identity or "",
         session.workspace,
         getattr(profile, "name", "") or "",
@@ -580,7 +580,10 @@ async def _restore_pick(session: Any) -> Optional[Dict[str, str]]:
     """Put a started agent back on its last pick. None: it never had one; else the pick, plus ``error``
     when it did not apply, so the client says so instead of the agent quietly running a default."""
     identity = getattr(getattr(session, "daemon", None), "identity", "") or session.requested_identity
-    pick = agent_models.recall(identity or "", session.workspace)
+    try:
+        pick = agent_models.recall(identity or "", session.workspace)
+    except agent_models.StoreUnreadable as exc:
+        return {"profile": "", "model": "", "effort": "", "error": f"The saved model choice could not be read: {exc}"}
     if pick is None:
         return None
     try:
@@ -1312,9 +1315,10 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         snapshot=snapshot,
     )
 
-    remember_pick(session)
+    save_warning = remember_pick(session)
     result = getattr(snapshot, "to_dict", None)
     return {
+        **({"pick_save_warning": save_warning} if save_warning else {}),
         "ok": True,
         "session_id": session_id,
         "profile": result() if callable(result) else snapshot,

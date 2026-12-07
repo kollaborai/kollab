@@ -98,3 +98,36 @@ async def test_restore_never_saves_a_global_default():
     await sessions_route._restore_pick(session(state))
     # only the session's own switch: no persist flags, so config.json defaults stay as they were
     assert all(len(call) == 3 for call in state.calls)
+
+
+def test_damaged_store_is_not_a_missing_record():
+    path = agent_models.store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json")
+    with pytest.raises(agent_models.StoreUnreadable):
+        agent_models.recall("lapis", "/w/one")
+    # a fresh install has no file at all: that is the normal first start
+    path.unlink()
+    assert agent_models.recall("lapis", "/w/one") is None
+
+
+@pytest.mark.asyncio
+async def test_start_reports_a_damaged_store_instead_of_a_silent_default():
+    path = agent_models.store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[]")
+    state = FakeState({"openai-oauth": "m"})
+    result = await sessions_route._restore_pick(session(state))
+    assert "could not be read" in result["error"]
+    assert state.calls == []
+
+
+def test_failed_save_is_reported_and_a_damaged_store_is_left_alone():
+    path = agent_models.store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json")
+    warning = agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
+    assert warning and "could not be saved" in warning
+    assert path.read_text() == "{not json"
+    path.unlink()
+    assert agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high") is None
