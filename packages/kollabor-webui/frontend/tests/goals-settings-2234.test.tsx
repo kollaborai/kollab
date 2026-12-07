@@ -13,6 +13,34 @@ document.body.append(host);
 const root = createRoot(host);
 afterEach(() => { act(() => root.render(null)); api.panelAction.mockClear(); });
 
+Element.prototype.scrollIntoView = () => {};
+Element.prototype.hasPointerCapture = () => false;
+Element.prototype.releasePointerCapture = () => {};
+
+const setInput = async (el: HTMLInputElement, text: string) => {
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, text); el.dispatchEvent(new Event("input", { bubbles: true })); });
+};
+
+// The profile picker is the app's Select (a combobox with options), not a native <select> (#2234 mockup).
+async function pickProfile(name: string) {
+  expect(host.querySelector("select#reviewer_profile")).toBeNull();
+  const trigger = host.querySelector<HTMLElement>('#reviewer_profile[role="combobox"]')!;
+  expect(trigger).not.toBeNull();
+  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.startsWith(name))!;
+  await act(async () => { option.focus(); option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+}
+
+it("uses a switch for the reviewer and takes time as 90m or 4h", async () => {
+  await act(async () => { root.render(<GoalsSettings api={api as never} sessionId="s" profiles={[]} />); });
+  expect(host.querySelector('#reviewer_enabled[role="switch"]')).not.toBeNull();
+  const time = host.querySelector<HTMLInputElement>("#auto_time_limit_s")!;
+  await setInput(time, "4h");
+  const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save")!;
+  await act(async () => save.click());
+  expect(api.panelAction).toHaveBeenCalledWith("s", "config", "save", expect.objectContaining({ changes: expect.objectContaining({ "goals.auto_time_limit_s": 14400 }) }));
+});
+
 it("loads defaults and saves the selected reviewer profile", async () => {
   await act(async () => { root.render(<GoalsSettings api={api as never} sessionId="s" profiles={[{ name: "review", model: "model" } as never]} />); });
   expect(host.querySelectorAll('input[placeholder="Unlimited"]')).toHaveLength(3);
@@ -22,8 +50,7 @@ it("loads defaults and saves the selected reviewer profile", async () => {
   const reset = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Reset to default"))!;
   await act(async () => reset.click());
   expect(prompt.value).toBe("");
-  const select = host.querySelector("select")!;
-  await act(async () => { select.value = "review"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await pickProfile("review");
   const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save")!;
   await act(async () => save.click());
   expect(api.panelAction).toHaveBeenCalledWith("s", "config", "save", expect.objectContaining({ changes: expect.objectContaining({ "goals.reviewer_profile": "review", "goals.reviewer_prompt": "" }) }));
