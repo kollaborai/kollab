@@ -31,7 +31,7 @@ async def test_protocol_stream_maps_sdk_deltas_to_assistant_wire_parts() -> None
     ]
     assert chunks[0].part == {"type": "reasoning"}
     assert chunks[1].path == [0]
-    assert chunks[1].text_delta == "thinking"
+    assert chunks[1].textDelta == "thinking"
     assert chunks[3].part == {"type": "text"}
     assert chunks[4].path == [1]
-    assert chunks[4].text_delta == "reply"
+    assert chunks[4].textDelta == "reply"
