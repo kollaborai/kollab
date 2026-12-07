@@ -1,4 +1,4 @@
-import type { LearnTopicId } from "./catalog";
+import type { LearnTopicId } from "./catalog.ts";
 
 export function learnHref(topicId?: LearnTopicId): string {
   const root = typeof window !== "undefined" && window.location.pathname.startsWith("/relay/v1/phone/") ? "/relay/v1/phone" : "";

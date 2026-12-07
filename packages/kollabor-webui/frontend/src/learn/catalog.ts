@@ -51,7 +51,7 @@ export type LearnRoute =
   | { kind: "invalid"; requestedTopic: string }
   | { kind: "empty" };
 
-export { learnHref, navigateToLearn } from "./navigation";
+export { learnHref, navigateToLearn } from "./navigation.ts";
 
 export function isLearnTopicId(value: string | null | undefined): value is LearnTopicId {
   return Boolean(value && Object.hasOwn(topicsById, value));
