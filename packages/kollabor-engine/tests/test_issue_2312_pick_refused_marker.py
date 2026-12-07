@@ -16,13 +16,34 @@ def failing(monkeypatch, exc):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exc", [RuntimeError("daemon exited"), ValueError("model takes no effort")])
-async def test_a_launch_that_fails_on_a_chosen_pick_is_marked_and_leaves_no_session(engine, monkeypatch, exc):
+@pytest.mark.parametrize("exc", [RuntimeError("daemon exited"), ValueError("hub identity in use"), TimeoutError("slow")])
+async def test_a_generic_failure_with_a_chosen_pick_is_not_marked(engine, monkeypatch, exc):
+    """Only a refusal the engine can name is a pick refusal: a daemon crash with a model chosen is not."""
     failing(monkeypatch, exc)
     resp = await start(engine, model="m1", effort="high")
-    assert resp.status_code in (409, 503)
-    assert resp.json()["pick_refused"] is True and resp.json()["detail"]
-    assert server.get_session_registry() == {}  # nothing is left running to duplicate
+    assert resp.status_code in (409, 503) and "pick_refused" not in resp.json()
+    assert server.get_session_registry() == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "effort", "why"),
+    [("gpt-4.1", "", "retired"), ("claude-haiku-4-5", "high", "takes no")],
+)
+async def test_a_pick_the_engine_names_unlaunchable_is_marked_before_any_daemon(engine, model, effort, why):
+    resp = await start(engine, profile="oai", model=model, effort=effort)
+    assert resp.status_code == 409
+    assert resp.json()["pick_refused"] is True and why in resp.json()["detail"]
+    assert engine.spawned == [] and server.get_session_registry() == {}
+
+
+@pytest.mark.asyncio
+async def test_after_a_true_refusal_one_start_on_the_profiles_own_gives_the_agent(engine):
+    refused = await start(engine, profile="oai", model="gpt-4.1")
+    assert refused.json()["pick_refused"] is True
+    plain = await start(engine, profile="oai")  # what the client sends once, without the pick
+    assert plain.status_code == 200
+    assert engine.spawned == [{"profile": "oai"}] and len(server.get_session_registry()) == 1
 
 
 @pytest.mark.asyncio
