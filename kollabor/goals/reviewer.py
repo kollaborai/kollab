@@ -74,29 +74,24 @@ async def review_goal(
                 ),
             },
         ]
+        verdicts = {"MET": "met", "NOT MET": "not_met", "IMPOSSIBLE": "impossible"}
         for attempt in range(ATTEMPTS):
             try:
                 response = await provider.call(messages=messages)
-                break
-            except (
-                Exception
-            ) as exc:  # noqa: BLE001 - any provider failure is retried, then reported
+                content = (
+                    response.get_text_content()
+                    if hasattr(response, "get_text_content")
+                    else str(response)
+                )
+                lines = [line.strip() for line in content.splitlines() if line.strip()]
+                first = re.sub(r"[^\w\s]+$", "", lines[0]).strip().upper() if lines else ""
+                if first not in verdicts:
+                    raise ValueError(f"invalid reviewer verdict: {first or '(empty)'}")
+                return ReviewResult(verdicts[first], lines[1:], model)
+            except Exception as exc:  # noqa: BLE001 - provider and verdict errors retry
                 if attempt == ATTEMPTS - 1:
-                    raise
+                    return ReviewResult("error", [str(exc) or type(exc).__name__], model)
                 logger.warning("goal reviewer call failed (%s); retrying", exc)
                 await sleep(2 * (attempt + 1))
-        content = (
-            response.get_text_content()
-            if hasattr(response, "get_text_content")
-            else str(response)
-        )
-        lines = [line.strip() for line in content.splitlines() if line.strip()]
-        first = re.sub(r"[^\w\s]+$", "", lines[0]).strip().upper() if lines else ""
-        verdicts = {"MET": "met", "NOT MET": "not_met", "IMPOSSIBLE": "impossible"}
-        if first not in verdicts:
-            return ReviewResult(
-                "error", [f"invalid reviewer verdict: {first or '(empty)'}"], model
-            )
-        return ReviewResult(verdicts[first], lines[1:], model)
     except Exception as exc:
         return ReviewResult("error", [str(exc) or type(exc).__name__], model)
