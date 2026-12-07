@@ -4,8 +4,9 @@ import io
 import json
 
 import pytest
-from kollabor_ai.profile_manager import _keyring_get
+from kollabor_ai.profile_manager import _keyring_get, _keyring_set
 from kollabor_plugins.cli import main
+from kollabor_plugins.context import PluginContext
 from kollabor_plugins.packages import files_sha256
 
 
@@ -25,7 +26,7 @@ def test_saves_from_stdin_without_echo(tmp_path, monkeypatch, capsys):
     _install(tmp_path, monkeypatch)
     monkeypatch.setattr("sys.stdin", io.StringIO("test-value-not-real\n"))
     assert main(["secret", "demo", "DEMO_TOKEN"]) == 0
-    assert _keyring_get("DEMO_TOKEN") == "test-value-not-real"
+    assert _keyring_get("plugin:demo:DEMO_TOKEN") == "test-value-not-real"
     assert "test-value-not-real" not in capsys.readouterr().out
 
 
@@ -34,29 +35,16 @@ def test_refuses_a_name_the_plugin_was_not_granted(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
     with pytest.raises(ValueError, match="not granted"):
         main(["secret", "demo", "OTHER_TOKEN"])
-    assert _keyring_get("OTHER_TOKEN") is None
+    assert _keyring_get("plugin:demo:OTHER_TOKEN") is None
 
 
-def test_never_replaces_a_stored_credential_without_being_told(tmp_path, monkeypatch):
+def test_a_plugin_secret_never_touches_a_credential_of_the_same_name(tmp_path, monkeypatch):
     _install(tmp_path, monkeypatch)
-    monkeypatch.setattr("sys.stdin", io.StringIO("first\n"))
+    assert _keyring_set("DEMO_TOKEN", "a-model-key")
+    monkeypatch.setattr("sys.stdin", io.StringIO("plugin-value\n"))
     assert main(["secret", "demo", "DEMO_TOKEN"]) == 0
-    monkeypatch.setattr("sys.stdin", io.StringIO("second\n"))
-    with pytest.raises(ValueError, match="--replace"):
-        main(["secret", "demo", "DEMO_TOKEN"])
-    assert _keyring_get("DEMO_TOKEN") == "first"
-    monkeypatch.setattr("sys.stdin", io.StringIO("second\n"))
-    assert main(["secret", "demo", "DEMO_TOKEN", "--replace"]) == 0
-    assert _keyring_get("DEMO_TOKEN") == "second"
-
-
-def test_a_model_profile_name_is_refused_even_with_replace(tmp_path, monkeypatch):
-    _install(tmp_path, monkeypatch)
-    config = {"kollabor": {"llm": {"profiles": {"demo_token": {}}}}}
-    (tmp_path / ".kollab" / "config.json").write_text(json.dumps(config))
-    monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
-    with pytest.raises(ValueError, match="model profile"):
-        main(["secret", "demo", "DEMO_TOKEN", "--replace"])
+    assert _keyring_get("DEMO_TOKEN") == "a-model-key"
+    assert PluginContext("demo", tmp_path, tmp_path, {}, grants=("secret:DEMO_TOKEN",)).secrets.get("DEMO_TOKEN") == "plugin-value"
 
 
 def test_a_closed_vault_refuses_the_write(tmp_path, monkeypatch):
@@ -65,12 +53,3 @@ def test_a_closed_vault_refuses_the_write(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
     with pytest.raises(ValueError, match="cannot be opened"):
         main(["secret", "demo", "DEMO_TOKEN"])
-
-
-def test_a_name_a_profile_references_is_refused(tmp_path, monkeypatch):
-    _install(tmp_path, monkeypatch)
-    config = {"kollabor": {"llm": {"profiles": {"other": {"api_key": "secret:keyring:DEMO_TOKEN"}}}}}
-    (tmp_path / ".kollab" / "config.json").write_text(json.dumps(config))
-    monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
-    with pytest.raises(ValueError, match="model profile"):
-        main(["secret", "demo", "DEMO_TOKEN", "--replace"])

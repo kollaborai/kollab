@@ -30,6 +30,11 @@ _REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z", re.ASCII)
 _SCP_SOURCE = re.compile(r"git@[A-Za-z0-9.-]+:[^\s?#]+\Z", re.ASCII)
 
 
+def secret_key(plugin_id: str, name: str) -> str:
+    """Where a plugin's secret is stored: its own slot, never a model key or another plugin's."""
+    return f"plugin:{plugin_id}:{name}"
+
+
 def parse_git_source(source: str) -> tuple[str, str | None]:
     """Validate an install source without echoing a potentially secret URL.
 
