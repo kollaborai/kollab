@@ -278,7 +278,7 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
         <section className="-ml-2.5 flex flex-col gap-px">
           <div className="px-2.5 pb-2"><h2 className="text-sm font-semibold">Types</h2><p className="text-muted-foreground mt-1 text-xs">{types.length} shared {types.length === 1 ? "type" : "types"}</p></div>
           {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-white/[0.1]" : "hover:bg-white/[0.04]")}>
-            <span className="block text-sm font-medium">{item.name}</span><span className="text-muted-foreground mt-0.5 block text-xs">{assignedType?.slug === item.slug ? `Assigned To ${agent}` : `${item.agents} ${item.agents === 1 ? "Agent" : "Agents"}`}</span>
+            <span className="block text-sm font-medium">{item.name}</span><span className="text-muted-foreground mt-0.5 block text-xs">{item.agents} {item.agents === 1 ? "Agent" : "Agents"}{assignedType?.slug === item.slug ? ` · Assigned To ${agent}` : ""}</span>
           </button>)}
           <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground mt-2 justify-start px-2.5" disabled={saving} onClick={() => void createBlank()}>Create Agent Type</Button>
         </section>
