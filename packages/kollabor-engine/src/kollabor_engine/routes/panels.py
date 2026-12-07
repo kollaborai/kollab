@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 
 from kollabor.panels import PanelError
 from kollabor.panels.base import error_result, ok_result
+from kollabor.user_input_source import UserInputSource
 
 from ..server import get_session_registry
 from ..session import EngineSession
@@ -288,7 +289,7 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
     offer = await owner.state.hub_enrollment_offer(domain)
     if offer.get("status") != "offered":
         reason = offer.get("reason") or "try again"
-        return error_result(f"Could not create a join code in {where}: {reason}.")
+        return error_result(f"Could not create a join code in {where}: {str(reason).rstrip('.')}.")
     offer_id = offer["offer_id"]
     sent = await session.state.hub_enroll(domain, offer.pop("code"))
     if sent.get("status") not in ("pending", "approved"):
@@ -309,7 +310,7 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
             return error_result(message)
         reason = await owner.state.hub_connect_decide(request["enrollment_id"], "accept")
         if reason:
-            return error_result(f"Could not accept this folder in {where}: {reason}.")
+            return error_result(f"Could not accept this folder in {where}: {str(reason).rstrip('.')}.")
 
         async def approved():
             status = (await session.state.hub_enroll_status(sent["receipt_id"])).get("status")
@@ -352,6 +353,8 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
     session = _live_session(session_id)
     try:
         payload = await _json_body(request)
+        if name == "connect-join":
+            payload["_kollab_input_source"] = UserInputSource.WEBUI.value
         if name == "connect" and action.startswith(USE_COMPUTER_NETWORK + ":"):
             outcome = await _use_computer_network(
                 session, action[len(USE_COMPUTER_NETWORK) + 1 :]
@@ -411,6 +414,7 @@ async def halt_panel_action(name: str, action: str, request: Request):
     try:
         panel, ctx = _halt_target(name, request)
         payload = await _json_body(request)
+        payload["_kollab_input_source"] = UserInputSource.WEBUI.value
         outcome = await panel.act(ctx, action, payload)
     except Exception as exc:
         return _failure("network", exc)

@@ -134,7 +134,7 @@ APP_PROTOCOL = "kollab-phonelink-app/1"
 # read). Named to the phone so those waits never hold up its other requests (#2021). With the
 # four call packets they add up to relay_client.MAX_PEER_DISPATCH.
 PHONE_REQUEST_LANES = {"normal": 4, "stream": 12}
-APP_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+APP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
 SEEN_SAVE_SECONDS = 60
 
 
@@ -880,7 +880,9 @@ class PhoneLink:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return  # no loop: nothing could have opened a call yet
-        stop = loop.create_task(self.audio.invalidate(identifier, cause=cause))
+        stop = loop.create_task(
+            self.audio.invalidate(identifier, cause=cause, session=session)
+        )
         self._call_stops.add(stop)
         stop.add_done_callback(self._call_stops.discard)
 
