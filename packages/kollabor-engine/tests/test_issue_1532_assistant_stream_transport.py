@@ -29,6 +29,6 @@ async def test_protocol_chunks_use_python_field_names_for_transport() -> None:
     ]
 
     text_chunk = next(chunk for chunk in chunks if chunk.type == "text-delta")
-    finish_chunk = next(chunk for chunk in chunks if chunk.type == "message-finish")
     assert text_chunk.text_delta == "reply"
+    finish_chunk = next(chunk for chunk in chunks if chunk.type == "step-finish")
     assert finish_chunk.finish_reason == "stop"
