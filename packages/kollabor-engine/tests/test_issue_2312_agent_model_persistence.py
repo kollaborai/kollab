@@ -206,3 +206,14 @@ async def test_pick_is_on_the_command_line_of_a_respawned_daemon(monkeypatch):
     first, second = (c.args[0] for c in popen.call_args_list if "--detached" in c.args[0])
     assert first[first.index("--model") + 1] == "m-two" and first[first.index("--effort") + 1] == "high"
     assert "--effort" not in second
+
+
+@pytest.mark.asyncio
+async def test_outdated_agent_restart_respawns_on_the_live_pick(engine):
+    # restart_outdated_agent re-runs initialize() on the same session, whose spawn reads launch_pick
+    first = (await start(engine)).json()
+    await pick(engine, first["session_id"], "m-two", "high")
+    session = server.get_session_registry()[first["session_id"]]
+    assert session.launch_pick == {"model": "m-two", "effort": "high"}
+    await session.initialize()
+    assert engine.spawned[-1] == {"profile": "alpha", "model": "m-two", "effort": "high"}
