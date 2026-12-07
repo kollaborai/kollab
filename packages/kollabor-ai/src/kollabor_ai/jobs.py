@@ -247,6 +247,11 @@ def migrate_legacy_keys(config: Any, config_path: str | Path) -> list[str]:
                                 "Skipped %s migration because its Profile no longer exists",
                                 old_key,
                             )
+                            if old_key == "kollabor.llm.default_loadout":
+                                logger.warning(
+                                    "Default loadout '%s' matches no saved loadout",
+                                    candidate,
+                                )
                     _delete_path(raw, old_key)
                     result.append(f"removed:{old_key}")
 

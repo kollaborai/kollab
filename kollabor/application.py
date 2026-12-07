@@ -367,7 +367,10 @@ class TerminalLLMChat:
                             loadout.provider_profile, persist=False
                         )
                         self.profile_manager.active_loadout_name = loadout.name
-                        logger.info("Applied Default job Profile '%s'", loadout.name)
+                        logger.info(
+                            "Applied default loadout '%s' as the Default job Profile",
+                            loadout.name,
+                        )
                     elif loadout:
                         logger.warning(
                             "Could not apply Default job Profile '%s'; starting on the active profile",
