@@ -112,8 +112,9 @@ def _save_secret(plugin_id: str, name: str, replace: bool) -> int:
     config_path = home / "config.json"
     config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
     profiles = config.get("kollabor", {}).get("llm", {}).get("profiles", {})
-    if name.lower() in {str(profile).lower() for profile in profiles}:
-        raise ValueError(f"{name} is the name of a model profile; its key lives under that name")
+    referenced = f'"secret:keyring:{name}"'.lower() in json.dumps(config).lower()
+    if referenced or name.lower() in {str(profile).lower() for profile in profiles}:
+        raise ValueError(f"{name} holds the key of a model profile; it is not a plugin's to set")
     if _vault_op(name)[1]:
         raise ValueError("The secret vault cannot be opened; nothing saved")
     if not replace and _keyring_get(name) is not None:

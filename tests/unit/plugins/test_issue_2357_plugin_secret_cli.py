@@ -65,3 +65,12 @@ def test_a_closed_vault_refuses_the_write(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
     with pytest.raises(ValueError, match="cannot be opened"):
         main(["secret", "demo", "DEMO_TOKEN"])
+
+
+def test_a_name_a_profile_references_is_refused(tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch)
+    config = {"kollabor": {"llm": {"profiles": {"other": {"api_key": "secret:keyring:DEMO_TOKEN"}}}}}
+    (tmp_path / ".kollab" / "config.json").write_text(json.dumps(config))
+    monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
+    with pytest.raises(ValueError, match="model profile"):
+        main(["secret", "demo", "DEMO_TOKEN", "--replace"])
