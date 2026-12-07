@@ -225,8 +225,8 @@ class GoalService:
         attachment_request_id: Optional[str] = None,
         task_ids: Optional[List[str]] = None,
         scope_snapshot: Optional[Dict[str, Any]] = None,
-        auto_turn_limit: int = 40,
-        auto_time_limit_s: int = 7200,
+        auto_turn_limit: int = 0,
+        auto_time_limit_s: int = 0,
     ) -> GoalRecord:
         if not objective or not objective.strip():
             raise GoalError("objective is empty")
@@ -533,9 +533,9 @@ class GoalService:
 
     def _bound_stop(self, record: GoalRecord) -> Optional[str]:
         reason = None
-        if record.turn_count >= record.auto_turn_limit:
+        if record.auto_turn_limit and record.turn_count >= record.auto_turn_limit:
             reason = f"auto_turn_limit ({record.auto_turn_limit} turns)"
-        elif record.time_used_seconds >= record.auto_time_limit_s:
+        elif record.auto_time_limit_s and record.time_used_seconds >= record.auto_time_limit_s:
             reason = f"auto_time_limit ({record.auto_time_limit_s}s active time)"
         if reason:
             self._t(
@@ -1055,8 +1055,8 @@ class GoalService:
         lines = [
             "[goal context]",
             f"objective: {record.objective}",
-            f"status: {record.status} | turn {record.turn_count}/"
-            f"{record.auto_turn_limit} | tokens {budget}",
+            f"status: {record.status} | turn {record.turn_count}"
+            f"{f'/{record.auto_turn_limit}' if record.auto_turn_limit else ''} | tokens {budget}",
         ]
         if blocker:
             lines.append(blocker)

@@ -168,8 +168,8 @@ class GoalRecord:
     lease_epoch: int = 0
     record_version: int = 1
     execution_generation: int = 1
-    auto_turn_limit: int = 40
-    auto_time_limit_s: int = 7200
+    auto_turn_limit: int = 0
+    auto_time_limit_s: int = 0
     completion_declared: bool = False
     pause_requested: bool = False
     clear_requested: bool = False
@@ -577,8 +577,8 @@ class GoalStore:
         project_root: str,
         session_id: Optional[str] = None,
         token_budget: Optional[float] = None,
-        auto_turn_limit: int = 40,
-        auto_time_limit_s: int = 7200,
+        auto_turn_limit: int = 0,
+        auto_time_limit_s: int = 0,
         attachment_refs: Optional[List[Dict[str, Any]]] = None,
         task_ids: Optional[List[str]] = None,
         scope_snapshot: Optional[Dict[str, Any]] = None,
