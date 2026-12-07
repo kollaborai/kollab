@@ -1328,7 +1328,7 @@ class EngineSession:
         on_admission: Any = None,
     ) -> Dict[str, Any]:
         """Admit an ordered Send Now batch through the session state service."""
-        if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
+        if not await asyncio.to_thread(lambda: self.alive):
             return {
                 "accepted": False,
                 "complete": False,
