@@ -112,6 +112,7 @@ async def start_run(context, body: dict, *, used_today: int) -> dict:
     try:
         plugin_runs.add_row(path, {
             "run_id": run_id, "session_id": session_id, "status": "running",
+            "plugin": (context.manifest or {}).get("name") or context.id,
             "created_at": time.time(), "deadline": time.time() + spec["timeout_s"],
             "max_tokens": spec["max_tokens"], "input": 0, "output": 0, "pid": 0,
             "started_at": None, "labels": spec["labels"], "brief": spec["brief"],
@@ -124,6 +125,20 @@ async def start_run(context, body: dict, *, used_today: int) -> dict:
 
 def _running(path: Path) -> list[str]:
     return [row["run_id"] for row in plugin_runs.running_rows(path)]
+
+
+def plugin_names_by_pid(home: Path) -> dict[int, str]:
+    """Daemon pid -> plugin name for every running plugin agent (the sidebar groups on it)."""
+    names: dict[int, str] = {}
+    for path in (home / "plugin-data").glob("*/run/runs.json"):
+        try:
+            for row in plugin_runs.running_rows(path):
+                pid = row.get("pid")
+                if pid and row.get("plugin") and _pid_matches_start_time(pid, row.get("started_at")):
+                    names[pid] = row["plugin"]
+        except (OSError, ValueError, KeyError, TypeError):
+            logger.warning("cannot read plugin run table %s", path.parent.parent.name)
+    return names
 
 
 def get_run(context, run_id: str) -> dict:
