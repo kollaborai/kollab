@@ -63,8 +63,10 @@ Custom profile example:
 ```
 
 The harness receives `kollab mcp hub` as a stdio MCP server. Its tools are
-`hub_status`, `hub_agents`, `hub_msg`, `hub_ask`, and `hub_spawn`. Incoming
-requests carry an owned thread; their final answer is returned automatically.
+`hub_status`, `hub_agents`, `hub_msg`, `hub_ask`, `hub_spawn`, `task_checkpoint`
+and `task_complete`. A harness cannot run Kollab's XML tool tags, so Hub task
+reminders name the two task tools instead of the `<task_checkpoint>` tags.
+Incoming requests carry an owned thread; their final answer is returned automatically.
 Replies and broadcasts do not get automatic replies. Steering is used only
 when negotiated; otherwise follow-ups wait for a new turn.
 

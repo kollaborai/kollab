@@ -585,7 +585,8 @@ class ACPOrchestrator:
                 "login and context. The final message of a turn answering a Hub request is returned "
                 "to its requester automatically on that thread; do not send the final answer with hub_msg. "
                 "Replies and broadcasts get no automatic answer. Use hub_msg, hub_ask, hub_status and "
-                "hub_agents to collaborate. A thread handle may be used only after you received or started it."
+                "hub_agents to collaborate, and task_checkpoint and task_complete for Hub tasks given to you. "
+                "A thread handle may be used only after you received or started it."
             )
             self._binding_conversation_id = self._conversation_id()
             self._resume_requested = binding is not None

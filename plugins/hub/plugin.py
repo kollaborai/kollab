@@ -115,6 +115,8 @@ from .supervisor import (
     SupervisorState,
     ack_handoff,
     begin_handoff,
+    runs_on_acp,
+    task_report_calls,
     unacked_handoffs,
 )
 from .supervisor import (
@@ -600,6 +602,16 @@ def _safe_semantic_id(tool_data: dict, primary_keys: List[str]) -> str:
     if legacy_id and not _looks_like_transport_tool_id(legacy_id):
         return legacy_id
     return ""
+
+
+def _task_reminder_text(task: Any, acp: bool) -> str:
+    """The task cron reminder, naming report calls the assignee can run (#2322)."""
+    checkpoint, complete = task_report_calls(task.id, acp)
+    return (
+        f"[task reminder: {task.id}] {task.directive}\n"
+        f"report to: {task.report_to}\n"
+        f"use {checkpoint} to save progress or {complete} when done."
+    )
 
 
 class HubPlugin(BasePlugin):
@@ -7851,6 +7863,7 @@ class HubPlugin(BasePlugin):
                         "is_coordinator": bool(
                             getattr(a, "is_coordinator", False)
                         ),
+                        "tags": getattr(a, "tags", None) or {},
                     }
                 )
         decisions, self._supervisor_state = evaluate_supervisor(
@@ -8316,6 +8329,8 @@ class HubPlugin(BasePlugin):
         agents = await self._presence.discover_agents_async()
         for agent in agents:
             if agent.identity == task.assignee:
+                if runs_on_acp(agent):
+                    reminder_msg.content = _task_reminder_text(task, acp=True)
                 return await self._deliver_to_agent(agent, reminder_msg)
         return False
 
@@ -8603,14 +8618,7 @@ class HubPlugin(BasePlugin):
                                 from_agent=self._identity.agent_id,
                                 from_identity="task-cron",
                                 to=task.assignee,
-                                content=(
-                                    f"[task reminder: {task.id}]"
-                                    f" {task.directive}\n"
-                                    f"report to: {task.report_to}\n"
-                                    f'use <task_checkpoint id="{task.id}">note</task_checkpoint> to save'
-                                    f' progress or <task_complete id="{task.id}">result</task_complete>'
-                                    " when done."
-                                ),
+                                content=_task_reminder_text(task, acp=False),
                                 scope=MessageScope.DIRECT.value,
                                 metadata={
                                     "task_cron": True,
