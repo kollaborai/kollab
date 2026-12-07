@@ -93,7 +93,7 @@ function open(): Promise<IDBDatabase> {
   return managed;
 }
 
-async function evictOldest(store: IDBObjectStore): Promise<void> {
+async function evictOldest(store: IDBObjectStore, preserveSessionId: string): Promise<void> {
   const count = await requestResult<number>(store.count());
   let excess = count - CHAT_ROW_CACHE_MAX_SESSIONS;
   if (excess <= 0) return;
@@ -106,8 +106,10 @@ async function evictOldest(store: IDBObjectStore): Promise<void> {
         resolve();
         return;
       }
-      cursor.delete();
-      excess -= 1;
+      if (cursor.primaryKey !== preserveSessionId) {
+        cursor.delete();
+        excess -= 1;
+      }
       cursor.continue();
     };
   });
@@ -121,7 +123,7 @@ async function write(sessionId: string, rows: ChatRow[]): Promise<void> {
     store.delete(sessionId);
   } else {
     store.put({ sessionId, rows, updatedAt: Date.now() } satisfies StoredSession);
-    await evictOldest(store);
+    await evictOldest(store, sessionId);
   }
   await done;
 }
