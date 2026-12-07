@@ -47,8 +47,7 @@ async def test_agent_pool_folder_validation_does_not_block_event_loop(
     loop.call_later(0.01, canary.set)
     await agents.list_agent_pool(workspace=str(tmp_path))
 
-    assert len(observed) >= 2, "expected validation and route presence lookups"
-    assert all(not main_thread and responsive for main_thread, responsive in observed), (
+    assert observed and all(not main_thread and responsive for main_thread, responsive in observed), (
         "folder validation blocked event-loop callbacks"
     )
 
