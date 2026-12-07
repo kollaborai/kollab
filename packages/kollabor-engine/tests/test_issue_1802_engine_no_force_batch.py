@@ -44,6 +44,7 @@ async def test_issue_1802_remote_session_forwards_batch_to_daemon_handler():
 
     remote = RemoteStateService(Rpc())
     session = SimpleNamespace(alive=True, state=remote)
+    assert not hasattr(session, "daemon")
     batch = [
         {"content": "B", "request_id": "queued-b"},
         {"content": "C", "request_id": "queued-c"},
