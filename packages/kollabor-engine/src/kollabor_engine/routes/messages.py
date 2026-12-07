@@ -1517,15 +1517,25 @@ def _assistant_harness_tool_part(
     return part
 
 
-def _assistant_protocol_chunk(
-    chunk_type: str, *, path: Optional[List[int]] = None, **fields: Any
-) -> SimpleNamespace:
-    """Build a current assistant-stream chunk for the transport encoder."""
-    return SimpleNamespace(
-        type=chunk_type,
-        path=[] if path is None else path,
-        **fields,
-    )
+async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
+    """Keep SDK chunks typed so the transport serializer can encode them."""
+    async for chunk in stream:
+        yield chunk
+
+    if completion.get("completed"):
+        usage = completion.get("usage") or {}
+        finish_fields: Dict[str, Any] = {
+            "finish_reason": _assistant_finish_reason(usage.get("stopReason")),
+            "input_tokens": int(usage.get("inputTokens", 0) or 0),
+            "output_tokens": int(usage.get("outputTokens", 0) or 0),
+            "is_continued": False,
+        }
+        if completion.get("error"):
+            finish_fields["error"] = completion["error"]
+        yield SimpleNamespace(
+            type="step-finish",
+            **finish_fields,
+        )
 
 
 def _assistant_finish_reason(value: Any) -> str:
@@ -1542,186 +1552,6 @@ def _assistant_finish_reason(value: Any) -> str:
         "cancelled": "stop",
         "canceled": "stop",
     }.get(normalized, "other")
-
-
-async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
-    """Adapt assistant-stream 0.0.x chunks to the current wire protocol.
-
-    The Python dependency still emits the original flat chunk vocabulary while
-    the React client consumes path-addressed parts. Keep the compatibility
-    adapter here so the daemon/event contract stays unchanged.
-    """
-    next_part_index = 0
-    append_part: Optional[tuple[str, Optional[str], List[int]]] = None
-    tool_paths: Dict[str, List[int]] = {}
-
-    def close_append_part() -> Optional[SimpleNamespace]:
-        nonlocal append_part
-        if append_part is None:
-            return None
-        path = append_part[2]
-        append_part = None
-        return _assistant_protocol_chunk("part-finish", path=path)
-
-    def allocate_part_path() -> List[int]:
-        nonlocal next_part_index
-        path = [next_part_index]
-        next_part_index += 1
-        return path
-
-    async for chunk in stream:
-        chunk_type = getattr(chunk, "type", "")
-
-        if chunk_type in ("text-delta", "reasoning-delta"):
-            text_delta = str(
-                getattr(chunk, "text_delta", "")
-                or getattr(chunk, "reasoning_delta", "")
-                or ""
-            )
-            if not text_delta:
-                continue
-            kind = "reasoning" if chunk_type == "reasoning-delta" else "text"
-            parent_id = getattr(chunk, "parent_id", None)
-            if append_part is None or append_part[:2] != (kind, parent_id):
-                closing_chunk = close_append_part()
-                if closing_chunk is not None:
-                    yield closing_chunk
-                path = allocate_part_path()
-                part: Dict[str, Any] = {"type": kind}
-                if parent_id is not None:
-                    part["parentId"] = parent_id
-                yield _assistant_protocol_chunk("part-start", part=part)
-                append_part = (kind, parent_id, path)
-            yield _assistant_protocol_chunk(
-                "text-delta",
-                path=append_part[2],
-                textDelta=text_delta,
-            )
-            continue
-
-        if chunk_type == "tool-call-begin":
-            closing_chunk = close_append_part()
-            if closing_chunk is not None:
-                yield closing_chunk
-            tool_call_id = str(getattr(chunk, "tool_call_id", "") or "")
-            if not tool_call_id:
-                continue
-            path = allocate_part_path()
-            tool_paths[tool_call_id] = path
-            part = {
-                "type": "tool-call",
-                "toolCallId": tool_call_id,
-                "toolName": str(getattr(chunk, "tool_name", "tool") or "tool"),
-            }
-            parent_id = getattr(chunk, "parent_id", None)
-            if parent_id is not None:
-                part["parentId"] = parent_id
-            yield _assistant_protocol_chunk("part-start", part=part)
-            continue
-
-        if chunk_type == "tool-call-delta":
-            tool_call_id = str(getattr(chunk, "tool_call_id", "") or "")
-            path = tool_paths.get(tool_call_id)
-            if path is None:
-                logger.warning(
-                    "assistant stream args for unknown tool %s", tool_call_id
-                )
-                continue
-            yield _assistant_protocol_chunk(
-                "text-delta",
-                path=path,
-                textDelta=str(getattr(chunk, "args_text_delta", "") or ""),
-            )
-            continue
-
-        if chunk_type == "tool-result":
-            tool_call_id = str(getattr(chunk, "tool_call_id", "") or "")
-            path = tool_paths.pop(tool_call_id, None)
-            if path is None:
-                logger.warning(
-                    "assistant stream result for unknown tool %s", tool_call_id
-                )
-                continue
-            yield _assistant_protocol_chunk("tool-call-args-text-finish", path=path)
-            result_fields: Dict[str, Any] = {
-                "result": getattr(chunk, "result", None),
-                "isError": bool(getattr(chunk, "is_error", False)),
-            }
-            artifact = getattr(chunk, "artifact", None)
-            if artifact is not None:
-                result_fields["artifact"] = artifact
-            yield _assistant_protocol_chunk("result", path=path, **result_fields)
-            yield _assistant_protocol_chunk("part-finish", path=path)
-            continue
-
-        if chunk_type == "update-state":
-            yield _assistant_protocol_chunk(
-                "update-state",
-                operations=getattr(chunk, "operations", []),
-            )
-            continue
-
-        if chunk_type == "data":
-            data = getattr(chunk, "data", None)
-            yield _assistant_protocol_chunk(
-                "data",
-                data=data if isinstance(data, list) else [data],
-            )
-            continue
-
-        if chunk_type == "error":
-            yield _assistant_protocol_chunk(
-                "error",
-                error=str(getattr(chunk, "error", "assistant stream error")),
-            )
-            continue
-
-        if chunk_type == "source":
-            closing_chunk = close_append_part()
-            if closing_chunk is not None:
-                yield closing_chunk
-            path = allocate_part_path()
-            part = {
-                "type": "source",
-                "sourceType": str(getattr(chunk, "source_type", "url") or "url"),
-                "id": str(getattr(chunk, "id", "") or ""),
-                "url": str(getattr(chunk, "url", "") or ""),
-            }
-            title = getattr(chunk, "title", None)
-            if title is not None:
-                part["title"] = title
-            parent_id = getattr(chunk, "parent_id", None)
-            if parent_id is not None:
-                part["parentId"] = parent_id
-            yield _assistant_protocol_chunk("part-start", part=part)
-            yield _assistant_protocol_chunk("part-finish", path=path)
-            continue
-
-        if chunk_type:
-            logger.warning("dropping unsupported assistant-stream chunk %s", chunk_type)
-
-    closing_chunk = close_append_part()
-    if closing_chunk is not None:
-        yield closing_chunk
-    for path in tool_paths.values():
-        yield _assistant_protocol_chunk("tool-call-args-text-finish", path=path)
-        yield _assistant_protocol_chunk("part-finish", path=path)
-
-    if completion.get("completed"):
-        usage = completion.get("usage") or {}
-        finish_fields: Dict[str, Any] = {
-            "finishReason": _assistant_finish_reason(usage.get("stopReason")),
-            "usage": {
-                "inputTokens": int(usage.get("inputTokens", 0) or 0),
-                "outputTokens": int(usage.get("outputTokens", 0) or 0),
-            },
-        }
-        if completion.get("error"):
-            # Structured run-status error record: class/code/provider/
-            # retryable/cause from the daemon event, display message along
-            # for the UI (#720). Older clients ignore the extra key.
-            finish_fields["error"] = completion["error"]
-        yield _assistant_protocol_chunk("message-finish", **finish_fields)
 
 
 @router.post("/{session_id}/assistant")
@@ -4496,7 +4326,47 @@ async def assistant_transport(
     stream = create_run(run_callback, state=body.state)
     protocol_stream = _assistant_protocol_stream(stream, completion)
 
+    async def preserve_message_finish(body):
+        pending_finish = None
+        try:
+            async for chunk in body:
+                is_bytes = isinstance(chunk, bytes)
+                payload = chunk.decode("utf-8") if is_bytes else str(chunk)
+                lines = payload.splitlines(keepends=True)
+                output = []
+                for line in lines:
+                    if line.startswith("data: [DONE]") and pending_finish is not None:
+                        output.append(pending_finish)
+                        pending_finish = None
+                    if not line.startswith("data: {"):
+                        output.append(line)
+                        continue
+                    frame = json.loads(line[6:].rstrip("\r\n"))
+                    if frame.get("type") != "step-finish":
+                        output.append(line)
+                        continue
+                    frame["type"] = "message-finish"
+                    frame["path"] = []
+                    frame.pop("isContinued", None)
+                    if completion.get("error"):
+                        frame["error"] = completion["error"]
+                    pending_finish = f"data: {json.dumps(frame)}\n\n"
+                encoded = "".join(output)
+                if encoded:
+                    yield encoded.encode("utf-8") if is_bytes else encoded
+            if pending_finish is not None:
+                yield pending_finish
+        finally:
+            close = getattr(body, "aclose", None)
+            if close is not None:
+                await close()
+
     class _OwnedAssistantTransportResponse(AssistantTransportResponse):
+        def __init__(self, chunks):
+            super().__init__(chunks)
+            if hasattr(self, "body_iterator"):
+                self.body_iterator = preserve_message_finish(self.body_iterator)
+
         async def stream_response(self, send):
             handover_delivery["enabled"] = True
 
