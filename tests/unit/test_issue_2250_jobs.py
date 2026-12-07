@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from kollabor_ai import jobs
+from kollabor_ai.loadout_manager import LoadoutManager
 from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 from kollabor_config import ConfigService
 from plugins.model_fallback_plugin import ModelFallbackPlugin
@@ -124,6 +125,34 @@ def test_clear_profile_removes_every_job_use_and_fallback_reference():
         "voice": jobs.Job(use="keep", fallback=""),
         "utility": jobs.Job(),
     }
+
+
+def test_delete_profile_and_job_references_share_one_config_write():
+    class RejectingBatchConfig(_Config):
+        def __init__(self, values):
+            super().__init__(values)
+            self.batch_writes = []
+
+        def save_keys(self, changes, save_target=None):
+            self.batch_writes.append(dict(changes))
+            return False
+
+    config = RejectingBatchConfig(_config_with_loadouts({
+        "default": {"use": "default-pick", "fallback": ""},
+    }))
+    manager = LoadoutManager(_manager(config), config=config)
+
+    assert manager.delete("default-pick") is False
+    assert len(config.batch_writes) == 1
+    assert config.batch_writes[0] == {
+        "kollabor.llm.loadouts": {
+            "voice-pick": {"provider_profile": "provider", "model": "gpt-voice"},
+            "fallback-pick": {"provider_profile": "provider", "model": "gpt-fallback"},
+        },
+        "kollabor.llm.jobs.default.use": "",
+    }
+    assert config.get("kollabor.llm.loadouts.default-pick") is not None
+    assert config.get("kollabor.llm.jobs.default.use") == "default-pick"
 
 
 @pytest.mark.parametrize(
