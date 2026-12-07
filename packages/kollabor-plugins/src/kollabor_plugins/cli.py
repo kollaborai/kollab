@@ -155,7 +155,11 @@ def main(argv: list[str]) -> int:
     run.add_argument("plugin_id")
     run.add_argument("service")
     run.add_argument("nonce")
-    args = parser.parse_args(argv)
+    args, extra = parser.parse_known_args(argv)
+    if extra and args.action == "secret":  # argparse would print it back, and it may be the secret
+        raise ValueError("Give only the plugin id and the secret name; the value is asked for")
+    if extra:
+        parser.error("unrecognized arguments: " + " ".join(extra))
     if args.action == "run-service":
         from .services import run_service
 

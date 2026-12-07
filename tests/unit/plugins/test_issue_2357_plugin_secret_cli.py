@@ -83,3 +83,10 @@ def test_create_and_rename_refuse_control_characters():
     manager._profiles = {}
     assert manager.create_profile("\x1fplugin:demo:T", provider="openai", model="m") is None
     assert manager.update_profile("anything", new_name="\x1fplugin:demo:T") is False
+
+
+def test_a_value_typed_as_an_argument_is_never_echoed(capsys):
+    with pytest.raises(ValueError) as refused:
+        main(["secret", "demo", "DEMO_TOKEN", "example-sensitive-value"])
+    seen = str(refused.value) + "".join(capsys.readouterr())
+    assert "example-sensitive-value" not in seen
