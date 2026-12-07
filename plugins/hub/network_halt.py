@@ -400,10 +400,12 @@ def count_machines(roster: Roster) -> Counting:
         return counting
 
     # F6 (S2): one member's signed opt-out cannot take a network from two counting machines to one,
-    # or the others could never halt. Applied in key order so every machine reaches the same answer.
+    # or the others could never halt, nor from one to none, or no machine could add a device (#2238).
+    # Applied in key order so every machine reaches the same answer.
     opted_out: set[str] = set()
     for m in sorted(wanted_out):
-        if len(count(opted_out | {m})) >= 2 or len(count(opted_out)) < 2:
+        after = len(count(opted_out | {m}))
+        if after >= 2 or (len(count(opted_out)) < 2 and after >= 1):
             opted_out.add(m)
     counting = count(opted_out)
     if founder and founder not in machines:
