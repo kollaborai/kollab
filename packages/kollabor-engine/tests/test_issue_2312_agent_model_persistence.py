@@ -522,3 +522,32 @@ async def test_a_harness_pick_does_not_leave_the_harness_flag_on_a_native_respaw
     await engine.post(f"/sessions/{sid}/profile", json={"name": "alpha", "remember": False})
     await session.initialize()
     assert engine.spawned[-1] == {"profile": "alpha"}  # no pick, and no harness flag, on the native profile
+
+
+@pytest.mark.asyncio
+async def test_a_restart_returns_an_agent_to_its_last_explicit_pick_not_to_an_automatic_one(engine):
+    """Decided semantics: what an agent is remembered to run is its last pick made by hand. An automatic switch
+    (a default, a Learn launch, a retry) changes what runs now, never what a restart or Start returns to."""
+    sid = (await start(engine)).json()["session_id"]
+    await pick(engine, sid, "m1", "high")  # by hand: beta / m1 / high
+    resp = await pick(engine, sid, "m3", "", remember=False)  # automatic, same profile
+    assert resp.status_code == 200 and resp.json()["model"] == "m3"  # it runs now
+    assert list(stored().values()) == [{"profile": "beta", "model": "m1", "effort": "high"}]  # but is not kept
+    session = server.get_session_registry()[sid]
+    session._outdated_restart_pending = True  # the real restart_outdated_agent entry, past the Hub handshake
+    assert await session.restart_outdated_agent() == {"restarting": True, "waiting_for_turn": False}
+    assert engine.spawned[-1] == {"profile": "beta", "model": "m1", "effort": "high"}
+
+
+@pytest.mark.asyncio
+async def test_a_restart_on_another_profile_uses_its_defaults_and_start_still_returns_to_the_pick(engine):
+    sid = (await start(engine)).json()["session_id"]
+    await pick(engine, sid, "m1", "high")  # beta / m1 / high, by hand
+    assert (await engine.post(f"/sessions/{sid}/profile", json={"name": "alpha", "remember": False})).status_code == 200
+    session = server.get_session_registry()[sid]
+    session._outdated_restart_pending = True
+    await session.restart_outdated_agent()
+    assert engine.spawned[-1] == {"profile": "alpha"}  # alpha's own defaults: beta's pick does not follow it
+    server.get_session_registry().clear()  # the app restarted
+    again = (await start(engine, profile="default", restore_pick=True)).json()
+    assert (again["profile"], again["model"], again["effort"]) == ("beta", "m1", "high")  # the agent's own pick
