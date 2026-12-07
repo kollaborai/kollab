@@ -135,7 +135,10 @@ def wait_http(url: str, process: subprocess.Popen, timeout: float = 60) -> None:
     raise TimeoutError(f"service did not become ready: {url}")
 
 
-def script_story(port: int, llm_port: int, engine_port: int, engine_token: str) -> None:
+def script_story(
+    port: int, llm_port: int, engine_port: int, engine_token: str,
+    repo_root: Path, repo: Path, cli_env: dict[str, str],
+) -> None:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -193,8 +196,12 @@ def script_story(port: int, llm_port: int, engine_port: int, engine_token: str) 
             raise TimeoutError(
                 "agents did not all come online and settle before the story prompt"
             )
-        page.locator("textarea").first.fill(STORY)
-        page.keyboard.press("Enter")
+        # A targeted operator message starts the same real story without
+        # broadcasting the prompt into every participant's captured thread.
+        subprocess.run(
+            [sys.executable, str(repo_root / "main.py"), "--hub", "msg", "koordinator", STORY],
+            cwd=repo, env=cli_env, capture_output=True, text=True, timeout=30, check=True,
+        )
         status_url = f"http://127.0.0.1:{llm_port}/status"
         import urllib.request
         deadline = time.monotonic() + 240
@@ -510,7 +517,7 @@ def main() -> int:
             print(f"agent ready {identity}", flush=True)
 
         engine_token = (home / ".kollab/engine.token").read_text(encoding="utf-8").strip()
-        script_story(ui_port, llm_port, engine_port, engine_token)
+        script_story(ui_port, llm_port, engine_port, engine_token, repo_root, repo, cli_env)
         print("stage scripted story completed", flush=True)
         capture(out, ui_port)
         print("stage five PNG captures saved", flush=True)
