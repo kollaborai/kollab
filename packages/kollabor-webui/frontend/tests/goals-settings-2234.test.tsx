@@ -36,7 +36,7 @@ it("uses a switch for the reviewer and takes time as 90m or 4h", async () => {
   expect(host.querySelector('#reviewer_enabled[role="switch"]')).not.toBeNull();
   const time = host.querySelector<HTMLInputElement>("#auto_time_limit_s")!;
   await setInput(time, "4h");
-  const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save")!;
+  const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save Globally")!;
   await act(async () => save.click());
   expect(api.panelAction).toHaveBeenCalledWith("s", "config", "save", expect.objectContaining({ changes: expect.objectContaining({ "goals.auto_time_limit_s": 14400 }) }));
 });
@@ -51,7 +51,7 @@ it("loads defaults and saves the selected reviewer profile", async () => {
   await act(async () => reset.click());
   expect(prompt.value).toBe("");
   await pickProfile("review");
-  const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save")!;
+  const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "Save Globally")!;
   await act(async () => save.click());
   expect(api.panelAction).toHaveBeenCalledWith("s", "config", "save", expect.objectContaining({ changes: expect.objectContaining({ "goals.reviewer_profile": "review", "goals.reviewer_prompt": "" }) }));
 });
