@@ -37,6 +37,7 @@ import re
 import signal
 import subprocess
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -850,8 +851,31 @@ class DaemonPool:
         self._daemons: Dict[str, DaemonHandle] = {}
         # (identity, folder) of the daemons still starting, by session id.
         self._starting: Dict[str, tuple] = {}
+        self._session_operations: Dict[str, tuple[asyncio.Lock, int]] = {}
         self._bridge = HubBridge()
         self._spawn_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _session_operation(self, session_id: str):
+        """Serialize lifecycle changes for one session without blocking others."""
+        async with self._spawn_lock:
+            entry = self._session_operations.get(session_id)
+            if entry is None:
+                lock = asyncio.Lock()
+                users = 0
+            else:
+                lock, users = entry
+            self._session_operations[session_id] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            async with self._spawn_lock:
+                lock, users = self._session_operations[session_id]
+                if users == 1:
+                    self._session_operations.pop(session_id)
+                else:
+                    self._session_operations[session_id] = (lock, users - 1)
 
     def get(self, session_id: str) -> Optional[DaemonHandle]:
         return self._daemons.get(session_id)
@@ -1129,6 +1153,19 @@ class DaemonPool:
         owned: bool = False,
         webui_owned: bool = False,
     ) -> DaemonHandle:
+        async with self._session_operation(session_id):
+            return await self._adopt_handle(
+                session_id, found, owned=owned, webui_owned=webui_owned
+            )
+
+    async def _adopt_handle(
+        self,
+        session_id: str,
+        found: Dict[str, Any],
+        *,
+        owned: bool = False,
+        webui_owned: bool = False,
+    ) -> DaemonHandle:
         """Attach to an existing daemon, optionally reowning a saved WebUI PID."""
         existing = await self._live_handle(session_id)
         if existing is not None:
@@ -1257,33 +1294,35 @@ class DaemonPool:
 
     async def detach(self, session_id: str) -> bool:
         """Close this engine's transport without signaling or killing the PID."""
-        async with self._spawn_lock:
-            handle = self._daemons.pop(session_id, None)
-            if handle is None:
-                return False
-        try:
-            await handle.close(stop_process=False)
-        except BaseException:
-            handle._closed = False
+        async with self._session_operation(session_id):
             async with self._spawn_lock:
-                self._daemons.setdefault(session_id, handle)
-            raise
-        return True
+                handle = self._daemons.pop(session_id, None)
+                if handle is None:
+                    return False
+            try:
+                await handle.close(stop_process=False)
+            except BaseException:
+                handle._closed = False
+                async with self._spawn_lock:
+                    self._daemons.setdefault(session_id, handle)
+                raise
+            return True
 
 
     async def stop(self, session_id: str) -> bool:
-        async with self._spawn_lock:
-            handle = self._daemons.pop(session_id, None)
-            if handle is None:
-                return False
-        try:
-            await handle.close()
-        except BaseException:
-            handle._closed = False
+        async with self._session_operation(session_id):
             async with self._spawn_lock:
-                self._daemons.setdefault(session_id, handle)
-            raise
-        return True
+                handle = self._daemons.pop(session_id, None)
+                if handle is None:
+                    return False
+            try:
+                await handle.close()
+            except BaseException:
+                handle._closed = False
+                async with self._spawn_lock:
+                    self._daemons.setdefault(session_id, handle)
+                raise
+            return True
 
     async def stop_all(self) -> None:
         async def stop_one(session_id: str) -> None:
