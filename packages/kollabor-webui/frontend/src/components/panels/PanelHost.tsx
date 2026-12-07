@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ElementType } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ElementType } from "react";
 import {
   ArrowCircleLeftFilled,
   CalendarFilled,
@@ -15,6 +15,7 @@ import {
   RefreshFilled,
   Setting2Filled,
   TickCircleFilled,
+  UserTagFilled,
 } from "@aliimam/icons";
 import type {
   AgentPoolEntry,
@@ -49,10 +50,11 @@ import { PromptsPage } from "@/components/prompts/PromptsPage";
 import { PromptsApi } from "@/prompts-api";
 import { PluginsSettings } from "@/plugins/settings";
 import { SessionSettings } from "./SessionSettings";
-import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
+import type { StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTools } from "./AgentTools";
+import { AgentTypes } from "./AgentTypes";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
 import { PanelDialogSurface } from "./PanelDialogSurface";
 import {
@@ -76,7 +78,12 @@ import {
   type SettingsTab,
 } from "./panel-model";
 
+const AgentAppearance = lazy(() =>
+  import("@/components/gems/GemStudio").then((module) => ({ default: module.AgentAppearance })),
+);
+
 const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
+  "agent-types": UserTagFilled,
   "play-circle": PlayCircleFilled,
   "setting-2": Setting2Filled,
   layer: LayerFilled,
@@ -338,6 +345,7 @@ export function PanelHost({
   useEffect(() => {
     if (
       open &&
+      tab !== "agent-types" &&
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
@@ -582,6 +590,7 @@ export function PanelHost({
   };
 
   const state =
+    tab === "agent-types" ||
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
@@ -594,6 +603,7 @@ export function PanelHost({
 
   const refresh = async () => {
     if (
+      tab === "agent-types" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -633,6 +643,7 @@ export function PanelHost({
   };
   const back = () => {
     if (
+      tab === "agent-types" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -669,6 +680,7 @@ export function PanelHost({
   const panelBody = () => {
     if (
       !state ||
+      tab === "agent-types" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -930,7 +942,7 @@ export function PanelHost({
           <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
       ) : (
         <div role="tabpanel" aria-label="Session" className="flex min-h-0 flex-1 flex-col">
           {sessionId ? <SessionSettings api={api} session={session} displayName={displayName} profiles={profiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}
@@ -942,7 +954,9 @@ export function PanelHost({
   const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id))
     .map((item) => ({ ...item, icon: SETTINGS_ICONS[item.icon] }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
-  const appContent = selectedAppArea === "prompts" ? (
+  const appContent = selectedAppArea === "agent-types" ? (
+    <AgentTypes api={api} workspace={session.workspace ?? ""} />
+  ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
     <section role="region" aria-label="Plugins" className="min-h-0 flex-1">
