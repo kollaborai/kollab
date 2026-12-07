@@ -11,7 +11,7 @@
         "packages/kollabor-webui/frontend/src/components/panels/NetworkPanel.tsx": "b3796714b2c24fbdaf981e2f04e41f866a493b7f95d688f10ac33666ea57121c",
         "kollabor/panels/connect.py": "7fb8a7c68ccc3e29eaceb45090ff9e1245649564bc2d2d67523fe153009b500e"
       },
-      "recipe_sha256": "8dc789902a4a116d8e5a19f4afa61069722748c2da675d91a5ef707c7e219c1e",
+      "recipe_sha256": "108dbe3afc90c319340ae01d0f58daa09a8d6d19d2ec91fd68842eda8670df11",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "captions.vtt": {
@@ -19,12 +19,12 @@
           "sha256": "e4c0604ccb9cd0b008d4ec9a5ad779f1c05b4075fe6bdfdb97cde2c4bc9b7f73"
         },
         "knocks.webp": {
-          "bytes": 14718,
-          "sha256": "233fe903ef09b8ca79f7b481546f1ac321d89eb80609c86e571469cd58893d4c"
+          "bytes": 14716,
+          "sha256": "c60019b0e0f34ed5a61c3089750842ef128fcc6a9b2e6502c92fe53ffd0d41bf"
         },
         "overview.webp": {
-          "bytes": 11198,
-          "sha256": "2b992143eebe4b2990153fbf869d95ce315696ac19bf34fb609c8af7a918fc61"
+          "bytes": 11202,
+          "sha256": "670bd048ed67d5fd4719dd77b9d854162f7952a8680c1a84d81004506e185f54"
         },
         "walkthrough.mp4": {
           "bytes": 233202,
@@ -55,12 +55,12 @@
         "packages/kollabor-webui/frontend/src/components/shell/AppSidebar.tsx": "ea76b6750a9c3941eeae10a7775d55ce8daa6ac59de0f030a6f7d584386f09f3",
         "packages/kollabor-webui/frontend/src/components/shell/agent-network.ts": "58c48752795564d10c456e70de0b41e0880f5f044ffbcd02dbf89b9ff929922c"
       },
-      "recipe_sha256": "2b516e6372095174e56a1f221fc25939a22e7858fd048f6a6cc164e9e3f6088f",
+      "recipe_sha256": "ba24a57bf1ce072817ec05b2bbbb667ce75c62191e2cf30df7568df44b844209",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 6572,
-          "sha256": "89658e5485151f54e2c02baa18d77bb3b052f2af32796fc75ca11964ddc8c329"
+          "bytes": 6568,
+          "sha256": "f9a060b7c19baf7447a4a1c7b2cf234351f41019f7619b3d441871676bd7bff4"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
@@ -73,7 +73,7 @@
         "packages/kollabor-webui/frontend/src/components/shell/WorkspacePicker.tsx": "2c75095230914040afff3971eba877cff4d5e9f45cb72a1f156838a8513541d5",
         "packages/kollabor-webui/frontend/src/components/shell/AppSidebar.tsx": "ea76b6750a9c3941eeae10a7775d55ce8daa6ac59de0f030a6f7d584386f09f3"
       },
-      "recipe_sha256": "562f288e1148790540827329ce541480b3847bed1a365076562b216d59421a67",
+      "recipe_sha256": "ee0d7769c6e14a0cd80dab1504c19f627dafa2b4c973273d700ffca027c2757d",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
@@ -90,12 +90,12 @@
         "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
         "packages/kollabor-webui/frontend/src/components/agents/AgentLibrary.tsx": "743e6d37c6cdd9432f33c2480bbc9d1c53f99dcd5625d66a2a269d0aecd4dcf7"
       },
-      "recipe_sha256": "c15fe611610e616149315ed1caa3dbc0102caec64d2029b5024efac099bc29e7",
+      "recipe_sha256": "783dc42bb9b7f350e46a89b12bcb4d101010c4b606f20448bc8e0e59ddd896d4",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 10500,
-          "sha256": "472dca9ce6a8427744699b49e0cfccfd0fb9b401486fee8a0a038faa52b236f3"
+          "bytes": 10504,
+          "sha256": "01d354c3ee23ed9b5791b84a0223a5b8993cceb7d3ac20c6228016498299951f"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
@@ -107,7 +107,7 @@
         "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
         "packages/kollabor-webui/frontend/src/components/shell/ProfilesDialog.tsx": "5e6c74f739361fc2138ff303e438d961f40f066d28fbf43a436c708f045c35ca"
       },
-      "recipe_sha256": "337ec28e3fcdfe1a7a7f69ef8e7b33d3b61fbabdf61826ea62816840c5c8cbf3",
+      "recipe_sha256": "e554af6bbed6d87e1e4107b197539a500445c546e13e24870b56eacc7eb8ceb8",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
@@ -125,12 +125,12 @@
         "packages/kollabor-webui/frontend/src/App.tsx": "e75a016b53d3334dbfc097a0933e984593519f2fc7ab9b0f5386ad321b60ecb1",
         "packages/kollabor-webui/frontend/src/context-compaction-status.ts": "46ab4cf871f1977ec96c9f23c9a51b86e5549b85a4dc7ae8acd92a8d4b11f41f"
       },
-      "recipe_sha256": "07acc58ccc771a1d866775524d1502fb6279c3923dabdffd2ae46833924bf8fa",
+      "recipe_sha256": "ef0a53221419b72a5851d8fd41a825fdd10356ada6f5b6b484c72bc5a9940245",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 6362,
-          "sha256": "c004c6ed3f332f9b5f30e20c4259520a76e81cdc9bcb2350b373c43993656777"
+          "bytes": 3100,
+          "sha256": "ad32d475a183d93a1124cba90db0fe5b82fb0a199e72265d72c424ecab4ef00f"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
@@ -180,12 +180,12 @@
         "kollabor/panels/base.py": "937a86a1ab1e43a172d305d1f7a6ab33dc571e27d294332410450370bf48a75e",
         "packages/kollabor-webui/frontend/src/components/panels/FieldRenderer.tsx": "26f49c74b29cb3d5b2c607547268a2ddac954e4dd177840f281d241d1fc01443"
       },
-      "recipe_sha256": "56f4394406a9112a3655d4c24aa884a299b80235fc30c3f69856cdd6a30fc736",
+      "recipe_sha256": "b6b96ca2527934b6342a66f402af9e4685d55aba8466807ac64e46190f04b081",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 9528,
-          "sha256": "3d05eb468cafd11a3814964992b5e0acfb9917ce5555e7d8ee54935602b3e119"
+          "bytes": 9526,
+          "sha256": "703d1116704a27aa1e510aad160ebb9700ee7f8da4139622c76b4c5f8ea1c0dc"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
@@ -197,12 +197,12 @@
         "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
         "packages/kollabor-webui/frontend/src/components/prompts/PromptsPage.tsx": "f37f1046b7c59a464a5f9b9f717d5ff85bfd1a9fcf84e9abe25135b56a9a4280"
       },
-      "recipe_sha256": "f73c4efacfc93a074a0622c02413b507488b446e61e67bc7ff9193baa15c087b",
+      "recipe_sha256": "4c00829c6c65befc4d074561aa573c894680fbc360ad7ef34421aeab3d03294b",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 16562,
-          "sha256": "6b9849091195259df89634e00492cb3d2b53b9c8f9ba4dabeca8df1404ff42df"
+          "bytes": 16556,
+          "sha256": "7f6ba6cf8a250fb9ebdbc68c861280e3ab213b6e054b5c5e271afc9ba13dff3e"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
@@ -214,12 +214,12 @@
         "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
         "packages/kollabor-webui/frontend/src/components/panels/PhoneLinkPanel.tsx": "15f2b3b3b6f378b0abf221222c5c0cece5a6e4ac2d6ed66e6eb545983ca89fd1"
       },
-      "recipe_sha256": "55116036f5fdf10bfa94e3ccbcaa99731437b6680a1a0640804ffc40c513140a",
+      "recipe_sha256": "7f5632c7e00ea90d151f2841218d2dbb856ca4fecadf81f7b4483cab29836014",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 17300,
-          "sha256": "96ede5f42616e202ba2ebf1c77fad5a68aa8fdd3c2a0bdea4bca1a0c6c611b25"
+          "bytes": 17312,
+          "sha256": "3e42c8363deef11c3c9dd767a4ef5344a4919668f2fdb18884210ac4bd2fa210"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
