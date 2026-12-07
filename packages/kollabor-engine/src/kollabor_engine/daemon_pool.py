@@ -672,7 +672,28 @@ class DaemonHandle:
             try:
                 queue.put_nowait(event)
             except asyncio.QueueFull:
-                logger.warning("dropping terminal event for slow subscriber on session %s", self.session_id)
+                while not queue.empty():
+                    queue.get_nowait()
+                if event.get("type") in {"terminal_output", "terminal_exit"}:
+                    next_seq = None
+                    for message in event.get("messages", ()):
+                        if message.get("type") == "gap" and type(message.get("nextSeq")) is int:
+                            next_seq = message["nextSeq"]
+                            break
+                        if message.get("type") == "output" and type(message.get("seq")) is int:
+                            next_seq = message["seq"]
+                            break
+                    if next_seq is None and type(event.get("ack")) is int:
+                        next_seq = event["ack"]
+                    if next_seq is not None:
+                        queue.put_nowait({
+                            "type": "terminal_output",
+                            "link": link,
+                            "ack": next_seq,
+                            "messages": [{"type": "gap", "nextSeq": next_seq}],
+                        })
+                queue.put_nowait(event)
+                logger.warning("terminal event queue overflow for slow subscriber on session %s", self.session_id)
 
     def discard_terminal_history(self, link: str) -> None:
         getattr(self, "_terminal_history", {}).pop(link, None)
