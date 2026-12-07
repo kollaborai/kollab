@@ -37,9 +37,12 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
   });
 
   it("skips update checks and notices in store builds", () => {
-    const startupCheck = app.match(
-      /useEffect\(\(\) => \{\s*let active = true;\s*void api\.checkForUpdate\(\)[\s\S]*?\n  \}, \[\]\);/,
-    )?.[0];
+    const updateCall = app.indexOf("api.checkForUpdate()");
+    const effectStart = app.lastIndexOf("useEffect(() => {", updateCall);
+    const effectEnd = app.indexOf("\n  }, []);", updateCall);
+    const startupCheck = effectStart >= 0 && effectEnd >= 0
+      ? app.slice(effectStart, effectEnd + "\n  }, []);".length)
+      : undefined;
     expect(startupCheck).toBeTruthy();
     expect(startupCheck).toMatch(/if\s*\(__KOLLAB_STORE_BUILD__\)\s*return/);
     expect(app).toMatch(/\{!__KOLLAB_STORE_BUILD__ && \(updateStatus \|\| desktopUpdateProgress\) \?/);
