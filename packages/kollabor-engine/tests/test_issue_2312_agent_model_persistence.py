@@ -216,4 +216,4 @@ async def test_outdated_agent_restart_respawns_on_the_live_pick(engine):
     session = server.get_session_registry()[first["session_id"]]
     assert session.launch_pick == {"model": "m-two", "effort": "high"}
     await session.initialize()
-    assert engine.spawned[-1] == {"profile": "alpha", "model": "m-two", "effort": "high"}
+    assert engine.spawned[-1] == {"profile": "beta", "model": "m-two", "effort": "high"}  # the picked profile too
