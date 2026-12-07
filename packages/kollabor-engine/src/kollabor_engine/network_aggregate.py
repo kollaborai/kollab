@@ -112,6 +112,25 @@ def _merge_contacts(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [by_key[key] for key in order]
 
 
+def _own_devices(root: Path) -> Dict[str, set]:
+    """Each network's device names for this computer's folders, by network id (#2299).
+
+    Every folder on a network has its own device name there, kept in its
+    ``workspaces/<digest>/networks/<slug>/state.json``. This engine runs all of
+    this computer's folders, so their agents are the sidebar's local rows. A
+    folder that turned its network off is not on it and names nothing.
+    """
+    names: Dict[str, set] = {}
+    for path in root.glob(f"workspaces/*/networks/*/{STATE_NAME}"):
+        state = _read_json(path)
+        if not isinstance(state, dict) or state.get("enabled") is False:
+            continue
+        name = state.get("device_name")
+        if isinstance(name, str) and name:
+            names.setdefault(path.parent.name, set()).add(name)
+    return names
+
+
 def _network_block(slug: str, origin: str, name: str) -> Dict[str, Any]:
     return {"id": slug, "name": name or origin or slug, "trust": "", "devices": []}
 
@@ -143,6 +162,7 @@ def _ingest_remote_rows(
     network_id: str,
     network_name: str,
     device: str,
+    own_devices: Iterable[str] = (),
 ) -> None:
     """Fold live daemon rows into their network's block, flat-list shaped.
 
@@ -151,7 +171,8 @@ def _ingest_remote_rows(
     ``computer`` (the device row a joined folder sits under),
     ``agent_type`` (the bundle it runs), a harness agent's ``harness``/``acp_waiting`` and the ``current_tool``
     ({name, type}) the agent runs now, which its sidebar gem acts out.
-    This device's own row is skipped (the sidebar's local group is its own).
+    This device's own rows are skipped (the sidebar's local group is its own),
+    and so are those of this computer's other folders, ``own_devices`` (#2299).
     """
     block = next((item for item in blocks if item["id"] == network_id), None)
     if block is None:
@@ -167,8 +188,8 @@ def _ingest_remote_rows(
             continue
         if own is None:
             own = device
-        if target == device:
-            continue  # this device's agents are the sidebar's local rows
+        if target == device or target in own_devices:
+            continue  # this computer's agents are the sidebar's local rows
         # A folder that joined through its computer sits under that computer (#1844).
         computer = str(row.get("computer") or "")
         device_row = _merge_device(block, computer if computer and computer != device else target)
@@ -385,6 +406,7 @@ def aggregate_network_snapshot(
     """
     root = _root(home)
     blocks = _membership_blocks(home=root, workspace=workspace)
+    own = _own_devices(root)
     live = live or {}
     answers = live.get("networks")
     if not isinstance(answers, list):
@@ -431,6 +453,7 @@ def aggregate_network_snapshot(
             network_id=target["id"],
             network_name=name,
             device=device,
+            own_devices=own.get(target["id"], ()),
         )
     contacts = _merge_contacts(blocks)
     return {"networks": blocks, "contacts": contacts}
