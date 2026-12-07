@@ -16,6 +16,7 @@ import {
   RefreshFilled,
   Setting2Filled,
   TickCircleFilled,
+  UserTagFilled,
 } from "@aliimam/icons";
 import type {
   AgentPoolEntry,
@@ -54,6 +55,7 @@ import { AgentAppearance, type StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTools } from "./AgentTools";
+import { AgentTypes } from "./AgentTypes";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
 import { PanelDialogSurface } from "./PanelDialogSurface";
 import {
@@ -79,6 +81,7 @@ import {
 } from "./panel-model";
 
 const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
+  "agent-types": UserTagFilled,
   "play-circle": PlayCircleFilled,
   "setting-2": Setting2Filled,
   layer: LayerFilled,
@@ -341,6 +344,7 @@ export function PanelHost({
   useEffect(() => {
     if (
       open &&
+      tab !== "agent-types" &&
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
@@ -586,6 +590,7 @@ export function PanelHost({
   };
 
   const state =
+    tab === "agent-types" ||
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
@@ -599,6 +604,7 @@ export function PanelHost({
 
   const refresh = async () => {
     if (
+      tab === "agent-types" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -639,6 +645,7 @@ export function PanelHost({
   };
   const back = () => {
     if (
+      tab === "agent-types" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -676,6 +683,7 @@ export function PanelHost({
   const panelBody = () => {
     if (
       !state ||
+      tab === "agent-types" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -950,7 +958,9 @@ export function PanelHost({
   const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id))
     .map((item) => ({ ...item, icon: SETTINGS_ICONS[item.icon] }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
-  const appContent = selectedAppArea === "prompts" ? (
+  const appContent = selectedAppArea === "agent-types" ? (
+    <AgentTypes api={api} workspace={session.workspace ?? ""} />
+  ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
     <section role="region" aria-label="Plugins" className="min-h-0 flex-1">

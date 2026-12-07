@@ -1,6 +1,7 @@
 import type { PanelActionResult, PanelField, SlashCommand } from "@/api";
 
 export type SettingsTab =
+  | "agent-types"
   | "session"
   | "configuration"
   | "loadouts"
@@ -15,9 +16,10 @@ export type SettingsTab =
   | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "phonelink" | "plugins" | "cron" | "goals"
+  "session" | "agent-types" | "phonelink" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
+  | "agent-types"
   | "play-circle"
   | "setting-2"
   | "layer"
@@ -42,6 +44,7 @@ export const SETTINGS_TABS: readonly {
   scope: string;
   icon: SettingsIconKey;
 }[] = [
+  { id: "agent-types", label: "Agent Types", scope: "Reusable defaults for agents in any project", icon: "agent-types" },
   { id: "session", label: "Session", scope: "This session only, not saved", icon: "play-circle" },
   {
     id: "configuration",
@@ -331,5 +334,5 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 
 /** The tabs a sessionless Settings mount offers. */
 export function sessionlessTabs(haltedFolder: boolean): readonly SettingsTab[] {
-  return haltedFolder ? ["network", "plugins"] : ["setup", "network", "plugins"];
+  return haltedFolder ? ["agent-types", "network", "plugins"] : ["agent-types", "setup", "network", "plugins"];
 }
