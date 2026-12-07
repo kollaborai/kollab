@@ -606,7 +606,12 @@ class DaemonHandle:
         history = getattr(self, "_terminal_history", {}).get(link, ())
         for event in history:
             ack = event.get("ack")
-            if after_seq is None or not isinstance(ack, int) or ack > after_seq:
+            if (
+                after_seq is None
+                or event.get("type") == "terminal_exit"
+                or not isinstance(ack, int)
+                or ack > after_seq
+            ):
                 queue.put_nowait(event)
         return queue
 
