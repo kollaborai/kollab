@@ -422,7 +422,7 @@ async def list_agent_pool(
     folder's wins when a name runs in several). ``live`` lists every running
     agent in that scope, one per process, so a row finds its own by ``agent_id``.
     """
-    folder = folder_or_400(workspace)
+    folder = await asyncio.to_thread(folder_or_400, workspace)
     pool = pool_identities(folder)
     live_agents = await asyncio.to_thread(_bridge.get_agents, use_cache=not refresh)
     live = [
@@ -612,7 +612,7 @@ async def list_agent_bundles(
     except ImportError:
         return {"bundles": [], "count": 0}
 
-    folder = folder_or_400(workspace) if workspace else None
+    folder = await asyncio.to_thread(folder_or_400, workspace) if workspace else None
     bundles: list = []
     try:
         manager = AgentManager(project_path=Path(folder) if folder else None)
@@ -640,7 +640,9 @@ async def get_agent_definition(
     workspace: Optional[str] = Query(None, description="Workspace whose project-local agent takes precedence"),
 ) -> Dict[str, Any]:
     """Return the effective prompt and editable metadata for one bundle."""
-    name, agent_dir, tier, tier_root, _manager = _resolved_agent(name, workspace)
+    name, agent_dir, tier, tier_root, _manager = await asyncio.to_thread(
+        _resolved_agent, name, workspace
+    )
     metadata_path = _within(agent_dir / "agent.json", tier_root, "agent metadata")
     metadata = _read_agent_metadata(metadata_path)
     description = metadata.get("description")
@@ -681,7 +683,9 @@ async def put_agent_prompt(name: str, body: Dict[str, Any] = Body(...)) -> Dict[
     if not isinstance(text, str):
         raise HTTPException(status_code=400, detail="text must be a string")
     root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
-    source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
+    source_name, source_dir, _source_tier, source_root, _manager = await asyncio.to_thread(
+        _resolved_agent, name, str(workspace)
+    )
     source_prompt = _within(source_dir / "system_prompt.md", source_root, "agent prompt")
     try:
         source_prompt.read_text(encoding="utf-8")
@@ -726,7 +730,9 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
         raise HTTPException(status_code=400, detail="sections must contain unique valid section IDs")
 
     root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
-    source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
+    source_name, source_dir, _source_tier, source_root, _manager = await asyncio.to_thread(
+        _resolved_agent, name, str(workspace)
+    )
     target_dir = _within(root / source_name, root, "agent")
     target_metadata = _within(target_dir / "agent.json", root, "agent metadata")
     merged: Dict[str, Any] = {}

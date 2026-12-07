@@ -21,7 +21,9 @@ SAVE_FAILED_ORDER = "The sidebar order file could not be written. Check that the
 
 async def _answer() -> Dict[str, Any]:
     """The entries clients show: those of daemons running now, plus the ones with no process."""
-    rows = [session.to_dict() for session in get_session_registry().values()]
+    rows = await asyncio.gather(
+        *(asyncio.to_thread(session.to_dict) for session in get_session_registry().values())
+    )
     found = await asyncio.to_thread(HubBridge().discover_sessions, use_cache=False)
     hidden_agents.stamp_instances(rows, found)
     live: Set[str] = {row["instance"] for row in rows} | {row["session_id"] for row in found}

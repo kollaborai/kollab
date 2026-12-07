@@ -1,5 +1,6 @@
 """Persona roster routes: the JSON libraries behind agent names (docs/specs/rosters-and-teams.md)."""
 
+import asyncio
 import mimetypes
 from typing import Any, Dict, Optional
 
@@ -83,7 +84,7 @@ async def list_rosters(
     """Every roster with its personas, plus the one this folder draws agent names from."""
     from plugins.hub.rosters import folder_roster_name
 
-    folder = folder_of(workspace)
+    folder = await asyncio.to_thread(folder_of, workspace)
     lib = load(folder)
     return {
         "workspace": folder,
@@ -111,7 +112,7 @@ async def get_avatar(
     workspace: Optional[str] = Query(None),
 ) -> FileResponse:
     """An image avatar, served from the folder the roster file lives in (nothing outside it)."""
-    roster = load(folder_of(workspace)).rosters.get(name)
+    roster = load(await asyncio.to_thread(folder_of, workspace)).rosters.get(name)
     if roster is None:
         raise HTTPException(status_code=404, detail=f"roster '{name}' not found")
     base = roster.path.parent.resolve()

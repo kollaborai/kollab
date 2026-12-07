@@ -408,8 +408,8 @@ _Workspace = Annotated[str, Query(description="Folder whose default loadout appl
 @router.get("")
 async def list_profiles(workspace: _Workspace = ""):
     """List all available profiles."""
-    pm = _folder_profile_manager(workspace)
-    workspace = folder_or_400(workspace.strip())
+    pm = await asyncio.to_thread(_folder_profile_manager, workspace)
+    workspace = await asyncio.to_thread(folder_or_400, workspace.strip())
     profiles = pm.list_profiles()
     get_unavailable_models = getattr(pm, "get_unavailable_models", lambda _name: [])
 
@@ -489,7 +489,7 @@ async def warm_model_choices() -> None:
 
     if not acp_discovery.warming_enabled():
         return
-    manager = _picker_manager()
+    manager = await asyncio.to_thread(_picker_manager)
     profiles = manager.provider_profiles()
     _catalogs.ensure(manager)
     acp_discovery.warm_in_background(profiles)
@@ -532,12 +532,16 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     profiles whose list is incomplete."""
     from kollabor.llm import acp_discovery
 
-    manager = _picker_manager(workspace)
+    manager = await asyncio.to_thread(_picker_manager, workspace)
     profiles = manager.provider_profiles()
 
     if acp_discovery.warming_enabled():
         refreshing = _catalogs.ensure(manager)
-        scope = "" if not workspace.strip() else str(folder_or_400(workspace.strip()))
+        scope = (
+            ""
+            if not workspace.strip()
+            else str(await asyncio.to_thread(folder_or_400, workspace.strip()))
+        )
         try:
             if scope:
                 acp_discovery.warm_in_background(profiles, force=refresh, scope=scope)

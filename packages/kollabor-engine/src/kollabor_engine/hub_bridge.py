@@ -560,7 +560,9 @@ async def network_daemons(skip: Collection[Any] = ()) -> AsyncIterator[Tuple[Dic
     home = os.path.realpath(os.getcwd())
     rows = [
         row
-        for row in HubBridge().discover_sessions(use_cache=False)
+        for row in await asyncio.to_thread(
+            HubBridge().discover_sessions, use_cache=False
+        )
         if row.get("session_id") not in skip and row.get("daemon_pid") not in skip
     ]
     rows.sort(key=lambda row: not row.get("workspace") or os.path.realpath(row["workspace"]) != home)

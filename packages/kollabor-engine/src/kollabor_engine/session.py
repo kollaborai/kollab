@@ -493,9 +493,9 @@ class EngineSession:
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 10.0
-        while daemon.alive and loop.time() < deadline:
+        while await asyncio.to_thread(lambda: daemon.alive) and loop.time() < deadline:
             await asyncio.sleep(0.1)
-        if daemon.alive:
+        if await asyncio.to_thread(lambda: daemon.alive):
             raise ValueError("This agent did not shut down. Try again.")
 
         current = await asyncio.to_thread(
@@ -557,7 +557,7 @@ class EngineSession:
         waiting_for_turn = False
 
         while True:
-            if not daemon.alive:
+            if not await asyncio.to_thread(lambda: daemon.alive):
                 raise ValueError("This agent stopped before its turn could finish.")
             status = await messenger.request_status(daemon.socket_path, timeout=3.0)
             state = status.get("state") if isinstance(status, dict) else None
@@ -586,7 +586,7 @@ class EngineSession:
         try:
             async with asyncio.timeout(ACP_STARTUP_TIMEOUT_SECONDS):
                 while True:
-                    if not self.alive:
+                    if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
                         raise RuntimeError("ACP daemon closed before startup completed")
                     info = await self.state.get_system_info()
                     status = getattr(info, "startup_state", "")
@@ -1166,7 +1166,7 @@ class EngineSession:
         ``notify``: announce what the refresh changed to the open windows
         (history_updated). Keeping the mirror warm needs no announcement.
         """
-        if not self.alive:
+        if self.daemon is None:
             return
         self._history_refresh_notify = self._history_refresh_notify or notify
         if (
@@ -1180,6 +1180,8 @@ class EngineSession:
         async def _run() -> None:
             retries = iter(HISTORY_UNCONFIRMED_RETRY_DELAYS_SECONDS)
             try:
+                if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
+                    return
                 while True:
                     self._history_refresh_again = False
                     announce, self._history_refresh_notify = (
@@ -1194,7 +1196,8 @@ class EngineSession:
                     if (
                         not getattr(self, "_history_authoritative", False)
                         and getattr(self, "_history_refresh_failed", False)
-                        and self.alive
+                        and self.daemon is not None
+                        and await asyncio.to_thread(lambda: self.alive)
                     ):
                         # The daemon has never answered: the page waits on this
                         # refresh alone, since it polls sessions, not history.
@@ -1325,7 +1328,7 @@ class EngineSession:
         on_admission: Any = None,
     ) -> Dict[str, Any]:
         """Admit an ordered Send Now batch through the session state service."""
-        if not self.alive:
+        if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
             return {
                 "accepted": False,
                 "complete": False,

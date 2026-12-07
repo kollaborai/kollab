@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -97,7 +98,7 @@ def _request_data(body: Any) -> dict[str, Any]:
 
 @router.get("")
 async def list_agent_types(workspace: str | None = Query(None)) -> dict[str, Any]:
-    selected_workspace = _workspace(workspace)
+    selected_workspace = await asyncio.to_thread(_workspace, workspace)
     store = _store()
     try:
         types = store.list()
@@ -151,7 +152,7 @@ async def create_agent_type(body: Any = Body(...)) -> dict[str, Any]:
 
 @router.get("/{slug}")
 async def get_agent_type(slug: str, workspace: str | None = Query(None)) -> dict[str, Any]:
-    _workspace(workspace)
+    await asyncio.to_thread(_workspace, workspace)
     _slug_or_400(slug)
     try:
         return _store().get(slug)

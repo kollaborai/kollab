@@ -66,7 +66,7 @@ async def list_workspaces() -> Dict[str, Any]:
             live[key] = live.get(key, 0) + 1
     for session in get_session_registry().values():
         folder = getattr(session, "workspace", None)
-        if folder and getattr(session, "alive", False):
+        if folder and await asyncio.to_thread(lambda: getattr(session, "alive", False)):
             live.setdefault(os.path.realpath(folder), 1)
 
     order: List[str] = []
@@ -87,7 +87,9 @@ async def browse(path: str = Query("", description="Folder to list; empty is the
     Only a folder the engine's folder rule allows (workspace_folder.py) opens, and ``parent`` is null
     once going up would leave it, so the picker's Up button stops there.
     """
-    folder = folder_or_400(path or os.path.expanduser("~"))
+    folder = await asyncio.to_thread(
+        folder_or_400, path or os.path.expanduser("~")
+    )
     try:
         names = sorted(
             (entry.name for entry in os.scandir(folder) if entry.is_dir() and not entry.name.startswith(".")),
@@ -99,6 +101,6 @@ async def browse(path: str = Query("", description="Folder to list; empty is the
     return {
         "path": folder,
         "name": os.path.basename(folder) or folder,
-        "parent": parent_folder(folder),
+        "parent": await asyncio.to_thread(parent_folder, folder),
         "dirs": names[:500],
     }

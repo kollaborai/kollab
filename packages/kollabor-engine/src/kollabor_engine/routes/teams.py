@@ -54,7 +54,7 @@ def team_dict(team: Any) -> Dict[str, Any]:
 async def list_teams(
     workspace: Optional[str] = Query(None, description="Folder whose project teams apply"),
 ) -> Dict[str, Any]:
-    lib = load(folder_of(workspace))
+    lib = load(await asyncio.to_thread(folder_of, workspace))
     return {"teams": [team_dict(t) for t in lib.teams.values()], "problems": list(lib.problems)}
 
 
@@ -75,7 +75,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         team_member_prompt,
     )
 
-    folder = folder_of(body.workspace)
+    folder = await asyncio.to_thread(folder_of, body.workspace)
     team = load(folder).teams.get(name)
     if team is None:
         raise HTTPException(status_code=404, detail=f"team '{name}' not found")
