@@ -1080,6 +1080,7 @@ class DaemonPool:
         resume_conversation_id: Optional[str] = None,
         model: Optional[str] = None,
         effort: Optional[str] = None,
+        harness_pick: bool = False,
     ) -> DaemonHandle:
         """Start a daemon for `session_id` and attach to it.
 
@@ -1105,9 +1106,10 @@ class DaemonPool:
             if profile:
                 argv += ["--llm", profile]
             # A saved pick goes on the command line, so the agent's first turn already runs on it (#2312).
-            if model:
+            # A harness refuses --model/--effort, so its pick goes in the environment (below).
+            if model and not harness_pick:
                 argv += ["--model", model]
-            if effort:
+            if effort and not harness_pick:
                 argv += ["--effort", effort]
 
             env = dict(os.environ)
@@ -1121,6 +1123,12 @@ class DaemonPool:
             # MCPIntegration's ambient-env fallback); the session id routes UI
             # effects back to this session. Never inherit another identity's
             # token from the engine's own env.
+            # Never inherit another agent's pick from the engine's own env.
+            env.pop("KOLLAB_ACP_LAUNCH_PICK", None)
+            if harness_pick and (model or effort):
+                env["KOLLAB_ACP_LAUNCH_PICK"] = json.dumps(
+                    {"profile": profile or "", "model": model or "", "effort": effort or ""}
+                )
             env["MENTIKO_SESSION_ID"] = session_id
             if user_token:
                 env["MENTIKO_SESSION_TOKEN"] = user_token

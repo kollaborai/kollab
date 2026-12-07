@@ -540,10 +540,11 @@ async def create_session(body: CreateSessionRequest, request: Request):
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
-        # A harness (ACP) owns its model and refuses --model/--effort at startup: its pick is applied after start.
+        # A harness (ACP) refuses --model/--effort: its daemon takes the pick from the environment, before it is ready.
         acp = getattr(profile, "provider", "") == "acp"
-        if saved_pick and not acp:
+        if saved_pick:
             session.launch_pick = {"model": saved_pick["model"], "effort": saved_pick["effort"]}
+            session.launch_pick_harness = acp
 
         if handover_store is not None:
             session.on_persistence_changed = handover_store.register_session
@@ -592,7 +593,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
         remember_workspace(getattr(session, "workspace", None))
         restore = None
         if saved_pick:
-            restore = await (_restore_acp_pick if acp else _check_restored)(session, saved_pick)
+            restore = await _check_restored(session, saved_pick, acp)
         return {**session.to_dict(), **({"pick_restore": restore} if restore else {})}
     finally:
         _release_session_id(session_id)
@@ -604,8 +605,8 @@ def remember_pick(session: Any, profile: str, model: str, effort: str) -> Option
     identity = getattr(getattr(session, "daemon", None), "identity", "") or getattr(session, "requested_identity", None)
     if not identity or not profile:
         return "This chat has no agent identity or profile, so its model pick cannot be kept for a restart."
-    if getattr(getattr(session, "profile", None), "provider", "") != "acp":  # a harness refuses launch flags
-        session.launch_pick = {"model": model, "effort": effort}
+    session.launch_pick = {"model": model, "effort": effort}  # a respawn of this agent starts on it
+    session.launch_pick_harness = getattr(getattr(session, "profile", None), "provider", "") == "acp"
     return agent_models.remember(identity, getattr(session, "workspace", None), profile, model, effort)
 
 
@@ -621,24 +622,14 @@ def _retired_model(profile: Any, model: str) -> bool:
     return model not in live and model in {name for name, _ in list_models_for_provider(provider, True)}
 
 
-async def _restore_acp_pick(session: Any, pick: Dict[str, str]) -> Dict[str, str]:
-    """A harness takes its model and level through its model panel after it starts; there is no launch flag.
-    ``error`` says when it did not take them, so the client shows it."""
-    if pick["model"] or pick["effort"]:
-        try:
-            outcome = await session.state.panel_action(
-                "model", "pick", {"model": pick["model"], "level": pick["effort"], "profile": pick["profile"]}
-            )
-        except Exception as exc:
-            return {**pick, "error": f"{pick['profile']} did not take the saved pick: {exc}"}
-        if not outcome.get("ok"):
-            return {**pick, "error": outcome.get("message") or f"{pick['profile']} refused the saved pick."}
-    return await _check_restored(session, pick)
+async def _check_restored(session: Any, pick: Dict[str, str], harness: bool = False) -> Dict[str, str]:
+    """A daemon started on the saved pick (a native one on its command line, a harness one from its environment,
+    applied before it was ready for a turn): read back what it runs. ``error`` says where it does not match, so
+    the client shows it.
 
-
-async def _check_restored(session: Any, pick: Dict[str, str]) -> Dict[str, str]:
-    """A daemon started on the saved pick: read back what it runs. ``error`` says where it does not match, so
-    the client shows it. Effort is compared only when one was saved: an empty one is the model's own default."""
+    A blank saved effort is the model's own default: the picker's "no level" row, which clears a profile's
+    configured effort. A native daemon that still reports one gets it cleared here. A harness keeps its own level
+    (its blank row means "the harness's"), so a blank effort is not compared there."""
     try:
         snapshot = await session.state.get_active_profile()
     except Exception as exc:
@@ -650,12 +641,24 @@ async def _check_restored(session: Any, pick: Dict[str, str]) -> Dict[str, str]:
         getattr(snapshot, "effort", None),
         snapshot=snapshot,
     )
+    if not harness and not pick["effort"] and getattr(snapshot, "effort", ""):
+        try:
+            snapshot = await session.state.set_active_profile(pick["profile"], model=pick["model"] or None, effort="")
+        except Exception as exc:
+            return {**pick, "error": f"{pick['profile']} could not clear its configured effort: {exc}"}
+        apply_profile_mirror(
+            session,
+            getattr(snapshot, "name", None) or pick["profile"],
+            _live_model(snapshot, pick["model"] or None),
+            getattr(snapshot, "effort", None),
+            snapshot=snapshot,
+        )
     model = _live_model(snapshot) or ""
     effort = getattr(snapshot, "effort", "") or ""
     wrong = [
         f"{name} {have}"
         for name, saved, have in (("model", pick["model"], model), ("effort", pick["effort"], effort))
-        if saved and saved != have
+        if (saved and saved != have) or (name == "effort" and not saved and have and not harness)
     ]
     if wrong:
         return {**pick, "error": f"{pick['profile']} kept " + " and ".join(wrong) + " instead of the saved pick."}

@@ -673,6 +673,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     /** What the chat ran when the notice was raised (`runningKey`): the notice describes that. */
     ran: string;
     retrying: boolean;
+    /** Whether a retry that applies keeps the pick: true only for a pick the user made by hand (#2312). */
+    remember: boolean;
   } | null>(null);
   const [creationError, setCreationError] = useState<string | null>(null);
   // The sidebar row being opened, and why it could not be: a failed open keeps
@@ -1248,10 +1250,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [workspacePath, startedFor]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
-  const startChoiceFor = async (folder: string): Promise<ModelChoice> => {
+  const startChoiceFor = async (folder: string, forOfflineAgent = false): Promise<ModelChoice> => {
     const shown = { profile: selectedProfile, ...selectedPick };
-    // The form shows this folder's default already, or a model picked by hand: that is what starts.
-    if (pickedByHandRef.current || folder === (startedFor ?? "")) return shown;
+    // The form shows this folder's default already, or a model picked by hand: that is what starts. An offline
+    // agent's Start is not the form's: a model picked there is for New Session, never for another agent.
+    if (!forOfflineAgent && pickedByHandRef.current) return shown;
+    if (folder === (startedFor ?? "") && !(forOfflineAgent && pickedByHandRef.current)) return shown;
     // This folder's answer is still on its way (or never came): ask now, so a session never starts on another
     // folder's default.
     try {
@@ -1276,10 +1280,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setCreationError(null);
     try {
       const folder = pick.workspace || workspacePath.trim();
-      // An offline agent comes back on what it last ran on (#2312): the engine restores it, not the form's pick.
-      const start: ModelChoice = pick.restore
-        ? { profile: "default", provider: "", model: "", effort: "" }
-        : await startChoiceFor(folder);
+      // An offline agent comes back on what it last ran on (#2312): the engine restores that. One that never
+      // ran starts on this folder's default (#957), as New Session does, and the engine says which it was.
+      const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore));
+      const keptByHand = !pick.restore && pickedByHandRef.current; // only a pick made in the form is the agent's own
       const session = await api.createSession({
         restore_pick: pick.restore || undefined,
         profile: start.profile || "default",
@@ -1294,11 +1298,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         approval_mode: "trust_all",
         workspace: folder || undefined,
       });
-      if (start.model || start.effort) {
-        // A session starts on a profile; the picked model and effort go on next.
+      if ((start.model || start.effort) && !session.pick_restore) {
+        // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
         // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).
-        await applyModelChoice(api, session, pick, pickedByHandRef.current)
+        await applyModelChoice(api, session, pick, keptByHand)
           .then((applied) => {
             if (applied.pick_save_warning) setError(applied.pick_save_warning);
           })
@@ -1309,6 +1313,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             reason: errorText(reason),
             ran: runningKey(stateAfterPick(reason, session)),
             retrying: false,
+            remember: keptByHand,
           }),
         );
       }
@@ -1324,6 +1329,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           reason: lost.error ?? "",
           ran: runningKey(session),
           retrying: false,
+          remember: false, // re-applying a saved pick: it is already the agent's own
         });
       }
       // The session list must hold the new chat before it becomes the active one.
@@ -1571,7 +1577,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const trying = { ...failed, retrying: true };
     setPickFailure(trying);
     try {
-      handleSessionUpdated(await applyModelChoice(api, session, failed.pick, false));
+      handleSessionUpdated(await applyModelChoice(api, session, failed.pick, failed.remember));
       setPickFailure((current) => (current === trying ? null : current)); // applied: the notice goes
     } catch (reason) {
       // Only the notice this retry started takes its failure: one dismissed meanwhile stays gone, and a newer

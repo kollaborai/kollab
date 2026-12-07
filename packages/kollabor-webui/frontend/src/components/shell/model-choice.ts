@@ -100,7 +100,10 @@ export async function applyModelChoice(
   }
   let result_warning: string | undefined; // set by a harness pick that applied but could not be kept
   const switched = session.profile !== choice.profile;
-  if (switched) await switchProfile(api, session.session_id, choice.profile);
+  // The profile switch records the harness's model only through the pick below. With nothing to pick it is the
+  // whole choice, so it alone is kept, and only for a user's own pick: a default or a retry never writes (#2312).
+  const keepSwitch = remember && !(choice.model || choice.effort);
+  if (switched) await switchProfile(api, session.session_id, choice.profile, undefined, undefined, ...(keepSwitch ? [] : [false]));
   if (choice.model || choice.effort) {
     // One action: the agent takes the model and level as one change, one change at a time, and puts the
     // model back when it refuses the level, so a pick never half-applies or mixes with one made in

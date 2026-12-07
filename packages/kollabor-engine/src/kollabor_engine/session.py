@@ -194,6 +194,9 @@ class EngineSession:
         self.requested_identity = identity
         # The model and effort the daemon starts on, from a saved or live pick (#2312): {"model", "effort"}.
         self.launch_pick: Dict[str, str] = {}
+        # A harness (ACP) refuses --model/--effort: its pick goes to the daemon in the environment instead, and the
+        # harness takes it before it is ready for a turn.
+        self.launch_pick_harness = False
         self.approval_mode = approval_mode
         # Actionable warnings for facts that could not be read or saved.
         # They never carry private transport or filesystem details, and None
@@ -367,6 +370,7 @@ class EngineSession:
             resume_conversation_id=resume_conversation_id,
             model=self.launch_pick.get("model") or None,
             effort=self.launch_pick.get("effort") or None,
+            harness_pick=self.launch_pick_harness,
         )
         if on_spawned is not None:
             await on_spawned(self)

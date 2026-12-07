@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 import logging
 import math
 import os
@@ -1553,6 +1554,7 @@ class TerminalLLMChat:
             if loadout and loadout[0] == profile.name:
                 await orchestrator.start(profile, loadout=(loadout[1], loadout[2]))
             else:
+                self._seed_acp_launch_pick(orchestrator, profile.name)
                 await orchestrator.start(profile)
         except BaseException:
             # Startup is transactional: a partially spawned child/session must
@@ -1583,6 +1585,26 @@ class TerminalLLMChat:
             raise
         self.acp_orchestrator = orchestrator
         logger.info("ACP runner started for identity=%s profile=%s", identity, profile.name)
+
+    @staticmethod
+    def _seed_acp_launch_pick(orchestrator: Any, profile_name: str) -> None:
+        """A harness refuses --model/--effort, so the engine hands a saved pick over in KOLLAB_ACP_LAUNCH_PICK (#2312).
+        It becomes this session's options for the profile, which the harness takes while it starts, before it is
+        ready for a turn: a mesh message cannot reach it on its default first. A refusal is announced as a restore
+        notice. The variable is spent so a restart of this process does not replay a stale pick."""
+        raw = os.environ.pop("KOLLAB_ACP_LAUNCH_PICK", "")
+        if not raw:
+            return
+        try:
+            pick = json.loads(raw)
+        except ValueError:
+            logger.warning("KOLLAB_ACP_LAUNCH_PICK is not valid JSON; ignored")
+            return
+        if not isinstance(pick, dict) or pick.get("profile") != profile_name:
+            return  # picked for another profile: it is not this harness's
+        options = {key: pick[key] for key in ("model", "effort") if isinstance(pick.get(key), str) and pick[key]}
+        if options:
+            orchestrator._session_options[profile_name] = options
 
     async def _submit_cli_initial_message(self, message: str) -> Dict[str, Any]:
         """Submit a CLI-provided initial prompt through user-input hooks."""
