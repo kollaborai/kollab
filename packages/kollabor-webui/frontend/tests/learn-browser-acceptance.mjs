@@ -508,6 +508,12 @@ export async function waitForSessionReady(page, {
   }, { timeout: remainingTimeout() });
 }
 
+/** Learn opens from the footer's Help menu (#2301). */
+async function openLearn(page) {
+  await page.getByRole("button", { name: "Help", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Learn", exact: true }).click();
+}
+
 export async function waitForLesson(page, title) {
   await page.getByRole("heading", { level: 1, name: title, exact: true }).waitFor({ state: "visible" });
 }
@@ -636,14 +642,14 @@ async function main() {
     const fixtures = makeFixtures({ discoveryFailureOnce: true, discoveryProgressOnce: true });
     const shell = await openPage(browser, baseUrl, fixtures);
     await shell.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).waitFor({ state: "visible" });
+    await shell.page.getByRole("button", { name: "Help", exact: true }).waitFor({ state: "visible" });
     await shell.page.getByText(/Learn Test Hub/).waitFor({ state: "visible" });
 
     await shell.page.getByText("Remote Coder", { exact: true }).waitFor({ state: "visible" });
 
     // Regress startup, Hub listing, agent launch, and profile selection with explicit API fixtures.
-    // Learn lives with the footer icons; contextual help stays in its related controls.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    // Learn lives in the footer's Help menu; contextual help stays in its related controls.
+    await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
     await waitForLesson(shell.page, "Connect");
     await shell.page.keyboard.press("Escape");
@@ -738,14 +744,14 @@ async function main() {
     assert.ok(fixtures.requests.some((request) => request.endpoint === "/sessions/remote-session-1"));
 
     // Learn route entry/exit must preserve the existing main pane and restore keyboard focus.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
     await waitForLesson(shell.page, "Connect");
     await shell.page.getByRole("button", { name: "Close Learn", exact: true }).click();
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
 
     // Topic navigation is a reference flow without completion controls.
-    await shell.page.getByRole("button", { name: "Learn", exact: true }).click();
+    await openLearn(shell.page);
     const topics = shell.page.getByRole("navigation", { name: "Learn topics" });
     assert.equal(await topics.getByRole("button").count(), 11);
     await topics.getByRole("button", { name: "Agents", exact: true }).focus();

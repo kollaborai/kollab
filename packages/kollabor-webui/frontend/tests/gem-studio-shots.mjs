@@ -225,7 +225,7 @@ const ensureSidebar = async (page) => {
   // in a remount race, so retry until the sidebar target is on screen.
   const toggle = page.getByRole("button", { name: "Toggle Sidebar" }).first();
   for (let attempt = 0; attempt < 3; attempt++) {
-    const target = page.getByRole("button", { name: "Gem Studio" }).first();
+    const target = page.getByRole("button", { name: "Help", exact: true }).first();
     if (await target.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false)) return true;
     if (!(await toggle.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false))) continue;
     await toggle.click({ timeout: 3000 }).catch(() => {});
@@ -242,8 +242,10 @@ const openStudio = async (page, label) => {
     .getByRole("radio");
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      if (!(await ensureSidebar(page))) throw new Error("sidebar did not open");
-      const studioButton = page.getByRole("button", { name: "Gem Studio" }).first();
+      // The studio opens from Agent Settings > Appearance; the footer has no icon for it (#2301).
+      const opened = await openProperties(page, label);
+      if (!opened) throw new Error("Agent Settings did not open");
+      const studioButton = opened.dialog.getByRole("button", { name: "Open Gem Studio" });
       await studioButton.waitFor({ state: "visible", timeout: 4000 });
       await studioButton.click({ timeout: 4000 });
       await tabs.first().waitFor({ state: "visible", timeout: 6000 });

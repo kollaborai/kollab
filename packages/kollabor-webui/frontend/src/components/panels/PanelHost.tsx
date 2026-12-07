@@ -251,7 +251,7 @@ export function PanelHost({
   onModeChange?: (mode: "app" | "agent") => void;
   agentTab?: AgentSettingsTab;
   onAgentTabChange?: (tab: AgentSettingsTab) => void;
-  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus };
+  appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus; onOpenStudio?: () => void };
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
   const isMobile = useIsMobile();
@@ -938,7 +938,7 @@ export function PanelHost({
           <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} onOpenStudio={appearance.onOpenStudio} /></div>
       ) : (
         <div role="tabpanel" aria-label="Session" className="flex min-h-0 flex-1 flex-col">
           {sessionId ? <SessionSettings api={api} session={session} displayName={displayName} profiles={profiles} onSessionUpdated={onSessionUpdated} hub={hub} /> : null}

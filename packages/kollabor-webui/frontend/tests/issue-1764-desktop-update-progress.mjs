@@ -31,7 +31,7 @@ async function main() {
 
     const opened = await openPage(browser, baseUrl, fixtures);
     await opened.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await opened.page.getByRole("button", { name: "Learn", exact: true }).waitFor({ state: "visible", timeout: 60_000 });
+    await opened.page.getByRole("button", { name: "Help", exact: true }).waitFor({ state: "visible", timeout: 60_000 });
     const updateNotice = opened.page.getByRole("status").filter({
       has: opened.page.getByRole("button", { name: "Update Now", exact: true }),
     });

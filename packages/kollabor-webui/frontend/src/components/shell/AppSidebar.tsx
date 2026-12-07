@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
+import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, MessageQuestionFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
 import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
@@ -35,6 +35,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { agentName, formatSessionName, sessionHeading } from "@/utils/session-display";
 import { cliHarness } from "@/utils/cli-harness";
 import { sessionFolder, sessionSubtitle } from "@/utils/session-subtitle";
@@ -175,7 +176,6 @@ export function AppSidebar({
   learnActive,
   onWhatsNew,
   whatsNewActive,
-  onStudio,
   onManageProfiles,
   // Named `onSelectSession`, not `onSelect`: ComponentProps<typeof Sidebar>
   // already carries the DOM `onSelect` handler, and the collision widens the
@@ -235,8 +235,6 @@ export function AppSidebar({
   learnActive: boolean;
   onWhatsNew: () => void;
   whatsNewActive: boolean;
-  /** Opens the Gem Studio; works without a session. */
-  onStudio: () => void;
   onManageProfiles: () => void;
   /** Resolves true once the chat is open. */
   onSelectSession: (id: string) => Promise<boolean>;
@@ -271,6 +269,7 @@ export function AppSidebar({
   );
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   useEffect(() => {
     if (learnActive || whatsNewActive) setOptionsOpen(false);
@@ -899,7 +898,7 @@ export function AppSidebar({
             Could not save sidebar order: {sidebarOrder.error}
           </p>
         ) : null}
-        {/* Use two rows of four on touch layouts and narrow sidebars; one compact desktop row when it fits. */}
+        {/* One row of four: touch-size buttons in a grid, or a compact desktop row when it fits. */}
         <div
           data-sidebar="footer-actions"
           className="grid grid-cols-4 items-center justify-items-center max-lg:gap-x-1 gap-y-1 [&>button]:col-span-1 lg:@min-[14rem]:flex lg:@min-[14rem]:justify-between"
@@ -941,38 +940,42 @@ export function AppSidebar({
           >
             <CategoryFilled className="size-4" />
           </FooterButton>
-          <FooterButton
-            card={MENU_CARDS.learn}
-            className={learnActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : ""}
-            aria-current={learnActive ? "page" : undefined}
-            onClick={() => {
-              setOpenMobile(false);
-              onLearn();
-            }}
-          >
-            <BookFilled className="size-4" />
-          </FooterButton>
-          <FooterButton
-            card={MENU_CARDS.whatsNew}
-            className={whatsNewActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : ""}
-            aria-current={whatsNewActive ? "page" : undefined}
-            onClick={() => {
-              setOpenMobile(false);
-              onWhatsNew();
-            }}
-          >
-            <MagicStarFilled className="size-4" />
-          </FooterButton>
-          <FooterButton
-            card={MENU_CARDS.gemStudio}
-            onClick={() => {
-              // On a phone the sidebar is a sheet: close it under the studio.
-              setOpenMobile(false);
-              onStudio();
-            }}
-          >
-            <BrushFilled className="size-4" />
-          </FooterButton>
+          <DropdownMenu open={helpOpen} onOpenChange={setHelpOpen}>
+            <MenuHoverCard card={MENU_CARDS.help} side="top" off={helpOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={MENU_CARDS.help.title}
+                  aria-current={learnActive || whatsNewActive ? "page" : undefined}
+                  className={`active:scale-90 ${FOOTER_BUTTON} ${learnActive || whatsNewActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : ""}`}
+                >
+                  <MessageQuestionFilled className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+            </MenuHoverCard>
+            <DropdownMenuContent side="top" align="start" className="w-44">
+              <DropdownMenuItem
+                aria-current={learnActive ? "page" : undefined}
+                onSelect={() => {
+                  setOpenMobile(false);
+                  onLearn();
+                }}
+              >
+                <BookFilled />Learn
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                aria-current={whatsNewActive ? "page" : undefined}
+                onSelect={() => {
+                  setOpenMobile(false);
+                  onWhatsNew();
+                }}
+              >
+                <MagicStarFilled />What’s New
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <FooterButton
             card={MENU_CARDS.settings}
             onClick={() => {

@@ -1520,6 +1520,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       where: settingsSession.device || settingsSession.workspace,
       folder: settingsSession.device ? undefined : settingsSession.workspace,
     },
+    // The footer has no Gem Studio icon: its all-gems list and season picker open from here.
+    onOpenStudio: () => {
+      setSettingsOpen(false);
+      setStudioOpen(true);
+    },
   } : undefined;
 
   const handleSessionUpdated = useCallback((updated: Session) => {
@@ -1633,9 +1638,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onHalt={() => openSettings({ tab: "network", intent: "halt" })}
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
-          onStudio={() => {
-            setStudioOpen(true);
-          }}
           onManageProfiles={() => setProfilesOpen(true)}
           onSelectSession={(sessionId) => {
             returnToChat();
