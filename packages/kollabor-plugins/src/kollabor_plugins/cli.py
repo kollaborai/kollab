@@ -95,11 +95,12 @@ def _locked_service_files(home: Path, plugin_id: str, services: dict):
             os.close(fd)
 
 
-def _save_secret(plugin_id: str, name: str) -> int:
+def _save_secret(plugin_id: str, name: str, replace: bool) -> int:
     """Put one granted secret in kollab's secret store. The value is never an argument, so no shell history."""
-    from getpass import getpass
+    import warnings
+    from getpass import GetPassWarning, getpass
 
-    from kollabor_ai.profile_manager import _keyring_set
+    from kollabor_ai.profile_manager import _keyring_get, _keyring_set
 
     from .services import _approved_service_root
 
@@ -107,7 +108,15 @@ def _save_secret(plugin_id: str, name: str) -> int:
     _, record = _approved_service_root(home, _read_registry(home / "plugins.json"), plugin_id)
     if f"secret:{name}" not in record.get("granted", []):
         raise ValueError(f"{plugin_id} was not granted a secret named {name}")
-    value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+    # Names are shared by every credential kollab stores, a model profile's key included.
+    if not replace and _keyring_get(name) is not None:
+        raise ValueError(f"A value named {name} is already stored; add --replace to overwrite it")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)  # never fall back to echoing the value
+        try:
+            value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+        except GetPassWarning:
+            raise ValueError("This terminal cannot hide input; pipe the value in instead") from None
     if not value:
         raise ValueError("No value given; nothing saved")
     if not _keyring_set(name, value):
@@ -141,6 +150,7 @@ def main(argv: list[str]) -> int:
     secret = subparsers.add_parser("secret", help="Save a secret a plugin was granted (asks, or reads stdin)")
     secret.add_argument("plugin_id")
     secret.add_argument("name")
+    secret.add_argument("--replace", action="store_true", help="Overwrite a value already stored under this name")
     run = subparsers.add_parser("run-service", help=argparse.SUPPRESS)
     run.add_argument("plugin_id")
     run.add_argument("service")
@@ -151,7 +161,7 @@ def main(argv: list[str]) -> int:
 
         return run_service(args.plugin_id, args.service, args.nonce)
     if args.action == "secret":
-        return _save_secret(args.plugin_id, args.name)
+        return _save_secret(args.plugin_id, args.name, args.replace)
     if args.action == "logs":
         if not _ID.fullmatch(args.plugin_id):
             raise ValueError("Invalid plugin id")

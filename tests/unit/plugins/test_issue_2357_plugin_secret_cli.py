@@ -35,3 +35,16 @@ def test_refuses_a_name_the_plugin_was_not_granted(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="not granted"):
         main(["secret", "demo", "OTHER_TOKEN"])
     assert _keyring_get("OTHER_TOKEN") is None
+
+
+def test_never_replaces_a_stored_credential_without_being_told(tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch)
+    monkeypatch.setattr("sys.stdin", io.StringIO("first\n"))
+    assert main(["secret", "demo", "DEMO_TOKEN"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO("second\n"))
+    with pytest.raises(ValueError, match="--replace"):
+        main(["secret", "demo", "DEMO_TOKEN"])
+    assert _keyring_get("DEMO_TOKEN") == "first"
+    monkeypatch.setattr("sys.stdin", io.StringIO("second\n"))
+    assert main(["secret", "demo", "DEMO_TOKEN", "--replace"]) == 0
+    assert _keyring_get("DEMO_TOKEN") == "second"
