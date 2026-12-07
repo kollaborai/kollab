@@ -9,8 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AvatarSpec, EngineApi } from "@/api";
-import type { GemAvatarProps } from "@/components/gems/GemAvatar";
-import { LazyGemAvatar } from "@/components/gems/LazyGemAvatar";
+import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
 import { useGemLook, useLookKey } from "@/components/gems/gem-appearance";
 import { cn } from "@/lib/utils";
 import { imageSource, initialsOf, inkFor, isGemAvatar, tileColor } from "./avatar-model";
@@ -110,7 +109,7 @@ export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
   const where = gem.where ?? folder;
   const look = useGemLook(useLookKey(gem.gem, where));
   const shown = look.avatar ?? avatar;
-  if (isGemAvatar(shown)) return <LazyGemAvatar {...gem} where={where} />;
+  if (isGemAvatar(shown)) return <GemAvatar {...gem} where={where} />;
   return (
     <FlatAvatar
       avatar={shown}

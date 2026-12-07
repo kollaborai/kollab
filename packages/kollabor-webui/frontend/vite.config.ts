@@ -154,6 +154,7 @@ export default defineConfig(({ mode }) => {
           resolve: {
             ...mainConfig.resolve,
             alias: {
+              "@/components/gems/GemAvatar": path.resolve(frontendDir, "src/components/gems/LazyGemAvatar.tsx"),
               ...(mainConfig.resolve?.alias as Record<string, string>),
               "livekit-client": path.resolve(frontendDir, "src/phonelink/livekit-phone-stub.ts"),
             },

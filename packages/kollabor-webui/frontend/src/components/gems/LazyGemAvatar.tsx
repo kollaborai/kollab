@@ -25,3 +25,5 @@ export function LazyGemAvatar({ size = 32, className, label, live, ...props }: G
     </Suspense>
   );
 }
+
+export { LazyGemAvatar as GemAvatar };
