@@ -92,7 +92,7 @@ dependencies = [
     "rfc8785>=0.1.4,<1",
     # Pinned ACP compatibility baseline; transport remains narrow and tested.
     "agent-client-protocol==1.0.0",
-    "redis>=6.4,<7",
+    "redis>=6.4,<9",
     "mcp>=1.0,<2",
 ]
 
