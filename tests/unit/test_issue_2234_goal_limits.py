@@ -89,3 +89,22 @@ def test_pause_and_resume_unlimited_goal(setup_goal):
     result = handler_for(service)._do_resume("--turns 0")
     assert result.success, result.message
     assert store.get(goal.goal_id).auto_turn_limit == 0
+
+
+def test_resume_unlimited_goal_without_flags_and_with_time_zero(setup_goal):
+    store, service = setup_goal
+    goal = service.create_goal("conv", "work", "/repo")
+    store.update_fields(goal.goal_id, goal.record_version, time_used_seconds=9000)
+    service.pause(goal.goal_id)
+    assert service.resume(goal.goal_id).status == "active"
+    service.pause(goal.goal_id)
+    assert service.resume(goal.goal_id, auto_time_limit_s=0).auto_time_limit_s == 0
+
+
+def test_resume_bounded_goal_still_needs_a_higher_limit(setup_goal):
+    store, service = setup_goal
+    goal = service.create_goal("conv", "work", "/repo", auto_time_limit_s=60)
+    store.update_fields(goal.goal_id, goal.record_version, time_used_seconds=60)
+    service.pause(goal.goal_id)
+    with pytest.raises(Exception, match="active-time limit reached"):
+        service.resume(goal.goal_id)
