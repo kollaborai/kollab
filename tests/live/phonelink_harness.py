@@ -94,9 +94,14 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
     )
     metrics = {
         "phone_sessions": 0,
+        "phone_app_requests": 0,
+        "phone_app_completed": 0,
+        "phone_app_errors": [],
         "command_reads": 0,
         "voice_mic_frames": 0,
         "voice_mic_nonzero": False,
+        "voice_mic_nonzero_frames": 0,
+        "voice_mic_silent_frames": 0,
         "voice_closes": 0,
         "chat_stream_starts": [],
         "row_reads": [],
@@ -229,8 +234,21 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
     @engine.get("/voice/sessions/{session_id}/events")
     async def voice_events(session_id: str):
         async def events():
+            sequence = 0
             while True:
-                yield ": keepalive\n\n"
+                event = {
+                    "schema_version": 1,
+                    "event_id": f"scratch-speaking-{sequence}",
+                    "event": "voice.state",
+                    "voice_session_id": voice_id,
+                    "turn_id": None,
+                    "generation": 1,
+                    "sequence": sequence,
+                    "occurred_at_utc_ms": int(time.time() * 1000),
+                    "payload": {"state": "speaking"},
+                }
+                yield f"data: {json.dumps(event)}\n\n"
+                sequence += 1
                 await asyncio.sleep(1)
         return StreamingResponse(events(), media_type="text/event-stream")
 
@@ -271,7 +289,10 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
     class ScratchVoiceBridge:
         async def send_mic(self, n, pcm):
             metrics["voice_mic_frames"] += 1
-            metrics["voice_mic_nonzero"] |= any(pcm)
+            nonzero = any(pcm)
+            metrics["voice_mic_nonzero"] |= nonzero
+            metrics["voice_mic_nonzero_frames"] += int(nonzero)
+            metrics["voice_mic_silent_frames"] += int(not nonzero)
 
         def take_output(self):
             return struct.pack("<h", 5000) * 4800
@@ -288,7 +309,23 @@ async def main(relay_port: int, control_port: int, scratch: Path) -> None:
     async def anything(path: str):
         return []
 
+    # The scratch host loads source packages, which may have no installed dist metadata.
+    # Its phone has no saved app version, so use a deterministic test serial.
+    phone_link._app_serial = lambda: 10**10 + 1
     manager = PhoneLink(engine, scratch / "phones", open_phone_bridge=open_voice_bridge)
+    phone_app = manager._phone_app
+
+    def trace_phone_app(identifier, path, *, gzip_css=False):
+        metrics["phone_app_requests"] += 1
+        try:
+            response = phone_app(identifier, path, gzip_css=gzip_css)
+        except Exception as exc:
+            metrics["phone_app_errors"].append(f"{path}: {type(exc).__name__}: {exc}")
+            raise
+        metrics["phone_app_completed"] += 1
+        return response
+
+    manager._phone_app = trace_phone_app
     await manager.start()
 
     async def handle_phone_request(identifier, peer, method, payload):
