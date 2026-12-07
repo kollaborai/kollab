@@ -109,9 +109,9 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Next");
     await fill("API Key", "secret-key");
     await click("Add Provider");
-    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
+    expect(api.createProfile).toHaveBeenCalledWith({
       name: "Anthropic Two", provider: "anthropic", api_key: "secret-key",
-    }));
+    });
   });
 
   it("saves a harness using ACP and its selected adapter", async () => {
@@ -123,9 +123,9 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Command", "codex-acp");
     await fill("Arguments", "--profile work");
     await click("Add Provider");
-    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Codex Work", provider: "acp", acp_adapter: "codex-acp", command: "codex-acp", args: "--profile work",
-    }));
+    expect(api.createProfile).toHaveBeenCalledWith({
+      name: "Codex Work", provider: "acp", command: ["codex-acp", "--profile", "work"], env: {},
+    });
   });
 
   it("starts the ChatGPT sign-in panel flow and cancels it when closed", async () => {
@@ -151,10 +151,36 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Base URL", "http://localhost:1234/v1");
     await fill("API Key", "local-secret");
     await click("Add Provider");
-    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
-      name: "Local Models", provider: "anthropic", api_format: "anthropic",
+    expect(api.createProfile).toHaveBeenCalledWith({
+      name: "Local Models", provider: "anthropic",
       base_url: "http://localhost:1234/v1", api_key: "local-secret",
-    }));
+    });
+  });
+
+  it("sends OpenAI custom endpoints as a provider kind and base URL", async () => {
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Local OpenAI Models");
+    await click("Next");
+    await fill("Base URL", "http://localhost:8000/v1");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith({
+      name: "Local OpenAI Models", provider: "custom", base_url: "http://localhost:8000/v1",
+    });
+  });
+
+  it("shows the returned ACP command and arguments in provider details", async () => {
+    api.listProfiles.mockResolvedValue({ profiles: [
+      { name: "Codex Work", provider: "acp", command: ["codex-acp", "--profile", "work"] },
+    ], providers: [] });
+    await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
+    await act(async () => {});
+    await click("Codex Work");
+    expect(host.textContent).toContain("codex-acp");
+    expect(host.textContent).toContain("--profile");
+    expect(host.textContent).toContain("work");
+    expect(host.textContent).not.toContain("Not Shown");
   });
 
   it("creates and defaults the first Profile after the first provider", async () => {
@@ -182,9 +208,9 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Next");
     await fill("API Key", "replacement-key");
     await click("Save Provider");
-    expect(api.updateProfile).toHaveBeenCalledWith("Anthropic", expect.objectContaining({
+    expect(api.updateProfile).toHaveBeenCalledWith("Anthropic", {
       new_name: "Anthropic Renamed", api_key: "replacement-key",
-    }));
+    });
   });
 
   it("checks a saved provider and displays the discovered model count", async () => {
