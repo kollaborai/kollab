@@ -14,6 +14,7 @@ import pytest
 import pytest_asyncio
 from kollabor_engine import agent_models, daemon_pool, server  # type: ignore[import-not-found]
 from kollabor_engine.auth import generate_token  # type: ignore[import-not-found]
+from kollabor_engine.routes import sessions as sessions_routes  # type: ignore[import-not-found]
 from kollabor_engine.session import EngineSession  # type: ignore[import-not-found]
 
 PROFILES = {
@@ -339,8 +340,10 @@ async def test_unconfirmed_model_is_not_recorded_and_says_so(engine, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_retired_catalog_model_stops_the_start(engine):
-    agent_models.remember("lapis", engine.workspace, "oai", "gpt-4.1", "")
+async def test_retired_catalog_model_stops_the_start(engine, monkeypatch):
+    # the catalog fact this relies on is stated here, so a catalog update cannot change the test
+    monkeypatch.setattr(sessions_routes, "_retired_model", lambda profile, model: model == "retired-model")
+    agent_models.remember("lapis", engine.workspace, "oai", "retired-model", "")
     before = len(engine.spawned)
     response = await start(engine, profile="default", restore_pick=True)
     assert response.status_code == 409 and "retired" in response.json()["detail"]
@@ -527,8 +530,9 @@ async def test_a_harness_pick_does_not_leave_the_harness_flag_on_a_native_respaw
 
 @pytest.mark.asyncio
 async def test_a_restart_returns_an_agent_to_its_last_explicit_pick_not_to_an_automatic_one(engine):
-    """Decided semantics: what an agent is remembered to run is its last pick made by hand. An automatic switch
-    (a default, a Learn launch, a retry) changes what runs now, never what a restart or Start returns to."""
+    """Proposed semantics, pending the operator's choice (this test pins what the code does today): what an agent is
+    remembered to run is its last pick made by hand. An automatic switch (a default, a Learn launch, a retry)
+    changes what runs now, never what a restart or Start returns to."""
     sid = (await start(engine)).json()["session_id"]
     await pick(engine, sid, "m1", "high")  # by hand: beta / m1 / high
     resp = await pick(engine, sid, "m3", "", remember=False)  # automatic, same profile

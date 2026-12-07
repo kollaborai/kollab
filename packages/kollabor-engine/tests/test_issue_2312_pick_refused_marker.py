@@ -6,7 +6,7 @@ import pytest
 from kollabor_engine import server  # type: ignore[import-not-found]
 from kollabor_engine.routes import sessions as sessions_routes  # type: ignore[import-not-found]
 from kollabor_engine.session import EngineSession  # type: ignore[import-not-found]
-from test_issue_2312_agent_model_persistence import PROFILES, FakeState, engine, start  # noqa: F401  (the fixture and helper)
+from test_issue_2312_agent_model_persistence import PROFILES, FakeState, engine, start, write_config  # noqa: F401
 
 from kollabor_ai import model_registry  # type: ignore[import-not-found]
 
@@ -20,7 +20,7 @@ def failing(monkeypatch, exc):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exc", [RuntimeError("exited"), ValueError("identity in use"), TimeoutError("slow")])
-async def test_a_generic_failure_with_a_chosen_pick_is_not_marked(engine, monkeypatch, exc):
+async def test_a_generic_failure_with_a_chosen_pick_is_not_marked(engine, catalog, monkeypatch, exc):
     """Only a refusal the engine can name is a pick refusal: a daemon crash with a model chosen is not."""
     failing(monkeypatch, exc)
     resp = await start(engine, model="m1", effort="high")
@@ -55,12 +55,13 @@ async def test_a_known_good_pick_is_not_refused(engine, catalog):
 
 
 @pytest.fixture
-def no_effort_profile(monkeypatch):
-    monkeypatch.setitem(PROFILES, "noeffort", {**PROFILES["alpha"], "model": "no-effort-model"})
+def no_effort_profile(engine):
+    """Added to the running engine's config, so it cannot depend on how pytest orders fixtures."""
+    write_config(engine.home, {**PROFILES, "noeffort": {**PROFILES["alpha"], "model": "no-effort-model"}})
 
 
 @pytest.mark.asyncio
-async def test_an_effort_only_pick_is_not_checked_against_the_profiles_model(no_effort_profile, engine, catalog):
+async def test_an_effort_only_pick_is_not_checked_against_the_profiles_model(engine, no_effort_profile, catalog):
     """With no model named, the launch model may not be the profile's (a loadout can change it), so the engine
     cannot tell the effort is unlaunchable and does not refuse it."""
     resp = await start(engine, profile="noeffort", effort="high")
