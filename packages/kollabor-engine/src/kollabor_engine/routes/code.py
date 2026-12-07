@@ -80,7 +80,7 @@ async def close_terminal_links_for_session(request: Request, session_id: str) ->
         task = tasks.pop(link, None)
         if task is not None and task is not asyncio.current_task():
             task.cancel()
-        await _detach_terminal_link(link, session_id)
+    await asyncio.gather(*(_detach_terminal_link(link, session_id) for link in owned))
 
 
 async def shutdown_terminal_links(app: Any) -> None:
@@ -96,8 +96,9 @@ async def shutdown_terminal_links(app: Any) -> None:
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks.values(), return_exceptions=True)
-    for link, (session_id, _) in links.items():
-        await _detach_terminal_link(link, session_id)
+    await asyncio.gather(
+        *(_detach_terminal_link(link, session_id) for link, (session_id, _) in links.items())
+    )
 
 
 def _fail(status: int, code: str, message: str) -> JSONResponse:
@@ -503,11 +504,13 @@ async def _reap_terminal_links(request: Request, now: float | None = None) -> No
         for link, (_, touched) in links.items()
         if current - touched >= TERMINAL_LINK_IDLE_SECONDS
     ]
+    detached: list[tuple[str, str]] = []
     for link in expired:
         record = links.pop(link, None)
         if record is not None:
             _cancel_terminal_link_expiry(request, link)
-            await _detach_terminal_link(link, record[0])
+            detached.append((link, record[0]))
+    await asyncio.gather(*(_detach_terminal_link(link, session_id) for link, session_id in detached))
 
 
 def _link_session(request: Request, link: str, session_id: str) -> bool:
