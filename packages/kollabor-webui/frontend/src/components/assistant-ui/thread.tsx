@@ -76,7 +76,7 @@ import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-sto
 import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
-import { composerAction, isWaitingRow } from "@/queue-state";
+import { composerAction } from "@/queue-state";
 import type { AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
 import {
   matchPluginCommand,
@@ -247,9 +247,6 @@ export const ComposerHubContext = createContext<{ workspace: string; remote: rea
 /** Whether the session takes Send Now. A harness session does not. */
 const SendNowAllowedContext = createContext(true);
 
-/** The ids of the input rows the chat store has queued and not yet started or joined. */
-const QueuedIdsContext = createContext<ReadonlySet<string>>(new Set());
-
 /**
  * The new-chat layout (a centered composer and the welcome) shows for an empty chat whose stream
  * is open. While the stream connects the rows are not known yet, so the chat keeps the docked
@@ -272,31 +269,24 @@ export const Thread: FC<ThreadProps> = ({
   harness = false,
 }) => {
   const store = useChatStore();
-  // The queued input rows by id, so each user row finds its queued note in O(1).
-  const queuedIds = useMemo(
-    () => new Set(store.rows.filter((row) => isWaitingRow(row, store.inputs)).map((row) => row.id)),
-    [store.rows, store.inputs],
-  );
   const isEmpty = isNewChatView(store.rows, store.connection);
 
   return (
     <SendNowAllowedContext.Provider value={!harness}>
-      <QueuedIdsContext.Provider value={queuedIds}>
-        <ThreadComponentsContext.Provider value={components}>
-          <ThreadRoot
-            isEmpty={isEmpty}
-            agents={agents}
-            commands={commands}
-            commandCatalogStatus={commandCatalogStatus}
-            onRetryCommands={onRetryCommands}
-            onOpenPanel={onOpenPanel}
-            onOpenWelcome={onOpenWelcome}
-            attachmentsEnabled={attachmentsEnabled}
-            draftKey={draftKey}
-            queuePanel={queuePanel}
-          />
-        </ThreadComponentsContext.Provider>
-      </QueuedIdsContext.Provider>
+      <ThreadComponentsContext.Provider value={components}>
+        <ThreadRoot
+          isEmpty={isEmpty}
+          agents={agents}
+          commands={commands}
+          commandCatalogStatus={commandCatalogStatus}
+          onRetryCommands={onRetryCommands}
+          onOpenPanel={onOpenPanel}
+          onOpenWelcome={onOpenWelcome}
+          attachmentsEnabled={attachmentsEnabled}
+          draftKey={draftKey}
+          queuePanel={queuePanel}
+        />
+      </ThreadComponentsContext.Provider>
     </SendNowAllowedContext.Provider>
   );
 };
@@ -2087,69 +2077,11 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
   );
 };
 
-// The row under a message that waits for the running turn to end. The thread's
-// rows clip what hangs outside them, so the note has a row of its own, and the
-// row grows to hold a refused Send Now's reason when it wraps on a narrow screen.
-// On a touch screen the row is at least 30px: Send Now's 44px target reaches 14px
-// above the line and 14px under it.
-const QUEUED_NOTE_ROW = "col-start-2 min-h-4 any-pointer-coarse:min-h-[30px]";
-
-// What the message is waiting for, and the way to send it into the turn at
-// once (#1102). A session that cannot take a message that way (a harness
-// session) gets the word alone.
-const QueuedMessageNote: FC<{ inputId: string }> = ({ inputId }) => {
-  const store = useChatStore();
-  const sendNowAllowed = useContext(SendNowAllowedContext);
-  const [sendNowFailure, setSendNowFailure] = useState<string | null>(null);
-  return (
-    <TooltipProvider delayDuration={600}>
-      <div className={cn("aui-user-message-queued text-muted-foreground flex items-start justify-end gap-2 text-xs leading-4", QUEUED_NOTE_ROW)}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span>Queued</span>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Sent when the agent finishes this turn</TooltipContent>
-        </Tooltip>
-        {sendNowAllowed ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="link"
-                className="text-foreground h-4 p-0 text-xs leading-4 any-pointer-coarse:-mt-[14px] any-pointer-coarse:h-[44px] any-pointer-coarse:min-w-[44px]"
-                onClick={() => {
-                  setSendNowFailure(null);
-                  store.sendNow(inputId).catch((reason) => {
-                    setSendNowFailure(
-                      reason instanceof Error && reason.message
-                        ? reason.message
-                        : "Send Now failed. Try again.",
-                    );
-                  });
-                }}
-              >
-                Send Now
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">The agent reads it at its next step</TooltipContent>
-          </Tooltip>
-        ) : null}
-        {sendNowFailure ? <span role="alert">{sendNowFailure}</span> : null}
-      </div>
-    </TooltipProvider>
-  );
-};
-
 export const UserMessage: FC = () => {
   const id = useAuiState((s) => s.message.id);
   const failed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed");
-  const queued = useContext(QueuedIdsContext).has(id);
   const chat = useChatStore();
   const goalReply = chat.goalReplies[id];
-  // A message that was queued keeps the note's row, empty, once it is sent:
-  // the rows under it stay where they are.
-  const [wasQueued, setWasQueued] = useState(queued);
-  if (queued && !wasQueued) setWasQueued(true);
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -2206,7 +2138,6 @@ export const UserMessage: FC = () => {
           <UserActionBar />
         </div>
       </div>
-      {queued ? <QueuedMessageNote inputId={id} /> : wasQueued ? <div aria-hidden className={QUEUED_NOTE_ROW} /> : null}
     </MessagePrimitive.Root>
   );
 };
