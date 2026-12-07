@@ -21,6 +21,6 @@ async def test_acp_hub_spawn_schema_accepts_identity():
             "hub_spawn",
             {"name": "coder", "identity": "jasper", "task": "t", "llm": "codex-cli"},
         )
-        assert "identity" in spawn.inputSchema["properties"]
-        assert result.isError is False
+        assert "identity" in spawn.input_schema["properties"]
+        assert result.is_error is False
         assert forwarded.get("identity") == "jasper"

@@ -15,5 +15,5 @@ async def test_hub_server_lists_tools_and_serves_status_with_mcp_client():
         assert "hub_status" in {tool.name for tool in listed.tools}
 
         result = await client.call_tool("hub_status", {})
-        assert result.isError is False
+        assert result.is_error is False
         assert "parent" in result.content[0].text

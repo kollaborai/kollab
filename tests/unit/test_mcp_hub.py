@@ -55,7 +55,7 @@ async def test_mcp_sdk_live_parent_binding_revoke(tmp_path):
                     assert "parent-agent" in result.content[0].text
                     current["valid"] = False
                     revoked = await session.call_tool("hub_status", {})
-                    assert revoked.isError is True
+                    assert revoked.is_error is True
                     assert "stale or unavailable ACP hub binding" in revoked.content[0].text
         finally:
             server.close()
