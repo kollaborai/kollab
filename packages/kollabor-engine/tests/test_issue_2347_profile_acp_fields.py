@@ -1,0 +1,114 @@
+"""ACP command and environment fields on the /profiles API (#2347)."""
+
+import json
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+from kollabor_ai import LLMProfile, ProfileManager
+
+
+class _Manager(ProfileManager):
+    """Use real profile mutation logic without writing a user's config."""
+
+    def __init__(self):
+        self._profiles = {
+            "direct": LLMProfile(name="direct", provider="openai", model="gpt-test")
+        }
+        self._active_profile_name = "default"
+
+    def save_profile_values_to_config(self, profile):
+        return True
+
+
+@pytest_asyncio.fixture
+async def api(monkeypatch):
+    import kollabor_engine.routes.profiles as profile_routes
+    from kollabor_engine.server import create_app
+
+    monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
+    manager = _Manager()
+    monkeypatch.setattr(profile_routes, "_get_profile_manager", lambda: manager)
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://test"
+    ) as client:
+        yield client, manager
+
+
+@pytest.mark.asyncio
+async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
+    client, manager = api
+    secret_argument = "token-value-must-not-leak"
+    secret_env = "environment-value-must-not-leak"
+    response = await client.post(
+        "/profiles",
+        json={
+            "name": "harness",
+            "provider": "acp",
+            "command": [
+                "codex-acp",
+                "--profile",
+                "work",
+                "--token",
+                secret_argument,
+                "--api-key=inline-key-must-not-leak",
+                "sk-live-key-must-not-leak",
+            ],
+            "env": {"CODEX_HOME": secret_env},
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    created = response.json()
+    assert created["command"] == [
+        "codex-acp",
+        "--profile",
+        "work",
+        "--token",
+        "••••••••",
+        "--api-key=••••••••",
+        "••••••••",
+    ]
+    assert created["env_keys"] == ["CODEX_HOME"]
+    assert "env" not in created
+    assert secret_argument not in response.text
+    assert secret_env not in response.text
+    assert "inline-key-must-not-leak" not in response.text
+    assert "sk-live-key-must-not-leak" not in response.text
+    assert manager.get_profile("harness").env == {"CODEX_HOME": secret_env}
+
+    read_response = await client.get("/profiles/harness")
+    listed_response = await client.get("/profiles")
+    for returned in (read_response, listed_response):
+        assert returned.status_code == 200
+        assert secret_argument not in returned.text
+        assert secret_env not in returned.text
+        assert "inline-key-must-not-leak" not in returned.text
+        assert "sk-live-key-must-not-leak" not in returned.text
+    assert read_response.json()["command"][2] == "work"
+    assert read_response.json()["env_keys"] == ["CODEX_HOME"]
+    assert "env" not in json.dumps(read_response.json())
+    assert "env" not in json.dumps(listed_response.json()["profiles"][0])
+
+    update = await client.put(
+        "/profiles/harness", json={"command": ["codex-acp", "--profile", "review"]}
+    )
+    assert update.status_code == 200, update.text
+    assert update.json()["command"] == ["codex-acp", "--profile", "review"]
+    assert manager.get_profile("harness").env == {"CODEX_HOME": secret_env}
+
+
+@pytest.mark.asyncio
+async def test_command_is_acp_only_and_must_not_be_empty(api):
+    client, _manager = api
+
+    non_acp = await client.put("/profiles/direct", json={"command": ["ignored"]})
+    assert non_acp.status_code == 400
+    assert "command" in non_acp.json()["detail"].lower()
+
+    empty = await client.post(
+        "/profiles", json={"name": "empty", "provider": "acp", "command": []}
+    )
+    assert empty.status_code == 400
+    assert "command" in empty.json()["detail"].lower()
