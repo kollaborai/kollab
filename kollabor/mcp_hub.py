@@ -11,7 +11,9 @@ import anyio
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
+    CallToolRequestParams,
     CallToolResult,
+    ListToolsResult,
     TextContent,
     Tool,
 )
@@ -96,7 +98,7 @@ async def _call_socket(name: str, arguments: dict[str, Any]) -> Any:
 
 def _tools() -> list[Tool]:
     def tool(name: str, description: str, properties: dict[str, Any], required: list[str] = []) -> Tool:
-        return Tool(name=name, description=description, inputSchema={
+        return Tool(name=name, description=description, input_schema={
             "type": "object", "properties": properties,
             "required": required, "additionalProperties": False,
         })
@@ -123,26 +125,41 @@ def build_hub_server(
     binding: Callable[[], dict[str, Any] | None | Any] = _binding_from_socket,
     call: Callable[..., Any] = _call_socket,
 ) -> Server:
-    server = Server("kollab-hub", version="1")
+    async def list_tools(_context: Any, _params: Any) -> ListToolsResult:
+        return ListToolsResult(tools=_tools())
 
-    @server.list_tools()
-    async def list_tools() -> list[Tool]:
-        return _tools()
-
-    @server.call_tool()
-    async def call_tool(name: str, arguments: dict[str, Any] | None) -> CallToolResult:
-        parent = await _require_binding(binding)
+    async def call_tool(_context: Any, params: CallToolRequestParams) -> CallToolResult:
+        name = params.name
+        arguments = params.arguments or {}
+        try:
+            parent = await _require_binding(binding)
+        except PermissionError as exc:
+            return CallToolResult(
+                content=[TextContent(type="text", text=str(exc))],
+                is_error=True,
+            )
         if name not in {tool.name for tool in _tools()}:
             raise ValueError(f"unknown tool: {name}")
-        if name == "hub_status":
-            payload = parent.get("roster", parent) if isinstance(parent, dict) else status()
-        else:
-            payload = await call(name, arguments or {})
+        try:
+            if name == "hub_status":
+                payload = parent.get("roster", parent) if isinstance(parent, dict) else status()
+            else:
+                payload = await call(name, arguments)
+        except Exception as exc:
+            return CallToolResult(
+                content=[TextContent(type="text", text=str(exc))],
+                is_error=True,
+            )
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(payload, separators=(",", ":")))]
         )
 
-    return server
+    return Server(
+        "kollab-hub",
+        version="1",
+        on_list_tools=list_tools,
+        on_call_tool=call_tool,
+    )
 
 
 async def serve_hub_status(
