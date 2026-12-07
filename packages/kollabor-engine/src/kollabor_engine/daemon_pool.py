@@ -286,6 +286,7 @@ class DaemonHandle:
         self._subscribers: Set[asyncio.Queue] = set()
         self._terminal_subscribers: Dict[str, Set[asyncio.Queue]] = {}
         self._terminal_history: Dict[str, deque[Dict[str, Any]]] = {}
+        self._terminal_history_overflow: Set[str] = set()
 
         self._subscriber_contexts: Dict[asyncio.Queue, SessionReadContext] = {}
         self._closed = False
@@ -601,9 +602,42 @@ class DaemonHandle:
         return queue
 
     def subscribe_terminal(self, link: str, after_seq: int | None = None) -> asyncio.Queue:
-        queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
+        queue: asyncio.Queue = asyncio.Queue(maxsize=1001)
         self._terminal_subscribers.setdefault(link, set()).add(queue)
         history = getattr(self, "_terminal_history", {}).get(link, ())
+        overflowed = link in getattr(self, "_terminal_history_overflow", set())
+        first_seq: int | None = None
+        for event in history:
+            if event.get("type") == "terminal_output":
+                for message in event.get("messages", ()):
+                    if message.get("type") == "gap":
+                        first_seq = message.get("nextSeq")
+                        break
+                    if message.get("type") == "output":
+                        first_seq = message.get("seq")
+                        break
+                if first_seq is not None:
+                    break
+            elif event.get("type") == "terminal_exit" and type(event.get("ack")) is int:
+                first_seq = event["ack"]
+                break
+        if (
+            overflowed
+            and type(first_seq) is int
+            and (after_seq is None or after_seq < first_seq)
+            and not any(
+                message.get("type") == "gap"
+                for event in history
+                if event.get("type") == "terminal_output"
+                for message in event.get("messages", ())
+            )
+        ):
+            queue.put_nowait({
+                "type": "terminal_output",
+                "link": link,
+                "ack": first_seq,
+                "messages": [{"type": "gap", "nextSeq": first_seq}],
+            })
         for event in history:
             ack = event.get("ack")
             if (
@@ -627,7 +661,13 @@ class DaemonHandle:
         history = getattr(self, "_terminal_history", None)
         if history is None:
             history = self._terminal_history = {}
-        history.setdefault(link, deque(maxlen=1000)).append(event)
+        frames = history.setdefault(link, deque(maxlen=1000))
+        if len(frames) == frames.maxlen:
+            overflowed = getattr(self, "_terminal_history_overflow", None)
+            if overflowed is None:
+                overflowed = self._terminal_history_overflow = set()
+            overflowed.add(link)
+        frames.append(event)
         for queue in tuple(self._terminal_subscribers.get(link, ())):
             try:
                 queue.put_nowait(event)
@@ -636,6 +676,7 @@ class DaemonHandle:
 
     def discard_terminal_history(self, link: str) -> None:
         getattr(self, "_terminal_history", {}).pop(link, None)
+        getattr(self, "_terminal_history_overflow", set()).discard(link)
 
     def _fan_out_terminal_all(self, event: Dict[str, Any]) -> None:
         links = set(self._terminal_subscribers) | set(getattr(self, "_terminal_history", {}))
