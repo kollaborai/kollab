@@ -25,7 +25,7 @@ const controlPort = await freePort();
 const origin = "https://relay.example";
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "phonelink-e2e-"));
 const packages = ["", ...["ai", "tui", "events", "config", "agent", "plugins", "engine"].map((n) => `packages/kollabor-${n}/src`), "packages/kollabor-webui/src"];
-const harness = spawn("python", ["tests/live/phonelink_harness.py", relayPort, controlPort, path.join(scratch, "s")], {
+const harness = spawn(process.env.PYTHON || "python", ["tests/live/phonelink_harness.py", relayPort, controlPort, path.join(scratch, "s")], {
   cwd: repo,
   env: { ...process.env, HOME: scratch, KOLLAB_NO_KEYRING: "1", PYTHONPATH: packages.map((p) => path.join(repo, p)).join(":") },
   stdio: ["ignore", "pipe", "inherit"],
