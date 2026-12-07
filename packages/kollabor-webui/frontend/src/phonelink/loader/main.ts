@@ -381,7 +381,11 @@ async function storeMain() {
     const style = document.createElement("link");
     style.rel = "stylesheet";
     style.href = "./dist/phonelink/app/phone-app.css";
-    document.head.append(style);
+    await new Promise<void>((resolve, reject) => {
+      style.onload = () => resolve();
+      style.onerror = () => reject(new Error("Kollab's bundled phone app styles could not load. Refresh and retry."));
+      document.head.append(style);
+    });
     const script = document.createElement("script");
     await new Promise<void>((resolve, reject) => {
       script.onload = () => resolve();
