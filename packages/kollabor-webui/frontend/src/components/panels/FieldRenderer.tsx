@@ -3,22 +3,52 @@ import type { PanelField } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ProviderMark } from "@/components/shell/CliBadge";
+import { TickCircleFilled } from "@aliimam/icons";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
 import { optionLabel } from "./panel-model";
 
 /** Unsaved edits by field path. `null` on a secret field means "clear it". */
 export type Draft = Record<string, unknown>;
 
 const EMPTY_OPTION = "__empty__";
+
+function SearchableOptions({
+  id,
+  label,
+  options,
+  value,
+  disabled,
+  onChange,
+  render,
+}: {
+  id: string;
+  label: string;
+  options: string[];
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  render: (value: string) => string;
+}) {
+  const [query, setQuery] = useState("");
+  const filtered = options.filter((option) => render(option).toLowerCase().includes(query.toLowerCase()));
+  return (
+    <div className="grid min-w-0 gap-2">
+      <Input id={id} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${label.toLowerCase()}…`} disabled={disabled} />
+      <div role="listbox" aria-label={label} className="bg-muted/50 grid max-h-48 gap-1 overflow-y-auto rounded-2xl p-2">
+        {filtered.map((option) => <Button key={option || EMPTY_OPTION} type="button" role="option" aria-selected={value === option} variant="ghost" size="sm" disabled={disabled} onClick={() => onChange(option)} className={cn("justify-start whitespace-normal text-left", value === option && "bg-background text-foreground shadow-sm")}>{render(option)}</Button>)}
+      </div>
+    </div>
+  );
+}
+
+/** Provider names are long enough that a short provider list reads better as choices. */
+function longChoices(field: PanelField, options: string[]): boolean {
+  return options.length > 3 && options.some((option) => (optionLabel(field, option) || "").length > 22);
+}
 
 export function fieldValue(field: PanelField, draft: Draft): unknown {
   return field.path in draft ? draft[field.path] : field.value;
@@ -195,7 +225,7 @@ export function FieldRenderer({
       <div className="flex min-w-0 flex-col gap-0.5 py-2.5">
         <p className="text-sm font-medium break-words">{field.label}</p>
         {readOnlyText(field) !== "—" ? (
-          <p className="text-muted-foreground font-mono text-xs break-words">
+          <p className={cn("text-muted-foreground text-xs break-words", /^[~/]|^--|\s--|\/[\w.-]+\//.test(readOnlyText(field)) && "font-mono")}>
             {readOnlyText(field)}
           </p>
         ) : null}
@@ -297,28 +327,32 @@ export function FieldRenderer({
     const options = field.options.includes(current) || current === ""
       ? field.options
       : [current, ...field.options];
-    const toItem = (option: string) => (option === "" ? EMPTY_OPTION : option);
+    const selected = (option: string) => current === option;
+    const choose = (option: string) => set(option === EMPTY_OPTION ? "" : option);
     return (
       <FieldShell id={id} field={field} dirty={dirty} error={error}>
-        <Select
-          value={current === "" && !options.includes("") ? "" : toItem(current)}
-          disabled={disabled}
-          onValueChange={(next) => set(next === EMPTY_OPTION ? "" : next)}
-        >
-          <SelectTrigger id={id} className="w-full min-w-0">
-            <SelectValue placeholder="Choose…" />
-          </SelectTrigger>
-          <SelectContent>
+        {options.length <= 12 && longChoices(field, options) ? (
+          <div className="flex max-w-xl flex-col rounded-xl bg-white/[0.035] p-1" role="group" aria-label={field.label}>
             {options.map((option) => (
-              <SelectItem key={option} value={toItem(option)}>
-                <span className="flex items-center gap-2">
-                  {/provider/i.test(`${field.path} ${field.label}`) ? <ProviderMark label={optionLabel(field, option) || option} on={option === current} /> : null}
-                  <span>{optionLabel(field, option) || "(default)"}</span>
+              <button key={option || EMPTY_OPTION} type="button" disabled={disabled} aria-pressed={selected(option)} onClick={() => choose(option)}
+                className={cn("text-muted-foreground hover:text-foreground flex min-h-8 items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", selected(option) && "text-foreground bg-white/[0.1] font-medium hover:bg-white/[0.1]") }>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  {/provider/i.test(`${field.path} ${field.label}`) ? <ProviderMark label={optionLabel(field, option) || option} on={selected(option)} /> : null}
+                  <span className="min-w-0">{optionLabel(field, option) || "(default)"}</span>
                 </span>
-              </SelectItem>
+                {selected(option) ? <TickCircleFilled aria-hidden="true" className="text-highlight size-4 shrink-0" /> : null}
+              </button>
             ))}
-          </SelectContent>
-        </Select>
+          </div>
+        ) : options.length <= 12 ? (
+          <div className={segmentedTrack} role="group" aria-label={field.label}>
+            {options.map((option) => <Button key={option || EMPTY_OPTION} type="button" size="sm" variant="ghost" disabled={disabled} aria-pressed={selected(option)} onClick={() => choose(option)} className={segmentedItem(selected(option), "whitespace-normal")}>{optionLabel(field, option) || "(default)"}</Button>)}
+          </div>
+        ) : (
+          options.length > 12 ? (
+            <SearchableOptions id={id} label={field.label} options={options} value={current} disabled={Boolean(disabled)} onChange={choose} render={(option) => optionLabel(field, option) || "(default)"} />
+          ) : null
+        )}
       </FieldShell>
     );
   }

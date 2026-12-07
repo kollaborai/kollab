@@ -1162,7 +1162,7 @@ wheels = [
 
 [[package]]
 name = "kollab"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -1221,7 +1221,7 @@ requires-dist = [
     { name = "agent-client-protocol", specifier = "==1.0.0" },
     { name = "aiohttp", specifier = ">=3.10.11" },
     { name = "black", marker = "extra == 'dev'", specifier = ">=23.0.0" },
-    { name = "cryptography", specifier = ">=43" },
+    { name = "cryptography", specifier = ">=47" },
     { name = "dnspython", specifier = ">=2.6.1,<3" },
     { name = "hatchling", marker = "extra == 'dev'", specifier = ">=1.27" },
     { name = "httpx", specifier = ">=0.27.0" },
@@ -1264,7 +1264,7 @@ dev = [
 
 [[package]]
 name = "kollabor-agent"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-agent" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -1285,7 +1285,7 @@ requires-dist = [
 
 [[package]]
 name = "kollabor-ai"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-ai" }
 dependencies = [
     { name = "aiohttp" },
@@ -1308,7 +1308,7 @@ requires-dist = [
 
 [[package]]
 name = "kollabor-config"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-config" }
 dependencies = [
     { name = "kollabor-events" },
@@ -1319,7 +1319,7 @@ requires-dist = [{ name = "kollabor-events", editable = "packages/kollabor-event
 
 [[package]]
 name = "kollabor-engine"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-engine" }
 dependencies = [
     { name = "assistant-stream" },
@@ -1346,7 +1346,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "assistant-stream", specifier = "==0.0.34" },
-    { name = "cryptography", specifier = ">=43" },
+    { name = "cryptography", specifier = ">=47" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.0" },
     { name = "kollabor-agent", editable = "packages/kollabor-agent" },
@@ -1365,12 +1365,12 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "kollabor-events"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-events" }
 
 [[package]]
 name = "kollabor-plugins"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-plugins" }
 dependencies = [
     { name = "kollabor-events" },
@@ -1381,12 +1381,12 @@ requires-dist = [{ name = "kollabor-events", editable = "packages/kollabor-event
 
 [[package]]
 name = "kollabor-rpc"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-rpc" }
 
 [[package]]
 name = "kollabor-tui"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-tui" }
 dependencies = [
     { name = "kollabor-events" },
@@ -1397,7 +1397,7 @@ requires-dist = [{ name = "kollabor-events", editable = "packages/kollabor-event
 
 [[package]]
 name = "kollabor-voice"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-voice" }
 
 [package.optional-dependencies]
@@ -1421,7 +1421,7 @@ provides-extras = ["full"]
 
 [[package]]
 name = "kollabor-webui"
-version = "0.26.3"
+version = "0.26.4"
 source = { editable = "packages/kollabor-webui" }
 dependencies = [
     { name = "fastapi" },

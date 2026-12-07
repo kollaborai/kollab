@@ -112,19 +112,18 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
   const phones = state?.phones ?? [];
   if (elsewhere) return <ManagedOnComputer />;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
       <section
         aria-label="PhoneLink"
         className="grid w-full min-w-0 gap-5 pb-3"
       >
         <div className="min-w-0">
-          <h3 className="text-lg font-semibold">PhoneLink</h3>
-          <p className="text-muted-foreground mt-1 text-sm">
+          <p className="text-muted-foreground text-sm">
             Open this computer’s Kollab app on your phone. Your agents keep
             running on this computer.
           </p>
         </div>
-        <ol className="grid list-decimal gap-6 pl-5 text-sm xl:grid-cols-3">
+        <ol className="grid max-w-2xl list-decimal gap-5 pl-5 text-sm marker:text-muted-foreground">
           <li className="min-w-0 pl-1">
             <div className="grid min-w-0 flex-1 gap-3">
               <div>
@@ -139,7 +138,7 @@ function DesktopPhoneLinkPanel({ api, onOpenNetwork }: PhoneLinkPanelProps) {
                 <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
                   <Input
                     aria-label="Phone name"
-                    placeholder="Phone name (optional)"
+                    placeholder="Phone Name (Optional)"
                     value={name}
                     maxLength={48}
                     disabled={busy || !state}

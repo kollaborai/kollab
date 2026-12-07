@@ -325,7 +325,7 @@ async function main() {
         const size = await todoCard(page).evaluate((node) => ({ card: node.getBoundingClientRect().height, window: window.innerHeight }));
         check(size.card <= size.window, `the card is ${Math.round(size.card)}px tall, taller than the window, so its header and the end of its list cannot be on screen together`);
         check(await wheelTo(page, panel, panel.getByTestId("chat-tab")), "the Chat button at the top of the panel cannot be brought on screen");
-        check(await wheelTo(page, panel, panel.getByRole("button", { name: "Clear History" })), "the panel's last row, Clear History, cannot be brought on screen");
+        check(await wheelTo(page, panel, panel.getByRole("button", { name: "New Chat" })), "the panel's New Chat row cannot be brought on screen");
         check(await wheelTo(page, panel, todoToggle(page)), "the Todo header cannot be brought on screen");
         check(await wheelTo(page, todoCard(page).locator("ul"), todoItems(page).last()), "the last of the 60 steps cannot be brought on screen");
         assert.deepEqual(short.pageErrors, []);

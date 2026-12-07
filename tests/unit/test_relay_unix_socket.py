@@ -192,6 +192,7 @@ class UnixHTTPConnection(http.client.HTTPConnection):
         self.sock.connect(self._path)
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_the_worker_command_serves_on_its_socket_and_removes_it_on_stop(sockdir):
     path = sockdir / "relay.sock"
     env = {**os.environ, "HOME": str(sockdir), "KOLLAB_NO_KEYRING": "1"}
@@ -200,16 +201,23 @@ def test_the_worker_command_serves_on_its_socket_and_removes_it_on_stop(sockdir)
         process = subprocess.Popen(
             [*command, "--unix-socket", str(path)], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT
         )
-        reply, deadline = None, time.monotonic() + 30
+        reply, reply_body, deadline = None, None, time.monotonic() + 30
         try:
             while reply is None and time.monotonic() < deadline:
                 try:
                     connection = UnixHTTPConnection(str(path))
-                    connection.request("GET", "/relay/v1/health")
-                    reply = connection.getresponse()
+                    try:
+                        connection.request("GET", "/relay/v1/health")
+                        reply = connection.getresponse()
+                        reply_body = reply.read()
+                    finally:
+                        connection.close()
+                    assert connection.sock is None
                 except OSError:
+                    reply = None
+                    reply_body = None
                     time.sleep(0.1)
-            assert reply is not None and reply.status == 200 and json.loads(reply.read())["origin"] == ORIGIN
+            assert reply is not None and reply.status == 200 and json.loads(reply_body)["origin"] == ORIGIN
             assert mode_of(path) == 0o600
         finally:
             process.send_signal(signal.SIGTERM)

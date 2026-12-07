@@ -279,8 +279,10 @@ def derive_enrollment_lookup_tag(secret: bytes | bytearray, origin: str) -> str:
         raise ValueError("invalid enrollment code secret")
     if not isinstance(origin, str) or not origin:
         raise ValueError("invalid origin")
-    key = _LOOKUP_DOMAIN + origin.encode("ascii")
-    tag = hmac.new(key, bytes(secret), hashlib.sha256).digest()
+    salt = hashlib.sha256(_LOOKUP_DOMAIN + origin.encode("ascii")).digest()
+    tag = hashlib.scrypt(
+        bytes(secret), salt=salt, n=16_384, r=8, p=1, dklen=32
+    )
     return base64.urlsafe_b64encode(tag).rstrip(b"=").decode("ascii")
 
 
