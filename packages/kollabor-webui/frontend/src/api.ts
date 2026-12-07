@@ -290,6 +290,8 @@ export type Profile = {
   description?: string;
   base_url?: string;
   base_url_has_hidden_data?: boolean;
+  /** ACP executable and arguments; secret-looking values are redacted by the engine. */
+  command?: string[];
   acp_adapter?: string;
   /** Names of configured ACP environment variables; values remain engine-side. */
   env_keys?: string[];
@@ -336,6 +338,10 @@ export type ProfileWrite = {
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  /** ACP executable and arguments. */
+  command?: string[];
+  /** ACP environment values; the engine returns names only. */
+  env?: Record<string, string>;
   base_url?: string;
   temperature?: number;
   max_tokens?: number | null;

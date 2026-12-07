@@ -172,7 +172,7 @@ describe("Add Provider dialog (#2330)", () => {
 
   it("shows the returned ACP command and arguments in provider details", async () => {
     api.listProfiles.mockResolvedValue({ profiles: [
-      { name: "Codex Work", provider: "acp", command: ["codex-acp", "--profile", "work"] },
+      { name: "Codex Work", provider: "acp", command: ["codex-acp", "--profile", "work", "--token", "••••••••"] },
     ], providers: [] });
     await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
     await act(async () => {});
@@ -180,7 +180,24 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.textContent).toContain("codex-acp");
     expect(host.textContent).toContain("--profile");
     expect(host.textContent).toContain("work");
+    expect(host.textContent).toContain("••••••••");
     expect(host.textContent).not.toContain("Not Shown");
+  });
+
+  it("edits a local ACP command with its returned argument list", async () => {
+    api.listProfiles.mockResolvedValue({ profiles: [
+      { name: "Runner", provider: "acp", command: ["runner", "--mode", "stable", "--token", "••••••••"], acp_adapter: "runner" },
+    ], providers: [] });
+    await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
+    await act(async () => {});
+    await click("Runner");
+    await click("Edit");
+    await click("Next");
+    await fill("Arguments", "--mode review --token ••••••••");
+    await click("Save Provider");
+    expect(api.updateProfile).toHaveBeenCalledWith("Runner", {
+      command: ["runner", "--mode", "review", "--token", "••••••••"],
+    });
   });
 
   it("creates and defaults the first Profile after the first provider", async () => {

@@ -53,6 +53,7 @@ export function AddProviderDialog({
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [environment, setEnvironment] = useState("");
+  const [environmentChanged, setEnvironmentChanged] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiFormat, setApiFormat] = useState<"openai" | "anthropic">("openai");
   const [flowId, setFlowId] = useState("");
@@ -71,12 +72,17 @@ export function AddProviderDialog({
   useEffect(() => {
     if (!open) return;
     const customAnthropic = profile?.provider === "anthropic" && !!profile.base_url && !profile.base_url.toLowerCase().includes("api.anthropic.com");
-    const match = profile && (customAnthropic ? CHOICES.find((item) => item.id === "custom") : CHOICES.find((item) => item.provider === profile.provider && (item.kind !== "harness" || !profile.acp_adapter || item.adapter === profile.acp_adapter)));
+    const match = profile && (customAnthropic
+      ? CHOICES.find((item) => item.id === "custom")
+      : profile.provider === "acp"
+        ? CHOICES.find((item) => item.adapter === profile.acp_adapter) ?? CHOICES.find((item) => item.id === "acp")
+        : CHOICES.find((item) => item.provider === profile.provider));
     setChoiceId(match?.id ?? "anthropic");
     setName(profile?.name ?? "");
-    setCommand(profile?.acp_adapter ?? "");
-    setArgs("");
+    setCommand(profile?.command?.[0] ?? profile?.acp_adapter ?? "");
+    setArgs(profile?.command?.slice(1).join(" ") ?? "");
     setEnvironment("");
+    setEnvironmentChanged(false);
     setApiKey("");
     setBaseUrl(profile?.base_url ?? "");
     setApiFormat(profile?.provider === "anthropic" ? "anthropic" : "openai");
@@ -133,22 +139,30 @@ export function AddProviderDialog({
     if (!validateName()) { setStep("name"); return null; }
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
     if (choice.kind === "key" && !editing && !apiKey.trim()) { setError("Enter an API key."); return null; }
-    if (choice.kind === "harness" && !command.trim()) { setError("Enter an ACP command."); return null; }
+    const executable = command.trim() || choice.adapter || "";
+    if (choice.kind === "harness" && !executable) { setError("Enter an ACP command."); return null; }
     setBusy(true); setError("");
     try {
+      const commandParts = [executable, ...args.trim().split(/\s+/).filter(Boolean)];
+      const environmentValues = Object.fromEntries(environment.split(/\r?\n/).flatMap((line) => {
+        const separator = line.indexOf("=");
+        if (separator <= 0) return [];
+        const key = line.slice(0, separator).trim();
+        return key ? [[key, line.slice(separator + 1)]] : [];
+      }));
       const body: ProfileWrite & Record<string, unknown> = {
         name: name.trim(), provider: choice.provider,
-        ...(choice.kind === "harness" ? { acp_adapter: choice.adapter ?? command.trim(), command: command.trim(), args: args.trim(), env: Object.fromEntries(environment.split("\n").map((line) => line.split("=", 2)).filter((pair) => pair.length === 2)) } : {}),
-        ...(choice.kind === "key" || choice.kind === "custom" ? { api_key: apiKey || undefined } : {}),
-        ...(choice.kind === "custom" ? { provider: apiFormat === "anthropic" ? "anthropic" : "custom", api_format: apiFormat, base_url: baseUrl.trim() } : {}),
+        ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
+        ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
+        ...(choice.kind === "custom" ? { provider: apiFormat === "anthropic" ? "anthropic" : "custom", base_url: baseUrl.trim() } : {}),
       };
       let saved = name.trim();
       if (profile) {
-        const update: ProfileUpdate & Record<string, unknown> = {
+        const update: ProfileUpdate = {
           ...(name.trim() !== profile.name ? { new_name: name.trim() } : {}),
           ...(apiKey ? { api_key: apiKey } : {}),
-          ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider, api_format: apiFormat } : {}),
-          ...(choice.kind === "harness" ? { acp_adapter: choice.adapter ?? command.trim(), command: command.trim(), args: args.trim(), env: Object.fromEntries(environment.split("\n").map((line) => line.split("=", 2)).filter((pair) => pair.length === 2)) } : {}),
+          ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider } : {}),
+          ...(choice.kind === "harness" ? { command: commandParts, ...(environmentChanged ? { env: environmentValues } : {}) } : {}),
         };
         await api.updateProfile(profile.name, update);
       } else {
@@ -204,7 +218,7 @@ export function AddProviderDialog({
           <div><h3 className="font-semibold">{choice.label}</h3><p className="text-xs text-muted-foreground">{choice.kind === "harness" ? "Harness · Kollab starts this command and talks to it over ACP." : "Direct Connection · Kollab runs the model on its own engine."}</p></div>
           {choice.kind === "harness" ? <>
             <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input id="provider-command" aria-label="Command" value={command || choice.adapter || ""} onChange={(event) => setCommand(event.target.value)} /></div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" value={args} onChange={(event) => setArgs(event.target.value)} placeholder="None" /></div></div>
-            <div className="space-y-1"><Label htmlFor="provider-env">Environment Variables</Label><textarea id="provider-env" aria-label="Environment Variables" className="min-h-20 w-full rounded-lg bg-muted px-3 py-2 font-mono text-sm" value={environment} onChange={(event) => setEnvironment(event.target.value)} placeholder="KEY=value" /><p className="text-xs text-muted-foreground">Values stay on this computer and are never shown again after saving.</p></div>
+            <div className="space-y-1"><Label htmlFor="provider-env">Environment Variables</Label><textarea id="provider-env" aria-label="Environment Variables" className="min-h-20 w-full rounded-lg bg-muted px-3 py-2 font-mono text-sm" value={environment} onChange={(event) => { setEnvironment(event.target.value); setEnvironmentChanged(true); }} placeholder="KEY=value" /><p className="text-xs text-muted-foreground">Values stay on this computer and are never shown again after saving.</p></div>
           </> : choice.kind === "signin" ? <div className="rounded-lg bg-muted/50 p-4"><p className="mb-3 text-sm">Sign in with the ChatGPT account whose plan you want Kollab to use. A browser tab opens; come back here when it says you are done.</p><Button onClick={() => void startSignIn()} disabled={busy || Boolean(flowId)}>{flowId ? "Waiting for Sign-In" : "Sign In With ChatGPT"}</Button>{oauthContext.user_code ? <p className="mt-2 font-mono text-sm">{String(oauthContext.user_code)}</p> : null}{status ? <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p> : null}{typeof oauthContext.verification_url === "string" ? <a className="block text-sm underline" href={oauthContext.verification_url} target="_blank" rel="noreferrer">Open Sign-In Page</a> : null}</div> : <>
             {choice.kind === "custom" ? <div className="space-y-2"><Label>API Format</Label><div className="flex gap-4">{(["openai", "anthropic"] as const).map((format) => <button type="button" aria-pressed={apiFormat === format} key={format} onClick={() => setApiFormat(format)} className={apiFormat === format ? "border-b-2 border-highlight pb-1" : "pb-1 text-muted-foreground"}>{format === "openai" ? "OpenAI Format" : "Anthropic Format"}</button>)}</div></div> : null}
             <div className="max-w-lg space-y-1"><Label htmlFor="provider-api-key">API Key</Label><Input id="provider-api-key" aria-label="API Key" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? "Leave blank to keep the saved key" : choice.kind === "custom" ? "Optional" : ""} /></div>

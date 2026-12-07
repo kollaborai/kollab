@@ -254,8 +254,8 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             {isHarness(selected) ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-background/60 rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_adapter || selected.provider}</p></div>
-                  <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-background/60 text-muted-foreground rounded-lg px-3 py-2 text-sm">Not Shown</p></div>
+                  <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-background/60 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.[0] || selected.acp_adapter || selected.provider}</p></div>
+                  <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-background/60 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.slice(1).join(" ") || "None"}</p></div>
                 </div>
                 <div>
                   <h3 className="mb-1 text-xs font-semibold">Environment Variables</h3>
