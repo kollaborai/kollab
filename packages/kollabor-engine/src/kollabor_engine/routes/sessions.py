@@ -201,6 +201,12 @@ class CreateSessionRequest(BaseModel):
     # Start the agent on the model and effort last picked for it (#2312). The reply's
     # ``pick_restore`` says what was asked and, when it did not apply, why.
     restore_pick: bool = False
+    # A model and effort chosen for this start (New Session's form or its folder default). They go on the daemon's
+    # launch like a saved pick, so no turn can reach it on the profile's own first (#2312). ``remember`` keeps them as
+    # the agent's own pick, for a choice the user made by hand; a default is never kept.
+    model: Optional[str] = None
+    effort: Optional[str] = None
+    remember: bool = False
     system_prompt: Optional[str] = None
     # Instructions for this agent from whoever launched it (a team seat: role,
     # reporting chain). The daemon adds them to its hub context
@@ -542,8 +548,15 @@ async def create_session(body: CreateSessionRequest, request: Request):
             raise HTTPException(status_code=400, detail=str(e)) from e
         # A harness (ACP) refuses --model/--effort: its daemon takes the pick from the environment, before it is ready.
         acp = getattr(profile, "provider", "") == "acp"
-        if saved_pick:
-            session.launch_pick = {"model": saved_pick["model"], "effort": saved_pick["effort"]}
+        launch = saved_pick
+        if launch is None and (body.model or body.effort) and not body.credentials:
+            launch = {
+                "profile": getattr(profile, "name", None) or effective_profile or "",
+                "model": body.model or "",
+                "effort": body.effort or "",
+            }
+        if launch:
+            session.launch_pick = {"model": launch["model"], "effort": launch["effort"]}
             session.launch_pick_harness = acp
 
         if handover_store is not None:
@@ -591,12 +604,40 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
         logger.info("Session %s created", session_id)
         remember_workspace(getattr(session, "workspace", None))
-        restore = None
-        if saved_pick:
-            restore = await _check_restored(session, saved_pick, acp)
-        return {**session.to_dict(), **({"pick_restore": restore} if restore else {})}
+        restore = save_warning = None
+        if launch:
+            restore = await _check_restored(session, launch, acp)
+            if saved_pick is None and body.remember and "error" not in restore:
+                save_warning = await _remember_confirmed(session, launch["profile"])
+        return {
+            **session.to_dict(),
+            **({"pick_restore": restore} if restore else {}),
+            **({"pick_save_warning": save_warning} if save_warning else {}),
+        }
     finally:
         _release_session_id(session_id)
+
+
+def _remember_snapshot(session: Any, snapshot: Any, fallback_name: str) -> Optional[str]:
+    """Keep what the daemon reports as the agent's pick, never the requested value. Returns why it was not saved."""
+    confirmed = _live_model(snapshot)
+    if confirmed is None:
+        return "The agent did not confirm its model, so the pick was not kept for a restart."
+    return remember_pick(
+        session,
+        getattr(snapshot, "name", None) or fallback_name,
+        confirmed,
+        getattr(snapshot, "effort", None) or "",
+    )
+
+
+async def _remember_confirmed(session: Any, profile: str) -> Optional[str]:
+    """Read back what the daemon runs after a start on a chosen pick and keep it."""
+    try:
+        snapshot = await session.state.get_active_profile()
+    except Exception as exc:
+        return f"What {profile} runs could not be read back, so the pick was not kept for a restart: {exc}"
+    return _remember_snapshot(session, snapshot, profile)
 
 
 def remember_pick(session: Any, profile: str, model: str, effort: str) -> Optional[str]:
@@ -1377,16 +1418,7 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
 
     save_warning = None
     if body.remember:
-        confirmed = _live_model(snapshot)  # what the daemon reports, never the requested value
-        if confirmed is None:
-            save_warning = "The agent did not confirm its model, so the pick was not kept for a restart."
-        else:
-            save_warning = remember_pick(
-                session,
-                getattr(snapshot, "name", None) or body.name,
-                confirmed,
-                getattr(snapshot, "effort", None) or "",
-            )
+        save_warning = _remember_snapshot(session, snapshot, body.name)
     result = getattr(snapshot, "to_dict", None)
     return {
         **({"pick_save_warning": save_warning} if save_warning else {}),

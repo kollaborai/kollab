@@ -1297,7 +1297,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         identity: pick.identity || selectedIdentity || undefined,
         approval_mode: "trust_all",
         workspace: folder || undefined,
+        // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
+        // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
+        model: start.model || undefined,
+        effort: start.effort || undefined,
+        remember: keptByHand || undefined,
       });
+      if (session.pick_save_warning) setError(session.pick_save_warning);
       if ((start.model || start.effort) && !session.pick_restore) {
         // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
@@ -1329,7 +1335,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           reason: lost.error ?? "",
           ran: runningKey(session),
           retrying: false,
-          remember: false, // re-applying a saved pick: it is already the agent's own
+          remember: keptByHand, // a saved pick is already the agent's own; one chosen by hand is kept once it applies
         });
       }
       // The session list must hold the new chat before it becomes the active one.
