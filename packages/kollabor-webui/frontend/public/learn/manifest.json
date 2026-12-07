@@ -142,12 +142,12 @@
         "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
         "packages/kollabor-webui/frontend/src/chat-runtime.tsx": "e0a15645de7b8361ad011f25285cb71432f6a49fdd829f9f3a0939c60ceb89aa"
       },
-      "recipe_sha256": "5364e908c334b4bb038d7a80bf9ae2ec15aa2b2efdf85b72b020fa096ff3b706",
+      "recipe_sha256": "034736c45e689d3aa0173a2b7d7f3abe1ffefad610d43704e5e5389db8861cb4",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 12512,
-          "sha256": "064902098d9f606a50a5d83ad1fab210c59f88e1c7526bcae08bd6c064fa59d7"
+          "bytes": 11332,
+          "sha256": "98cab92f48e5f515e1cce2ac21a737a3de3c6b81249425c69c0f74ae7cbe4cf6"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
@@ -160,12 +160,12 @@
         "packages/kollabor-webui/frontend/src/chat-runtime.tsx": "e0a15645de7b8361ad011f25285cb71432f6a49fdd829f9f3a0939c60ceb89aa",
         "packages/kollabor-webui/frontend/src/hub-notes.ts": "6d5e704e63bfe2954cb6df854bb3c1182359deb4891586d9ecd90a7db57b3ec5"
       },
-      "recipe_sha256": "d50b08508012f17170e947c7fb93b648a9f63469f18bbe7a301e69799230a3ae",
+      "recipe_sha256": "9547052c643872ab7577630c274ab6811a8c033e40c0c25ba63b7b7a2c95934b",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 10518,
-          "sha256": "de9ae7ca0ee55e24216573636ac147ed9b457926c098f1463d5980ffdcaf942d"
+          "bytes": 6112,
+          "sha256": "04935da1d4b8e4df8abee262ebfa3822077853c029e50b24e040b1ea82966b39"
         }
       },
       "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
