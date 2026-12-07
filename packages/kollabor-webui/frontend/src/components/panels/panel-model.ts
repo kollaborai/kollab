@@ -2,6 +2,7 @@ import type { PanelActionResult, PanelField, SlashCommand } from "@/api";
 
 export type SettingsTab =
   | "agent-types"
+  | "providers"
   | "session"
   | "configuration"
   | "loadouts"
@@ -15,7 +16,7 @@ export type SettingsTab =
   | "cron";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "agent-types" | "phonelink" | "plugins" | "cron"
+  "session" | "agent-types" | "providers" | "phonelink" | "plugins" | "cron"
 >;
 export type SettingsIconKey =
   | "agent-types"
@@ -43,6 +44,7 @@ export const SETTINGS_TABS: readonly {
   icon: SettingsIconKey;
 }[] = [
   { id: "agent-types", label: "Agent Types", scope: "Reusable defaults for agents in any project", icon: "agent-types" },
+  { id: "providers", label: "Providers", scope: "Connections Kollab runs models on and the Profiles assigned to each job", icon: "key" },
   { id: "session", label: "Session", scope: "This session only, not saved", icon: "play-circle" },
   {
     id: "configuration",
@@ -326,5 +328,7 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 
 /** The tabs a sessionless Settings mount offers. */
 export function sessionlessTabs(haltedFolder: boolean): readonly SettingsTab[] {
-  return haltedFolder ? ["agent-types", "network", "plugins"] : ["agent-types", "setup", "network", "plugins"];
+  return haltedFolder
+    ? ["agent-types", "providers", "network", "plugins"]
+    : ["agent-types", "providers", "setup", "network", "plugins"];
 }

@@ -55,6 +55,7 @@ import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTools } from "./AgentTools";
 import { AgentTypes } from "./AgentTypes";
+import { Providers } from "./Providers";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
 import { PanelDialogSurface } from "./PanelDialogSurface";
 import {
@@ -346,6 +347,7 @@ export function PanelHost({
     if (
       open &&
       tab !== "agent-types" &&
+      tab !== "providers" &&
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
@@ -591,6 +593,7 @@ export function PanelHost({
 
   const state =
     tab === "agent-types" ||
+    tab === "providers" ||
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
@@ -604,6 +607,7 @@ export function PanelHost({
   const refresh = async () => {
     if (
       tab === "agent-types" ||
+      tab === "providers" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -644,6 +648,7 @@ export function PanelHost({
   const back = () => {
     if (
       tab === "agent-types" ||
+      tab === "providers" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -681,6 +686,7 @@ export function PanelHost({
     if (
       !state ||
       tab === "agent-types" ||
+      tab === "providers" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -956,6 +962,8 @@ export function PanelHost({
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
   const appContent = selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
+  ) : selectedAppArea === "providers" ? (
+    <Providers api={api} />
   ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (

@@ -1,0 +1,341 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { EngineApi, JobName, Jobs, Loadout, LoadoutUpdate, LoadoutWrite, ModelChoice, Profile } from "@/api";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+type JobState = "Use" | "Fallback" | "off";
+type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
+
+const JOBS: { id: JobName; label: string }[] = [
+  { id: "default", label: "Default" },
+  { id: "voice", label: "Voice" },
+  { id: "utility", label: "Utility" },
+];
+const bullets = "••••••••";
+const messageOf = (reason: unknown) => {
+  if (!(reason instanceof Error)) return String(reason);
+  const detail = (reason as Error & { body?: { detail?: unknown } }).body?.detail;
+  if (typeof detail === "string" && detail) return detail;
+  if (detail && typeof detail === "object") {
+    const messages = Object.values(detail).filter((item): item is string => typeof item === "string");
+    if (messages.length) return messages.join(" ");
+  }
+  return reason.message;
+};
+const isHarness = (profile: Profile) => profile.provider?.toLowerCase() === "acp";
+const isCustom = (profile: Profile) => {
+  const provider = profile.provider?.toLowerCase() ?? "";
+  return provider.includes("compatible") || provider === "custom" || profile.base_url?.includes("localhost") === true;
+};
+const providerLabel = (profile: Profile) => {
+  if (isHarness(profile)) return "Harness";
+  if (isCustom(profile)) return "Custom Endpoint";
+  const provider = profile.provider || "Direct Connection";
+  return `${provider.slice(0, 1).toUpperCase()}${provider.slice(1)} API`;
+};
+const countModels = (profile: Profile, choices: ModelChoice[]) =>
+  new Set(choices.filter((choice) => choice.profile === profile.name).map((choice) => choice.model || profile.model || "").filter(Boolean)).size;
+const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
+  if (jobs[job]?.use === profile) return "Use";
+  if (jobs[job]?.fallback === profile) return "Fallback";
+  return "off";
+};
+
+export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvider?: () => void }) {
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [choices, setChoices] = useState<ModelChoice[]>([]);
+  const [loadouts, setLoadouts] = useState<Loadout[]>([]);
+  const [jobs, setJobs] = useState<Jobs>({
+    default: { use: "", fallback: "" },
+    voice: { use: "", fallback: "" },
+    utility: { use: "", fallback: "" },
+  });
+  const [selectedName, setSelectedName] = useState("");
+  const [mobileJob, setMobileJob] = useState<JobName>("default");
+  const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const [editingName, setEditingName] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [profileResult, loadoutResult, jobResult] = await Promise.all([
+        api.listProfiles(), api.listLoadouts(), api.getJobs(),
+      ]);
+      setProfiles(profileResult.profiles);
+      setLoadouts(loadoutResult.loadouts);
+      setJobs(jobResult);
+      setSelectedName((current) => profileResult.profiles.some((profile) => profile.name === current)
+        ? current : profileResult.profiles[0]?.name ?? "");
+      try {
+        setChoices((await api.listModelChoices()).choices);
+      } catch {
+        setChoices([]);
+      }
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setLoading(false);
+    }
+  }, [api]);
+  useEffect(() => { void reload(); }, [reload]);
+
+  const selected = profiles.find((profile) => profile.name === selectedName) ?? null;
+  const harnesses = useMemo(() => profiles.filter(isHarness), [profiles]);
+  const direct = useMemo(() => profiles.filter((profile) => !isHarness(profile)), [profiles]);
+  const providerFor = (name: string) => profiles.find((profile) => profile.name === name);
+
+  const stepJob = async (loadout: Loadout, job: JobName) => {
+    const current = jobState(jobs, job, loadout.name);
+    const body = current === "off"
+      ? { [job]: { use: loadout.name } }
+      : current === "Use"
+        ? { [job]: { use: "", fallback: loadout.name } }
+        : { [job]: { fallback: "" } };
+    setError("");
+    try {
+      await api.putJobs(body);
+    } catch (reason) {
+      setError(messageOf(reason));
+    }
+    try {
+      setJobs(await api.getJobs());
+    } catch (reason) {
+      if (!error) setError(messageOf(reason));
+    }
+  };
+
+  const openNew = () => {
+    setEditingName(null);
+    setDraft({ name: "", provider_profile: profiles.find((profile) => !isHarness(profile))?.name ?? profiles[0]?.name ?? "", model: "", effort: "" });
+    setError("");
+  };
+  const openEdit = (loadout: Loadout) => {
+    setEditingName(loadout.name);
+    setDraft({ name: loadout.name, provider_profile: loadout.provider_profile, model: loadout.model, effort: loadout.effort ?? "" });
+    setError("");
+  };
+  const saveDraft = async () => {
+    if (!draft) return;
+    const body = {
+      provider_profile: draft.provider_profile,
+      model: draft.model.trim(),
+      effort: draft.effort,
+    };
+    setSaving(true);
+    setError("");
+    try {
+      if (editingName) {
+        await api.updateLoadout(editingName, body satisfies LoadoutUpdate);
+      } else {
+        await api.createLoadout({ name: draft.name.trim(), ...body } satisfies LoadoutWrite);
+      }
+      setDraft(null);
+      setEditingName(null);
+      await reload();
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const deleteDraft = async () => {
+    if (!editingName || !window.confirm(`Remove Profile ${editingName}?`)) return;
+    setSaving(true);
+    setError("");
+    try {
+      await api.deleteLoadout(editingName);
+      setDraft(null);
+      setEditingName(null);
+      await reload();
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const removeProvider = async () => {
+    if (!selected || !window.confirm(`Remove Provider ${selected.name}?`)) return;
+    setSaving(true);
+    setError("");
+    try {
+      await api.deleteProfile(selected.name);
+      await reload();
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const checkConnection = async () => {
+    if (!selected) return;
+    setNotice("");
+    setError("");
+    try {
+      const result = await api.testProfile(selected.name);
+      if (result.success) setNotice(result.message || "Connection checked.");
+      else setError(result.error || result.message || "Connection check failed.");
+    } catch (reason) {
+      setError(messageOf(reason));
+    }
+  };
+
+  const providerRows = (items: Profile[]) => items.map((profile) => {
+    const count = countModels(profile, choices);
+    const kind = providerLabel(profile);
+    return (
+      <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); }}
+        aria-label={profile.name}
+        aria-pressed={selectedName === profile.name}
+        className={`flex min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
+        <span className="truncate text-sm font-semibold">{profile.name}</span>
+        <span className="text-muted-foreground truncate text-xs">{kind}{count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}</span>
+      </button>
+    );
+  });
+
+  if (loading && profiles.length === 0 && !error) {
+    return <div className="text-muted-foreground flex flex-1 items-center justify-center text-sm">Loading Providers…</div>;
+  }
+  if (!profiles.length && !loading) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
+        {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
+        <section className="bg-muted/50 flex max-w-2xl flex-col items-start gap-3 rounded-xl p-6">
+          <h2 className="text-sm font-semibold">No Providers Yet</h2>
+          <p className="text-muted-foreground text-sm">Add an agent app you already use, or connect Kollab straight to a model API.</p>
+          <Button type="button" onClick={() => onAddProvider?.()}>Add Provider</Button>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
+      {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
+      {notice ? <p role="status" className="text-sm">{notice}</p> : null}
+      <section className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">Providers</h2>
+            <Button type="button" size="sm" variant="secondary" aria-label="Add Provider" onClick={() => onAddProvider?.()}>＋ Add Provider</Button>
+          </div>
+          {harnesses.length ? <div className="flex flex-col gap-1.5"><h3 className="text-muted-foreground text-xs font-semibold">Harnesses</h3>{providerRows(harnesses)}</div> : null}
+          {direct.length ? <div className="flex flex-col gap-1.5"><h3 className="text-muted-foreground text-xs font-semibold">Direct Connections</h3>{providerRows(direct)}</div> : null}
+        </div>
+        {selected ? (
+          <section className="bg-muted/50 flex min-w-0 flex-col gap-4 rounded-xl p-4 sm:p-5" aria-label={`${selected.name} Provider Details`}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold">{selected.name}</h2>
+                <p className="text-muted-foreground text-xs">{providerLabel(selected)}{selected.description ? ` · ${selected.description}` : ""}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="secondary" onClick={() => setNotice("Edit Provider details are managed in the provider setup flow.")}>Edit</Button>
+                <Button type="button" size="sm" variant="secondary" onClick={() => void checkConnection()}>Check Connection</Button>
+                <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void removeProvider()}>Remove</Button>
+              </div>
+            </div>
+            {isHarness(selected) ? (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-background/60 rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_adapter || selected.provider}</p></div>
+                  <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-background/60 text-muted-foreground rounded-lg px-3 py-2 text-sm">Not Shown</p></div>
+                </div>
+                <div>
+                  <h3 className="mb-1 text-xs font-semibold">Environment Variables</h3>
+                  {selected.env_keys?.length ? <div className="bg-background/60 flex flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">
+                    {selected.env_keys.map((key) => <span key={key} className="font-mono">{key}<span className="text-muted-foreground px-2">=</span><span className="text-muted-foreground">{bullets}</span></span>)}
+                  </div> : <p className="text-muted-foreground bg-background/60 rounded-lg px-3 py-2 text-sm">None</p>}
+                </div>
+                <div><h3 className="text-xs font-semibold">Models</h3><p className="text-muted-foreground mt-1 text-sm">The harness lists its own models: {countModels(selected, choices)} found when Kollab last asked it.</p></div>
+              </>
+            ) : isCustom(selected) ? (
+              <>
+                <div><h3 className="mb-2 text-xs font-semibold">API Format</h3><p className="border-b border-highlight px-2 pb-2 text-sm font-semibold">{selected.provider?.toLowerCase().includes("anthropic") ? "Anthropic Format" : "OpenAI Format"}</p></div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div><h3 className="mb-1 text-xs font-semibold">Base URL</h3><p className="bg-background/60 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.base_url || "Not Set"}</p></div>
+                  <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-background/60 text-muted-foreground rounded-lg px-3 py-2 text-sm">{bullets}</p></div>
+                </div>
+              </>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div><h3 className="mb-1 text-xs font-semibold">Kind</h3><p className="bg-background/60 rounded-lg px-3 py-2 text-sm">{providerLabel(selected)}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">Model</h3><p className="bg-background/60 rounded-lg px-3 py-2 font-mono text-sm">{selected.model || "Uses provider model"}</p></div>
+              </div>
+            )}
+          </section>
+        ) : null}
+      </section>
+
+      <section className="flex min-w-0 flex-col gap-3" aria-label="Profiles">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h2 className="text-sm font-semibold">Profiles</h2><p className="text-muted-foreground mt-1 text-xs">A named model and effort. Click a job cell to set Use, then Fallback, then off. One Profile can do several jobs.</p></div>
+          <Button type="button" size="sm" variant="secondary" aria-label="New Profile" onClick={openNew}>＋ New Profile</Button>
+        </div>
+        {loadouts.length ? (
+          <div className="md:hidden">
+            <div role="tablist" aria-label="Profile Job" className="mb-2 flex gap-1 border-b">
+              {JOBS.map((job) => <button key={job.id} type="button" role="tab" aria-selected={mobileJob === job.id} onClick={() => setMobileJob(job.id)} className={`px-2.5 py-2 text-sm ${mobileJob === job.id ? "border-b-2 border-highlight font-semibold" : "text-muted-foreground"}`}>{job.label}</button>)}
+            </div>
+            <p className="text-muted-foreground mb-2 text-xs">Tap a Profile to set Use, then Fallback, then off.</p>
+            <div className="flex flex-col gap-1.5">
+              {loadouts.map((loadout) => {
+                const state = jobState(jobs, mobileJob, loadout.name);
+                const label = state === "off" ? "—" : state;
+                return <div key={loadout.name} className="bg-muted/50 flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
+                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{loadout.model} · {loadout.effort || "None"}</p></div>
+                  <button type="button" aria-label={`${loadout.name} ${JOBS.find((job) => job.id === mobileJob)?.label} ${state}`} onClick={() => void stepJob(loadout, mobileJob)} className={`min-h-9 rounded-md px-2 text-sm font-medium ${state === "Use" ? "text-highlight" : ""}`}>{label}</button>
+                </div>;
+              })}
+            </div>
+          </div>
+        ) : null}
+        {loadouts.length ? (
+          <div className="hidden overflow-x-auto md:block">
+            <div className="min-w-[700px]">
+              <div className="text-muted-foreground grid grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px] px-3 pb-1 text-xs">
+                <span>Profile</span>{JOBS.map((job) => <span key={job.id} className="text-center">{job.label}</span>)}<span />
+              </div>
+              <div className="flex flex-col gap-1">
+                {loadouts.map((loadout) => (
+                  <div key={loadout.name} className="bg-muted/50 grid grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px] items-center gap-1 rounded-xl px-3 py-2.5">
+                    <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{providerFor(loadout.provider_profile)?.name ?? loadout.provider_profile} · {loadout.model} · {loadout.effort || "None"}</p></div>
+                    {JOBS.map((job) => {
+                      const state = jobState(jobs, job.id, loadout.name);
+                      const label = state === "off" ? "—" : state;
+                      return <button key={job.id} type="button" aria-label={`${loadout.name} ${job.label} ${state}`} onClick={() => void stepJob(loadout, job.id)} className={`min-h-9 rounded-md px-2 text-center text-sm font-medium hover:bg-background/70 ${state === "Use" ? "text-highlight" : ""}`}>{label}</button>;
+                    })}
+                    <Button type="button" variant="ghost" size="sm" onClick={() => openEdit(loadout)}>Edit</Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : <p className="text-muted-foreground py-2 text-sm">No Profiles Yet.</p>}
+        <p className="text-muted-foreground text-xs">Utility job: Not built yet. Today session names come from the Default model.</p>
+      </section>
+
+      {draft ? <Dialog open onOpenChange={(open) => { if (!open) { setDraft(null); setError(""); } }}>
+        <DialogContent className="max-h-[calc(100dvh-2*var(--safe-top))] overflow-y-auto">
+          <DialogHeader><DialogTitle>{editingName ? "Edit Profile" : "New Profile"}</DialogTitle></DialogHeader>
+            <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" value={draft.name} disabled={!!editingName} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+            <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value })}><SelectTrigger aria-label="Provider" className="w-full font-normal"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}</SelectContent></Select></label>
+            <label className="grid gap-1.5 text-sm font-medium">Model<Input aria-label="Model" value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
+            <label className="grid gap-1.5 text-sm font-medium">Effort<Input aria-label="Effort" value={draft.effort} onChange={(event) => setDraft({ ...draft, effort: event.target.value })} placeholder="None" /></label>
+            {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
+            <div className="flex flex-wrap justify-between gap-2">
+              {editingName ? <Button type="button" variant="ghost" disabled={saving} onClick={() => void deleteDraft()}>Delete</Button> : <span />}
+              <div className="flex gap-2"><Button type="button" variant="ghost" onClick={() => { setDraft(null); setError(""); }}>Cancel</Button><Button type="button" disabled={saving || !draft.name.trim() || !draft.provider_profile || !draft.model.trim()} onClick={() => void saveDraft()}>Save Profile</Button></div>
+            </div>
+        </DialogContent>
+      </Dialog> : null}
+    </div>
+  );
+}

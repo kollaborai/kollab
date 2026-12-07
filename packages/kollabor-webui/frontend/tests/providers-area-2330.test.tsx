@@ -24,6 +24,7 @@ const emptyJobs = {
 
 let host: HTMLDivElement;
 let root: Root;
+let currentJobs: typeof emptyJobs;
 let api: {
   listProfiles: ReturnType<typeof vi.fn>;
   listModelChoices: ReturnType<typeof vi.fn>;
@@ -37,12 +38,12 @@ let api: {
   putJobs: ReturnType<typeof vi.fn>;
 };
 
-async function render(propsApi = api) {
-  await act(async () => { root.render(<Providers api={propsApi as unknown as EngineApi} />); });
+async function render(propsApi = api, onAddProvider?: () => void) {
+  await act(async () => { root.render(<Providers api={propsApi as unknown as EngineApi} onAddProvider={onAddProvider} />); });
   await act(async () => {});
 }
 function button(label: string) {
-  return [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+  return [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
     item.getAttribute("aria-label") === label || item.textContent?.trim() === label,
   );
 }
@@ -52,7 +53,7 @@ async function click(label: string) {
   await act(async () => item.click());
 }
 function input(label: string) {
-  const element = host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  const element = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
   if (!element) throw new Error(`Missing input: ${label}`);
   return element;
 }
@@ -69,6 +70,7 @@ async function change(label: string, value: string) {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  currentJobs = structuredClone(emptyJobs);
   api = {
     listProfiles: vi.fn().mockResolvedValue({ profiles, providers: [] }),
     listModelChoices: vi.fn().mockResolvedValue({ choices: [
@@ -82,8 +84,11 @@ beforeEach(() => {
     createLoadout: vi.fn().mockResolvedValue(loadouts[0]),
     updateLoadout: vi.fn().mockResolvedValue(loadouts[0]),
     deleteLoadout: vi.fn().mockResolvedValue({ deleted: "Sonnet High", cleared: [] }),
-    getJobs: vi.fn().mockResolvedValue(emptyJobs),
-    putJobs: vi.fn().mockImplementation(async (body) => ({ ...emptyJobs, ...body })),
+    getJobs: vi.fn().mockImplementation(async () => structuredClone(currentJobs)),
+    putJobs: vi.fn().mockImplementation(async (body) => {
+      for (const [job, fields] of Object.entries(body)) currentJobs[job as keyof typeof currentJobs] = { ...currentJobs[job as keyof typeof currentJobs], ...fields };
+      return structuredClone(currentJobs);
+    }),
   };
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
@@ -120,9 +125,12 @@ describe("Settings Providers area (#2330)", () => {
 
   it("shows the empty state and Add Provider action", async () => {
     api.listProfiles.mockResolvedValueOnce({ profiles: [], providers: [] });
-    await render();
+    const onAddProvider = vi.fn();
+    await render(api, onAddProvider);
     expect(host.textContent).toContain("No Providers Yet");
     expect(button("Add Provider")).toBeTruthy();
+    await click("Add Provider");
+    expect(onAddProvider).toHaveBeenCalledOnce();
   });
 
   it("steps a job cell through Use, Fallback and off, re-reading after each write", async () => {
@@ -131,14 +139,14 @@ describe("Settings Providers area (#2330)", () => {
     expect(api.putJobs).toHaveBeenLastCalledWith({ default: { use: "Sonnet High" } });
     expect(api.getJobs).toHaveBeenCalledTimes(2);
     await click("Sonnet High Default Use");
-    expect(api.putJobs).toHaveBeenLastCalledWith({ default: { fallback: "Sonnet High" } });
+    expect(api.putJobs).toHaveBeenLastCalledWith({ default: { use: "", fallback: "Sonnet High" } });
     await click("Sonnet High Default Fallback");
     expect(api.putJobs).toHaveBeenLastCalledWith({ default: { fallback: "" } });
     expect(api.getJobs).toHaveBeenCalledTimes(4);
   });
 
   it("shows the server error when a job update is refused", async () => {
-    api.putJobs.mockRejectedValueOnce(new Error("Voice needs a direct connection"));
+    api.putJobs.mockRejectedValueOnce(Object.assign(new Error("Bad Request"), { body: { detail: { voice: "Voice needs a direct connection" } } }));
     await render();
     await click("Sonnet High Voice off");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Voice needs a direct connection");

@@ -291,6 +291,8 @@ export type Profile = {
   base_url?: string;
   base_url_has_hidden_data?: boolean;
   acp_adapter?: string;
+  /** Names of configured ACP environment variables; values remain engine-side. */
+  env_keys?: string[];
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
@@ -350,6 +352,23 @@ export type ProfileWrite = {
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
   new_name?: string;
 };
+
+/** An explicit named model and effort used by one of the app's jobs. */
+export type Loadout = {
+  name: string;
+  provider_profile: string;
+  model: string;
+  effort: string;
+  temperature?: number | null;
+  max_tokens?: number | null;
+  compaction_threshold_k?: number | null;
+  description?: string;
+};
+export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type JobName = "default" | "voice" | "utility";
+export type JobAssignment = { use: string; fallback: string };
+export type Jobs = Record<JobName, JobAssignment>;
 
 /** How an agent is drawn: the 3D gem, or a flat tile (docs/specs/rosters-and-teams.md, Avatars). */
 export type AvatarSpec =
@@ -1844,6 +1863,35 @@ export class EngineApi {
       /** What New Session starts on; null when no default loadout is set. */
       default_loadout?: DefaultLoadout | null;
     }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
+  }
+
+  listLoadouts() {
+    return this.json<{ loadouts: Loadout[]; count: number }>("/loadouts");
+  }
+
+  createLoadout(body: LoadoutWrite) {
+    return this.json<Loadout>("/loadouts", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  updateLoadout(name: string, body: LoadoutUpdate) {
+    return this.json<Loadout>(`/loadouts/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  deleteLoadout(name: string) {
+    return this.json<{ deleted: string; cleared: string[] }>(`/loadouts/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
+
+  getJobs() {
+    return this.json<Jobs>("/jobs");
+  }
+
+  putJobs(body: Partial<Record<JobName, Partial<JobAssignment>>>) {
+    return this.json<Jobs>("/jobs", { method: "PUT", body: JSON.stringify(body) });
   }
 
   createProfile(body: ProfileWrite) {

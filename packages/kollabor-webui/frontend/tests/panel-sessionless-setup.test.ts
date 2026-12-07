@@ -54,9 +54,9 @@ test("sessionless panel name: halted folder keeps connect-halt, setup mount serv
   assert.equal(PANEL_NAME.network, "connect");
 });
 
-test("sessionless tabs: halt shows Network and Plugins, the setup mount adds Provider", () => {
-  assert.deepEqual(sessionlessTabs(true), ["agent-types", "network", "plugins"]);
-  assert.deepEqual(sessionlessTabs(false), ["agent-types", "setup", "network", "plugins"]);
+test("sessionless tabs include Providers alongside Network and Plugins", () => {
+  assert.deepEqual(sessionlessTabs(true), ["agent-types", "providers", "network", "plugins"]);
+  assert.deepEqual(sessionlessTabs(false), ["agent-types", "providers", "setup", "network", "plugins"]);
 });
 
 test("panelHostMount: sessioned, halt waiter, sessionless setup, and closed", () => {
