@@ -22,6 +22,7 @@ test("PhoneLink production build keeps heavy views lazy and Monaco workers self-
     assert.ok(statSync(core).size < 1_000_000, "core phone app must be under 1 MB gzipped");
     assert.ok(files.some((name) => name.includes("CodeEditorView")), "Code view must be a lazy chunk");
     assert.ok(files.some((name) => name.includes("TerminalView")), "Terminal view must be a lazy chunk");
+    assert.ok(files.some((name) => name.includes("GemStudio")), "Gem Studio must be a lazy chunk");
     assert.ok(!files.some((name) => /(?:editor|css|html|json|ts)\.worker-.*\.js/.test(name)));
 
     assert.ok(files.length > 3, "all app chunks must be packaged for manifest signing");
