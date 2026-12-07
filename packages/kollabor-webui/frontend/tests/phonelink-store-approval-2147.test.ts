@@ -10,38 +10,43 @@ describe("PhoneLink store pairing approval (#2147)", () => {
     expect(callback).toBeTruthy();
 
     const calls: unknown[][] = [];
+    const root = { hidden: false };
     const runCallback = new Function(
       "state",
       "code",
-      "running",
+      "connectionState",
       "failed",
+      "root",
+      "appLoaded",
       "screen",
-      "reconnecting",
+      "showOffline",
+      "showConnecting",
+      "loadApp",
+      "shell",
       "banner",
       "fingerprint",
       callback!,
     ) as (
-      state: string,
-      code: string,
-      running: boolean,
-      failed: boolean,
-      screen: (...args: unknown[]) => void,
-      reconnecting: () => void,
-      banner: (message: string) => void,
-      fingerprint: string,
+      ...args: unknown[]
     ) => void;
 
     runCallback(
       "approval",
       "PAIR-CODE",
-      true,
+      "connecting",
+      false,
+      root,
       false,
       (...args) => calls.push(["screen", ...args]),
-      () => calls.push(["reconnecting"]),
+      () => calls.push(["offline"]),
+      () => calls.push(["connecting"]),
+      () => calls.push(["load"]),
+      { replaceChildren: () => calls.push(["clear-shell"]) },
       (message) => calls.push(["banner", message]),
       "AB12 CD34",
     );
 
+    expect(root.hidden).toBe(true);
     expect(calls).toContainEqual([
       "screen",
       "Approve this phone in PhoneLink on your computer. Check that the codes match.",
