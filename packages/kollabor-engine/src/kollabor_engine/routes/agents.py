@@ -847,7 +847,7 @@ async def list_skills(
         get_local_skills_dir,
     )
 
-    project = _workspace_path(workspace)
+    project = await asyncio.to_thread(_workspace_path, workspace)
     tiers = [
         ("bundled", get_bundled_skills_dir()),
         ("global", get_global_skills_dir()),
