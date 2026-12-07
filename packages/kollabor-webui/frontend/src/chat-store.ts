@@ -113,6 +113,17 @@ function cursorOf(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function sameCacheValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return leftKeys.length === rightKeys.length && leftKeys.every((key) =>
+    Object.hasOwn(right, key) && sameCacheValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key])
+  );
+}
+
 /** Returns the new state, or the reason to resync. */
 function applyLive(state: StreamState, event: LiveEvent): StreamState | string {
   switch (event.type) {
@@ -953,7 +964,7 @@ export class LiveChatStore implements LiveStore {
     if (
       this.lastCacheCandidates &&
       candidates.length === this.lastCacheCandidates.length &&
-      candidates.every((row, index) => row === this.lastCacheCandidates?.[index])
+      candidates.every((row, index) => sameCacheValue(row, this.lastCacheCandidates?.[index]))
     ) {
       return;
     }
