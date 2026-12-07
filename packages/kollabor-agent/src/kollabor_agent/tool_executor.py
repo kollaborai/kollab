@@ -1508,6 +1508,8 @@ class ToolExecutor:
         self._plugin_handlers: Dict[
             str, Callable[[Dict[str, Any]], Awaitable["ToolExecutionResult"]]
         ] = {}
+        # Plugin tool types that tool scopes never block (register_plugin_handler bypass_scope)
+        self._scope_exempt_types: set[str] = set()
 
         # Bundle scope enforcement
         self._bundle_tools: Optional[List[str]] = None
@@ -1733,8 +1735,8 @@ class ToolExecutor:
         if not self._enforce_bundle_scope and self._run_tools is None:
             return None
 
-        # Internal dispatch types bypass scope
-        if tool_type in self._INTERNAL_TYPES:
+        # Internal dispatch types and runtime control channels bypass scope
+        if tool_type in self._INTERNAL_TYPES or tool_type in self._scope_exempt_types:
             return None
 
         registry_name = self._tool_type_to_registry_name(tool_type)
@@ -1794,6 +1796,7 @@ class ToolExecutor:
         self,
         tool_type: str,
         handler: Callable[[Dict[str, Any]], Awaitable["ToolExecutionResult"]],
+        bypass_scope: bool = False,
     ) -> None:
         """Register a plugin tool handler.
 
@@ -1803,8 +1806,14 @@ class ToolExecutor:
         Args:
             tool_type: matches tool_type from parser registration
             handler: async function that executes the tool and returns ToolExecutionResult
+            bypass_scope: a control channel of the runtime itself (goal_report),
+                not an agent capability; bundle and run tool scopes never block it
         """
         self._plugin_handlers[tool_type] = handler
+        if bypass_scope:
+            self._scope_exempt_types.add(tool_type)
+        else:
+            self._scope_exempt_types.discard(tool_type)
         logger.debug(f"Registered plugin handler for tool type: {tool_type}")
 
     @property

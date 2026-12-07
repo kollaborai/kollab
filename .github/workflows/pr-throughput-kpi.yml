@@ -31,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Upload PR throughput report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pr-throughput-kpi
           path: |
