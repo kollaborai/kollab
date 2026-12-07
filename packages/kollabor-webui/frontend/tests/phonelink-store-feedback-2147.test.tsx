@@ -53,9 +53,9 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
       /async function storeMain\(\) \{([\s\S]*?)\n\}\n\nif \(__KOLLAB_STORE_BUILD__\)/,
     )?.[1];
     expect(storeMain).toBeTruthy();
-    expect(storeMain).toContain("Your computer is offline.");
+    expect(loader).toContain('const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";');
     expect(storeMain).toMatch(/root\.hidden = true/);
-    expect(storeMain).toMatch(/state === "offline"[\s\S]*?screen\(/);
+    expect(storeMain).toMatch(/if \(state === "offline"\) \{\s*showOffline\(\);/);
     expect(storeMain).toMatch(/state === "connected"[\s\S]*?loadApp\(\)/);
   });
 
