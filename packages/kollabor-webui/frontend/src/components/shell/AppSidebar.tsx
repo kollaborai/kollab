@@ -940,7 +940,8 @@ export function AppSidebar({
           >
             <CategoryFilled className="size-4" />
           </FooterButton>
-          <DropdownMenu open={helpOpen} onOpenChange={setHelpOpen}>
+          {/* Not modal: a modal menu kept a layer up through the page change and ate the next click. */}
+          <DropdownMenu modal={false} open={helpOpen} onOpenChange={setHelpOpen}>
             <MenuHoverCard card={MENU_CARDS.help} side="top" off={helpOpen}>
               <DropdownMenuTrigger asChild>
                 <Button
