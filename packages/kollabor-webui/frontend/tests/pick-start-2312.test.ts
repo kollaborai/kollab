@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../src/api";
 import { applyModelChoice } from "../src/components/shell/model-choice";
 import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "../src/components/shell/pick-start";
 
@@ -104,15 +105,19 @@ describe("a New Session start with a chosen model keeps an actionable failure (#
     expect(seen).toEqual([body]);
   });
 
-  it("a start the pick breaks is retried on the profile's own and says why, so the chat and Try Again still exist", async () => {
+  const refused = (message = "daemon failed to start: model takes no reasoning effort") =>
+    new ApiError(message, 503, { detail: message, pick_refused: true });
+
+  it("a start the server says the pick broke is retried once on the profile's own and says why", async () => {
     const seen: Record<string, unknown>[] = [];
     const out = await createWithPick(async (b) => {
       seen.push(b);
-      if (b.model) throw new Error("daemon failed to start: model takes no reasoning effort");
+      if (b.model) throw refused();
       return made;
     }, body);
     expect(out.session).toBe(made);
     expect(out.pickError).toContain("takes no reasoning effort");
+    expect(seen).toHaveLength(2);
     expect(seen[1]).toEqual({ profile: "alpha", identity: "lapis" }); // no model, effort or remember
   });
 
@@ -124,7 +129,23 @@ describe("a New Session start with a chosen model keeps an actionable failure (#
     expect(calls).toBe(1);
   });
 
-  it("a failure that is not about the pick is raised as it was", async () => {
-    await expect(createWithPick(async () => Promise.reject(new Error("hub identity in use")), body)).rejects.toThrow("hub identity in use");
+  it.each([
+    ["a plain error", () => new Error("hub identity in use")],
+    ["a lost response", () => new TypeError("Failed to fetch")],
+    ["a server error with no pick marker", () => new ApiError("daemon failed to start", 503, { detail: "daemon failed to start" })],
+    ["a server error that denies the marker", () => new ApiError("boom", 500, { detail: "boom", pick_refused: false })],
+  ])("%s is raised as it was and never retried, so no second agent can start", async (_n, make) => {
+    let calls = 0;
+    const err = make();
+    await expect(createWithPick(async () => (calls++, Promise.reject(err)), body)).rejects.toBe(err);
+    expect(calls).toBe(1);
+  });
+
+  it("a retry that fails too raises its own error, once", async () => {
+    let calls = 0;
+    await expect(
+      createWithPick(async () => (calls++, Promise.reject(calls === 1 ? refused() : new Error("still down"))), body),
+    ).rejects.toThrow("still down");
+    expect(calls).toBe(2);
   });
 });
