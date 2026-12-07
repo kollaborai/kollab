@@ -490,7 +490,7 @@ export type AgentPoolResponse = {
   active?: string[];
   /** Every running agent in that scope, one per process (`agents` has one per name). */
   live?: LiveAgent[];
-  /** kollabor.updates.restart_agents: a chat whose agent is older offers Restart Agent (else it points at /restart). */
+  /** The configured kollabor.updates.restart_agents value; user-requested restart is allowed either way. */
   restart_agents?: boolean;
 };
 
@@ -511,6 +511,27 @@ export type AgentDefinition = {
 };
 
 export type AgentDefinitionScope = "project" | "global";
+
+export type AgentTypeSection = {
+  id: string;
+  title: string;
+  text: string;
+  provider_variants: { provider: string; text: string }[];
+};
+export type AgentType = {
+  slug: string;
+  name: string;
+  description: string;
+  version: number;
+  updated_at: string;
+  section_order: string[];
+  enabled_sections: string[];
+  tools: string[];
+  skills: string[];
+  sections: AgentTypeSection[];
+};
+export type AgentTypeEntry = Pick<AgentType, "slug" | "name" | "description" | "version" | "updated_at"> & { agents: number };
+export type AgentTypeSave = Omit<AgentType, "slug" | "version" | "updated_at"> & { base_version: number };
 
 export type AgentSkill = {
   name: string;
@@ -1992,6 +2013,32 @@ export class EngineApi {
 
   listTools() {
     return this.json<{ tools: AgentTool[]; count: number }>("/tools");
+  }
+
+  listAgentTypes(workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<{ types: AgentTypeEntry[]; count: number }>(`/agent-types${query}`);
+  }
+
+  createAgentType(body: { name: string; description: string; section_order?: string[]; enabled_sections?: string[]; tools?: string[]; skills?: string[]; sections?: AgentTypeSection[] }) {
+    return this.json<AgentType>("/agent-types", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  getAgentType(slug: string, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}${query}`);
+  }
+
+  updateAgentType(slug: string, body: AgentTypeSave) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}`, { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  listAgentTypeVersions(slug: string) {
+    return this.json<{ versions: { version: number; updated_at: string }[]; count: number }>(`/agent-types/${encodeURIComponent(slug)}/versions`);
+  }
+
+  restoreAgentTypeVersion(slug: string, version: number, body: { base_version: number }) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}/versions/${version}/restore`, { method: "POST", body: JSON.stringify(body) });
   }
 
 

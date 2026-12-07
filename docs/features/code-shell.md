@@ -9,6 +9,8 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
+Terminal output is pushed over the attached daemon stream, so an idle terminal makes no polling RPCs. Engine terminal links
+are owned by the app lifecycle and end promptly when their request, session, or app closes.
 
 The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
 requests pause while the view or browser tab is hidden. Requests run one at a time and are cancelled when the view is
@@ -120,8 +122,8 @@ values. The same list comes from `GET /sessions/{id}/code/terminal/env`.
 A daemon started before Code, Git and Terminal were added has no `state.code_call` method, so the engine answers 502
 `daemon_outdated`. Terminal, Code and Git show the same recovery notice as the chat, including when the very first
 folder-list request of the Code or Git view is the one refused: an agent with no published version
-gets the `kollab --hub stop <name>` and Offline-row instruction; a versioned agent gets **Restart Agent** when that
-setting is on, or the `/restart` instruction when it is off. Terminal does not offer Retry for `daemon_outdated`, since
+gets **Restart Agent**; a versioned agent gets the same action regardless of the setting, because the route accepts
+user-requested restarts when it is off. Terminal does not offer Retry for `daemon_outdated`, since
 the same daemon would refuse the request again.
 
 ## Behaviors worth knowing
