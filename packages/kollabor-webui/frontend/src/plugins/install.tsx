@@ -19,7 +19,7 @@ type Job = {
   action?: "install" | "update"; plugin_id?: string; commit?: string; files_sha256?: string;
   source?: string; ref?: string; previous_commit?: string; changed_folders?: string[];
   omitted_changed_folders: number; review_complete: boolean;
-  error?: string | null; warning?: string | null;
+  error?: string | null; warning?: string | null; css_warning?: string | null;
   manifest?: { name?: string; version?: string; description?: string; uses?: unknown; services?: unknown;
     omitted?: { services?: number; uses?: number; service_secrets?: number; contributions?: number };
     python?: unknown; engine?: unknown; web?: unknown; agents?: unknown; contributes?: unknown; hooks?: unknown; mcp?: unknown };
@@ -214,6 +214,7 @@ export function normalizeReviewJob(value: unknown): NormalizedJob | null {
     review_complete: reviewComplete,
     error: errorText,
     warning: warningText,
+    css_warning: safePluginText(raw.css_warning, 1200) ?? null,
     manifest,
   };
 }
@@ -541,6 +542,7 @@ export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied,
         {job?.status === "cancelling" && !error ? <p ref={progressRef} tabIndex={-1} role="status" className="text-muted-foreground text-sm">Cancelling plugin review…</p> : null}
         {job?.status === "complete" ? <p role="status" className="text-muted-foreground text-sm">Plugin {action === "install" ? "added" : "updated"}.</p> : null}
         {job?.warning ? <p role="alert" className="break-words text-sm">{job.warning}</p> : null}
+        {job?.css_warning ? <p role="alert" className="break-words text-sm">{job.css_warning}</p> : null}
         {job?.status === "error" ? <p role="alert" className="text-destructive break-words text-sm">{job.error || "Plugin review failed."}</p> : null}
         {job?.status === "cancelled" ? <p role="status" className="text-muted-foreground text-sm">Plugin review was cancelled. You can start another review.</p> : null}
         {reviewAvailable && job && !job.review_complete ? <p role="alert" className="text-destructive break-words text-sm">
