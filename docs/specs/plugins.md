@@ -862,7 +862,7 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
    wrapper by pid, start time and nonce. A stage child or another install's process never matches.
 5. A `trust_all` run without `agents:unattended` gets 403
    `pr-chain did not declare agents:unattended`. With the required entries declared and granted, the
-   agent shows in the sidebar while it runs.
+   run starts. Grouping a plugin's agents under its name in the sidebar is not built.
 6. If a run passes `timeout_s` or `max_tokens`, then its daemon refuses further provider requests and the
    run reads `timeout` or `capped`, even while the engine is down. A run that finishes first reads `done`.
 7. If an update is available, then `update` shows the sheet with the commit range and changed folders,
