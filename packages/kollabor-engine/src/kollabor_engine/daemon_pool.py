@@ -1233,21 +1233,31 @@ class DaemonPool:
             async with self._spawn_lock:
                 if session_id in self._starting:
                     raise RuntimeError(f"daemon session {session_id} is already starting")
+                starting = tuple(self._starting.values())
+                handles = tuple(self._daemons.values())
+                active = tuple(
+                    (handle.identity, handle.project)
+                    for handle in handles
+                    if getattr(handle, "identity", "")
+                    and getattr(handle, "project", "")
+                )
+                reservations = starting + active
                 collision = any(
-                    reserved_identity == identity_name and reserved_folder == folder
-                    for reserved_identity, reserved_folder in self._starting.values()
+                    reserved_identity == identity_name
+                    and os.path.realpath(reserved_folder) == folder
+                    for reserved_identity, reserved_folder in reservations
                 )
                 if not collision:
                     self._starting[session_id] = (identity_name, folder)
                     break
             if identity:
-                raise ValueError(f"hub identity '{identity_name}' is already starting in {folder}")
+                raise ValueError(f"hub identity '{identity_name}' is already in use in {folder}")
             identity_name = await asyncio.to_thread(
                 self._assign_identity,
                 None,
                 workspace,
-                tuple(self._starting.values()),
-                tuple(self._daemons.values()),
+                reservations,
+                handles,
             )
             as_arg = identity_name
             argv[argv.index("--as") + 1] = as_arg
@@ -1288,7 +1298,9 @@ class DaemonPool:
                     logger.warning("failed daemon startup cleanup (%s)", type(cleanup_error).__name__)
                 raise
 
-            self._daemons[session_id] = handle
+            async with self._spawn_lock:
+                self._daemons[session_id] = handle
+                self._starting.pop(session_id, None)
             return handle
         finally:
             async with self._spawn_lock:
