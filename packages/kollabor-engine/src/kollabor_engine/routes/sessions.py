@@ -559,6 +559,13 @@ async def create_session(body: CreateSessionRequest, request: Request):
         _release_session_id(session_id)
 
 
+def _replacing_agent(session: Any) -> bool:
+    """An old agent's Restart Agent is starting its replacement, or waits for Try Again."""
+    task = getattr(session, "_restart_task", None)
+    in_flight = task is not None and not task.done()
+    return in_flight or getattr(session, "_outdated_restart_pending", False) is True
+
+
 async def _reap_dead_sessions(handover_store: Any = None) -> None:
     """Drop sessions whose daemon is gone.
 
@@ -568,7 +575,9 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
     whose daemon is dead is not a session — stop reporting it as one.
     """
     registry = get_session_registry()
-    for session_id in [sid for sid, s in registry.items() if not s.alive]:
+    for session_id in [
+        sid for sid, s in registry.items() if not s.alive and not _replacing_agent(s)
+    ]:
         session = registry.pop(session_id, None)
         if session is None:
             continue
@@ -1609,9 +1618,24 @@ async def restart_agent(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     try:
-        outcome = await session.state.restart_agent()
+        pending_replacement = getattr(session, "_outdated_restart_pending", False)
+        if pending_replacement:
+            outcome = await session.restart_outdated_agent()
+        else:
+            outcome = await session.state.restart_agent()
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if pending_replacement or str(exc) != "this agent is too old to restart itself: quit it and start it again":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            outcome = await session.restart_outdated_agent()
+        except ValueError as restart_error:
+            raise HTTPException(status_code=409, detail=str(restart_error)) from restart_error
+        except Exception as restart_error:
+            logger.exception("session %s could not restart its older agent", session_id)
+            raise HTTPException(
+                status_code=503,
+                detail="The agent could not be restarted by this engine.",
+            ) from restart_error
     return {"ok": True, "session_id": session_id, **outcome}
 
 
