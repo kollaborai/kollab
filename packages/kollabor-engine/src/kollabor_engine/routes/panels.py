@@ -21,7 +21,7 @@ from kollabor.user_input_source import UserInputSource
 
 from ..server import get_session_registry
 from ..session import EngineSession
-from .sessions import _live_model, apply_profile_mirror
+from .sessions import _live_model, apply_profile_mirror, remember_pick
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["panels"])
@@ -371,6 +371,8 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
     except Exception as exc:
         return _failure(session_id, exc)
     await _refresh_profile_mirror(session)
+    if name == "model" and action == "pick" and outcome.get("ok"):
+        remember_pick(session)
     # per-field errors are a rejected request; ok False without errors is an
     # outcome (a failed connection test) and stays 200
     status = 400 if not outcome.get("ok") and outcome.get("errors") else 200

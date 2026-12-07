@@ -1264,7 +1264,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string } = {}): Promise<boolean> => {
+  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string; restore?: boolean } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1276,8 +1276,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setCreationError(null);
     try {
       const folder = pick.workspace || workspacePath.trim();
-      const start = await startChoiceFor(folder);
+      // An offline agent comes back on what it last ran on (#2312): the engine restores it, not the form's pick.
+      const start: ModelChoice = pick.restore
+        ? { profile: "default", provider: "", model: "", effort: "" }
+        : await startChoiceFor(folder);
       const session = await api.createSession({
+        restore_pick: pick.restore || undefined,
         profile: start.profile || "default",
         // Pin what New Session shows. "default" is only a placeholder until
         // such a bundle exists (the first daemon start seeds it).
@@ -1302,6 +1306,17 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             retrying: false,
           }),
         );
+      }
+      if (session.pick_restore?.error) {
+        // Say so rather than leave the agent on a default it was not picked for (#2312); Try Again re-applies the pick.
+        const lost = session.pick_restore;
+        setPickFailure({
+          sessionId: session.session_id,
+          pick: { profile: lost.profile, provider: session.provider ?? "", model: lost.model, effort: lost.effort },
+          reason: lost.error ?? "",
+          ran: runningKey(session),
+          retrying: false,
+        });
       }
       // The session list must hold the new chat before it becomes the active one.
       await loadSessions();
@@ -1331,6 +1346,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       identity,
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
+      restore: true,
     });
   };
 

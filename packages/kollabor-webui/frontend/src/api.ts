@@ -15,6 +15,8 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
+  pick_restore?: { profile: string; model: string; effort: string; error?: string };
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
   halted?: string;
   harness?: string;

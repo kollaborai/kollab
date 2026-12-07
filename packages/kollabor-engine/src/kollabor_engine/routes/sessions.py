@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 
-from .. import hidden_agents, sidebar_order
+from .. import agent_models, hidden_agents, sidebar_order
 from ..daemon_pool import get_daemon_pool
 from ..folders import hub_folder
 from ..history_paging import (
@@ -198,6 +198,9 @@ class CreateSessionRequest(BaseModel):
     profile: Optional[str] = None
     agent: Optional[str] = None
     identity: Optional[str] = None
+    # Start the agent on the model and effort last picked for it (#2312). The reply's
+    # ``pick_restore`` says what was asked and, when it did not apply, why.
+    restore_pick: bool = False
     system_prompt: Optional[str] = None
     # Instructions for this agent from whoever launched it (a team seat: role,
     # reporting chain). The daemon adds them to its hub context
@@ -554,9 +557,49 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
         logger.info("Session %s created", session_id)
         remember_workspace(getattr(session, "workspace", None))
-        return session.to_dict()
+        restore = await _restore_pick(session) if body.restore_pick else None
+        return {**session.to_dict(), **({"pick_restore": restore} if restore else {})}
     finally:
         _release_session_id(session_id)
+
+
+def remember_pick(session: Any) -> None:
+    """Keep what a session now runs as its agent's last pick (#2312). Call after an explicit pick only."""
+    identity = getattr(getattr(session, "daemon", None), "identity", "") or session.requested_identity
+    profile = session.profile
+    agent_models.remember(
+        identity or "",
+        session.workspace,
+        getattr(profile, "name", "") or "",
+        getattr(profile, "model", "") or "",
+        getattr(profile, "effort", "") or "",
+    )
+
+
+async def _restore_pick(session: Any) -> Optional[Dict[str, str]]:
+    """Put a started agent back on its last pick. None: it never had one; else the pick, plus ``error``
+    when it did not apply, so the client says so instead of the agent quietly running a default."""
+    identity = getattr(getattr(session, "daemon", None), "identity", "") or session.requested_identity
+    pick = agent_models.recall(identity or "", session.workspace)
+    if pick is None:
+        return None
+    try:
+        snapshot = await session.state.set_active_profile(
+            pick["profile"], model=pick["model"] or None, effort=pick["effort"]
+        )
+    except Exception as exc:
+        return {**pick, "error": str(exc) or f"Profile '{pick['profile']}' is no longer available."}
+    apply_profile_mirror(
+        session,
+        getattr(snapshot, "name", None) or pick["profile"],
+        _live_model(snapshot, pick["model"] or None),
+        getattr(snapshot, "effort", None),
+        snapshot=snapshot,
+    )
+    now = (_live_model(snapshot) or "", getattr(snapshot, "effort", "") or "")
+    if (pick["model"] and now[0] != pick["model"]) or now[1] != pick["effort"]:
+        return {**pick, "error": f"{pick['profile']} kept {' · '.join(x for x in now if x) or 'its default'}."}
+    return pick
 
 
 def _replacing_agent(session: Any) -> bool:
@@ -1269,6 +1312,7 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         snapshot=snapshot,
     )
 
+    remember_pick(session)
     result = getattr(snapshot, "to_dict", None)
     return {
         "ok": True,
