@@ -59,6 +59,13 @@ export type Routine = {
   dual?: boolean;
   /** False hides the laptop's own typing hands, for a routine that draws its own (a jabbing finger, a mug). */
   keyHands?: boolean;
+  /**
+   * True when it draws the gem's hands (hand, rimHand): a gem whose hands are
+   * already full (a phone held up) never picks it, and the laptop's typing
+   * hands step aside on the frames it draws them, so a gem never shows more
+   * than two hands.
+   */
+  hands?: boolean;
   body?: (c: RoutineClock) => RoutineMoves;
   eyes?: (c: RoutineClock) => EyeMix | null;
   mouth?: (c: RoutineClock) => MouthPose | null;
@@ -100,19 +107,39 @@ export const hash01 = (n: number) => {
 /** Seconds a Done routine lasts (gem-animation.ts DANCE). */
 export const DONE_SPAN = 1.8;
 
-/** An oval hand at (x, y), a lighter tint of the gem. */
-export function hand(f: FaceFrame, x: number, y: number, angle = 0) {
+/** The gem's color mixed toward white (k > 0) or black (k < 0), as a CSS color. */
+export function tint(f: FaceFrame, k: number, alpha = 1) {
+  const [r, g, b] = f.rgb;
+  const to = k > 0 ? 255 : 10;
+  const a = Math.abs(k);
+  return `rgba(${Math.round(r + (to - r) * a)},${Math.round(g + (to - g) * a)},${Math.round(b + (to - b) * a)},${alpha})`;
+}
+
+/** An oval hand at (x, y), a lighter tint of the gem; `size` scales it. */
+export function hand(f: FaceFrame, x: number, y: number, angle = 0, size = 1) {
   const { ctx } = f;
   const s = f.box.s;
   const [r, g, b] = f.rgb;
+  if (f.hands) f.hands.drawn += 1;
   // Lighter than the body with a dark rim, so a hand reads against its own fur or facets.
   ctx.fillStyle = `rgb(${Math.round(r + (255 - r) * 0.38)},${Math.round(g + (255 - g) * 0.38)},${Math.round(b + (255 - b) * 0.38)})`;
   ctx.strokeStyle = "rgba(10,12,20,0.6)";
   ctx.lineWidth = Math.max(0.8, s * 0.006);
   ctx.beginPath();
-  ctx.ellipse(x, y, s * 0.042, s * 0.027, angle, 0, TAU);
+  ctx.ellipse(x, y, s * 0.042 * size, s * 0.027 * size, angle, 0, TAU);
   ctx.fill();
   ctx.stroke();
+}
+
+/** A hand with a pale rim, so it still reads where it crosses the gem's own body. */
+export function rimHand(f: FaceFrame, x: number, y: number, angle = 0) {
+  const s = f.box.s;
+  f.ctx.strokeStyle = "rgba(255,255,255,0.8)";
+  f.ctx.lineWidth = Math.max(1.5, s * 0.018);
+  f.ctx.beginPath();
+  f.ctx.ellipse(x, y, s * 0.042, s * 0.027, angle, 0, TAU);
+  f.ctx.stroke();
+  hand(f, x, y, angle);
 }
 
 /** A glyph or emoji-free symbol in a pale ink with a dark edge, readable on a dark page and a light one. */

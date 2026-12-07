@@ -1,26 +1,5 @@
 import type { FaceFrame } from "../gem-face";
-import { TAU, bump, enter, glyph, hash01, smooth, type Routine } from "./kit";
-
-/** The gem's color mixed toward white (k > 0) or black (k < 0), as a CSS color. */
-function tint(f: FaceFrame, k: number, alpha = 1) {
-  const [r, g, b] = f.rgb;
-  const to = k > 0 ? 255 : 10;
-  const a = Math.abs(k);
-  return `rgba(${Math.round(r + (to - r) * a)},${Math.round(g + (to - g) * a)},${Math.round(b + (to - b) * a)},${alpha})`;
-}
-
-/** A hand lighter than the gem with a dark rim, so it reads against its own body and its fur. */
-function hand(f: FaceFrame, x: number, y: number, angle = 0, size = 1) {
-  const { ctx } = f;
-  const s = f.box.s;
-  ctx.fillStyle = tint(f, 0.35);
-  ctx.strokeStyle = "rgba(0,0,0,0.5)";
-  ctx.lineWidth = Math.max(0.9, s * 0.008);
-  ctx.beginPath();
-  ctx.ellipse(x, y, s * 0.046 * size, s * 0.03 * size, angle, 0, TAU);
-  ctx.fill();
-  ctx.stroke();
-}
+import { TAU, bump, enter, glyph, hand, hash01, smooth, tint, type Routine } from "./kit";
 
 /** A soft edge every drawn prop shares, so it reads on a dark page and a light one. */
 function edge(f: FaceFrame) {
@@ -43,6 +22,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   { id: "classic", label: "Classic", idea: "Smiling eyes, the mouth keeps time with the words." },
   {
     id: "hand-talker",
+    hands: true,
     label: "Hand Talker",
     idea: "Chops emphatically, pauses deadpan, then gestures wildly.",
     body: ({ u, seed }) => { const c = (u + seed) % 3.6; const wild = bump(c, 1.7, 3.4); return { roll: (0.04 * Math.sin(u * 4) + 0.22 * Math.sin(u * 12) * wild) * enter(u), squash: 0.09 * wild * Math.sin(u * 12), lift: 0.04 * wild * Math.abs(Math.sin(u * 12)) }; },
@@ -60,6 +40,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "megaphone",
+    hands: true,
     label: "Megaphone",
     idea: "Shouts through a megaphone; sound rings out of the bell.",
     body: ({ u }) => ({ roll: -0.06 * enter(u), pitch: -0.05 * enter(u), slide: 0.02 * Math.sin(u * 9) * enter(u) }),
@@ -118,6 +99,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "phone-call",
+    hands: true,
     label: "Phone Call",
     idea: "Paces on a call, freezes to listen, then recoils in disbelief.",
     body: ({ u, seed }) => {
@@ -157,6 +139,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "storyteller",
+    hands: true,
     label: "Storyteller",
     idea: "Wide eyes, one big sweep of the arm across the scene, leaning in.",
     eyes: () => [0.3, 0.7, 0, 0],
@@ -196,6 +179,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "presenter",
+    hands: true,
     label: "Presenter",
     idea: "Turned to a little chart board, tapping each bar with a pointer.",
     body: ({ u }) => ({ spin: -0.35 * enter(u), slide: 0.06 * enter(u) }),
@@ -295,6 +279,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "whisper",
+    hands: true,
     label: "Whisper",
     idea: "Leans aside with a hand cupped at its mouth, a secret drifting out.",
     body: ({ u }) => ({ slide: 0.07 * enter(u, 0.8), roll: -0.16 * enter(u, 0.8), spin: 0.3 * enter(u, 0.8), pitch: 0.04 }),
@@ -342,6 +327,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "finger-count",
+    hands: true,
     label: "Finger Count",
     idea: "Counts its points off on its fingers: one, two, three.",
     body: ({ u }) => ({ pitch: 0.07 * bump(u % 1.1, 0, 0.35), roll: 0.05 * enter(u) }),
@@ -375,6 +361,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "singer",
+    hands: true,
     label: "Singer",
     idea: "Eyes shut, swaying with a mic, notes floating up.",
     eyes: () => [0.1, 0, 0.9, 0],
@@ -411,7 +398,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
     },
   },
   {
-    id: "breathless", label: "Breathless", idea: "Chatters faster, freezes, then gasps for air.",
+    id: "breathless", hands: true, label: "Breathless", idea: "Chatters faster, freezes, then gasps for air.",
     body: ({ u, seed }) => { const c = (u + seed) % 4; const gasp = bump(c, 2.5, 3.7); return { lift: 0.045 * Math.abs(Math.sin(u * 14)) * bump(c, 0, 2.2), squash: 0.1 * gasp, pitch: 0.15 * gasp, roll: 0.04 * Math.sin(u * 15) * gasp }; },
     eyes: ({ u, seed }) => (u + seed) % 4 > 2.4 ? [0, 1, 0, 0] : [0.4, 0.6, 0, 0],
     mouth: ({ u, seed }) => { const c = (u + seed) % 4; return { mix: [0, 0, 1, 0, 0], open: c > 2.4 ? 0.9 * bump(c, 2.4, 3.9) : 0.25 + 0.5 * Math.abs(Math.sin(u * 18)) }; },
@@ -419,7 +406,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
     fx: (f, { u, seed }) => { const c = (u + seed) % 4; if (f.box.s >= 40 && c > 2.4) glyph(f, "!", f.box.x + 0.88 * f.box.s, f.box.y + 0.18 * f.box.s, 0.16, bump(c, 2.4, 3.6), "#ffc021"); },
   },
   {
-    id: "feedback", label: "Mic Feedback", idea: "Microphone squeals; the speaker freezes and flinches.",
+    id: "feedback", hands: true, label: "Mic Feedback", idea: "Microphone squeals; the speaker freezes and flinches.",
     body: ({ u, seed }) => { const c = (u + seed) % 4; const k = bump(c, 2, 3.2); return { roll: -0.25 * k + 0.06 * Math.sin(u * 25) * k, squash: 0.12 * k, slide: -0.08 * k }; },
     eyes: ({ u, seed }) => (u + seed) % 4 > 2 && (u + seed) % 4 < 3.2 ? [0, 0, 0, 1] : [0, 1, 0, 0],
     mouth: ({ u, seed }) => ({ mix: [0, 0, 1, 0, 0], open: 0.25 + 0.55 * bump((u + seed) % 4, 2, 3.2) }),
@@ -427,13 +414,13 @@ export const TALKING_ROUTINES: readonly Routine[] = [
     fx: (f, { u, seed }) => { const k = bump((u + seed) % 4, 2, 3.2); if (f.box.s < 40 || k < 0.02) return; const { ctx, box } = f; ctx.strokeStyle = `rgba(255,192,33,${k})`; ctx.lineWidth = Math.max(1, box.s * 0.018); ctx.beginPath(); for (let i = 0; i < 7; i++) { const x = box.x + (0.7 + i * 0.06) * box.s; const y = box.y + (0.25 + (i % 2) * 0.1) * box.s; if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); } ctx.stroke(); },
   },
   {
-    id: "monologue", label: "Sky Monologue", idea: "Declares a grand speech to the sky with a theatrical flourish.",
+    id: "monologue", hands: true, label: "Sky Monologue", idea: "Declares a grand speech to the sky with a theatrical flourish.",
     body: ({ u, seed }) => { const k = bump((u + seed) % 4.5, 0.2, 4.2) * enter(u); return { pitch: -0.18 * k, roll: 0.16 * k * Math.sin(u * 1.5), lift: 0.04 * k }; },
     gaze: () => ({ x: 0, y: -1 }), eyes: () => [0, 0, 1, 0],
     held: (f, { u, seed }) => { const s = f.box.s; const k = bump((u + seed) % 4.5, 0.2, 4.2); for (const side of [-1, 1]) hand(f, side * (0.34 + 0.16 * k) * s, (0.3 - 0.48 * k) * s, side * 0.8); },
   },
   {
-    id: "sock-puppet", label: "Sock Puppet", idea: "A tiny puppet interrupts and argues with its owner.",
+    id: "sock-puppet", hands: true, label: "Sock Puppet", idea: "A tiny puppet interrupts and argues with its owner.",
     body: ({ u, seed }) => ({ roll: 0.12 * Math.sin((u + seed) * 2) * enter(u), pitch: 0.05 * Math.sin(u * 4) }),
     gaze: () => ({ x: 0.9, y: 0 }),
     held: (f, { u }) => { const { ctx, box } = f; const s = box.s; const x = 0.4 * s; const y = (0.02 + 0.035 * Math.sin(u * 7)) * s; ctx.fillStyle = "#e3e4e7"; edge(f); ctx.beginPath(); ctx.ellipse(x, y, 0.085 * s, 0.12 * s, -0.2, 0, TAU); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#34363d"; ctx.beginPath(); ctx.arc(x - 0.025 * s, y - 0.035 * s, 0.01 * s, 0, TAU); ctx.arc(x + 0.025 * s, y - 0.035 * s, 0.01 * s, 0, TAU); ctx.fill(); ctx.lineWidth = Math.max(1, s * 0.01); ctx.beginPath(); ctx.moveTo(x - 0.035 * s, y + 0.03 * s); ctx.lineTo(x + 0.035 * s, y + (0.03 + 0.025 * Math.sin(u * 9)) * s); ctx.stroke(); hand(f, x, y + 0.14 * s, -0.8); },
@@ -445,7 +432,7 @@ export const TALKING_ROUTINES: readonly Routine[] = [
     fx: (f, { u, seed }) => { if (f.box.s < 40) return; const { ctx, box } = f; const s = box.s; const c = (u + seed) % 3.6; for (const [x, y, w, k] of [[0.83, 0.18, 0.3, bump(c, 0.1, 3.3)], [0.18, 0.13, 0.19, bump(c, 1.4, 3.3)]]) { if (k < 0.02) continue; ctx.save(); ctx.globalAlpha *= k; ctx.fillStyle = "#ffffff"; edge(f); ctx.beginPath(); ctx.roundRect(box.x + (x - w / 2) * s, box.y + y * s, w * s, 0.12 * s, 0.05 * s); ctx.fill(); ctx.stroke(); ctx.restore(); glyph(f, w > 0.2 ? "..." : "!", box.x + x * s, box.y + (y + 0.07) * s, 0.09, k, "#4a4d55"); } },
   },
   {
-    id: "gesture-spin", label: "Gesture Spin", idea: "Talks with its hands so wildly that it spins around.",
+    id: "gesture-spin", hands: true, label: "Gesture Spin", idea: "Talks with its hands so wildly that it spins around.",
     body: ({ u, seed }) => { const c = (u + seed) % 4; const k = enter(u); return { spin: TAU * smooth((c - 1.6) / 1.2), roll: 0.18 * Math.sin(u * 13) * bump(c, 1.1, 3.1) * k, squash: 0.1 * Math.sin(u * 13) * bump(c, 1.1, 3.1), lift: 0.04 * bump(c, 1.6, 2.8) }; },
     held: (f, { u }) => { const s = f.box.s; for (const side of [-1, 1]) hand(f, side * (0.42 + 0.06 * Math.sin(u * 12)) * s, (0.12 + 0.18 * Math.cos(u * 12 + side)) * s, side * u * 5); },
   },

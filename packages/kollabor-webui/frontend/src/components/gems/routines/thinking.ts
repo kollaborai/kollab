@@ -40,6 +40,7 @@ export const THINKING_ROUTINES: readonly Routine[] = [
   { id: "classic", label: "Classic", idea: "Thought bubble, rolls its head and nods along." },
   {
     id: "chin-stroke",
+    hands: true,
     label: "Chin Stroke",
     idea: "Hand on its chin, slow nods, eyes up and to the left.",
     gaze: () => ({ x: -0.6, y: -0.75 }),
@@ -207,6 +208,7 @@ export const THINKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "head-scratch",
+    hands: true,
     label: "Head Scratch",
     idea: "Scratches the side of its head, squinting with a puzzled tilt.",
     bubble: false,
@@ -238,6 +240,7 @@ export const THINKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "temple-tap",
+    hands: true,
     label: "Temple Tap",
     idea: "Eyes shut, taps a finger on its temple: hmm, hmm.",
     bubble: false,
@@ -345,6 +348,7 @@ export const THINKING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "eureka",
+    hands: true,
     label: "Eureka",
     idea: "Muses quietly, then jolts up with a raised finger and a bright \"!\".",
     bubble: false,

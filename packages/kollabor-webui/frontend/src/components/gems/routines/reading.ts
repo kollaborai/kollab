@@ -1,6 +1,6 @@
 import { BLACK, eyeGap, mix, rgba, star, type FaceFrame } from "../gem-face";
-import { desk as laptop, lid, rimHand } from "./busy";
-import { bump, clamp01, enter, glyph, hand, hash01, smooth, type Routine } from "./kit";
+import { desk as laptop, lid } from "./busy";
+import { bump, clamp01, enter, glyph, hand, hash01, rimHand, smooth, type Routine } from "./kit";
 
 const PAPER = "#f4efe2";
 const INK = "rgba(70,66,60,0.55)";
@@ -94,6 +94,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   { id: "classic", label: "Classic", idea: "Face up close to the laptop, nodding along line by line." },
   {
     id: "book",
+    hands: true,
     label: "Book",
     idea: "Holds an open book, eyes running down the lines, turning a page every few seconds.",
     laptop: false,
@@ -113,6 +114,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "scroll",
+    hands: true,
     label: "Scroll",
     idea: "Unrolls a long parchment scroll, eyes scanning down as it opens, then rolls it up.",
     laptop: false,
@@ -154,6 +156,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "newspaper",
+    hands: true,
     label: "Newspaper",
     idea: "Hides behind a big newspaper, lowers it to peek over the top, then hides again.",
     laptop: false,
@@ -222,6 +225,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "glasses-push",
+    hands: true,
     label: "Glasses Push",
     idea: "Pushes its glasses up its nose with one finger, then leans in closer.",
     body: ({ u, seed }) => {
@@ -245,6 +249,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "finger-trace",
+    hands: true,
     label: "Finger Trace",
     idea: "Follows each line on the screen with a finger, lips moving as it reads.",
     body: ({ u }) => ({ pitch: 0.03 * bump(u % 0.8, 0.5, 0.8) }),
@@ -269,6 +274,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "highlighter",
+    hands: true,
     label: "Highlighter",
     idea: "Runs a highlighter down the screen; the marked lines float off glowing yellow.",
     mouth: () => ({ mix: [0.6, 0, 0, 0.4, 0], open: 0 }),
@@ -310,6 +316,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "tablet",
+    hands: true,
     label: "Tablet",
     idea: "Holds a tablet, scrolling with its thumb and swiping to the next page.",
     laptop: false,
@@ -381,6 +388,7 @@ export const READING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "book-stack",
+    hands: true,
     label: "Book Stack",
     idea: "Takes a book off one pile, reads it, and adds it to the finished pile.",
     laptop: false,
@@ -446,7 +454,7 @@ export const READING_ROUTINES: readonly Routine[] = [
     },
   },
   {
-    id: "plot-twist", label: "Plot Twist", idea: "Reads calmly, freezes, then gasps at the twist.", laptop: false, replace: true,
+    id: "plot-twist", hands: true, label: "Plot Twist", idea: "Reads calmly, freezes, then gasps at the twist.", laptop: false, replace: true,
     body: ({ u }) => { const shock = bump(u % 6, 2.8, 5.3); return { pitch: 0.08 - 0.18 * shock, lift: 0.08 * shock, squash: -0.12 * shock, roll: 0.07 * shock * Math.sin(u * 18) }; },
     eyes: ({ u }) => u % 6 > 2.8 && u % 6 < 5.3 ? [0, 1, 0, 0] : [0.8, 0.2, 0, 0],
     mouth: ({ u }) => u % 6 > 2.8 && u % 6 < 5.3 ? { mix: [0, 0, 1, 0, 0], open: 0.8 } : { mix: [0, 0, 0, 1, 0], open: 0 },
@@ -454,7 +462,7 @@ export const READING_ROUTINES: readonly Routine[] = [
     fx: (f, c) => { const k = bump(c.u % 6, 2.8, 4.6); if (k > 0 && f.box.s >= 40) glyph(f, "!", f.box.x + 0.8 * f.box.s, f.box.y + 0.1 * f.box.s, 0.17, k, "#ffc021"); },
   },
   {
-    id: "upside-down", label: "Upside Down", idea: "Reads a book upside down, pauses, then turns it over.", laptop: false, replace: true,
+    id: "upside-down", hands: true, label: "Upside Down", idea: "Reads a book upside down, pauses, then turns it over.", laptop: false, replace: true,
     body: ({ u }) => ({ roll: 0.12 * Math.sin(u * 1.2) * (1 - smooth(((u % 6) - 2.6) / 0.5)), pitch: 0.08 }),
     eyes: ({ u }) => u % 6 > 2.5 && u % 6 < 3.5 ? [0, 1, 0, 0] : null,
     held: (f, { u }) => { const s = f.box.s; const t = u % 6; growIn(f, u); f.ctx.save(); f.ctx.translate(0, 0.27 * s); f.ctx.rotate(Math.PI * (1 - smooth((t - 3) / 0.55))); openBook(f, 0, 0, 0.25 * s, 0.2 * s, 0); f.ctx.restore(); hand(f, -0.28 * s, 0.3 * s); hand(f, 0.28 * s, 0.3 * s); },
@@ -467,7 +475,7 @@ export const READING_ROUTINES: readonly Routine[] = [
     fx: (f, c) => { const k = bump(c.u % 6, 3, 4.5); if (k > 0 && f.box.s >= 40) { const at = lid(f, c, 0.5); glyph(f, "*", at.x, at.y, 0.14, k); } },
   },
   {
-    id: "page-lick", label: "Page Lick", idea: "Licks a finger with ceremony, then turns a page.", laptop: false, replace: true,
+    id: "page-lick", hands: true, label: "Page Lick", idea: "Licks a finger with ceremony, then turns a page.", laptop: false, replace: true,
     body: ({ u }) => ({ pitch: 0.07, roll: 0.05 * bump(u % 5, 1.5, 3.3) }),
     eyes: ({ u }) => u % 5 > 1.5 && u % 5 < 2.6 ? [0, 0, 1, 0] : null,
     mouth: ({ u }) => u % 5 > 1.5 && u % 5 < 2.6 ? { mix: [0, 0, 1, 0, 0], open: 0.2 } : null,

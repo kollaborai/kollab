@@ -49,3 +49,19 @@ describe("gem routine shuffle", () => {
     expect(ROUTINES.error.some((r) => r.id === "pound-it" && r.laptop === true)).toBe(true);
   });
 });
+
+describe("a routine's hands count on its frame (#2326)", () => {
+  it("hand and rimHand each add to the frame's tally, so the laptop's typing hands can step aside", async () => {
+    const { hand, rimHand } = await import("../src/components/gems/routines/kit");
+    const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+      get: (s, k) => (k in s ? s[k] : () => undefined),
+      set: (s, k, v) => ((s[k] = v), true),
+    });
+    const hands = { drawn: 0 };
+    const f = { ctx, box: { x: 0, y: 0, s: 100 }, rgb: [120, 80, 200], hands } as never;
+    hand(f, 0, 0);
+    expect(hands.drawn).toBe(1);
+    rimHand(f, 0, 0);
+    expect(hands.drawn).toBe(2);
+  });
+});

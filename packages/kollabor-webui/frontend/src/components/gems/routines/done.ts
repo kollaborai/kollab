@@ -1,32 +1,11 @@
 import { star, type FaceFrame } from "../gem-face";
-import { DONE_SPAN, TAU, bump, envelope, hash01, smooth, type Routine } from "./kit";
+import { DONE_SPAN, TAU, bump, envelope, hand, hash01, smooth, tint, type Routine } from "./kit";
 
 /** How far through the celebration, 0..1, or null once it is over (Gem Lab's rest between loops). */
 const at = (u: number) => {
   const p = u / DONE_SPAN;
   return p >= 0 && p < 1 ? p : null;
 };
-
-/** The gem's color mixed toward white (k > 0) or black (k < 0), as a CSS color. */
-function tint(f: FaceFrame, k: number, alpha = 1) {
-  const [r, g, b] = f.rgb;
-  const to = k > 0 ? 255 : 10;
-  const a = Math.abs(k);
-  return `rgba(${Math.round(r + (to - r) * a)},${Math.round(g + (to - g) * a)},${Math.round(b + (to - b) * a)},${alpha})`;
-}
-
-/** A hand lighter than the gem with a dark rim, so it reads against its own body and its fur. */
-function hand(f: FaceFrame, x: number, y: number, angle = 0, size = 1) {
-  const { ctx } = f;
-  const s = f.box.s;
-  ctx.fillStyle = tint(f, 0.35);
-  ctx.strokeStyle = "rgba(0,0,0,0.5)";
-  ctx.lineWidth = Math.max(0.9, s * 0.008);
-  ctx.beginPath();
-  ctx.ellipse(x, y, s * 0.046 * size, s * 0.03 * size, angle, 0, TAU);
-  ctx.fill();
-  ctx.stroke();
-}
 
 /** A burst of star sparkles round (x, y), `k` 0..1 through it. */
 function burst(f: FaceFrame, x: number, y: number, k: number, reach: number, colors: readonly string[], count = 8) {
@@ -51,6 +30,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
   { id: "classic", label: "Classic", idea: "Four bounces, a sway each way, one spin, notes rising." },
   {
     id: "victory-jump",
+    hands: true,
     label: "Victory Jump",
     idea: "Crouches, waits, leaps and wobbles on the landing.",
     replace: true,
@@ -82,6 +62,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
   },
   {
     id: "spin-and-pose",
+    hands: true,
     label: "Spin and Pose",
     idea: "Twirl, dramatic pose, then an overbalanced wobble.",
     replace: true,
@@ -127,6 +108,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
   },
   {
     id: "confetti",
+    hands: true,
     label: "Confetti",
     idea: "Pops a party popper; confetti flies up and flutters down over it.",
     replace: true,
@@ -204,6 +186,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
   },
   {
     id: "fist-pump",
+    hands: true,
     label: "Fist Pump",
     idea: "Two pumps, a beat of restraint, then one oversized victory pump.",
     replace: true,
@@ -274,6 +257,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
   },
   {
     id: "trophy",
+    hands: true,
     label: "Trophy",
     idea: "Hoists a gold trophy overhead and looks up at it, glinting.",
     replace: true,
@@ -379,6 +363,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
   },
   {
     id: "thumbs-up",
+    hands: true,
     label: "Thumbs Up",
     idea: "A thumbs up and a nod, while a gold check pops up by its head.",
     replace: true,
@@ -448,6 +433,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
   },
   {
     id: "dust-off",
+    hands: true,
     label: "Dust Off",
     idea: "Two brisk claps, dust puffing off its hands, then a satisfied nod.",
     replace: true,
@@ -569,7 +555,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
     eyes: ({ u }) => at(u) === null ? null : HAPPY,
   },
   {
-    id: "slow-victory", label: "Slow Victory", idea: "A slow heroic rise, a long triumphant hold, and a gentle landing.", replace: true, quiet: true,
+    id: "slow-victory", hands: true, label: "Slow Victory", idea: "A slow heroic rise, a long triumphant hold, and a gentle landing.", replace: true, quiet: true,
     body: ({ u }) => { const p = at(u); if (p === null) return {}; const k = smooth(p / 0.42) * (1 - smooth((p - 0.7) / 0.3)); return { lift: 0.13 * k, squash: -0.06 * k, pitch: -0.12 * k }; },
     eyes: ({ u }) => at(u) === null ? null : HAPPY,
     held: (f, { u }) => { const p = at(u); if (p === null) return; const k = smooth(p / 0.42) * (1 - smooth((p - 0.7) / 0.3)); for (const side of [-1, 1]) hand(f, side * (0.35 + 0.08 * k) * f.box.s, (0.3 - 0.58 * k) * f.box.s, side * k); },
@@ -581,7 +567,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
     fx: (f, { u }) => { const p = at(u); if (p === null) return; const { ctx, box } = f; const s = box.s; const drop = smooth((p - 0.35) / 0.26); const x = box.x + 0.84 * s; const y = box.y + (0.55 + 0.32 * drop) * s; ctx.save(); ctx.globalAlpha *= envelope(p); ctx.strokeStyle = "#d9dce3"; ctx.lineWidth = Math.max(2, 0.035 * s); ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 0.045 * s, y - 0.08 * s); ctx.stroke(); ctx.fillStyle = "#999da5"; ctx.beginPath(); ctx.arc(x + 0.045 * s, y - 0.08 * s, 0.035 * s, 0, TAU); ctx.fill(); if (s >= 40) burst(f, x, y, (p - 0.59) / 0.3, 0.15, ["#ffffff", "#ffc021"], 6); ctx.restore(); },
   },
   {
-    id: "air-bump", label: "Air Bump", idea: "Charges for a chest bump, hits empty air, then wobbles back.", replace: true, quiet: true,
+    id: "air-bump", hands: true, label: "Air Bump", idea: "Charges for a chest bump, hits empty air, then wobbles back.", replace: true, quiet: true,
     body: ({ u }) => { const p = at(u); if (p === null) return {}; const lunge = bump(p, 0.28, 0.66); const wobble = bump(p, 0.6, 0.98); return { slide: 0.16 * lunge, pitch: -0.18 * lunge + 0.1 * wobble, roll: 0.22 * Math.sin(p * 38) * wobble, squash: -0.08 * lunge + 0.12 * wobble }; },
     eyes: ({ u }) => { const p = at(u); return p === null ? null : p > 0.5 ? [0, 1, 0, 0] : HAPPY; },
     held: (f, { u }) => { const p = at(u); if (p === null) return; const k = envelope(p); for (const side of [-1, 1]) hand(f, side * (0.36 + 0.08 * k) * f.box.s, (0.3 - 0.18 * k) * f.box.s, side * 0.6); },
@@ -598,7 +584,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
     fx: (f, { u }) => { const p = at(u); if (p === null || f.box.s < 40) return; const k = bump(p, 0.58, 0.84); if (k > 0) { f.ctx.fillStyle = "#ffc021"; f.ctx.globalAlpha *= k; star(f.ctx, f.box.x + 0.9 * f.box.s, f.box.y + 0.24 * f.box.s, 0.06 * f.box.s * k); } },
   },
   {
-    id: "curtsy", label: "Tiny Curtsy", idea: "A tiny, overly formal bow with an extravagant flourish.", replace: true, quiet: true,
+    id: "curtsy", hands: true, label: "Tiny Curtsy", idea: "A tiny, overly formal bow with an extravagant flourish.", replace: true, quiet: true,
     body: ({ u }) => { const p = at(u); if (p === null) return {}; const k = bump(p, 0.18, 0.84); return { pitch: 0.18 * k, squash: 0.1 * k, roll: 0.08 * k }; },
     eyes: ({ u }) => { const p = at(u); return p === null ? null : p > 0.25 && p < 0.75 ? [0, 0, 0, 1] : HAPPY; },
     held: (f, { u }) => { const p = at(u); if (p === null) return; const k = bump(p, 0.1, 0.92); const s = f.box.s; hand(f, -0.38 * s, (0.3 - 0.16 * k) * s, 0.5); hand(f, (0.36 + 0.13 * k) * s, (0.3 - 0.28 * k) * s, -1.2 * k); },

@@ -67,6 +67,7 @@ export const STUCK_ROUTINES: readonly Routine[] = [
   },
   {
     id: "watch-check",
+    hands: true,
     label: "Watch Check",
     idea: "Lifts its wrist to check the time, then lets out a deflating sigh.",
     body: (c) => {
@@ -125,6 +126,7 @@ export const STUCK_ROUTINES: readonly Routine[] = [
   },
   {
     id: "wall-push",
+    hands: true,
     label: "Wall Push",
     idea: "Leans into an invisible wall with both hands, straining and sweating.",
     quiet: true,
@@ -262,6 +264,7 @@ export const STUCK_ROUTINES: readonly Routine[] = [
   },
   {
     id: "glass-knock",
+    hands: true,
     label: "Glass Knock",
     idea: "Knocks on an invisible pane: knock, knock, knock... hello?",
     quiet: true,
@@ -304,6 +307,7 @@ export const STUCK_ROUTINES: readonly Routine[] = [
   },
   {
     id: "hand-raised",
+    hands: true,
     label: "Hand Raised",
     idea: "Holds a hand up to be called on, waving it now and then.",
     body: (c) => {
@@ -408,13 +412,13 @@ export const STUCK_ROUTINES: readonly Routine[] = [
     },
   },
   {
-    id: "windmill", label: "Windmill", idea: "Loses balance, windmills wildly, then freezes in relief.", quiet: true, replace: true,
+    id: "windmill", hands: true, label: "Windmill", idea: "Loses balance, windmills wildly, then freezes in relief.", quiet: true, replace: true,
     body: (c) => {const p=loop(c,5.5); const lean=bump(p,.7,2.1); const wob=bump(p,2.1,4)*Math.sin((p-2.1)*12); const e=enter(c.u); return {roll:(.23*lean+.2*wob)*e,slide:(.1*lean+.08*wob)*e,lift:.035*Math.abs(wob)*e};},
     eyes: (c) => loop(c,5.5)>1.6&&loop(c,5.5)<4?[0,1,0,0]:null,
     held: (f,c) => {const p=loop(c,5.5); const a=bump(p,1.5,4)*enter(c.u); if(a<.01)return; const s=f.box.s; for(const side of [-1,1]) hand(f,side*s*(.32+.09*a*Math.cos(p*12)),s*(.18+.13*a*Math.sin(p*12+side)),p*12);},
   },
   {
-    id: "fly-swat", label: "Fly Swat", idea: "Tracks a pesky fly, swats, misses, and stares at it.", quiet: true, replace: true,
+    id: "fly-swat", hands: true, label: "Fly Swat", idea: "Tracks a pesky fly, swats, misses, and stares at it.", quiet: true, replace: true,
     body: (c) => {const p=loop(c,5); const swat=bump(p,2.3,2.65); const wob=bump(p,2.6,3.4)*Math.sin(p*20); const e=enter(c.u); return {roll:(-.18*swat+.1*wob)*e,slide:.1*swat*e,lift:.05*swat*e};},
     gaze: (c) => {const p=loop(c,5); return {x:.8*Math.cos(p*2),y:-.45+.25*Math.sin(p*2)};},
     held: (f,c) => {const p=loop(c,5); const hit=bump(p,2.2,2.7)*enter(c.u); if(hit>.01)hand(f,f.box.s*(.3+.18*hit),-f.box.s*(.05+.24*hit),-1);},

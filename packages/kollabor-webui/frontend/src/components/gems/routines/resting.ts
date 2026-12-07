@@ -69,6 +69,7 @@ export const RESTING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "yo-yo",
+    hands: true,
     label: "Yo-Yo",
     idea: "Flicks a yo-yo down and back, eyes following it.",
     gaze: ({ u }) => ({ x: 0.45, y: Math.sin(((u % 1.6) / 1.6) * Math.PI) * 1.2 - 0.2 }),
@@ -121,6 +122,7 @@ export const RESTING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "juggle",
+    hands: true,
     label: "Juggle",
     idea: "Juggles three little balls over its head, eyes on the highest one.",
     replace: true,
@@ -241,6 +243,7 @@ export const RESTING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "coffee-sip",
+    hands: true,
     label: "Coffee Sip",
     idea: "Holds a warm mug, takes a slow sip with eyes shut, sighs happily.",
     eyes: ({ u, seed }) => {
@@ -316,6 +319,7 @@ export const RESTING_ROUTINES: readonly Routine[] = [
   },
   {
     id: "paper-plane",
+    hands: true,
     label: "Paper Plane",
     idea: "Throws a paper plane that loops round its head and lands back in its hand.",
     gaze: ({ u }) => {

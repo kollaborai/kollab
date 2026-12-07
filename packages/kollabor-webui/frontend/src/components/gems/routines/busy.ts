@@ -1,5 +1,5 @@
 import { BLACK, WHITE, mix, rgba, star, type FaceFrame } from "../gem-face";
-import { TAU, bump, deskX, enter, glyph, hand, hash01, keycap, puff, smooth, type Routine, type RoutineClock } from "./kit";
+import { TAU, bump, deskX, enter, glyph, hand, hash01, keycap, puff, rimHand, smooth, type Routine, type RoutineClock } from "./kit";
 
 /**
  * Where the laptop is this frame (gem-props.ts drawProps): `X`/`Y` map box
@@ -22,17 +22,6 @@ export function lid(f: FaceFrame, c: RoutineClock, k: number) {
   const tx = hx + side * Math.sin(0.18) * s * 0.36;
   const ty = base - Math.cos(0.18) * s * 0.36;
   return { x: tx + (hx - tx) * k - side * s * 0.035, y: ty + (base - ty) * k };
-}
-
-/** A hand with a pale rim, so it still reads where it crosses the gem's own body. */
-export function rimHand(f: FaceFrame, x: number, y: number, angle = 0) {
-  const s = f.box.s;
-  f.ctx.strokeStyle = "rgba(255,255,255,0.8)";
-  f.ctx.lineWidth = Math.max(1.5, s * 0.018);
-  f.ctx.beginPath();
-  f.ctx.ellipse(x, y, s * 0.042, s * 0.027, angle, 0, TAU);
-  f.ctx.stroke();
-  hand(f, x, y, angle);
 }
 
 /** Typing of its own (for routines that replace the frenzy): leaned in, nodding onto the keys. */
@@ -75,6 +64,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   { id: "classic", label: "Classic", idea: "Nose to the screen, jerks back, then hammers the keys." },
   {
     id: "hunt-and-peck",
+    hands: true,
     keyHands: false,
     label: "Hunt And Peck",
     idea: "Hovers a finger over the keys, finds one, jabs it, hunts for the next.",
@@ -159,6 +149,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   },
   {
     id: "coffee-and-code",
+    hands: true,
     label: "Coffee And Code",
     idea: "Types a while, sits back for a slow sip of coffee, then back to it.",
     replace: true,
@@ -242,6 +233,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   },
   {
     id: "sticky-notes",
+    hands: true,
     label: "Sticky Notes",
     idea: "Stops mid-line to slap a sticky note on the screen, then another.",
     body: ({ u }) => {
@@ -293,6 +285,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   },
   {
     id: "bug-squash",
+    hands: true,
     label: "Bug Squash",
     idea: "A bug crawls across the keys; it squints, tracks it, and pounds it flat.",
     replace: true,
@@ -369,6 +362,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   },
   {
     id: "save-spam",
+    hands: true,
     label: "Save Spam",
     idea: "Types a burst, then taps save again and again, just to be sure.",
     replace: true,
@@ -396,6 +390,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   },
   {
     id: "knuckle-crack",
+    hands: true,
     label: "Knuckle Crack",
     idea: "Sits back, laces its fingers and cracks its knuckles, then dives back in.",
     replace: true,
@@ -430,6 +425,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   },
   {
     id: "lean-back",
+    hands: true,
     label: "Lean Back",
     idea: "Types a stretch, then leans way back with arms overhead and a yawn.",
     replace: true,
@@ -497,6 +493,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
   },
   {
     id: "super-mode",
+    hands: true,
     label: "Super Mode",
     idea: "Whips between two laptops faster and faster until they steam and spit keys, strikes a victory pose, then a falling key bonks it.",
     dual: true,
@@ -591,7 +588,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
     },
   },
   {
-    id: "dual-wield", label: "Dual Wield", idea: "Types on both laptops at once, checking each screen in turn.",
+    id: "dual-wield", hands: true, label: "Dual Wield", idea: "Types on both laptops at once, checking each screen in turn.",
     dual: true, keyHands: false, replace: true, deskSide: () => 0,
     body: ({ u }) => ({ roll: 0.09 * Math.sin(u * 4), pitch: 0.04 + 0.025 * Math.sin(u * 18), lift: 0.008 * Math.abs(Math.sin(u * 18)) }),
     gaze: ({ u }) => ({ x: Math.sin(u * 4) > 0 ? 0.9 : -0.9, y: 0.55 }),

@@ -399,6 +399,8 @@ export type FaceFrame = {
   dual?: number;
   /** False when a routine draws its own hands at the laptop. */
   keyHands?: boolean;
+  /** Hands a routine drew this frame (routines/kit.ts hand), shared by the frame's copies so the laptop can step aside. */
+  hands?: { drawn: number };
   /** Where a routine (gem-routines.ts) points the eyes, over the activity's own. */
   gaze?: { x: number; y: number };
   /** A routine set the eye mix: every eye style reads shut, happy and wide from it, not from the activity. */

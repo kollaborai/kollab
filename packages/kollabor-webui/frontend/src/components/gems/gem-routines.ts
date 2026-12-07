@@ -81,10 +81,14 @@ export const ROUTINES: Record<RoutineMode, readonly Routine[]> = {
   error: ERROR_ROUTINES,
 };
 
-/** A random routine of `mode` other than `last` (when there is another), each as likely as its weight. */
-export function pickRoutine(mode: RoutineMode, last: number, random = Math.random): number {
+/**
+ * A random routine of `mode` other than `last` (when there is another), each
+ * as likely as its weight. `handsFull` skips the routines that draw hands;
+ * Classic draws none, so it is always left.
+ */
+export function pickRoutine(mode: RoutineMode, last: number, random = Math.random, handsFull = false): number {
   const list = ROUTINES[mode];
-  const weights = list.map((r, i) => (i === last && list.length > 1 ? 0 : Math.max(0, r.weight ?? 1)));
+  const weights = list.map((r, i) => ((i === last && list.length > 1) || (handsFull && r.hands) ? 0 : Math.max(0, r.weight ?? 1)));
   let roll = random() * weights.reduce((a, b) => a + b, 0);
   for (let i = 0; i < list.length; i += 1) {
     roll -= weights[i];

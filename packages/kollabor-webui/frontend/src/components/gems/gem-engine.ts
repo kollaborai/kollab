@@ -167,6 +167,8 @@ type Avatar = {
   /** The working moves (frenzy, peer, ponder) as last drawn, and as they were when the activity changed, to blend from. */
   moves: Moves;
   carry: Moves;
+  /** The routine's fx drew hands last frame (they come after the laptop, so its typing hands go by this). */
+  fxHands: boolean;
   /** When the current stretch of work began. */
   busySince: number;
   /** When the dance after a long stretch of work started. */
@@ -714,6 +716,7 @@ class GemEngine {
       queuedAt: 0,
       moves: { ...NO_MOVES },
       carry: { ...NO_MOVES },
+      fxHands: false,
       busySince: now,
       danceAt: -Infinity,
       atDesk: false,
@@ -895,10 +898,13 @@ class GemEngine {
     const pin = avatar.props.routine;
     const count = ROUTINES[mode].length;
     const start = mode === "done" ? t - this.danceSince(avatar, t) : t;
-    const fresh = rt.mode !== mode || (mode === "done" ? Math.abs(rt.since - start) > 0.05 : pin == null && t >= rt.until);
+    // A tool already in hand (the phone held up while messaging): no routine that draws hands too.
+    const handsFull = HOLDS.has(avatar.activity);
+    const crowded = handsFull && rt.mode === mode && ROUTINES[mode][rt.index]?.hands;
+    const fresh = rt.mode !== mode || (mode === "done" ? Math.abs(rt.since - start) > 0.05 : pin == null && (t >= rt.until || crowded));
     if (fresh) {
       if (rt.mode === mode) avatar.carry = { ...avatar.moves };
-      rt.index = pin ?? pickRoutine(mode, rt.mode === mode ? rt.index : -1);
+      rt.index = pin ?? pickRoutine(mode, rt.mode === mode ? rt.index : -1, Math.random, handsFull);
       rt.mode = mode;
       rt.since = start;
       rt.until = t + routineSpan(mode, Math.random, rt.index);
@@ -1399,6 +1405,7 @@ class GemEngine {
       mouthOpen: avatar.mouthOpen,
       deskSide: avatar.side,
       dual: avatar.dual,
+      hands: { drawn: 0 },
       ...(avatar.play
         ? {
             gaze: avatar.play.r.gaze?.(avatar.play.c) ?? undefined,
@@ -1578,13 +1585,18 @@ class GemEngine {
       drawHeld({ ...local, activity: avatar.prev, since: 10, leave: away / 0.3 });
     }
     ctx.restore();
+    // A routine drawing its own hands (a mug, a jabbing finger) puts the laptop's typing hands away, frame by frame.
+    const hands = frame.hands ?? { drawn: 0 };
+    if (hands.drawn > 0 || avatar.fxHands) frame.keyHands = false;
     drawProps(frame);
     drawEffects(frame);
+    const before = hands.drawn;
     if (play?.r.fx) {
       ctx.save();
       play.r.fx(frame, play.c);
       ctx.restore();
     }
+    avatar.fxHands = hands.drawn > before;
     // What the last activity put around the gem fades out instead of vanishing.
     if (leaving && away < 0.4) drawActivityEffects({ ...frame, activity: avatar.prev, since: 10 }, 1 - away / 0.4);
     if (aura) this.auraFront(aura, avatar);
