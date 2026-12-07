@@ -6898,6 +6898,21 @@ class HubPlugin(BasePlugin):
         except Exception:
             pass
 
+    def _claim_vacant_coordinator(self) -> None:
+        """Take the coordinator role a folder's coordinator left (#2240).
+
+        Only hub start and leaving solo ran the election, so when the
+        coordinator exited the folder had none, and join codes were refused.
+        The lock decides: while another agent holds it, this changes nothing.
+        """
+        identity = self._identity
+        if self._solo or self._election is None or not identity or identity.is_coordinator:
+            return
+        if self._election.try_become_coordinator(identity):
+            identity.is_coordinator = True
+            self._election.update_identity(identity)
+            logger.info("hub: %s took the coordinator role", identity.identity)
+
     async def _heartbeat_loop(self, interval: float) -> None:
         """Periodically update presence and check for dead agents."""
         while True:
@@ -6950,6 +6965,8 @@ class HubPlugin(BasePlugin):
                     # manager's internal cache for sync callers.
                     await self._presence.discover_agents_async()
                     self._roster = self._presence.get_roster_summary()
+
+                    self._claim_vacant_coordinator()
 
                     # If coordinator, check for dead agents and clean up
                     if self._identity.is_coordinator:
