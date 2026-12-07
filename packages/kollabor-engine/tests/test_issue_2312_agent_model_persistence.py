@@ -78,3 +78,23 @@ async def test_model_the_daemon_will_not_run_is_reported():
     agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
     result = await sessions_route._restore_pick(session(FakeState({"openai-oauth": "m"}, kept_model="gpt-5.6-luna")))
     assert "kept" in result["error"] and "gpt-5.6-luna" in result["error"]
+
+
+def test_store_keeps_only_the_pick_never_endpoints_or_credentials():
+    import json
+
+    s = session(FakeState({"openai-oauth": "m"}))
+    s.profile.api_key, s.profile.base_url = "sk-secret", "https://example.invalid/v1"
+    sessions_route.remember_pick(s)
+    text = agent_models.store_path().read_text()
+    assert "sk-secret" not in text and "example.invalid" not in text
+    assert set(next(iter(json.loads(text).values()))) == {"profile", "model", "effort"}
+
+
+@pytest.mark.asyncio
+async def test_restore_never_saves_a_global_default():
+    agent_models.remember("lapis", "/w/one", "openai-oauth", "gpt-6-luna", "high")
+    state = FakeState({"openai-oauth": "m"})
+    await sessions_route._restore_pick(session(state))
+    # only the session's own switch: no persist flags, so config.json defaults stay as they were
+    assert all(len(call) == 3 for call in state.calls)
