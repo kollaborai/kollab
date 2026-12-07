@@ -123,16 +123,23 @@ class SectionInfoError(ValueError):
     """Unknown bundle or invalid section key."""
 
 
-def _section_title(content: str) -> str:
-    """First markdown heading or first non-empty line, truncated."""
+def _section_title(content: str, key: str = "") -> str:
+    """A leading markdown heading, else the key in Title Case, else the first line.
+
+    Bundled section files start with prompt text, not a name, so the key
+    ("01-session-context" -> "Session Context") names them in Settings (#2256).
+    """
     for line in content.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         if stripped.startswith("#"):
-            stripped = stripped.lstrip("#").strip()
-        return stripped[:80]
-    return ""
+            return stripped.lstrip("#").strip()[:80]
+        if not key:
+            return stripped[:80]
+        break
+    words = re.sub(r"^\d+-", "", key).replace("_", "-").split("-")
+    return " ".join(word.capitalize() for word in words if word)
 
 
 def _classify(content: str, source: Optional[Path]) -> str:
@@ -264,7 +271,7 @@ class PromptSectionWalker:
                     overridden=self.store.has_override(bundle, key),
                     tokens=count_tokens(content),
                     chars=len(content),
-                    title=_section_title(content),
+                    title=_section_title(content, key),
                     tags=[],
                     stable=stable,
                     stage=stage,
