@@ -32,6 +32,13 @@ try {
         hasTouch: size.mobile,
       }));
     }
+    // Start in an existing conversation: the top-anchor path only activates after a prior turn.
+    await publish(page, "row.upsert", row({
+      id: "input-prior-2035", kind: "input", role: "user", text: "Earlier question.", turnId: "turn-prior-2035",
+    }));
+    await publish(page, "row.upsert", row({
+      id: "reply-prior-2035", kind: "reply", role: "assistant", text: "Earlier answer.", turnId: "turn-prior-2035",
+    }));
     // A run starts: the user's message, then a reply that streams in one paragraph at a time.
     await publish(page, "row.upsert", row({
       id: "input-2035", kind: "input", role: "user", text: "Run this app locally.", turnId: "turn-2035", status: "running",
