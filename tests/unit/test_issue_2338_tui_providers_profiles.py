@@ -168,8 +168,10 @@ def test_rejected_provider_removal_does_not_partially_delete_profiles(monkeypatc
             return next((entry for entry in entries if entry.name == name), None)
 
         def delete(self, name):
+            if name == "Beta":
+                return False
             entries[:] = [entry for entry in entries if entry.name != name]
-            return name != "Beta"
+            return True
 
     config = SaveFailConfig(
         {
