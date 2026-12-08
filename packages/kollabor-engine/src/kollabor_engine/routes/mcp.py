@@ -8,6 +8,7 @@ Provides endpoints for:
 - Listing tools from connected servers
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -158,7 +159,7 @@ async def list_servers() -> Dict[str, Any]:
     Returns a read-only view of configured servers, NOT connection status.
     Connection status is per-session and available via GET /sessions/{id}/mcp
     """
-    config = _load_mcp_config()
+    config = await asyncio.to_thread(_load_mcp_config)
     servers = config.get("servers", {})
 
     enabled_count = sum(1 for s in servers.values() if s.get("enabled", True))
@@ -183,7 +184,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     # Validate command for safety
     _validate_command(body.command)
 
-    config = _load_mcp_config()
+    config = await asyncio.to_thread(_load_mcp_config)
     servers = config.get("servers", {})
 
     if body.name in servers:
@@ -211,7 +212,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     }
 
     config["servers"] = servers
-    _save_mcp_config(config)
+    await asyncio.to_thread(_save_mcp_config, config)
 
     return {
         "ok": True,
@@ -237,7 +238,7 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
     Raises:
         HTTPException 404: If server not found.
     """
-    config = _load_mcp_config()
+    config = await asyncio.to_thread(_load_mcp_config)
     servers = config.get("servers", {})
 
     if server_name not in servers:
@@ -251,7 +252,7 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
 
     del servers[server_name]
     config["servers"] = servers
-    _save_mcp_config(config)
+    await asyncio.to_thread(_save_mcp_config, config)
 
     return {
         "ok": True,
@@ -281,7 +282,7 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     # Validate command for safety
     _validate_command(body.command)
 
-    config = _load_mcp_config()
+    config = await asyncio.to_thread(_load_mcp_config)
     servers = config.get("servers", {})
 
     if server_name not in servers:
@@ -304,6 +305,6 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     }
 
     config["servers"] = servers
-    _save_mcp_config(config)
+    await asyncio.to_thread(_save_mcp_config, config)
 
     return {"ok": True, "name": server_name, "config": servers[server_name]}
