@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from kollabor_engine.routes import messages
 from kollabor_engine.session import EngineSession
+from test_assistant_route import _FakeSession, _state_ops
 
 
 @pytest.mark.asyncio
@@ -70,3 +71,53 @@ def test_handover_update_stores_the_fresh_snapshot_without_copying():
     messages._assistant_update_handover(session, "token", "claim", record)
 
     assert entry["record"] is record
+
+
+@pytest.mark.asyncio
+async def test_token_progress_does_not_rebuild_completed_turn_rows(monkeypatch):
+    session = _FakeSession([])
+    request_ids = []
+
+    async def send_message(content, *, request_id=None, **kwargs):
+        request_ids.append(request_id)
+        session._events.put_nowait(
+            {"type": "token", "text": "first", "request_ids": [request_id]}
+        )
+        if len(request_ids) == 1:
+            session._events.put_nowait(
+                {"type": "turn_complete", "request_ids": [request_id]}
+            )
+        else:
+            session._events.put_nowait(
+                {"type": "token", "text": "second", "request_ids": [request_id]}
+            )
+            session._events.put_nowait(
+                {"type": "turn_complete", "request_ids": [request_id]}
+            )
+        return {"accepted": True, "request_id": request_id}
+
+    session.send_message = send_message
+    monkeypatch.setattr(messages, "STREAM_PUBLISH_INTERVAL", 0)
+    original_turn_message = messages._assistant_turn_message
+    completed_row_builds = 0
+
+    def count_completed_row_builds(session_id, current_messages, turn):
+        nonlocal completed_row_builds
+        if request_ids and request_ids[0] in (turn.get("request_ids") or ()):
+            completed_row_builds += 1
+        return original_turn_message(session_id, current_messages, turn)
+
+    monkeypatch.setattr(
+        messages, "_assistant_turn_message", count_completed_row_builds
+    )
+    await _state_ops(
+        monkeypatch,
+        session,
+        [
+            {"type": "add-message", "content": "first"},
+            {"type": "add-message", "content": "second"},
+        ],
+        {"messages": []},
+    )
+
+    assert completed_row_builds <= 3
