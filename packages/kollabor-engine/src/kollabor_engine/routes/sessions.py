@@ -32,6 +32,7 @@ from ..history_paging import (
 from ..hub_bridge import HubBridge, network_daemons
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
+from ..plugin_agent_runs import plugin_names_by_pid
 from ..server import get_session_registry, open_named_session
 from ..session import INLINE_PROFILE, EngineSession
 from ..workspace_folder import folder_or_400
@@ -153,8 +154,11 @@ def _reserve_session_id(
 
     A generated name ends in a random token, so two members of one team launch
     should never draw the same; if they do, redraw. A requested ID is the
-    caller's to fix.
+    caller's to fix. An id with "@" names an agent on another computer: one
+    that did not open there is never made a local session (#2311).
     """
+    if requested_id and "@" in requested_id:
+        raise HTTPException(status_code=400, detail=f"{requested_id} is not an agent@computer name")
     with _session_reservation_lock:
         for _ in range(1 if requested_id else 20):
             session_id = requested_id or generate_session_name()
@@ -947,6 +951,10 @@ async def list_sessions():
     ]
     rows = sessions + discovered
     hidden_agents.stamp_instances(rows, found)
+    plugin_pids = plugin_names_by_pid(Path.home() / ".kollab")
+    for row in rows:
+        if row.get("daemon_pid") in plugin_pids:
+            row["plugin"] = plugin_pids[row["daemon_pid"]]
     order_state = sidebar_order.read_order_state()
     network = merge_view_and_memberships(
         _network_view(await _network_snapshot(registry))

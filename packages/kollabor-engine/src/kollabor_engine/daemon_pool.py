@@ -1126,6 +1126,7 @@ class DaemonPool:
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
         resume_conversation_id: Optional[str] = None,
+        base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
         """Start a daemon while serializing lifecycle changes for its session."""
         async with self._session_operation(session_id):
@@ -1143,6 +1144,7 @@ class DaemonPool:
                 stop_on_owner_exit=stop_on_owner_exit,
                 webui_owned=webui_owned,
                 resume_conversation_id=resume_conversation_id,
+                base_env=base_env,
             )
 
     async def _spawn(
@@ -1161,6 +1163,7 @@ class DaemonPool:
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
         resume_conversation_id: Optional[str] = None,
+        base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
         """Start a daemon and reserve its identity only while startup is pending."""
         existing = await self._live_handle(session_id)
@@ -1191,7 +1194,8 @@ class DaemonPool:
         if profile:
             argv += ["--llm", profile]
 
-        env = dict(os.environ)
+        # Plugin agent runs can supply a deliberately filtered environment.
+        env = dict(os.environ if base_env is None else base_env)
         if system_prompt:
             env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
         # Never inherit another agent's brief from the engine's environment.

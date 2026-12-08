@@ -194,6 +194,15 @@ async def _warm_model_choices() -> None:
 @asynccontextmanager
 async def _engine_lifespan(app: FastAPI):
     """Reown WebUI agents at startup; detach only those agents at shutdown."""
+    from kollabor_ai.jobs import migrate_legacy_keys
+    from kollabor_config.config_utils import get_global_config_path
+    from kollabor_config.service import ConfigService
+
+    config_path = get_global_config_path()
+    config = ConfigService(config_path, fast_mode=True, initialize=False)
+    config.reload()
+    migrate_legacy_keys(config, config_path)
+
     store = getattr(app.state, "handover_store", None)
     from .routes.sessions import set_handover_store
 
@@ -368,7 +377,9 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .phone_link import PhoneLink
 
     app.state.phone_link = PhoneLink(
-        app, port=port, open_phone_bridge=app.state.voice.open_phone_bridge
+        app,
+        port=port,
+        open_phone_bridge=getattr(getattr(app.state, "voice", None), "open_phone_bridge", None),
     )
     if port is not None:
         from .handover import HandoverStore
@@ -459,6 +470,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
 
     # Mount routes
     from .routes.artifacts import router as artifacts_router
+    from .routes.loadouts import router as loadouts_router
     from .routes.mcp import router as mcp_router
     from .routes.media import router as media_router
     from .routes.messages import router as messages_router
@@ -478,6 +490,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(messages_router, dependencies=opens)
     app.include_router(permissions_router, dependencies=opens)
     app.include_router(profiles_router)
+    app.include_router(loadouts_router)
     app.include_router(mcp_router)
     app.include_router(panels_router, dependencies=opens)
     app.include_router(halt_panels_router)

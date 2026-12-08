@@ -2143,6 +2143,8 @@ const QueuedMessageNote: FC<{ inputId: string }> = ({ inputId }) => {
 export const UserMessage: FC = () => {
   const id = useAuiState((s) => s.message.id);
   const failed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed");
+  // A failed row the page added itself never reached the daemon; a failed row from the stream did, and its turn failed.
+  const sendFailed = useAuiState((s) => s.message.metadata.custom.chatRowStatus === "failed" && s.message.metadata.custom.chatRowLocal === true);
   const queued = useContext(QueuedIdsContext).has(id);
   const chat = useChatStore();
   const goalReply = chat.goalReplies[id];
@@ -2165,9 +2167,13 @@ export const UserMessage: FC = () => {
             components={{ Text: UserText, Image: AuthenticatedMessageImage }}
           />
         </div>
-        {failed ? (
+        {sendFailed ? (
           <p data-slot="aui_user-send-failure" role="alert" className="text-destructive mt-1 text-xs">
             Send was not confirmed. Retry this draft to avoid a duplicate.
+          </p>
+        ) : failed ? (
+          <p data-slot="aui_user-turn-failure" role="alert" className="text-destructive mt-1 text-xs">
+            The agent hit an error on this message.
           </p>
         ) : null}
         {goalReply?.state === "pending" ? (
@@ -2194,7 +2200,8 @@ export const UserMessage: FC = () => {
             role={goalReply.success ? "status" : "alert"}
             className={cn("mt-1 text-xs", goalReply.success ? "text-muted-foreground" : "text-destructive")}
           >
-            <p>{goalReply.success ? "Goal completed" : "Goal failed"}</p>
+            {/* The /goal command's own reply: success means the command ran (a new goal is only started), not that the goal ended (#2232). */}
+            {goalReply.success ? null : <p>Goal failed</p>}
             <p className="whitespace-pre-wrap">{goalReply.message}</p>
           </div>
         ) : goalReply?.state === "cancelled" ? (
