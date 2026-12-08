@@ -115,16 +115,26 @@ class RpcClient:
         )
         line = json.dumps(req.to_wire(), default=str) + "\n"
 
+        draining = False
         try:
-            async with self._lock:
-                self._writer.write(line.encode("utf-8"))
-                await self._writer.drain()
             try:
-                return await asyncio.wait_for(fut, effective_timeout)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout(effective_timeout):
+                    async with self._lock:
+                        if self._closed or fut.done():
+                            raise RpcError("client closed")
+                        self._writer.write(line.encode("utf-8"))
+                        draining = True
+                        await self._writer.drain()
+                        draining = False
+                    return await fut
+            except TimeoutError as exc:
+                if draining:
+                    # A cancelled drain may leave a partial NDJSON frame in
+                    # the transport. Do not append another request to it.
+                    self.close()
                 raise RpcTimeoutError(
                     f"rpc call {method!r} timed out after {effective_timeout}s"
-                )
+                ) from exc
         finally:
             self._pending.pop(request_id, None)
             self._pending_methods.pop(request_id, None)
@@ -210,3 +220,4 @@ class RpcClient:
                 # Future exception during loop shutdown.
                 fut.exception()
         self._pending.clear()
+        self._pending_methods.clear()
