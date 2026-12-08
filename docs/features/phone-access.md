@@ -261,3 +261,6 @@ port-forward. A request must come from a configured private subnet and use the
 matching Host/Origin. The engine requires bearer authentication and accepts
 engine routes only through its loopback WebUI connection. `/api/config` provides
 the token only to allowed clients and every success/error response is `no-store`.
+The WebUI applies local-only engine route checks before consuming uploads, streams
+proxy request and response bodies, preserves repeated response headers, and bounds
+the engine version probe so a stalled engine does not hold up startup configuration.
