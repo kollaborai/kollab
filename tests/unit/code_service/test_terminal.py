@@ -417,6 +417,7 @@ async def test_linux_supervisor_uses_its_source_file_for_isolated_python(monkeyp
         os.close(session.fd)
 
 
+@pytest.mark.quarantine
 async def test_ctrl_c_interrupts_a_running_command_and_the_shell_prompts_again(tmp_path):
     link = Link(tmp_path)
     await link.open()

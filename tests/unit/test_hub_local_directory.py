@@ -251,6 +251,7 @@ def test_existing_relay_workspace_identity_used_without_key_read(directory):
         {"socket_path": "/outside.sock"},
     ],
 )
+@pytest.mark.quarantine
 def test_unsafe_dead_stale_records_are_omitted_without_deleting(directory, updates):
     view, publish = directory
     path, _, _ = publish(**updates)

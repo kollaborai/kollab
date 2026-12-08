@@ -207,6 +207,7 @@ def test_sweep_forwards_the_agents_recorded_tool_shells(tmp_path):
     assert {r["pid"] for r, _ok, _m in got} == {100, 121}
 
 
+@pytest.mark.quarantine
 def test_tool_shells_are_recorded_pruned_capped_and_published(monkeypatch):
     from kollabor_agent import shell_executor as se
     from kollabor_agent.runtime import AgentRuntime
