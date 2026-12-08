@@ -455,6 +455,18 @@ def run_auto_update(
     root = (repo_root or _current_source_root()).resolve()
     if _looks_like_source_checkout(root):
         source = run_source_update(repo_root=root)
+        if latest_version and source.success and not source.changed:
+            current = _installed_version()
+            if is_newer_version(current, latest_version):
+                return AutoUpdateResult(
+                    False,
+                    (
+                        f"Kollab v{latest_version} is available, but v{current} remains installed. "
+                        "The source checkout did not advance to the newer release."
+                    ),
+                    "source",
+                    changed=False,
+                )
         return AutoUpdateResult(source.success, source.message, "source", source.changed)
 
     method = _install_method()
