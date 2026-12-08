@@ -25,6 +25,12 @@ const CodeEditorView = lazy(() =>
 const TerminalView = lazy(() =>
   import("./components/terminal/TerminalView").then((m) => ({ default: m.TerminalView })),
 );
+const LearnDialog = lazy(() =>
+  import("./components/learn/LearnDialog").then((m) => ({ default: m.LearnDialog })),
+);
+const GemStudio = lazy(() =>
+  import("./components/gems/GemStudio").then((m) => ({ default: m.GemStudio })),
+);
 
 function ViewLoading() {
   return (
@@ -44,7 +50,6 @@ import { MediaImageProvider, MediaSessionProvider, MediaViewerProvider } from "@
 import { AgentLibrary } from "@/components/agents/AgentLibrary";
 import { buildLaunchChoices, keepPick } from "@/components/agents/launch-choices";
 import { GemAppearanceProvider } from "@/components/gems/gem-appearance";
-import { GemStudio } from "@/components/gems/GemStudio";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { titleCase } from "@/components/panels/panel-model";
 import type { Activity } from "@/components/gems/gem-face";
@@ -86,7 +91,8 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import {
-  EngineApi,
+  engineApi,
+  type EngineApi,
   ApiError,
   type AgentBundleEntry,
   type AgentNetwork,
@@ -123,9 +129,8 @@ import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
-import { LearnDialog } from "@/components/learn/LearnDialog";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
-import { navigateToLearn } from "@/learn/catalog";
+import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
@@ -150,7 +155,7 @@ function waitForRetry(signal: AbortSignal, delayMs: number, timerRef: { current:
   });
 }
 
-const api = new EngineApi();
+const api = engineApi;
 
 /** True while this browser has no engaged guided-setup record: a first run,
  * or a record stuck at an undismissed welcome (older builds wrote that on
@@ -1509,7 +1514,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
       const result = await api.setSessionHub(settingsSession.session_id, enabled);
-      if (result.hub !== enabled) throw new Error("Restart kollab --web-ui to use this switch.");
+      if (result.hub !== enabled) throw new Error("This engine version does not support changing hub membership. The setting was not changed.");
       await refreshAgentPool();
     },
   } : undefined;
@@ -1656,7 +1661,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onDelete={(id) => void deleteSession(id)}
           onProperties={openProperties}
         />
-        <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} />
+        <Suspense fallback={null}>
+          <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} />
+        </Suspense>
         <AgentLibrary
           api={api}
           open={agentsOpen}
@@ -1733,7 +1740,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             hub={settingsHub}
           />
         ) : null}
-        {learnRoute ? <LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /> : null}
+        {learnRoute ? <Suspense fallback={null}><LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /></Suspense> : null}
         <SidebarInset
           id="app-main-pane"
           tabIndex={-1}

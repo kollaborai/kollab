@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request  # type: ignore[import-not-found]
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore[import-not-found]
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
+from starlette.requests import HTTPConnection
 
 from .auth import validate_token
 from .daemon_pool import get_daemon_pool
@@ -40,6 +41,22 @@ def _profile_has_configured_api_credentials(profile: object) -> bool:
 
 def get_session_registry() -> Dict[str, EngineSession]:
     return _sessions
+
+
+def _webui_halted_detail(detail: str) -> str:
+    """Remove terminal repair commands from halt errors returned to the page."""
+    lowered = detail.casefold()
+    if "halt.json is unreadable" in lowered:
+        return (
+            "This workspace is held because its network halt record is unreadable. "
+            "The page will keep it closed until the record is repaired."
+        )
+    if "kollab --" in lowered or "in a terminal" in lowered:
+        return (
+            "This workspace is held by a network halt. Open Settings → Network "
+            "to review the available resume controls."
+        )
+    return detail
 
 
 # Opens in flight, so concurrent requests for one agent share a single attach.
@@ -86,7 +103,7 @@ async def _open_remote(handle: str) -> Optional[EngineSession]:
 
 
 async def open_named_session(
-    request: Request, *, session_id: Optional[str] = None
+    request: HTTPConnection, *, session_id: Optional[str] = None
 ) -> Optional[EngineSession]:
     """Attach a discovered live agent named by a route or proxy request.
 
@@ -119,7 +136,9 @@ async def open_named_session(
         )
         if found is not None and found.get("halted"):
             # A halt waiter runs no turn: nothing to attach, the web shows its line.
-            raise HTTPException(status_code=409, detail=found["halted"])
+            raise HTTPException(
+                status_code=409, detail=_webui_halted_detail(found["halted"])
+            )
         if found is not None:
             try:
                 store = getattr(request.app.state, "handover_store", None)
@@ -174,6 +193,15 @@ async def _warm_model_choices() -> None:
 @asynccontextmanager
 async def _engine_lifespan(app: FastAPI):
     """Reown WebUI agents at startup; detach only those agents at shutdown."""
+    from kollabor_ai.jobs import migrate_legacy_keys
+    from kollabor_config.config_utils import get_global_config_path
+    from kollabor_config.service import ConfigService
+
+    config_path = get_global_config_path()
+    config = ConfigService(config_path, fast_mode=True, initialize=False)
+    config.reload()
+    migrate_legacy_keys(config, config_path)
+
     store = getattr(app.state, "handover_store", None)
     from .routes.sessions import set_handover_store
 
@@ -238,6 +266,12 @@ async def _engine_lifespan(app: FastAPI):
                 logger.warning("PhoneLink is unavailable in this engine; local chat remains available")
         yield
     finally:
+        try:
+            from .routes.code import shutdown_terminal_links
+
+            await shutdown_terminal_links(app)
+        except Exception:
+            logger.exception("terminal link cleanup failed")
         if supervisor_task is not None:
             supervisor_task.cancel()
             await asyncio.gather(supervisor_task, return_exceptions=True)
@@ -340,7 +374,9 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .phone_link import PhoneLink
 
     app.state.phone_link = PhoneLink(
-        app, port=port, open_phone_bridge=app.state.voice.open_phone_bridge
+        app,
+        port=port,
+        open_phone_bridge=getattr(getattr(app.state, "voice", None), "open_phone_bridge", None),
     )
     if port is not None:
         from .handover import HandoverStore
@@ -431,6 +467,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
 
     # Mount routes
     from .routes.artifacts import router as artifacts_router
+    from .routes.loadouts import router as loadouts_router
     from .routes.mcp import router as mcp_router
     from .routes.media import router as media_router
     from .routes.messages import router as messages_router
@@ -450,6 +487,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(messages_router, dependencies=opens)
     app.include_router(permissions_router, dependencies=opens)
     app.include_router(profiles_router)
+    app.include_router(loadouts_router)
     app.include_router(mcp_router)
     app.include_router(panels_router, dependencies=opens)
     app.include_router(halt_panels_router)
@@ -493,7 +531,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
 
     from .routes.code import router as code_router
 
-    app.include_router(code_router)
+    app.include_router(code_router, dependencies=opens)
 
     @app.get("/health")
     async def health():

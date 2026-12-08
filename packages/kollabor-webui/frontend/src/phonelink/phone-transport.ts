@@ -70,6 +70,7 @@ const PHONE_DIAGNOSTIC_EVENTS = new Set([
   "visibility_hidden",
   "visibility_visible",
   "online",
+  "wake_probe",
   "offline",
   "load_failure",
   "render_failure",
@@ -170,9 +171,129 @@ const join = (...parts: Uint8Array[]) => {
 const hex = (bytes: Uint8Array) => sodium.to_hex(bytes);
 const randomId = () => hex(sodium.randombytes_buf(16));
 // The phone terminal's output poll (terminal-http-socket.ts), as the code routes address it.
-const TERMINAL_POLL = /\/code\/terminal\/links\/[^/?]+\/poll(?:\?|$)/;
+const TERMINAL_POLL = /(?:\/code)?\/terminal\/links\/[^/?]+\/poll(?:\?|$)/;
 const base64 = (bytes: Uint8Array) =>
   sodium.to_base64(bytes, sodium.base64_variants.ORIGINAL);
+
+class PhoneMuxWebSocket extends EventTarget {
+  static readonly CONNECTING = WebSocket.CONNECTING;
+  static readonly OPEN = WebSocket.OPEN;
+  static readonly CLOSING = WebSocket.CLOSING;
+  static readonly CLOSED = WebSocket.CLOSED;
+  readonly CONNECTING = WebSocket.CONNECTING;
+  readonly OPEN = WebSocket.OPEN;
+  readonly CLOSING = WebSocket.CLOSING;
+  readonly CLOSED = WebSocket.CLOSED;
+  readyState: number = WebSocket.CONNECTING;
+  bufferedAmount = 0;
+  extensions = "";
+  protocol = "";
+  binaryType: BinaryType = "blob";
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  private readonly id = randomId();
+  private closed = false;
+  private receiveController: AbortController | null = null;
+  private remoteCloseSent = false;
+  private opening: Promise<void>;
+  private sending: Promise<void> = Promise.resolve();
+  private readonly transport: PhoneTransport;
+
+  constructor(transport: PhoneTransport, url: string) {
+    super();
+    this.transport = transport;
+    const parsed = new URL(url, location.href);
+    const path = parsed.pathname.replace(/^\/engine(?=\/)/, "") + parsed.search;
+    this.opening = transport.phoneMuxPacket({ op: "WS_OPEN", id: this.id, path }).then(() => {
+      if (this.closed) return;
+      this.readyState = WebSocket.OPEN;
+      const event = new Event("open");
+      this.onopen?.(event);
+      this.dispatchEvent(event);
+    }).catch(() => {
+      if (!this.closed) this.fail();
+    });
+  }
+
+  send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+    if (this.readyState !== WebSocket.OPEN) throw new DOMException("WebSocket is not open", "InvalidStateError");
+    const raw = typeof data === "string" ? data : data instanceof Blob
+      ? ""
+      : data instanceof ArrayBuffer || ArrayBuffer.isView(data)
+        ? ""
+        : String(data);
+    try {
+      if ((JSON.parse(raw) as { type?: unknown }).type === "auth") return;
+    } catch { /* The engine validates non-JSON input. */ }
+    this.sending = this.sending.then(async () => {
+      await this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id, data: raw });
+      if (!this.closed) void this.receive();
+    }).catch(() => {
+      if (!this.closed) this.fail();
+    });
+  }
+
+  close(code = 1000, _reason = ""): void {
+    if (this.readyState >= WebSocket.CLOSING) return;
+    this.readyState = WebSocket.CLOSING;
+    this.receiveController?.abort();
+    void this.opening.then(() => this.sending).catch(() => undefined)
+      .then(() => this.closeRemote()).finally(() => this.finish(code));
+  }
+
+  private async receive(): Promise<void> {
+    if (this.receiveController) return;
+    const controller = new AbortController();
+    this.receiveController = controller;
+    while (!this.closed && this.readyState === WebSocket.OPEN) {
+      try {
+        const result = await this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id }, controller.signal, "stream", 270000);
+        if (result.event === "waiting") continue;
+        if (result.event === "close") {
+          void this.closeRemote();
+          this.finish(Number.isSafeInteger(result.code) ? result.code : 1000);
+          return;
+        }
+        if (result.event === "message") {
+          const event = new MessageEvent("message", { data: result.data });
+          this.onmessage?.(event);
+          this.dispatchEvent(event);
+        }
+      } catch {
+        if (!this.closed) this.fail();
+        return;
+      }
+    }
+    if (this.receiveController === controller) this.receiveController = null;
+  }
+
+  private fail(): void {
+    if (this.closed) return;
+    void this.closeRemote();
+    this.onerror?.(new Event("error"));
+    this.dispatchEvent(new Event("error"));
+    this.finish(1006);
+  }
+
+  private finish(code: number): void {
+    if (this.closed) return;
+    void this.closeRemote();
+    this.closed = true;
+    this.receiveController?.abort();
+    this.readyState = WebSocket.CLOSED;
+    const event = new CloseEvent("close", { code });
+    this.onclose?.(event);
+    this.dispatchEvent(event);
+  }
+
+  private closeRemote(): Promise<Json> {
+    if (this.remoteCloseSent) return Promise.resolve({ closed: true });
+    this.remoteCloseSent = true;
+    return this.transport.phoneMuxPacket({ op: "WS_CLOSE", id: this.id }).catch(() => ({ closed: false }));
+  }
+}
 const unbase64 = (value: string) =>
   sodium.from_base64(value, sodium.base64_variants.ORIGINAL);
 const sha256 = async (bytes: Uint8Array) =>
@@ -189,7 +310,7 @@ const lost = () =>
  */
 // Separate quotas keep chat/event requests available during a three-packet
 // media window, with a fourth call slot reserved for close/control operations.
-type RequestLane = "normal" | "call" | "stream";
+type RequestLane = "normal" | "call" | "stream" | "wake";
 
 export type CallPacket = {
   op: "call_open" | "call_tick" | "call_close";
@@ -239,19 +360,25 @@ export class ReplySequenceWindow {
   }
 }
 
-// Six requests at most by default: two normal and four call operations. This
-// matches the per-peer dispatch budget of a computer that names no lanes. A
-// computer that does (#2021) widens the normal lane and adds one for reads that
-// wait on a stream, so an idle event stream never holds up another request.
+// Six user requests at most by default: two normal and four call operations.
+// A reserved wake slot stays available for a liveness probe. A computer that
+// names lanes (#2021) widens normal and adds stream reads, so an idle event
+// stream never holds up another request.
 // Waiters stay FIFO within each lane.
 export class RequestSlots {
-  private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0 };
-  private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0 };
+  private active: Record<RequestLane, number> = { normal: 0, call: 0, stream: 0, wake: 0 };
+  private limits: Record<RequestLane, number> = { normal: 2, call: 4, stream: 0, wake: 1 };
   private waiters: Array<{
     lane: RequestLane;
     wake: () => void;
     cleanup: () => void;
   }> = [];
+
+  private admit(waiter: (typeof this.waiters)[number]) {
+    waiter.cleanup();
+    this.active[waiter.lane] += 1;
+    waiter.wake();
+  }
 
   /** Takes the lanes from a computer's session reply; anything else keeps the two shared slots. */
   configure(lanes: unknown) {
@@ -264,13 +391,12 @@ export class RequestSlots {
       normal: named ? (normal as number) : 2,
       call: 4,
       stream: named ? (stream as number) : 0,
+      wake: 1,
     };
     // Wider lanes admit requests that were already waiting.
     this.waiters = this.waiters.filter((waiter) => {
       if (this.active[waiter.lane] >= this.limits[waiter.lane]) return true;
-      this.active[waiter.lane] += 1;
-      waiter.cleanup();
-      waiter.wake();
+      this.admit(waiter);
       return false;
     });
   }
@@ -318,9 +444,7 @@ export class RequestSlots {
     );
     if (index < 0) return;
     const [waiter] = this.waiters.splice(index, 1);
-    this.active[lane] += 1;
-    waiter.cleanup();
-    waiter.wake();
+    this.admit(waiter);
   }
 }
 
@@ -871,6 +995,7 @@ export class PhoneTransport {
   private roomHash = "";
   private pending = new Map<string, Pending>();
   private seen = new Map<string, number>();
+  private seenByExpiry = new Map<number, Set<string>>();
   private opening: Promise<void> | null = null;
   private incoming: Uint8Array | null = null;
   private outgoing: Uint8Array | null = null;
@@ -900,6 +1025,8 @@ export class PhoneTransport {
   private pace = new SendPace();
   private closed = false;
   private retry: ReturnType<typeof setTimeout> | null = null;
+  private waking: Promise<void> | null = null;
+  private lastWakeProbeAt = Number.NEGATIVE_INFINITY;
   private reconnectCount = 0;
   private diagnosticQueue: PhoneDiagnostic[] = [];
   private flushingDiagnostics: Promise<void> | null = null;
@@ -930,46 +1057,8 @@ export class PhoneTransport {
 
   private syncPhoneWsFlag(enabled: boolean): void {
     if (!this.wsShimInstalled || typeof window === "undefined") return;
-    (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ = enabled;
-  }
-
-  /** Trigger immediate recovery on iOS foregrounding or network-online transitions (#2056). */
-  wake(): void {
-    if (this.closed || !this.identity.approved) return;
-    if (this.retry !== null) {
-      clearTimeout(this.retry);
-      this.retry = null;
-      const opening = this.opening;
-      void (async () => {
-        if (opening) await opening.catch(() => undefined);
-        if (!this.closed && this.identity.approved) {
-          await this.connect().catch(() => undefined);
-        }
-      })();
-      return;
-    }
-    const socket = this.socket;
-    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
-      if (!this.opening) void this.connect().catch(() => undefined);
-      return;
-    }
-    if (socket.readyState === WebSocket.OPEN && this.mux && this.muxPump) {
-      if (this.wakeProbeTimer !== null) return;
-      const tokenBytes = sodium.randombytes_buf(8);
-      this.wakeProbeToken = hex(tokenBytes);
-      this.wakeProbeTimer = setTimeout(() => {
-        this.wakeProbeTimer = null;
-        this.wakeProbeToken = null;
-        if (this.socket === socket && !this.closed) {
-          this.immediateReconnect = true;
-          this.closeSocket(socket);
-        }
-      }, 2500);
-      this.muxPump.enqueue(
-        { type: FRAME_PING, streamId: 0, payload: tokenBytes },
-        PRIORITY_HIGH,
-      );
-    }
+    // The legacy stream fallback can open the terminal before the PQ mux is ready.
+    (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ = enabled || this.wsShimInstalled;
   }
 
   /** Queue fixed event codes and allowlisted transport metadata; never raw errors. */
@@ -1118,6 +1207,86 @@ export class PhoneTransport {
     return this.opening;
   }
 
+  /** Recheck the relay promptly when the page returns to the foreground or network. */
+  wake(): Promise<void> {
+    if (this.closed || !this.identity.approved) return Promise.resolve();
+    if (this.retry !== null) {
+      clearTimeout(this.retry);
+      this.retry = null;
+      const opening = this.opening;
+      return (async () => {
+        if (opening) await opening.catch(() => undefined);
+        if (!this.closed && this.identity.approved) {
+          await this.connect().catch(() => undefined);
+        }
+      })();
+    }
+    if (this.waking) return this.waking;
+    this.waking = this.wakeNow().finally(() => {
+      this.waking = null;
+    });
+    return this.waking;
+  }
+
+  private async wakeNow() {
+    if (this.opening) await this.opening.catch(() => undefined);
+    if (this.closed || !this.identity.approved) return;
+    const pendingRetry = this.retry;
+    if (pendingRetry !== null) {
+      clearTimeout(pendingRetry);
+      this.retry = null;
+    }
+    const socket = this.socket;
+    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      if (!this.opening) await this.connect().catch(() => undefined);
+      return;
+    }
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (this.mux && this.muxPump) {
+      if (this.wakeProbeTimer !== null) return;
+      const tokenBytes = sodium.randombytes_buf(8);
+      this.wakeProbeToken = hex(tokenBytes);
+      this.wakeProbeTimer = setTimeout(() => {
+        this.wakeProbeTimer = null;
+        this.wakeProbeToken = null;
+        if (this.socket === socket && !this.closed) {
+          this.immediateReconnect = true;
+          this.closeSocket(socket);
+        }
+      }, 2500);
+      this.muxPump.enqueue(
+        { type: FRAME_PING, streamId: 0, payload: tokenBytes },
+        PRIORITY_HIGH,
+      );
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastWakeProbeAt < 1000) return;
+    this.lastWakeProbeAt = now;
+    const probe = new AbortController();
+    const probeTimeout = setTimeout(() => probe.abort(lost()), 2000);
+    try {
+      await this.request(
+        "phone_diagnostic",
+        { event: "wake_probe" },
+        probe.signal,
+        2000,
+        "wake",
+      );
+      return;
+    } catch {
+      this.closeSocket(socket);
+      if (this.socket === socket) this.socket = null;
+      if (this.retry) {
+        clearTimeout(this.retry);
+        this.retry = null;
+      }
+    } finally {
+      clearTimeout(probeTimeout);
+    }
+    if (!this.closed) await this.connect().catch(() => undefined);
+  }
+
   private clearWakeProbe() {
     if (this.wakeProbeTimer !== null) {
       clearTimeout(this.wakeProbeTimer);
@@ -1130,6 +1299,7 @@ export class PhoneTransport {
     this.clearWakeProbe();
     this.httpExchanges.reset();
     this.seen.clear();
+    this.seenByExpiry.clear();
     if (this.muxPump) {
       this.muxPump.close();
       this.muxPump = null;
@@ -1509,6 +1679,7 @@ export class PhoneTransport {
     this.pqKem = negotiatedPq;
     this.wire = new WireSequence();
     this.received = new ReplySequenceWindow();
+    this.pace = new SendPace();
     if (response.mux === true && negotiatedPq === PQ_KEM) {
       const batch =
         Number.isSafeInteger(response.mux_max_batch) && response.mux_max_batch >= 4096
@@ -1603,18 +1774,18 @@ export class PhoneTransport {
       body.expires_at > body.sent_at + 60
     )
       throw lost();
-    // Amortized O(1) expiry pruning: Map preserves insertion order, so oldest
-    // entries sit at the front; only sweep everything if near capacity (#2056).
-    for (const [id, expiry] of this.seen) {
-      if (expiry < now) this.seen.delete(id);
-      else break;
-    }
-    if (this.seen.size >= 4096) {
-      for (const [id, expiry] of this.seen)
-        if (expiry < now) this.seen.delete(id);
+    // Expiries are constrained to the next 90 seconds; scanning these bounded
+    // buckets keeps per-frame work independent of the number of replay IDs.
+    for (const [expiry, ids] of this.seenByExpiry) {
+      if (expiry >= now) continue;
+      for (const id of ids) this.seen.delete(id);
+      this.seenByExpiry.delete(expiry);
     }
     if (this.seen.has(body.id) || this.seen.size >= 4096) throw lost();
     this.seen.set(body.id, body.expires_at);
+    const expiring = this.seenByExpiry.get(body.expires_at) ?? new Set<string>();
+    expiring.add(body.id);
+    this.seenByExpiry.set(body.expires_at, expiring);
     const payload = body.payload;
     if (body.kind !== "response" || !payload) throw lost();
     const pending = this.pending.get(payload.reply_to);
@@ -2066,6 +2237,10 @@ export class PhoneTransport {
     return (await this.packet(data, signal, "call", timeout)) as CallResult;
   }
 
+  phoneMuxPacket(data: Json, signal?: AbortSignal, lane: RequestLane = "stream", timeout = 30000): Promise<Json> {
+    return this.packet(data, signal, lane, timeout);
+  }
+
   private async fetchMux(path: string, init: RequestInit): Promise<Response> {
     const signal = init.signal ?? undefined;
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
@@ -2449,51 +2624,30 @@ export class PhoneTransport {
       }
       return originalFetch(request);
     };
-    window.fetch = replacementFetch;
-
-    const NativeWebSocket = typeof window.WebSocket === "function" ? window.WebSocket : null;
-    const transport = this;
-    let replacementWs: typeof WebSocket | null = null;
-    if (NativeWebSocket) {
-      const ShimmedWebSocket = function PhoneLinkWebSocket(
-        this: unknown,
-        inputUrl: string | URL,
-        protocols?: string | string[],
-      ) {
-        const resolved = new URL(String(inputUrl), location.href);
-        const sameHost =
-          resolved.host === location.host &&
-          (resolved.protocol === "ws:" ||
-            resolved.protocol === "wss:" ||
-            resolved.protocol === "http:" ||
-            resolved.protocol === "https:");
-        if (sameHost && /^\/engine\/sessions\/[^/]+\/code\/terminal$/.test(resolved.pathname)) {
-          return transport.openWebSocket(
-            resolved.toString(),
-            resolved.pathname.slice(7) + resolved.search,
-          );
+    const NativeWebSocket = window.WebSocket;
+    const replacementWebSocket = Object.assign(new Proxy(NativeWebSocket, {
+      construct: (target, args, newTarget) => {
+        const url = String(args[0]);
+        const parsed = new URL(url, location.href);
+        const sameHost = parsed.host === location.host &&
+          (parsed.protocol === location.protocol ||
+            (parsed.protocol === "wss:" && location.protocol === "https:") ||
+            (parsed.protocol === "ws:" && location.protocol === "http:"));
+        if (sameHost && /^\/engine\/sessions\/[^/]+\/code\/terminal$/.test(parsed.pathname)) {
+          return this.mux
+            ? this.openWebSocket(parsed.toString(), parsed.pathname.slice(7) + parsed.search)
+            : new PhoneMuxWebSocket(this, url);
         }
-        return protocols === undefined
-          ? new NativeWebSocket(inputUrl)
-          : new NativeWebSocket(inputUrl, protocols);
-      } as unknown as typeof WebSocket;
-      Object.assign(ShimmedWebSocket, {
-        CONNECTING: 0,
-        OPEN: 1,
-        CLOSING: 2,
-        CLOSED: 3,
-      });
-      replacementWs = ShimmedWebSocket;
-      window.WebSocket = replacementWs;
-      this.wsShimInstalled = true;
-      this.syncPhoneWsFlag(this.mux);
-    }
-
+        return Reflect.construct(target, args, newTarget);
+      },
+    }), { phoneMux: true });
+    window.fetch = replacementFetch;
+    window.WebSocket = replacementWebSocket;
+    this.wsShimInstalled = true;
+    this.syncPhoneWsFlag(true);
     return () => {
       if (window.fetch === replacementFetch) window.fetch = originalFetch;
-      if (replacementWs && window.WebSocket === replacementWs && NativeWebSocket) {
-        window.WebSocket = NativeWebSocket;
-      }
+      if (window.WebSocket === replacementWebSocket) window.WebSocket = NativeWebSocket;
       if (this.wsShimInstalled) {
         this.wsShimInstalled = false;
         delete (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__;
@@ -2506,6 +2660,7 @@ export class PhoneTransport {
     this.closed = true;
     this.diagnosticQueue = [];
     this.seen.clear();
+    this.seenByExpiry.clear();
     if (this.retry) {
       clearTimeout(this.retry);
       this.retry = null;

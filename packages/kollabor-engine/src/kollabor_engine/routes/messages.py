@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictStr
 from sse_starlette.sse import EventSourceResponse  # type: ignore[import-not-found]
 
 from kollabor.state.remote import ReloadNeededError
+from kollabor.user_input_source import UserInputSource
 from kollabor_ai.message_content import (
     MessageContent,
     contains_image_content,
@@ -507,7 +508,13 @@ async def send_message(
 
     try:
         private_goal = _is_goal_message(body.content)
-        kwargs = {"request_id": request_id, "thread_id": body.thread_id, "origin_context": body.origin_context}
+        kwargs = {
+            "request_id": request_id,
+            "thread_id": body.thread_id,
+            "origin_context": body.origin_context,
+        }
+        if request is not None:
+            kwargs["input_source"] = UserInputSource.WEBUI.value
         if private_goal:
             kwargs["private_goal_reply"] = True
             kwargs["goal_conversation_uid"] = body.conversation_uid
@@ -1513,7 +1520,7 @@ def _assistant_harness_tool_part(
 def _assistant_protocol_chunk(
     chunk_type: str, *, path: Optional[List[int]] = None, **fields: Any
 ) -> SimpleNamespace:
-    """Build a current assistant-stream chunk for the transport encoder."""
+    """Build a path-addressed chunk for the assistant transport encoder."""
     return SimpleNamespace(
         type=chunk_type,
         path=[] if path is None else path,
@@ -1521,29 +1528,8 @@ def _assistant_protocol_chunk(
     )
 
 
-def _assistant_finish_reason(value: Any) -> str:
-    """Map daemon completion names to assistant-stream finish reasons."""
-    normalized = str(value or "end_turn").lower()
-    return {
-        "end_turn": "stop",
-        "stop": "stop",
-        "tool_use": "tool-calls",
-        "tool_calls": "tool-calls",
-        "length": "length",
-        "content_filter": "content-filter",
-        "error": "error",
-        "cancelled": "stop",
-        "canceled": "stop",
-    }.get(normalized, "other")
-
-
 async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
-    """Adapt assistant-stream 0.0.x chunks to the current wire protocol.
-
-    The Python dependency still emits the original flat chunk vocabulary while
-    the React client consumes path-addressed parts. Keep the compatibility
-    adapter here so the daemon/event contract stays unchanged.
-    """
+    """Map SDK chunks to the assistant UI's path-addressed wire protocol."""
     next_part_index = 0
     append_part: Optional[tuple[str, Optional[str], List[int]]] = None
     tool_paths: Dict[str, List[int]] = {}
@@ -1616,9 +1602,7 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
             tool_call_id = str(getattr(chunk, "tool_call_id", "") or "")
             path = tool_paths.get(tool_call_id)
             if path is None:
-                logger.warning(
-                    "assistant stream args for unknown tool %s", tool_call_id
-                )
+                logger.warning("assistant stream args for unknown tool %s", tool_call_id)
                 continue
             yield _assistant_protocol_chunk(
                 "text-delta",
@@ -1631,9 +1615,7 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
             tool_call_id = str(getattr(chunk, "tool_call_id", "") or "")
             path = tool_paths.pop(tool_call_id, None)
             if path is None:
-                logger.warning(
-                    "assistant stream result for unknown tool %s", tool_call_id
-                )
+                logger.warning("assistant stream result for unknown tool %s", tool_call_id)
                 continue
             yield _assistant_protocol_chunk("tool-call-args-text-finish", path=path)
             result_fields: Dict[str, Any] = {
@@ -1657,8 +1639,7 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
         if chunk_type == "data":
             data = getattr(chunk, "data", None)
             yield _assistant_protocol_chunk(
-                "data",
-                data=data if isinstance(data, list) else [data],
+                "data", data=data if isinstance(data, list) else [data]
             )
             continue
 
@@ -1710,11 +1691,24 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
             },
         }
         if completion.get("error"):
-            # Structured run-status error record: class/code/provider/
-            # retryable/cause from the daemon event, display message along
-            # for the UI (#720). Older clients ignore the extra key.
             finish_fields["error"] = completion["error"]
         yield _assistant_protocol_chunk("message-finish", **finish_fields)
+
+
+def _assistant_finish_reason(value: Any) -> str:
+    """Map daemon completion names to assistant-stream finish reasons."""
+    normalized = str(value or "end_turn").lower()
+    return {
+        "end_turn": "stop",
+        "stop": "stop",
+        "tool_use": "tool-calls",
+        "tool_calls": "tool-calls",
+        "length": "length",
+        "content_filter": "content-filter",
+        "error": "error",
+        "cancelled": "stop",
+        "canceled": "stop",
+    }.get(normalized, "other")
 
 
 @router.post("/{session_id}/assistant")
@@ -1734,6 +1728,7 @@ async def assistant_transport(
     if not session.alive:
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
+    input_source = UserInputSource.WEBUI.value if request is not None else None
     read_context = _request_read_context(request)
 
     try:
@@ -3122,6 +3117,15 @@ async def assistant_transport(
                 return
             if body.force_next_turn:
                 try:
+                    batch_kwargs = {
+                        "expected_active_request_ids": tuple(
+                            body.force_after_request_ids
+                        ),
+                        "on_attempt": record_forced_attempt,
+                        "on_admission": record_forced_admission,
+                    }
+                    if input_source is not None:
+                        batch_kwargs["input_source"] = input_source
                     batch_result = await session.send_message_batch(
                         [
                             {
@@ -3130,11 +3134,7 @@ async def assistant_transport(
                             }
                             for item in force_batch_items
                         ],
-                        expected_active_request_ids=tuple(
-                            body.force_after_request_ids
-                        ),
-                        on_attempt=record_forced_attempt,
-                        on_admission=record_forced_admission,
+                        **batch_kwargs,
                     )
                 except asyncio.CancelledError:
                     if (read_context and read_context.revoked) or getattr(
@@ -3264,6 +3264,8 @@ async def assistant_transport(
                     )
                     private_goal = _is_goal_message(message_content)
                     kwargs = {"request_id": request_id}
+                    if input_source is not None:
+                        kwargs["input_source"] = input_source
                     if private_goal:
                         uid = body.state.get("conversationUid") if isinstance(body.state, dict) else None
                         kwargs.update(private_goal_reply=True, goal_conversation_uid=uid)
@@ -4481,7 +4483,47 @@ async def assistant_transport(
     stream = create_run(run_callback, state=body.state)
     protocol_stream = _assistant_protocol_stream(stream, completion)
 
+    async def preserve_message_finish(body):
+        pending_finish = None
+        try:
+            async for chunk in body:
+                is_bytes = isinstance(chunk, bytes)
+                payload = chunk.decode("utf-8") if is_bytes else str(chunk)
+                lines = payload.splitlines(keepends=True)
+                output = []
+                for line in lines:
+                    if line.startswith("data: [DONE]") and pending_finish is not None:
+                        output.append(pending_finish)
+                        pending_finish = None
+                    if not line.startswith("data: {"):
+                        output.append(line)
+                        continue
+                    frame = json.loads(line[6:].rstrip("\r\n"))
+                    if frame.get("type") != "step-finish":
+                        output.append(line)
+                        continue
+                    frame["type"] = "message-finish"
+                    frame["path"] = []
+                    frame.pop("isContinued", None)
+                    if completion.get("error"):
+                        frame["error"] = completion["error"]
+                    pending_finish = f"data: {json.dumps(frame)}\n\n"
+                encoded = "".join(output)
+                if encoded:
+                    yield encoded.encode("utf-8") if is_bytes else encoded
+            if pending_finish is not None:
+                yield pending_finish
+        finally:
+            close = getattr(body, "aclose", None)
+            if close is not None:
+                await close()
+
     class _OwnedAssistantTransportResponse(AssistantTransportResponse):
+        def __init__(self, chunks):
+            super().__init__(chunks)
+            if hasattr(self, "body_iterator"):
+                self.body_iterator = preserve_message_finish(self.body_iterator)
+
         async def stream_response(self, send):
             handover_delivery["enabled"] = True
 
