@@ -209,7 +209,16 @@ class ProvidersAltView(AltView):
                     profile.name,
                     confirm=True,
                 )
-                self._note = f"Removed {profile.name} and Profiles: {', '.join(affected) or 'none'}."
+                if self._profile_manager.get_profile(profile.name) is None:
+                    self._note = (
+                        f"Removed {profile.name} and Profiles: "
+                        f"{', '.join(affected) or 'none'}."
+                    )
+                else:
+                    self._note = (
+                        f"Could not remove {profile.name}; provider and Profiles "
+                        "were kept."
+                    )
                 self._refresh()
             else:
                 self._note = "Removal cancelled."
