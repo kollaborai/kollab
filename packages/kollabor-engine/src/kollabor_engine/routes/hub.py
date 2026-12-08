@@ -364,7 +364,9 @@ async def _save_schedule_rows(rows: list) -> str:
                     "hub agent is live. Start an agent and try again."
                 ),
             )
-        ScheduleStore(_schedules_dir() / "schedules.json").save(clean)
+        await asyncio.to_thread(
+            lambda: ScheduleStore(_schedules_dir() / "schedules.json").save(clean)
+        )
         return "file"
     replies = await asyncio.gather(
         *[
@@ -396,11 +398,12 @@ async def list_schedules():
     """Every row of schedules.json plus its last run record."""
     from plugins.hub.schedules import RunLog
 
-    runs = RunLog(_schedules_dir() / "schedules-runs.jsonl")
-    rows = _load_schedule_rows()
+    schedules_dir = await asyncio.to_thread(_schedules_dir)
+    runs = await asyncio.to_thread(RunLog, schedules_dir / "schedules-runs.jsonl")
+    rows = await asyncio.to_thread(_load_schedule_rows)
     for row in rows:
-        row["last_run"] = runs.last_run(row["id"])
-    return {"schedules": rows, "file": str(_schedules_dir() / "schedules.json")}
+        row["last_run"] = await asyncio.to_thread(runs.last_run, row["id"])
+    return {"schedules": rows, "file": str(schedules_dir / "schedules.json")}
 
 
 @router.post("/schedules")
@@ -428,10 +431,10 @@ async def create_schedule(body: ScheduleFields):
                 "revision": 1,
             }
         )
-        rows = _mutable_schedule_rows()
+        rows = await asyncio.to_thread(_mutable_schedule_rows)
         rows.append(row)
         via = await _save_schedule_rows(rows)
-        _remember_schedule_rows(rows)
+        await asyncio.to_thread(_remember_schedule_rows, rows)
         return {"schedule": row, "via": via}
 
 
@@ -440,7 +443,7 @@ async def update_schedule(schedule_id: str, body: ScheduleFields):
     async with _schedule_mutation_lock():
         import time
 
-        rows = _mutable_schedule_rows()
+        rows = await asyncio.to_thread(_mutable_schedule_rows)
         for i, old in enumerate(rows):
             if old["id"] == schedule_id:
                 row = _checked(
@@ -453,7 +456,7 @@ async def update_schedule(schedule_id: str, body: ScheduleFields):
                 )
                 rows[i] = row
                 via = await _save_schedule_rows(rows)
-                _remember_schedule_rows(rows)
+                await asyncio.to_thread(_remember_schedule_rows, rows)
                 return {"schedule": row, "via": via}
         raise HTTPException(status_code=404, detail=f"No schedule '{schedule_id}'")
 
@@ -461,10 +464,10 @@ async def update_schedule(schedule_id: str, body: ScheduleFields):
 @router.delete("/schedules/{schedule_id}")
 async def delete_schedule(schedule_id: str):
     async with _schedule_mutation_lock():
-        rows = _mutable_schedule_rows()
+        rows = await asyncio.to_thread(_mutable_schedule_rows)
         kept = [row for row in rows if row["id"] != schedule_id]
         if len(kept) == len(rows):
             raise HTTPException(status_code=404, detail=f"No schedule '{schedule_id}'")
         via = await _save_schedule_rows(kept)
-        _remember_schedule_rows(kept)
+        await asyncio.to_thread(_remember_schedule_rows, kept)
         return {"ok": True, "via": via}
