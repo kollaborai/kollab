@@ -7,7 +7,7 @@ import { toRepository } from "../src/chat-runtime";
 import { ChatStoreProvider, type ChatSnapshot, type LiveStore } from "../src/chat-store";
 import type { ChatRow } from "../src/chat-stream";
 import { Thread } from "../src/components/assistant-ui/thread";
-import { PermissionPromptDataUI } from "../src/components/PermissionTool";
+import { PermissionPromptDataUI, PermissionToolUI } from "../src/components/PermissionTool";
 import { MediaImageProvider } from "../src/components/media/media-view";
 import { PermissionCancellationProvider } from "../src/permission-cancellation";
 import type { EngineApi } from "../src/api";
@@ -19,8 +19,8 @@ if (!globalThis.ResizeObserver) {
 Element.prototype.scrollTo = () => {};
 
 const permissionRow: ChatRow = {
-  id: "permission-row", seq: 1, kind: "prompt", role: "system", turn_id: "turn-1", status: "open",
-  parts: [{ type: "prompt", prompt_id: "permission-1", data: {
+  id: "permission-row", seq: 1, kind: "tool", role: "assistant", turn_id: "turn-1", status: "complete",
+  parts: [{ type: "tool-call", tool_call_id: "permission-1", tool_name: "request_permission", args: {
     tool_id: "shell-1", request_id: "parent-1", permission_id: "permission-1", tool_name: "terminal", source: "acp", parked: false,
   } }],
   created_at: "2026-11-25T00:00:00Z",
@@ -35,7 +35,7 @@ function Harness({ store, children }: { store: LiveStore; children: ReactNode })
     onNew: async () => {},
     onCancel: async () => {},
   });
-  return <AssistantRuntimeProvider runtime={runtime}><PermissionPromptDataUI />{children}</AssistantRuntimeProvider>;
+  return <AssistantRuntimeProvider runtime={runtime}><PermissionToolUI /><PermissionPromptDataUI />{children}</AssistantRuntimeProvider>;
 }
 
 afterEach(() => {
