@@ -590,7 +590,8 @@ async function bundleImportsOwnReact(
   pluginId: string,
   entryUrl: string,
   entrySource: string,
-  fetchText: (url: string) => Promise<string>,
+  fetchText: (url: string, options?: { signal?: AbortSignal }) => Promise<string>,
+  signal: AbortSignal,
 ): Promise<boolean> {
   const origin = "https://kollab-plugin.invalid";
   const rootPath = `/plugins/${pluginId}/web/`;
@@ -620,7 +621,7 @@ async function bundleImportsOwnReact(
           if (value !== null) dependency.searchParams.set(keyName, value);
         }
       }
-      if (await inspect(`${dependency.pathname}${dependency.search}`, await fetchText(`${dependency.pathname}${dependency.search}`)))
+      if (await inspect(`${dependency.pathname}${dependency.search}`, await fetchText(`${dependency.pathname}${dependency.search}`, { signal })))
         return true;
     }
     return false;
@@ -632,7 +633,7 @@ async function bundleImportsOwnReact(
 export type LoaderDeps = {
   list(): Promise<PluginInventoryResponse>;
   importModule(url: string): Promise<unknown>;
-  fetchText(url: string): Promise<string>;
+  fetchText(url: string, options?: { signal?: AbortSignal }): Promise<string>;
   addStyle?(id: string, href: string): () => void;
   api: Pick<PluginApiDeps, "request" | "stream">;
   timeoutMs?: number;
@@ -691,6 +692,8 @@ export function createPluginLoader(registry: PluginRegistry, deps: LoaderDeps) {
     let live = false;
     // Timed out, failed, replaced or removed: nothing of this attempt runs any more.
     let abandoned = false;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let unstyle = () => {};
     const { k, dispose } = createPluginApi(entry, {
       ...deps.api,
@@ -707,6 +710,8 @@ export function createPluginLoader(registry: PluginRegistry, deps: LoaderDeps) {
       loadKey: pluginLoadKey(entry),
       dispose() {
         abandoned = true;
+        controller.abort();
+        if (timer !== undefined) clearTimeout(timer);
         dispose();
         unstyle();
       },
@@ -730,9 +735,9 @@ export function createPluginLoader(registry: PluginRegistry, deps: LoaderDeps) {
     const url = assetUrl(entry, "entry", retries);
     const work = (async () => {
       if (!url) throw new Error(`${web.entry} is not a file inside web/dist`);
-      const source = await deps.fetchText(url);
+      const source = await deps.fetchText(url, { signal: controller.signal });
       if (abandoned) return;
-      if (await bundleImportsOwnReact(entry.id, url, source, deps.fetchText))
+      if (await bundleImportsOwnReact(entry.id, url, source, deps.fetchText, controller.signal))
         throw new Error(`${web.entry} bundles its own React: mark react as external`);
       const module = await deps.importModule(url);
       // A module that arrives after the limit is never set up.
@@ -743,7 +748,6 @@ export function createPluginLoader(registry: PluginRegistry, deps: LoaderDeps) {
     })();
     // A failure after the limit has nowhere to go.
     work.catch(() => {});
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_, reject) => {
       timer = setTimeout(
         () => reject(new Error(`${entry.name} did not finish loading within ${timeoutMs / 1000} s.`)),
@@ -895,8 +899,8 @@ export function startPluginRuntime(api: EngineApi, where: Pick<Location, "pathna
     list: () => api.json<PluginInventoryResponse>("/plugins", { cache: "no-store" }),
     loadCode,
     importModule: (url) => import(/* @vite-ignore */ url),
-    async fetchText(url) {
-      const response = await fetch(url);
+    async fetchText(url, options) {
+      const response = await fetch(url, { signal: options?.signal });
       if (!response.ok) throw new Error(`Could not read ${url.split("?")[0]} (HTTP ${response.status}).`);
       return response.text();
     },
