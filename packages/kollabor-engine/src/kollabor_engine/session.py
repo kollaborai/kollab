@@ -1257,6 +1257,8 @@ class EngineSession:
         self, turn_error: str, turn_error_fields: Dict[str, Any]
     ) -> None:
         """Refresh after turn completion without blocking daemon event reads."""
+        if not turn_error:
+            self.last_turn_error = None
         try:
             self._schedule_refresh(notify=True)
         except Exception as error:
