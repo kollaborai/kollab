@@ -40,7 +40,7 @@ jobs:
           persist-credentials: false
           # The commit this workflow file came from (#2474). A PR's recorded base.sha can be
           # older than main, which ran this workflow against an older script.
-          ref: ${{ github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || github.sha }}
 
       - uses: actions/setup-python@v7
         with:
