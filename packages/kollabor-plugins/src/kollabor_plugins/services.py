@@ -266,17 +266,21 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
         ):
             raise ValueError("Invalid or ungranted service secret")
     secret_values = {}
+    secret_error = None
     if requested_secrets:
         from kollabor_ai.profile_manager import _keyring_get
 
+        from .packages import secret_key
+
         try:
             for name in requested_secrets:
-                value = _keyring_get(name)
+                value = _keyring_get(secret_key(plugin_id, name))
                 if not isinstance(value, str) or not value:
                     raise ValueError(f"Service secret {name} is not available")
                 secret_values[name] = value
         except Exception:
-            raise ValueError("Cannot read service secrets from the secure store") from None
+            # Recorded once this wrapper owns the service, so the state never stays at starting (#2352).
+            secret_error = f"Cannot read secret {name}. Save it, then start this process again."
     path = record.get("enabled_path")
     if not isinstance(path, str) or not path:
         raise ValueError("Plugin has no captured PATH; enable it again")
@@ -348,6 +352,11 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
             _write_state(pid_path, identity)
             state = {"desired": "running", "status": "starting", "exit_history": []}
             _write_state(state_path, state)
+        if secret_error:
+            _record_start_failure(
+                state_path, state, log_path, plugin_id, service_name, secret_error, secret_error, []
+            )
+            raise ValueError("Cannot read service secrets from the secure store")
         # The engine and wrapper share one token-file writer. Mint only after
         # rechecking the approved plugin under its service lock.
         try:

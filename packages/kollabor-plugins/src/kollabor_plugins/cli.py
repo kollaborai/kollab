@@ -21,6 +21,7 @@ from .packages import (
     _write_json,
     install_stage,
     recover_installs,
+    secret_key,
     stage_git_source,
     stop_timeout,
     validate_manifest,
@@ -95,6 +96,40 @@ def _locked_service_files(home: Path, plugin_id: str, services: dict):
             os.close(fd)
 
 
+def _save_secret(plugin_id: str, name: str, replace: bool = False) -> int:
+    """Put one granted secret in kollab's secret store. The value is never an argument, so no shell history."""
+    import warnings
+    from getpass import GetPassWarning, getpass
+
+    from kollabor_ai.profile_manager import _keyring_get, _keyring_set, _vault_op
+
+    from .services import _approved_service_root
+
+    home = Path.home() / ".kollab"
+    _, record = _approved_service_root(home, _read_registry(home / "plugins.json"), plugin_id)
+    if f"secret:{name}" not in record.get("granted", []):
+        raise ValueError(f"{plugin_id} was not granted a secret named {name}")
+    key = secret_key(plugin_id, name)
+    lock_name = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    with locked_file(home / f"plugin-secret-{lock_name}.lock", private=True):
+        if _vault_op(key)[1]:
+            raise ValueError("The secret vault cannot be opened; nothing saved")
+        if not replace and _keyring_get(key) is not None:
+            raise ValueError(f"A value for {name} is already stored; add --replace to overwrite it")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)  # never fall back to echoing the value
+            try:
+                value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+            except GetPassWarning:
+                raise ValueError("This terminal cannot hide input; pipe the value in instead") from None
+        if not value:
+            raise ValueError("No value given; nothing saved")
+        if not _keyring_set(key, value):
+            raise ValueError("The secure store did not take the value")
+        print(f"Saved {name} for {plugin_id}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="kollab plugin")
     subparsers = parser.add_subparsers(dest="action", required=True)
@@ -117,15 +152,30 @@ def main(argv: list[str]) -> int:
     dev = subparsers.add_parser("dev", help="Attach a local development checkout")
     dev.add_argument("folder_or_off")
     dev.add_argument("plugin_id", nargs="?")
+    secret = subparsers.add_parser("secret", help="Save a secret a plugin was granted (asks, or reads stdin)")
+    secret.add_argument("plugin_id")
+    secret.add_argument("name")
+    secret.add_argument("--replace", action="store_true", help="Overwrite a stored value")
     run = subparsers.add_parser("run-service", help=argparse.SUPPRESS)
     run.add_argument("plugin_id")
     run.add_argument("service")
     run.add_argument("nonce")
-    args = parser.parse_args(argv)
+    if argv and argv[0] == "secret":
+        for token in argv[1:]:
+            option, separator, _ = token.partition("=")
+            if separator and option in {"--replace", "--help", "-h"}:
+                parser.error("secret options do not accept inline values")
+    args, extra = parser.parse_known_args(argv)
+    if extra and args.action == "secret":  # argparse would print it back, and it may be the secret
+        raise ValueError("Give only the plugin id and the secret name; the value is asked for")
+    if extra:
+        parser.error("unrecognized arguments: " + " ".join(extra))
     if args.action == "run-service":
         from .services import run_service
 
         return run_service(args.plugin_id, args.service, args.nonce)
+    if args.action == "secret":
+        return _save_secret(args.plugin_id, args.name, args.replace)
     if args.action == "logs":
         if not _ID.fullmatch(args.plugin_id):
             raise ValueError("Invalid plugin id")
@@ -161,7 +211,7 @@ def main(argv: list[str]) -> int:
 
                 try:
                     for key in declared:
-                        value = _keyring_get(key)
+                        value = _keyring_get(secret_key(args.plugin_id, key))
                         if not isinstance(value, str) or not value:
                             raise ValueError("Service secret unavailable")
                         secret_values.append(value)
@@ -483,6 +533,14 @@ def main(argv: list[str]) -> int:
             print(f"Source: {staged['source']}")
             print(f"Commit: {staged['commit']}")
             print(f"Files SHA-256: {staged['files_sha256']}")
+            from .plugin_styles import unscoped_css_selectors
+
+            unscoped = unscoped_css_selectors(stage, manifest)
+            if unscoped:
+                print(
+                    f'Warning: plugin CSS may affect elements outside [data-plugin="{manifest["id"]}"]: '
+                    + ", ".join(unscoped)
+                )
             print("Uses: " + _format_uses(manifest.get("uses", [])))
             print(
                 "Parts: "

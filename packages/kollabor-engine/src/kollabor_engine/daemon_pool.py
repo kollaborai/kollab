@@ -1078,6 +1078,7 @@ class DaemonPool:
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
         resume_conversation_id: Optional[str] = None,
+        base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
         """Start a daemon for `session_id` and attach to it.
 
@@ -1103,7 +1104,8 @@ class DaemonPool:
             if profile:
                 argv += ["--llm", profile]
 
-            env = dict(os.environ)
+            # base_env replaces the engine's environment (plugin agent runs).
+            env = dict(os.environ if base_env is None else base_env)
             if system_prompt:
                 env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
             # Never inherit another agent's brief from the engine's own env.
