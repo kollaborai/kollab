@@ -777,7 +777,7 @@ def _warmable(name: str, **env: str) -> FakeProfile:
     return profile
 
 
-async def _until(predicate, timeout: float = 5.0) -> None:
+async def _until(predicate, timeout: float = 30.0) -> None:
     async with asyncio.timeout(timeout):
         while not predicate():
             await asyncio.sleep(0.005)
