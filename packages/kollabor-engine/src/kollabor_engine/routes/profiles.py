@@ -419,8 +419,18 @@ async def list_profiles(workspace: _Workspace = ""):
     if requested_workspace:
         await asyncio.to_thread(_migrate_legacy_profile_keys, workspace)
     pm = await asyncio.to_thread(_folder_profile_manager, requested_workspace)
-    profiles = pm.list_profiles()
+    profiles = await asyncio.to_thread(pm.list_profiles)
     get_unavailable_models = getattr(pm, "get_unavailable_models", lambda _name: [])
+    unavailable_models = await asyncio.gather(
+        *(
+            asyncio.to_thread(get_unavailable_models, profile.name)
+            for profile in profiles
+        )
+    )
+    invalid_profiles = await asyncio.to_thread(
+        getattr(pm, "get_invalid_profiles", lambda: {})
+    )
+    default_loadout = await asyncio.to_thread(_default_loadout, pm, workspace)
 
     return {
         "profiles": [
@@ -431,17 +441,15 @@ async def list_profiles(workspace: _Workspace = ""):
                     if isinstance(getattr(profile, "last_completed_turn", None), dict)
                     else None
                 ),
-                "unavailable_models": list(
-                    get_unavailable_models(profile.name) or []
-                ),
+                "unavailable_models": list(unavailable or []),
             }
-            for profile in profiles
+            for profile, unavailable in zip(profiles, unavailable_models)
         ],
         "active": pm.active_profile_name,
         "count": len(profiles),
         "providers": [provider.value for provider in ProviderType],
-        "invalid_profiles": getattr(pm, "get_invalid_profiles", lambda: {})(),
-        "default_loadout": _default_loadout(pm, workspace),
+        "invalid_profiles": invalid_profiles,
+        "default_loadout": default_loadout,
     }
 
 

@@ -336,7 +336,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
     )
 
     # A persona names its own bundle and profile; what the caller set wins.
-    apply_persona(body, workspace)
+    await asyncio.to_thread(apply_persona, body, workspace)
 
     # Resolve agent definition if requested
     agent_data = None
@@ -620,7 +620,7 @@ async def _network_snapshot(
     answer means no network to show: no remote rows.
     """
     fallback = socket.gethostname().split(".")[0]
-    here = os.path.realpath(os.getcwd())
+    here = await asyncio.to_thread(lambda: os.path.realpath(os.getcwd()))
     skip = {
         key
         for session in registry.values()
@@ -955,11 +955,13 @@ async def list_sessions():
     ]
     rows = sessions + discovered
     hidden_agents.stamp_instances(rows, found)
-    plugin_pids = plugin_names_by_pid(Path.home() / ".kollab")
+    plugin_pids = await asyncio.to_thread(
+        plugin_names_by_pid, Path.home() / ".kollab"
+    )
     for row in rows:
         if row.get("daemon_pid") in plugin_pids:
             row["plugin"] = plugin_pids[row["daemon_pid"]]
-    order_state = sidebar_order.read_order_state()
+    order_state = await asyncio.to_thread(sidebar_order.read_order_state)
     live_network = await _network_snapshot(registry, sessions=found)
     network = merge_view_and_memberships(
         await asyncio.to_thread(_network_view, live_network)
@@ -968,7 +970,7 @@ async def list_sessions():
         "sessions": rows,
         "discovered": discovered,
         "active_count": len(sessions) + len(discovered),
-        "offline": _offline_agents(found, registry),
+        "offline": await asyncio.to_thread(_offline_agents, found, registry),
         # The rows the user hid, for every client of this engine (hidden_agents.py).
         "hidden": hidden_agents.visible({row["instance"] for row in rows}),
         "order": order_state.order,

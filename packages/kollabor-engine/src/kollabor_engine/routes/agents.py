@@ -216,9 +216,9 @@ async def _reload_definition_in_running_sessions(
 
     failed = False
     skipped = 0
-    target_folder = os.path.realpath(workspace)
+    target_folder = await asyncio.to_thread(os.path.realpath, workspace)
     for session in get_session_registry().values():
-        if not getattr(session, "alive", False):
+        if not await asyncio.to_thread(lambda: getattr(session, "alive", False)):
             continue
         daemon = getattr(session, "daemon", None)
         session_agent = getattr(session, "agent", None) or getattr(
@@ -226,8 +226,9 @@ async def _reload_definition_in_running_sessions(
         )
         if session_agent != name:
             continue
-        if scope == "project" and os.path.realpath(
-            getattr(session, "workspace", None) or ""
+        session_folder = getattr(session, "workspace", None) or ""
+        if scope == "project" and await asyncio.to_thread(
+            os.path.realpath, session_folder
         ) != target_folder:
             continue
         try:
@@ -544,17 +545,26 @@ async def get_gem_appearance() -> Dict[str, Any]:
 
     ``home`` is this engine's folder: a bare gem name is the agent there.
     """
-    return {**load_appearance(), "home": os.path.realpath(os.getcwd()), "crew": sorted(crew_names())}
+    appearance, home, crew = await asyncio.gather(
+        asyncio.to_thread(load_appearance),
+        asyncio.to_thread(os.path.realpath, os.getcwd()),
+        asyncio.to_thread(crew_names),
+    )
+    return {**appearance, "home": home, "crew": sorted(crew)}
 
 
 @router.put("/appearance")
 async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Replace the user's picks and season; born looks stay. Returns what was stored."""
     try:
-        stored = save_appearance(body)
+        stored = await asyncio.to_thread(save_appearance, body)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Could not save gem appearance: {exc}") from exc
-    return {**stored, "home": os.path.realpath(os.getcwd()), "crew": sorted(crew_names())}
+    home, crew = await asyncio.gather(
+        asyncio.to_thread(os.path.realpath, os.getcwd()),
+        asyncio.to_thread(crew_names),
+    )
+    return {**stored, "home": home, "crew": sorted(crew)}
 
 
 def _headshot_path(key: str) -> Path:
@@ -568,7 +578,8 @@ def _headshot_path(key: str) -> Path:
 @router.get("/headshot")
 async def get_gem_headshot(key: str = Query(...)) -> Response:
     try:
-        data = _headshot_path(key).read_bytes()
+        path = _headshot_path(key)
+        data = await asyncio.to_thread(path.read_bytes)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Headshot not found")
     return Response(content=data, media_type="image/png", headers={"Cache-Control": "no-store"})
@@ -584,15 +595,18 @@ async def put_gem_headshot(request: Request, key: str = Query(...)) -> Response:
             raise HTTPException(status_code=413, detail="Headshot too large")
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         raise HTTPException(status_code=400, detail="Expected PNG")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
-        temp_path = Path(temp.name)
-        try:
-            temp.write(data)
-            temp.close()
-            os.replace(temp_path, path)
-        finally:
-            temp_path.unlink(missing_ok=True)
+    def write_headshot() -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp_path = Path(temp.name)
+            try:
+                temp.write(data)
+                temp.close()
+                os.replace(temp_path, path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+
+    await asyncio.to_thread(write_headshot)
     return Response(status_code=204)
 
 

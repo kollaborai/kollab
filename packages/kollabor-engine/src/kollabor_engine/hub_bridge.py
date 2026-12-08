@@ -565,7 +565,7 @@ async def network_daemons(
     """
     from plugins.hub.messenger import AgentMessenger
 
-    home = os.path.realpath(os.getcwd())
+    home = await asyncio.to_thread(lambda: os.path.realpath(os.getcwd()))
     discovered = (
         list(sessions)
         if sessions is not None
@@ -576,7 +576,19 @@ async def network_daemons(
         for row in discovered
         if row.get("session_id") not in skip and row.get("daemon_pid") not in skip
     ]
-    rows.sort(key=lambda row: not row.get("workspace") or os.path.realpath(row["workspace"]) != home)
+    async def workspace_root(row: Dict[str, Any]) -> Optional[str]:
+        workspace = row.get("workspace")
+        if not workspace:
+            return None
+        return await asyncio.to_thread(os.path.realpath, workspace)
+
+    roots = await asyncio.gather(*(workspace_root(row) for row in rows))
+    rows = [
+        row
+        for _root, row in sorted(
+            zip(roots, rows), key=lambda pair: pair[0] != home
+        )
+    ]
     asks = [
         asyncio.ensure_future(AgentMessenger.request_network_status(row["socket_path"], timeout=3)) for row in rows
     ]
