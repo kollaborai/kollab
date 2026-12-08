@@ -273,7 +273,7 @@ def _assistant_update_handover(
     entry = ledger.get(token)
     if entry is None or entry.get("claim_id") != claim_id:
         return
-    entry["record"] = copy.deepcopy(record)
+    entry["record"] = record
     if queue is not None:
         entry["queue"] = queue
         entry["context"] = context
@@ -831,8 +831,16 @@ async def _assistant_next_event(queue, controller, timeout=None):
     if controller.cancelled_event.is_set():
         return None
 
+    try:
+        event = queue.get_nowait()
+    except asyncio.QueueEmpty:
+        pass
+    else:
+        return None if event is PHONE_STREAM_REVOKED else event
+
     event_task = asyncio.create_task(queue.get())
     cancel_task = asyncio.create_task(controller.cancelled_event.wait())
+    event_consumed = False
     try:
         await asyncio.wait(
             {event_task, cancel_task},
@@ -840,17 +848,29 @@ async def _assistant_next_event(queue, controller, timeout=None):
             return_when=asyncio.FIRST_COMPLETED,
         )
         if event_task.done():
-            cancel_task.cancel()
             event = event_task.result()
+            event_consumed = True
             return None if event is PHONE_STREAM_REVOKED else event
         if cancel_task.done():
             event_task.cancel()
             return None
         return {}
     finally:
-        for task in (event_task, cancel_task):
-            if not task.done():
-                task.cancel()
+        if not event_task.done():
+            event_task.cancel()
+        elif not event_consumed:
+            try:
+                event = event_task.result()
+            except (asyncio.CancelledError, Exception):
+                pass
+            else:
+                # Queue.get() has removed the event, but the caller was
+                # cancelled before it could handle it. Put it back at the head
+                # so a reconnect sees it before every later event.
+                queue._queue.appendleft(event)
+                queue._wakeup_next(queue._getters)
+        if not cancel_task.done():
+            cancel_task.cancel()
 
 
 def _assistant_set_tool_result(tool_controller, result: Any) -> None:
@@ -2112,20 +2132,42 @@ async def assistant_transport(
                     or getattr(shared_queue, "revoked", False)
                 )
 
-        def publish_progress() -> None:
-            """Publish the in-flight turn so its parts reach the browser.
-
-            The web client renders only ``state.messages``, so without this a
-            turn shows nothing until it ends. Rebuilt from the untouched base
-            each time (the final publishes below still mutate it in place);
-            ops carry per-message sets, not the whole history.
-            """
+        def publish_progress(
+            status: Optional[Dict[str, str]] = None, *, active_only: bool = False
+        ) -> None:
+            """Publish progress, re-rendering only the active row for token updates."""
             nonlocal sent_messages, last_publish, stream_held
             last_publish = time.monotonic()
             stream_held = False
             if not persist_message_state:
                 return
-            progress = build_messages_for_turn()
+
+            if active_only and (assistant_parts or status is not None):
+                published = controller.state["messages"]
+                active_ids = current_turn_request_ids - completed_request_ids
+                active_message = _assistant_turn_message(
+                    session_id,
+                    published,
+                    {
+                        "parts": assistant_parts,
+                        "status": status,
+                        "message_id": assistant_row_id(active_ids),
+                    },
+                )
+                existing_index = next(
+                    (
+                        index
+                        for index, message in enumerate(published)
+                        if message.get("id") == active_message["id"]
+                    ),
+                    None,
+                )
+                if existing_index is not None:
+                    published[existing_index] = active_message
+                    sent_messages = list(published)
+                    return
+
+            progress = build_messages_for_turn(status)
             published = controller.state["messages"]
             for index, message in enumerate(progress):
                 if index >= len(sent_messages):
@@ -2921,7 +2963,7 @@ async def assistant_transport(
             else:
                 assistant_parts.append({"type": part_type, "text": text})
             if time.monotonic() - last_publish >= STREAM_PUBLISH_INTERVAL:
-                publish_progress()
+                publish_progress(active_only=True)
             else:
                 stream_held = True
 

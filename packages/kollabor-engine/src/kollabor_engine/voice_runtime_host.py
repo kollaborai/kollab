@@ -166,6 +166,7 @@ class EngineRuntimeHost:
         join_ticket_signer: JoinTicketSigner | None = None,
         livekit_url: str | None = None,
         utc_now_ms: Callable[[], int] | None = None,
+        state_change_callback: Callable[[VoiceSessionView], None] | None = None,
     ) -> None:
         self._session_resolver = session_resolver
         self._runtime = runtime
@@ -174,6 +175,7 @@ class EngineRuntimeHost:
         self._join_ticket_signer = join_ticket_signer
         self._livekit_url = livekit_url
         self._utc_now_ms = utc_now_ms or (lambda: time.time_ns() // 1_000_000)
+        self._state_change_callback = state_change_callback
         self._lock = asyncio.Lock()
         self._sessions: dict[VoiceSessionId, _SessionRecord] = {}
         self._active_by_key: dict[tuple[str, str, str, str | None, str], VoiceSessionId] = {}
@@ -411,6 +413,7 @@ class EngineRuntimeHost:
                     record.state = "stopped"
                     if self._active_by_key.get(record.idempotency_key) == voice_session_id:
                         self._active_by_key.pop(record.idempotency_key, None)
+                self._notify_state(record)
                 # A start still in flight observes the new generation and cleans
                 # up its late handle; the stop acknowledgement does not await it.
                 return _to_view(record)
@@ -457,6 +460,23 @@ class EngineRuntimeHost:
                 return
             record.listeners = max(record.listeners - 1, 0)
             record.handed_out_at = time.monotonic()
+
+    async def forget_terminal_session(
+        self, voice_session_id: VoiceSessionId, *, force: bool = False
+    ) -> bool:
+        """Drop a terminal record after its replay grace, once it is safe to do so."""
+        async with self._lock:
+            record = self._sessions.get(voice_session_id)
+            if record is None:
+                return True
+            if record.state not in {"stopped", "error", "resource_shortage"}:
+                return False
+            if record.handle is not None or (record.listeners and not force):
+                return False
+            self._sessions.pop(voice_session_id, None)
+            if self._active_by_key.get(record.idempotency_key) == voice_session_id:
+                self._active_by_key.pop(record.idempotency_key, None)
+            return True
 
     async def shutdown(self) -> None:
         """Fence all session generations, stop ready handles, and drain starts/stops."""
@@ -528,6 +548,7 @@ class EngineRuntimeHost:
         record = _SessionRecord(binding=binding, idempotency_key=key)
         self._sessions[voice_session_id] = record
         self._active_by_key[key] = voice_session_id
+        self._notify_state(record)
         record.start_task = self._spawn(self._start_session(binding))
         return _to_view(record)
 
@@ -561,12 +582,18 @@ class EngineRuntimeHost:
             record.state = "stopped"
             if self._active_by_key.get(record.idempotency_key) == old_binding.voice_session_id:
                 self._active_by_key.pop(record.idempotency_key, None)
+        self._notify_state(record)
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(coroutine)
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
         return task
+
+    def _notify_state(self, record: _SessionRecord) -> None:
+        callback = self._state_change_callback
+        if callback is not None:
+            callback(_to_view(record))
 
     async def admit_turn(
         self,
@@ -677,8 +704,9 @@ class EngineRuntimeHost:
 
     def _setup_detail(self, binding: VoiceSessionBinding, detail: str) -> None:
         record = self._starting(binding)
-        if record is not None:
+        if record is not None and record.detail != detail:
             record.detail = detail
+            self._notify_state(record)
 
     async def _start_session(self, binding: VoiceSessionBinding) -> None:
         try:
@@ -709,10 +737,12 @@ class EngineRuntimeHost:
                     record.retryable = True
                     if self._active_by_key.get(record.idempotency_key) == binding.voice_session_id:
                         self._active_by_key.pop(record.idempotency_key, None)
+                    self._notify_state(record)
                 elif record.generation > binding.generation and record.state == "stopping":
                     record.state = "stopped"
                     if self._active_by_key.get(record.idempotency_key) == binding.voice_session_id:
                         self._active_by_key.pop(record.idempotency_key, None)
+                    self._notify_state(record)
             return
 
         async with self._lock:
@@ -728,6 +758,7 @@ class EngineRuntimeHost:
                 wait_abandoned = getattr(self._runtime, "wait_abandoned", None)
                 if wait_abandoned is not None:
                     self._watch_worker(self._end_when_abandoned(binding, handle, wait_abandoned))
+                self._notify_state(record)
                 return
             expected_generation = record.generation if record is not None else binding.generation + 1
             reason = record.stop_reason if record is not None else "shutdown"
@@ -768,6 +799,7 @@ class EngineRuntimeHost:
                 record.handle = None
                 if self._active_by_key.get(record.idempotency_key) == binding.voice_session_id:
                     self._active_by_key.pop(record.idempotency_key, None)
+                self._notify_state(record)
         with contextlib.suppress(Exception):
             await self._runtime.stop_session(binding, handle, "error")  # the backend lets go of it
 
@@ -826,6 +858,7 @@ class EngineRuntimeHost:
                     record.detail = "The voice runtime could not be stopped cleanly."
                     record.retryable = True
                     record.handle = handle
+                    self._notify_state(record)
             return
 
         async with self._lock:
@@ -836,6 +869,7 @@ class EngineRuntimeHost:
                 record.retryable = False
                 if self._active_by_key.get(record.idempotency_key) == binding.voice_session_id:
                     self._active_by_key.pop(record.idempotency_key, None)
+                self._notify_state(record)
 
 
 def _to_view(record: _SessionRecord) -> VoiceSessionView:

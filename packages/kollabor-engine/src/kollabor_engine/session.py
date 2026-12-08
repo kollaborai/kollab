@@ -794,6 +794,17 @@ class EngineSession:
         self._event_task = None
         self._history_refresh_task = None
         self._active_turn_task = None
+        handover_ledger = getattr(
+            self, "_assistant_transport_handover_ledger", None
+        )
+        if isinstance(handover_ledger, dict):
+            for entry in handover_ledger.values():
+                if not isinstance(entry, dict):
+                    continue
+                handle = entry.pop("expiry_handle", None)
+                if handle is not None:
+                    handle.cancel()
+            handover_ledger.clear()
         if not self._borrowed_daemon:
             pool = get_daemon_pool()
             if stop_daemon:

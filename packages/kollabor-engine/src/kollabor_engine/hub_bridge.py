@@ -18,7 +18,7 @@ import subprocess
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, AsyncIterator, Collection, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Collection, Dict, List, Optional, Sequence, Tuple
 
 from kollabor_ai.session_naming import session_display_name
 from kollabor_config.config_utils import (
@@ -547,7 +547,10 @@ class HubBridge:
         self._cache_ts = 0.0
 
 
-async def network_daemons(skip: Collection[Any] = ()) -> AsyncIterator[Tuple[Dict[str, Any], Dict[str, Any]]]:
+async def network_daemons(
+    skip: Collection[Any] = (),
+    sessions: Optional[Sequence[Dict[str, Any]]] = None,
+) -> AsyncIterator[Tuple[Dict[str, Any], Dict[str, Any]]]:
     """Local daemons on a network, each with its ``network_status`` answer.
 
     Every live agent on this computer but the ones ``skip`` names (session ids
@@ -560,11 +563,14 @@ async def network_daemons(skip: Collection[Any] = ()) -> AsyncIterator[Tuple[Dic
     from plugins.hub.messenger import AgentMessenger
 
     home = os.path.realpath(os.getcwd())
+    discovered = (
+        list(sessions)
+        if sessions is not None
+        else await asyncio.to_thread(HubBridge().discover_sessions, use_cache=False)
+    )
     rows = [
         row
-        for row in await asyncio.to_thread(
-            HubBridge().discover_sessions, use_cache=False
-        )
+        for row in discovered
         if row.get("session_id") not in skip and row.get("daemon_pid") not in skip
     ]
     rows.sort(key=lambda row: not row.get("workspace") or os.path.realpath(row["workspace"]) != home)

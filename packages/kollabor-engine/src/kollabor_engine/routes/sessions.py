@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
+from kollabor_config.atomic_write import write_text_atomic
 
 from .. import hidden_agents, sidebar_order
 from ..daemon_pool import get_daemon_pool
@@ -599,7 +600,10 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
             logger.warning("reaping dead session %s: %s", session_id, e)
 
 
-async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any]:
+async def _network_snapshot(
+    registry: Dict[str, EngineSession],
+    sessions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Every network this computer is on, asked of the agents running here.
 
     Folders can be on different networks, so every live agent on this computer
@@ -629,7 +633,7 @@ async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any
     }
     answers: List[Dict[str, Any]] = []
     try:
-        async with aclosing(network_daemons(skip)) as found:
+        async with aclosing(network_daemons(skip, sessions=sessions)) as found:
             async for row, status in found:
                 # Named for people (relay_commands.network_label: "home-net  via
                 # kollabor.ai"); the memberships on disk know it as "home-net".
@@ -848,7 +852,7 @@ def _network_view(live: Dict[str, Any], now: Optional[float] = None) -> Dict[str
     try:
         if stored != cache:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(stored))
+            write_text_atomic(path, json.dumps(stored))
     except OSError as exc:
         logger.debug("Could not save the network roster: %s", exc)
 
@@ -956,8 +960,9 @@ async def list_sessions():
         if row.get("daemon_pid") in plugin_pids:
             row["plugin"] = plugin_pids[row["daemon_pid"]]
     order_state = sidebar_order.read_order_state()
+    live_network = await _network_snapshot(registry, sessions=found)
     network = merge_view_and_memberships(
-        _network_view(await _network_snapshot(registry))
+        await asyncio.to_thread(_network_view, live_network)
     )
     return {
         "sessions": rows,
@@ -969,7 +974,9 @@ async def list_sessions():
         "order": order_state.order,
         "order_revision": order_state.revision,
         "order_warning": order_state.warning,
-        "network": _mark_local_network_agents(network, registry, pool),
+        "network": await asyncio.to_thread(
+            _mark_local_network_agents, network, registry, pool
+        ),
     }
 
 
