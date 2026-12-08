@@ -56,12 +56,7 @@ def test_prompt_and_profile():
         resolve_reviewer_profile({"goals.reviewer_profile": "other"}, manager)["model"]
         == "selected"
     )
-    assert (
-        resolve_reviewer_profile({"goals.reviewer_profile": "missing"}, manager)[
-            "model"
-        ]
-        == "active"
-    )
+    assert resolve_reviewer_profile({"goals.reviewer_profile": "missing"}, manager) is None
 
 
 @pytest.mark.asyncio

@@ -36,11 +36,13 @@ def load_reviewer_prompt(config):
 
 def resolve_reviewer_profile(config, profile_manager):
     name = config.get("goals.reviewer_profile", "")
-    profile = profile_manager.get_profile(name) if name and profile_manager else None
-    if name and profile is None:
-        logger.warning("Reviewer profile %r not found; using active profile", name)
-    if profile is None and profile_manager:
-        profile = profile_manager.get_active_profile()
+    if name:
+        profile = profile_manager.get_profile(name) if profile_manager else None
+        if profile is None:
+            logger.warning("Reviewer profile %r not found", name)
+            return None
+        return profile.to_dict()
+    profile = profile_manager.get_active_profile() if profile_manager else None
     return profile.to_dict() if profile else None
 
 
