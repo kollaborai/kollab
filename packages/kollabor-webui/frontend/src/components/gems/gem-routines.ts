@@ -100,6 +100,7 @@ export function pickRoutine(mode: RoutineMode, last: number, random = Math.rando
 /** Seconds the next routine of `mode` runs: the mode's ROTATE, or longer when routine `index` needs it. */
 export function routineSpan(mode: RoutineMode, random = Math.random, index = -1): number {
   const [lo, hi] = ROTATE[mode];
-  return Math.max(lo + (hi - lo) * random(), ROUTINES[mode][index]?.span ?? 0);
+  // lo === hi covers done's [Infinity, Infinity]: Infinity - Infinity is NaN.
+  return Math.max(lo === hi ? lo : lo + (hi - lo) * random(), ROUTINES[mode][index]?.span ?? 0);
 }
 
