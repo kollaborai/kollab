@@ -75,6 +75,9 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
     voice: { use: "", fallback: "" },
     utility: { use: "", fallback: "" },
   });
+  const jobsRef = useRef(jobs);
+  const jobsRevisionRef = useRef(0);
+  const jobsWriteQueueRef = useRef(Promise.resolve());
   const [selectedName, setSelectedName] = useState("");
   const [modelSearch, setModelSearch] = useState("");
   const [mobileJob, setMobileJob] = useState<JobName>("default");
@@ -97,16 +100,20 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   }, [error, notice]);
 
   const reload = useCallback(async () => {
+    const jobsRevision = jobsRevisionRef.current;
     setLoading(true);
     setError("");
     try {
       const [profileResult, loadoutResult, jobResult] = await Promise.all([
-        api.listProfiles(), api.listLoadouts(), api.getJobs(),
+        api.listProfiles(), api.listLoadouts(), jobsWriteQueueRef.current.then(() => api.getJobs()),
       ]);
       const addedProfiles = profileResult.profiles.filter((profile) => !profile.is_builtin);
       setProfiles(addedProfiles);
       setLoadouts(listOf(loadoutResult?.loadouts));
-      if (jobResult && typeof jobResult === "object") setJobs(jobResult);
+      if (jobResult && typeof jobResult === "object" && jobsRevisionRef.current === jobsRevision) {
+        jobsRef.current = jobResult;
+        setJobs(jobResult);
+      }
       setSelectedName((current) => addedProfiles.some((profile) => profile.name === current)
         ? current : addedProfiles[0]?.name ?? "");
       try {
@@ -130,23 +137,38 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   const draftModels = draft ? [...new Set([...choices.filter((choice) => choice.profile === draft.provider_profile).map((choice) => choice.model), draft.model].filter(Boolean))] : [];
 
   const stepJob = async (loadout: Loadout, job: JobName) => {
-    const current = jobState(jobs, job, loadout.name);
+    const current = jobState(jobsRef.current, job, loadout.name);
     const body = current === "off"
       ? { [job]: { use: loadout.name } }
       : current === "Use"
         ? { [job]: { use: "", fallback: loadout.name } }
         : { [job]: { fallback: "" } };
+    const nextJobs: Jobs = {
+      ...jobsRef.current,
+      [job]: { ...jobsRef.current[job], ...body[job] },
+    };
+    const revision = ++jobsRevisionRef.current;
+    jobsRef.current = nextJobs;
+    setJobs(nextJobs);
     setError("");
-    try {
-      await api.putJobs(body);
-    } catch (reason) {
-      setError(messageOf(reason));
-    }
-    try {
-      setJobs(await api.getJobs());
-    } catch (reason) {
-      if (!error) setError(messageOf(reason));
-    }
+    jobsWriteQueueRef.current = jobsWriteQueueRef.current.then(async () => {
+      let errorMessage: string | null = null;
+      try {
+        await api.putJobs(body);
+      } catch (reason) {
+        errorMessage = messageOf(reason);
+      }
+      try {
+        const savedJobs = await api.getJobs();
+        if (jobsRevisionRef.current === revision) {
+          jobsRef.current = savedJobs;
+          setJobs(savedJobs);
+        }
+      } catch (reason) {
+        errorMessage ??= messageOf(reason);
+      }
+      if (jobsRevisionRef.current === revision) setError(errorMessage ?? "");
+    });
   };
 
   const openNew = () => {
