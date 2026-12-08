@@ -15,7 +15,7 @@ from kollabor.panels import get_panel
 from kollabor.panels import profiles as profiles_panel
 from kollabor.panels import providers as providers_panel
 from kollabor.panels.setup import create_and_activate_profile
-from kollabor_ai.jobs import get_jobs
+from kollabor_ai.jobs import get_jobs, resolve
 
 
 class Config:
@@ -221,6 +221,42 @@ def test_first_added_provider_creates_default_profile_pick(tmp_path, monkeypatch
     )
 
     assert get_jobs(config)["default"].use == "claude-sonnet-5"
+
+
+def test_first_model_pick_does_not_resolve_to_existing_profile_with_same_name(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
+    from kollabor_ai.profile_manager import ProfileManager
+    from kollabor_config.service import ConfigService
+
+    config = ConfigService(tmp_path / ".kollab" / "config.json", None, fast_mode=True)
+    manager = ProfileManager(config)
+    manager.create_profile(
+        name="Existing",
+        base_url="https://old.example",
+        model="gpt-5.6-luna",
+        api_key="old-key",
+        provider="openai",
+        supports_tools=True,
+        save_to_config=True,
+    )
+    asyncio.run(
+        create_and_activate_profile(
+            manager,
+            SimpleNamespace(
+                key="new", label="New", provider="openai"
+            ),
+            base_url="https://new.example",
+            model="gpt-5.6-luna",
+            api_key="new-key",
+        )
+    )
+
+    default = resolve(config, manager, "default")
+    assert default is not None
+    assert default.provider_profile == "new"
 
 
 @pytest.mark.parametrize("panel_name", ["providers", "profiles", "setup"])
