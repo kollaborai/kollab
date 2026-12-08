@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefcaseFilled, LampChargeFilled } from "@aliimam/icons";
 import type { AgentDefinition, AgentType, AgentTypeEntry, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
   const [viewedType, setViewedType] = useState<AgentType | null>(null);
   const [viewedSlug, setViewedSlug] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const draftRevision = useRef(0);
   const [tools, setTools] = useState<ChoiceRow[]>([]);
   const [skills, setSkills] = useState<ChoiceRow[]>([]);
   const [providers, setProviders] = useState<string[]>([]);
@@ -191,10 +192,14 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
     }
   };
 
-  const updateDraft = (change: Partial<Draft>) => setDraft((current) => current ? { ...current, ...change } : current);
+  const updateDraft = (change: Partial<Draft>) => {
+    draftRevision.current += 1;
+    setDraft((current) => current ? { ...current, ...change } : current);
+  };
 
   const save = async (choice: SaveChoice) => {
     if (!draft || !viewedType) return;
+    const revisionAtStart = draftRevision.current;
     setSaving(true);
     setError(null);
     setConflict(false);
@@ -208,9 +213,12 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
           setAssignedType(created);
           setViewedType(created);
           setViewedSlug(created.slug);
-          setDraft(asDraft(created));
+          if (draftRevision.current === revisionAtStart) {
+            draftRevision.current += 1;
+            setDraft(asDraft(created));
+            setSectionReset((current) => current + 1);
+          }
           setToast({ message: "New Agent Type Created", undo: async () => { await assign(viewedSlug ?? viewedType.slug); setToast(null); } });
-          setSectionReset((current) => current + 1);
         } catch (reason) {
           setError(`Created ${created.name} (${created.slug}), but it remains unassigned: ${messageOf(reason)}`);
           setTypes((current) => [...current.filter((item) => item.slug !== created.slug), { ...created, agents: 0 }]);
@@ -220,7 +228,11 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
         const previousVersion = viewedType.version;
         setViewedType(saved);
         if (assignedType?.slug === saved.slug) setAssignedType(saved);
-        setDraft(asDraft(saved));
+        if (draftRevision.current === revisionAtStart) {
+          draftRevision.current += 1;
+          setDraft(asDraft(saved));
+          setSectionReset((current) => current + 1);
+        }
         setTypes((current) => current.map((item) => item.slug === saved.slug ? { ...item, name: saved.name, description: saved.description, version: saved.version } : item));
         setToast({ message: `Applied To All ${types.find((item) => item.slug === saved.slug)?.agents ?? 0} ${(types.find((item) => item.slug === saved.slug)?.agents ?? 0) === 1 ? "Agent" : "Agents"}`, undo: async () => {
           try {
@@ -237,7 +249,6 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
             else setError(messageOf(reason));
           }
         } });
-        setSectionReset((current) => current + 1);
       }
       setSaveOpen(false);
     } catch (reason) {
@@ -284,7 +295,7 @@ export function AgentTypeAssignment({ api, agent, workspace }: { api: EngineApi;
         </section>
         {draft && viewedType ? <section className="flex min-w-0 flex-col gap-3">
           <div><h2 className="text-sm font-semibold">Edit Agent Type</h2><p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p><p className="text-muted-foreground mt-1 text-xs">Used By {count} {count === 1 ? "Agent" : "Agents"}</p></div>
-          <AgentTypeFields draft={draft} onChange={updateDraft} providers={providers} tools={tools} skills={skills} resetSectionEdit={sectionReset} beforeSections={<>
+          <AgentTypeFields draft={draft} onChange={updateDraft} onEdit={() => { draftRevision.current += 1; }} providers={providers} tools={tools} skills={skills} resetSectionEdit={sectionReset} beforeSections={<>
             {!viewedIsAssigned ? <Button type="button" size="sm" variant="secondary" className="w-fit" disabled={saving} onClick={() => void assign(viewedSlug ?? viewedType.slug, `Using {type} For ${agent}`)}>Use For {agent}</Button> : null}
             <div className="mt-1 flex flex-wrap items-center justify-between gap-3"><span className="text-muted-foreground text-xs">Version {viewedType.version}{lastUpdated(viewedType.updated_at) ? ` · Last Updated ${lastUpdated(viewedType.updated_at)}` : ""}</span><Button type="button" size="sm" disabled={saving} onClick={() => setSaveOpen(true)}>Save Agent Type</Button></div>
           </>} />
