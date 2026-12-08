@@ -63,7 +63,7 @@ def _loadouts(threshold_k=None, default="acp-claude"):
         entry["compaction_threshold_k"] = threshold_k
     return {
         LoadoutManager.CONFIG_KEY: {default: entry},
-        LoadoutManager.DEFAULT_CONFIG_KEY: default,
+        "kollabor.llm.jobs": {"default": {"use": default}},
     }
 
 
@@ -470,7 +470,7 @@ class TestSessionLoadoutThreshold(unittest.TestCase):
                     "compaction_threshold_k": 500,
                 },
             },
-            LoadoutManager.DEFAULT_CONFIG_KEY: "acp-claude",
+            "kollabor.llm.jobs": {"default": {"use": "acp-claude"}},
         }
         plugin, _llm, _acp = _plugin(settings)
         plugin._get_context_window_tokens = lambda: 1_000_000

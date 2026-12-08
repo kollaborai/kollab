@@ -73,6 +73,12 @@ the voice-session stream.
 - Cursor voice-session ID mismatch or owner/control/conversation binding
   mismatch: reject before streaming (`404` unknown session, `403` owner or
   binding mismatch). Never reveal whether another owner's voice session exists.
+- Host state transitions publish `voice.state` as they occur; the Engine does
+  not poll session status to detect them. Closing an SSE response releases its
+  subscriber even when it disconnects before receiving the first event.
+- Terminal snapshots and replay rings remain available for 60 seconds, up to
+  128 ended sessions, so a reconnect can read the terminal state. The Engine
+  then removes the host record, disclosure data, and event ring.
 
 The cursor is encoded as `Last-Event-ID`/query `cursor`; parsing and server-side
 ownership validation use the complete three-field cursor. Engine conversation

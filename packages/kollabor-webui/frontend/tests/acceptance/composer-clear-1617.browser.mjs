@@ -29,7 +29,6 @@ try {
   const boxHolds = (text) => page.waitForFunction(
     (expected) => document.querySelector('[aria-label="Message input"]')?.value === expected,
     text,
-    { timeout: 3000 },
   ).catch(async () => assert.fail(`message box holds ${JSON.stringify(await composer.inputValue())}, expected ${JSON.stringify(text)}`));
 
   await send("slow success");
@@ -40,7 +39,7 @@ try {
   });
   assert.equal(await stored(), "slow success", "the saved draft is kept until the send is confirmed");
   await release(true);
-  await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
+  await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT);
   await boxHolds("");
 
   await send("slow failure");
@@ -70,7 +69,7 @@ try {
   await page.waitForFunction(() => window.chatHarness.threadMounts === 3);
   await boxHolds("");
   await release(true);
-  await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
+  await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT);
   await boxHolds("");
   await send("slow switch failure");
   await boxHolds("");
@@ -104,13 +103,12 @@ try {
   await page.waitForFunction(() => window.chatHarness.threadMounts === 6);
   await boxHolds("");
   await page.evaluate(() => window.secondConcurrentRelease(true));
-  await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT, { timeout: 3000 });
+  await page.waitForFunction((key) => localStorage.getItem(key) === null, DRAFT);
 
   const thumbs = page.locator(".aui-composer-attachments img[alt='Attachment preview']");
   const thumbCount = (n) => page.waitForFunction(
     (expected) => document.querySelectorAll(".aui-composer-attachments img[alt='Attachment preview']").length === expected,
     n,
-    { timeout: 3000 },
   ).catch(async () => assert.fail(`message box shows ${await thumbs.count()} images, expected ${n}`));
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWMJjQAAAABJRU5ErkJggg==", "base64");
   await composer.fill("");

@@ -7,7 +7,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "packages/kollabor-voice/src")
 )
 
-from kollabor_voice.responder import RESPONDER_KEY, responder_model
+from kollabor_voice.responder import responder_model
 
 from kollabor_ai.fast_model import SHARED_KEY, resolve_fast_model, with_model
 
@@ -46,7 +46,9 @@ def test_specific_beats_shared_beats_none():
     cfg = Cfg(**{SHARED_KEY: "haiku", "plugins.hub.dreaming_model": " mini "})
     assert resolve_fast_model(cfg, "plugins.hub.dreaming_model") == "mini"
     assert resolve_fast_model(cfg, "other") == "haiku"
-    assert responder_model(Cfg(**{RESPONDER_KEY: "flash"})) == "flash"
+    assert responder_model(Cfg(**{
+        "kollabor.llm.jobs": {"voice": {"use": "flash"}}
+    })) == "flash"
 
 
 def test_responder_is_a_loadout_name_own_key_only():
@@ -54,10 +56,12 @@ def test_responder_is_a_loadout_name_own_key_only():
     # never falls back to the shared fast-model id: that key is a bare model
     # id for compaction and dreaming, not a loadout name.
     assert responder_model(Cfg(**{SHARED_KEY: "haiku"})) is None
-    assert responder_model(Cfg(**{RESPONDER_KEY: " fast-or "})) == "fast-or"
-    assert responder_model(Cfg(**{RESPONDER_KEY: "  "})) is None
+    assert responder_model(Cfg(**{
+        "kollabor.llm.jobs": {"voice": {"use": " fast-or "}}
+    })) == "fast-or"
+    assert responder_model(Cfg(**{"kollabor.llm.jobs": {"voice": {"use": "  "}}})) is None
     assert responder_model(None) is None
-    assert responder_model(Cfg(**{RESPONDER_KEY: 42})) is None
+    assert responder_model(Cfg(**{"kollabor.llm.jobs": {"voice": {"use": 42}}})) is None
 
 
 def test_with_model_copies_not_mutates():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -24,6 +25,53 @@ from ..voice_types import (
 )
 
 router = APIRouter(tags=["voice"])
+
+
+class _VoiceEventsBody:
+    """Close the eagerly attached subscription even before iteration begins."""
+
+    def __init__(self, control: VoiceControl, voice_session_id: str, stream: Any) -> None:
+        self._control = control
+        self._voice_session_id = voice_session_id
+        self._stream = stream
+        self._opened = False
+        self._closed = False
+
+    def __aiter__(self) -> _VoiceEventsBody:
+        return self
+
+    async def __anext__(self) -> dict[str, str]:
+        if self._closed:
+            raise StopAsyncIteration
+        try:
+            if not self._opened:
+                self._opened = True
+                await self._control.listener_opened(self._voice_session_id)
+            envelope = await anext(self._stream)
+        except StopAsyncIteration:
+            await self.aclose()
+            raise
+        except BaseException:
+            await self.aclose()
+            raise
+        return {
+            "id": encode_cursor(
+                envelope["voice_session_id"],
+                envelope["generation"],
+                envelope["sequence"],
+            ),
+            "data": json.dumps(envelope, ensure_ascii=False),
+        }
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self._stream.aclose()
+        finally:
+            if self._opened:
+                await self._control.listener_closed(self._voice_session_id)
 
 
 class InterruptedReply(BaseModel):
@@ -194,24 +242,7 @@ async def voice_session_events(
     except RuntimeHostError as exc:
         return error_response(exc)
 
-    async def generator():
-        # Opened inside the generator, so it pairs with the finally even when the
-        # response is never streamed (a client that left before the first byte).
-        await control.listener_opened(voice_session_id)
-        try:
-            async for envelope in stream:
-                yield {
-                    "id": encode_cursor(
-                        envelope["voice_session_id"],
-                        envelope["generation"],
-                        envelope["sequence"],
-                    ),
-                    "data": json.dumps(envelope, ensure_ascii=False),
-                }
-        finally:
-            await control.listener_closed(voice_session_id)
-
-    return EventSourceResponse(generator())
+    return EventSourceResponse(_VoiceEventsBody(control, voice_session_id, stream))
 
 
 # --- worker -> engine (bearer engine token, same auth middleware) ------------
