@@ -56,3 +56,55 @@ async def test_providers_panel_uses_selected_row_id(monkeypatch):
 
     assert removed == ["conn"]
     assert "Confirm removal" in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_provider_remove_action_confirms_then_removes(monkeypatch):
+    profile = SimpleNamespace(
+        name="conn",
+        command=(),
+        get_provider=lambda: "openai",
+        get_endpoint=lambda: "",
+    )
+    manager = SimpleNamespace(
+        get_profile=lambda name: profile if name == "conn" else None
+    )
+    monkeypatch.setattr(providers, "provider_profiles", lambda manager: [profile])
+    monkeypatch.setattr(
+        providers,
+        "get_jobs",
+        lambda config: {
+            job: SimpleNamespace(use="", fallback="") for job in providers.JOBS
+        },
+    )
+
+    class Loadouts:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def models_for_profile(self, profile):
+            return []
+
+        def get(self, name):
+            return None
+
+    monkeypatch.setattr(providers, "LoadoutManager", Loadouts)
+    removed = []
+    monkeypatch.setattr(
+        providers,
+        "remove_provider",
+        lambda config, manager, name, confirm=False: removed.append(
+            (name, confirm)
+        )
+        or ["Model A"],
+    )
+    ctx = SimpleNamespace(_config=Config(), _profile_manager=manager)
+    panel = providers.ProvidersPanel()
+
+    description = await panel.describe(ctx, {})
+    result = await panel.act(ctx, "remove", {"id": "conn"})
+
+    action = next(item for item in description["row_actions"] if item["id"] == "remove")
+    assert action["confirm"] is True
+    assert removed == [("conn", True)]
+    assert result["ok"] is True
