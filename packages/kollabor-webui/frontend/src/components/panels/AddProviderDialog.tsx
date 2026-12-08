@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi, Profile, ProfileUpdate, ProfileWrite } from "@/api";
 import { Button } from "@/components/ui/button";
+import { isAnthropicApiUrl } from "./provider-url";
 import {
   Dialog,
   DialogContent,
@@ -94,7 +95,7 @@ export function AddProviderDialog({
 
   useEffect(() => {
     if (!open) return;
-    const customAnthropic = profile?.provider === "anthropic" && !!profile.base_url && !profile.base_url.toLowerCase().includes("api.anthropic.com");
+    const customAnthropic = profile?.provider === "anthropic" && !!profile.base_url && !isAnthropicApiUrl(profile.base_url);
     const match = profile && (customAnthropic
       ? CHOICES.find((item) => item.id === "custom")
       : profile.provider === "acp"

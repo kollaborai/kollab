@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AddProviderDialog } from "./AddProviderDialog";
+import { isAnthropicApiUrl } from "./provider-url";
 
 type JobState = "Use" | "Fallback" | "off";
 type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
@@ -45,9 +46,8 @@ const messageOf = (reason: unknown) => {
 const isHarness = (profile: Profile) => profile.provider?.toLowerCase() === "acp";
 const isCustom = (profile: Profile) => {
   const provider = profile.provider?.toLowerCase() ?? "";
-  const url = profile.base_url?.toLowerCase() ?? "";
   return provider.includes("compatible") || provider === "custom" || profile.base_url?.includes("localhost") === true ||
-    (provider === "anthropic" && !!url && !url.includes("api.anthropic.com"));
+    (provider === "anthropic" && !!profile.base_url && !isAnthropicApiUrl(profile.base_url));
 };
 const providerLabel = (profile: Profile) => {
   if (isHarness(profile)) return "Harness";

@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Dict, Optional
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query  # type: ignore
@@ -427,7 +428,7 @@ def _validate_acp_request_fields(body: Any, provider: str, *, creating: bool) ->
         )
     if creating and provider.lower() == "acp" and not command:
         raise HTTPException(
-            status_code=400,
+            status_code=422,
             detail="command is required for ACP providers",
         )
     if "env" in fields_set and body.env is None:
@@ -642,6 +643,14 @@ async def check_provider(body: CreateProfileRequest):
         model_path = "/models"
     if not base_url:
         return {"success": False, "message": "Enter a base URL to check this provider.", "models": []}
+
+    try:
+        parsed_url = urlsplit(base_url)
+        valid_url = parsed_url.scheme.lower() in {"http", "https"} and bool(parsed_url.hostname)
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        return {"success": False, "message": "Enter an http or https address.", "models": []}
 
     endpoint = base_url.rstrip("/")
     if not endpoint.endswith("/models"):
