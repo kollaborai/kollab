@@ -157,7 +157,7 @@ jobs:
             --deselect=tests/unit/test_hub_email_bridge.py::test_disconnect_ends_a_poll_blocked_in_idle \
             --deselect=tests/unit/test_relay_build_allowlist.py::test_packaged_relay_imports_and_help_from_allowlist_alone || [ "$?" -eq 5 ]
 
-  # agent_shell_sandbox: retain separate required checks for Linux and macOS.
+  # agent_shell_sandbox: keep Linux and macOS jobs separate inside ci/tests.
   agent_shell_sandbox_linux:
     name: ci/agent-shell-sandbox-linux
     runs-on: ubuntu-latest
