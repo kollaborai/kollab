@@ -93,3 +93,51 @@ async def test_custom_provider_check_reports_endpoint_http_errors(monkeypatch):
         "message": "Endpoint returned HTTP 503.",
         "models": [],
     }
+
+
+@pytest.mark.asyncio
+async def test_profiles_report_credential_presence_without_returning_the_key(monkeypatch):
+    import kollabor_engine.routes.profiles as routes
+
+    class Manager:
+        active_profile_name = "keyless"
+        DEFAULT_PROFILES = {}
+
+        def list_profiles(self):
+            return [
+                LLMProfile(name="keyed", provider="anthropic", model="claude-test", api_key="never-return-this"),
+                LLMProfile(name="keyless", provider="custom", model="local-test", base_url="http://localhost:1234/v1"),
+            ]
+
+        def get_invalid_profiles(self):
+            return {}
+
+    monkeypatch.setattr(routes, "_folder_profile_manager", lambda _workspace: Manager())
+    monkeypatch.setattr(routes, "_default_loadout", lambda *_args: None)
+
+    response = await routes.list_profiles()
+    profiles = {profile["name"]: profile for profile in response["profiles"]}
+
+    assert profiles["keyed"]["api_key_set"] is True
+    assert profiles["keyless"]["api_key_set"] is False
+    assert "never-return-this" not in str(response)
+    assert "api_key" not in profiles["keyed"]
+
+
+@pytest.mark.asyncio
+async def test_missing_builtin_acp_adapter_returns_its_install_command(monkeypatch):
+    import kollabor_engine.routes.profiles as routes
+
+    monkeypatch.setattr("shutil.which", lambda _command: None)
+    result = await routes.check_provider(routes.CreateProfileRequest(
+        name="Codex",
+        provider="acp",
+        command=["codex-acp"],
+    ))
+
+    assert result["success"] is False
+    assert result["error"] == "adapter_not_found"
+    assert result["install_command"] == (
+        "npm install --prefix ~/.local/share/kollab/acp-adapters/codex-2.5.0 --no-save "
+        "@agentclientprotocol/codex-acp@2.5.0"
+    )

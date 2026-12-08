@@ -556,4 +556,75 @@ describe("Add Provider dialog (#2330)", () => {
     expect(sessionlessTabs(false)).toContain("providers");
     expect(sessionlessTabs(false)).not.toContain("setup");
   });
+
+  it("keeps harness choices in the approved order", async () => {
+    await renderDialog();
+    const labels = [...host.querySelectorAll("section")]
+      .find((section) => section.textContent?.includes("Harnesses"))
+      ?.querySelectorAll("button");
+    expect([...labels ?? []].map((item) => item.querySelector("span")?.textContent?.trim()))
+      .toEqual(["Claude Code", "Codex", "OpenCode", "Antigravity CLI", "Local ACP Command"]);
+  });
+
+  it("validates an empty ACP command before checking and focuses the field", async () => {
+    await renderDialog();
+    await click("Codex");
+    await click("Next");
+    await click("Next");
+    await fill("Command", "");
+    await click("Check Connection");
+    expect(api.checkProvider).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Enter an ACP command.");
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="Command"]'));
+  });
+
+  it.each([
+    ["zero models", { success: true, message: "Connected", models: [] }, "Connected · 0 models found"],
+    ["failed check", { success: false, message: "Connection failed", models: [] }, "Connection failed"],
+  ])("keeps the model recovery field with the %s result and blocks saving until filled", async (_case, result, message) => {
+    api.checkProvider.mockResolvedValue(result);
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await click("Next");
+    await fill("Base URL", "http://localhost:1234/v1");
+    await click("Check Connection");
+    expect(host.textContent).toContain(message);
+    const model = document.querySelector<HTMLInputElement>('[aria-label="Model"]');
+    expect(model).toBeTruthy();
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
+    expect(document.activeElement).toBe(model);
+    const add = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "Add Provider");
+    expect(add?.disabled).toBe(true);
+    await fill("Model", "manual-model");
+    expect(add?.disabled).toBe(false);
+  });
+
+  it("shows and copies an install command returned for a missing harness adapter", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const installCommand = "npm install --prefix ~/.local/share/kollab/acp-adapters/codex-2.5.0 --no-save @agentclientprotocol/codex-acp@2.5.0";
+    api.checkProvider.mockResolvedValue({ success: false, message: "Command not found", models: [], install_command: installCommand });
+    await renderDialog();
+    await click("Codex");
+    await click("Next");
+    await click("Next");
+    await click("Check Connection");
+    expect(host.textContent).toContain("Install Command");
+    expect(host.textContent).toContain("Shown when the command is not found on this computer.");
+    expect(host.textContent).toContain(installCommand);
+    await click("Copy");
+    expect(writeText).toHaveBeenCalledWith(installCommand);
+  });
+
+  it("reports a harness handshake without claiming that model discovery ran", async () => {
+    api.checkProvider.mockResolvedValue({ success: true, message: "ACP adapter connected.", models: [] });
+    await renderDialog();
+    await click("Codex");
+    await click("Next");
+    await click("Next");
+    await click("Check Connection");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("ACP adapter connected.");
+    expect(host.textContent).not.toContain("0 models found");
+  });
 });

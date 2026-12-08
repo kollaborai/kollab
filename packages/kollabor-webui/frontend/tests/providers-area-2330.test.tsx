@@ -408,4 +408,43 @@ describe("Settings Providers area (#2330)", () => {
     expect(argumentsLabel?.nextElementSibling?.textContent).toBe("—");
     expect(argumentsLabel?.nextElementSibling?.textContent).not.toBe("None");
   });
+
+  it("shows a masked key only when the engine confirms credentials exist", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [
+      { name: "Keyless Local", provider: "custom", base_url: "http://localhost:1234/v1", api_key_set: false },
+      { name: "Keyed Anthropic", provider: "anthropic", model: "claude-test", api_key_set: true },
+    ], providers: [] });
+    await render();
+    await click("Keyless Local");
+    const custom = host.querySelector('[aria-label="Keyless Local Provider Details"]');
+    expect(custom?.textContent).toContain("Not set (optional)");
+    expect(custom?.textContent).not.toContain("••••••••");
+    await click("‹ Providers");
+    await click("Keyed Anthropic");
+    const keyed = host.querySelector('[aria-label="Keyed Anthropic Provider Details"]');
+    expect(keyed?.textContent).toContain("••••••••");
+    expect(keyed?.textContent).not.toContain("Not set (optional)");
+  });
+
+  it("gives the empty-state Add Provider action a coarse-pointer target", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [], providers: [] });
+    await render();
+    expect(button("Add Provider")?.className).toContain("pointer-coarse:min-h-11");
+  });
+
+  it("gives Profile selects and every menu option coarse-pointer targets", async () => {
+    await render();
+    await click("New Profile");
+    for (const label of ["Provider", "Model", "Effort"]) {
+      expect(document.querySelector(`[data-slot="select-trigger"][aria-label="${label}"]`)?.className).toContain("pointer-coarse:min-h-11");
+    }
+    for (const [label, menuItem] of [["Provider", "Codex"], ["Model", "claude-sonnet-5-5"], ["Effort", "High"]]) {
+      await click(label);
+      await act(async () => {});
+      const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+      expect(options.length).toBeGreaterThan(0);
+      expect(options.every((item) => item.className.includes("pointer-coarse:min-h-11"))).toBe(true);
+      await act(async () => options.find((item) => item.textContent?.trim() === menuItem)?.click());
+    }
+  });
 });
