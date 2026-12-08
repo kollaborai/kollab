@@ -47,6 +47,10 @@ _UNEXECUTED_HUB_TASK_TAG = re.compile(
     r"<task_(checkpoint|complete)\s+id=([\"'])(.*?)\2>(.*?)</task_\1\s*>",
     re.IGNORECASE | re.DOTALL,
 )
+_HUB_TASK_TAG_TOKEN = re.compile(
+    r"</?task_(?:checkpoint|complete)\b[^>]*>|</?task_(?:checkpoint|complete)\b[^>]*$",
+    re.IGNORECASE,
+)
 
 
 def _explain_unexecuted_hub_task_tags(text: str) -> str:
@@ -61,7 +65,10 @@ def _explain_unexecuted_hub_task_tags(text: str) -> str:
             f"Use the kollab-hub {tool} tool instead; provided content: {payload}]"
         )
 
-    return _UNEXECUTED_HUB_TASK_TAG.sub(explain, text)
+    explained = _UNEXECUTED_HUB_TASK_TAG.sub(explain, text)
+    return _HUB_TASK_TAG_TOKEN.sub(
+        lambda match: f"[{match.group()[1:-1]}]", explained
+    )
 
 
 def _hub_task_tag_preview(text: str) -> str:
