@@ -121,6 +121,15 @@ describe("Settings Providers area (#2330)", () => {
     expect(APP_SETTINGS_TABS.some(({ id }) => id === "loadouts" || id === "model" || id === "setup")).toBe(false);
   });
 
+  it("keeps the Providers area on screen when Profiles or model choices come back without a list", async () => {
+    api.listLoadouts.mockResolvedValue({});
+    api.listModelChoices.mockResolvedValue({});
+    api.getJobs.mockResolvedValue({});
+    await render();
+    expect(host.textContent).toContain("Harnesses");
+    expect(host.textContent).toContain("Profiles");
+  });
+
   it("groups harnesses and direct connections and shows their details", async () => {
     await render();
     expect(host.textContent).toContain("Harnesses");
