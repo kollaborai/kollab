@@ -280,8 +280,8 @@ export function pluginReviewOmissionSummary(job: Pick<Job, "manifest" | "omitted
 export function describeUses(value: unknown): { throughKollab: string[]; onItsOwn: string[]; other: string[] } {
   const uses = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   const throughKollab = [
-    ...(uses.includes("agents") || uses.includes("agents:unattended")
-      ? ["Agent runs are not available yet."] : []),
+    ...(uses.includes("agents:unattended") ? ["Can start agents that use tools without asking you."]
+      : uses.includes("agents") ? ["Can start agents that ask before using tools."] : []),
     ...uses.filter(item => item.startsWith("secret:")).map(item => `Can request the secret ${item.slice(7)} through Kollab.`),
   ];
   const onItsOwn = uses.flatMap(item => {
