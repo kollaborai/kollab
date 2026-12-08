@@ -135,6 +135,31 @@ async def test_detach_failure_still_releases_transport(failure):
 
 
 @pytest.mark.asyncio
+async def test_close_sends_detach_before_the_reader_releases_its_socket():
+    handle = DaemonHandle("issue-2076", "handover", None)
+    writer = _writer()
+    handle._writer = writer
+    handle.rpc = Mock()
+    entered = asyncio.Event()
+
+    async def read_line(_separator):
+        entered.set()
+        await asyncio.Event().wait()
+
+    handle._reader = SimpleNamespace(readuntil=read_line)
+    handle._read_task = asyncio.create_task(handle._read_loop())
+    await entered.wait()
+
+    await handle.close(stop_process=False)
+
+    writer.write.assert_called_once_with(b'{"type": "detach"}\n')
+    writer.drain.assert_awaited_once()
+    writer.close.assert_called_once()
+    writer.wait_closed.assert_awaited_once()
+    assert handle._read_task.done()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_terminal_reader_exit_releases_socket_and_rpc(cancelled):
     handle = DaemonHandle("issue-2076", "reader", None)
