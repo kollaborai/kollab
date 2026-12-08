@@ -1,7 +1,7 @@
 """Regression coverage for WebUI compression and plugin snapshot cleanup."""
 
-import json
 import ipaddress
+import json
 
 from fastapi import FastAPI
 from fastapi.responses import Response
