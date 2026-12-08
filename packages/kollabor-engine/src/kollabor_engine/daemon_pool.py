@@ -1237,13 +1237,33 @@ class DaemonPool:
             async with self._spawn_lock:
                 if session_id in self._starting:
                     raise RuntimeError(f"daemon session {session_id} is already starting")
+                handles = tuple(self._daemons.items())
+            candidates = tuple(
+                (key, handle)
+                for key, handle in handles
+                if getattr(handle, "identity", "")
+                and getattr(handle, "project", "")
+            )
+            alive = await asyncio.gather(
+                *(
+                    asyncio.to_thread(
+                        lambda handle=handle: bool(getattr(handle, "alive", True))
+                    )
+                    for _key, handle in candidates
+                )
+            )
+            async with self._spawn_lock:
+                if session_id in self._starting:
+                    raise RuntimeError(f"daemon session {session_id} is already starting")
+                if len(handles) != len(self._daemons) or any(
+                    self._daemons.get(key) is not handle for key, handle in handles
+                ):
+                    continue
                 starting = tuple(self._starting.values())
-                handles = tuple(self._daemons.values())
                 active = tuple(
                     (handle.identity, handle.project)
-                    for handle in handles
-                    if getattr(handle, "identity", "")
-                    and getattr(handle, "project", "")
+                    for (_key, handle), is_alive in zip(candidates, alive)
+                    if is_alive
                 )
                 reservations = starting + active
                 collision = any(
