@@ -146,6 +146,21 @@ describe("Settings Providers area (#2330)", () => {
     expect(host.textContent).toContain("claude-sonnet-5-5");
   });
 
+  it("shows masked key and configured or default server address above the direct model catalog", async () => {
+    await render();
+    await click("Anthropic API");
+    const details = host.querySelector('[aria-label="Anthropic API Provider Details"]')!;
+    const headings = [...details.querySelectorAll("h3")].map((item) => item.textContent?.trim());
+    expect(headings).not.toContain("Kind");
+    expect(headings).not.toContain("Model");
+    expect(details.textContent).toContain("API Key");
+    expect(details.textContent).toContain("••••••••");
+    expect(details.textContent).toContain("Server Address");
+    expect(details.textContent).toContain("https://api.anthropic.com");
+    expect(details.querySelector('[aria-label="Models"]')).toBeTruthy();
+    expect(details.textContent.indexOf("Server Address")).toBeLessThan(details.textContent.indexOf("Models"));
+  });
+
   it("drills into one provider on phone and exposes a back row, chevron, Edit, and bottom actions", async () => {
     await render();
     const list = button("Local Models");
@@ -168,7 +183,11 @@ describe("Settings Providers area (#2330)", () => {
     const modelRows = details?.querySelectorAll('[data-model-row]') ?? [];
     expect(modelRows.length).toBe(3);
     expect(details?.textContent).toContain("Choosing which models show: Not built yet.");
-    expect([...details?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []].every((item) => item.disabled)).toBe(true);
+    expect(details?.querySelectorAll('[role="switch"]')).toHaveLength(3);
+    expect([...details?.querySelectorAll<HTMLElement>('[role="switch"]') ?? []].every((item) => item.getAttribute("aria-checked") === "true" && item.hasAttribute("data-disabled"))).toBe(true);
+    expect(button("Refresh Catalog")).toBeTruthy();
+    expect(details?.querySelector('[data-model-catalog]')?.className).toContain("overflow-y-auto");
+    expect(details?.querySelector('[data-model-catalog]')?.className).toContain("max-md:overflow-visible");
   });
 
   it("refreshes the selected provider model catalog after Check Connection", async () => {
@@ -223,6 +242,16 @@ describe("Settings Providers area (#2330)", () => {
     expect(button("Add Provider")).toBeTruthy();
     await click("Add Provider");
     expect(onAddProvider).toHaveBeenCalledOnce();
+  });
+
+  it("gives editable fields coarse-pointer targets and the Profiles help a 44px hit area", async () => {
+    await render();
+    await click("New Profile");
+    expect(input("Profile Name").className).toContain("pointer-coarse:min-h-11");
+    await click("Cancel");
+    const help = host.querySelector<HTMLButtonElement>('[aria-label="What is this?"]');
+    expect(help?.className).toContain("pointer-coarse:min-h-11");
+    expect(help?.className).toContain("pointer-coarse:min-w-11");
   });
 
   it("keeps engine built-in and auto-detected profiles out of the added Providers list", async () => {

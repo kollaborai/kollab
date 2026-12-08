@@ -13,7 +13,7 @@ vi.mock("@/components/ui/dialog", async () => {
   const block = ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children);
   return {
     Dialog: ({ open, children }: { open?: boolean; children?: React.ReactNode }) => open ? React.createElement("div", null, children) : null,
-    DialogContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => React.createElement("div", { ...props, "data-slot": "dialog-content" }, children), DialogDescription: block, DialogFooter: block, DialogHeader: block,
+    DialogContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => React.createElement("div", { ...props, "data-slot": "dialog-content" }, children), DialogDescription: block, DialogFooter: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => React.createElement("div", { ...props, "data-slot": "dialog-footer" }, children), DialogHeader: block,
     DialogTitle: ({ children }: { children?: React.ReactNode }) => React.createElement("h2", null, children),
   };
 });
@@ -269,6 +269,68 @@ describe("Add Provider dialog (#2330)", () => {
     await chooseModel("qwen3-32b");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "qwen3-32b" }));
+  });
+
+  it("shows discovered models in a searchable, disabled catalog for custom and direct connections", async () => {
+    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Local Models");
+    await click("Next");
+    await fill("Base URL", "http://localhost:1234/v1");
+    await click("Check Connection");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Connected · 2 models found");
+    expect(host.querySelector('[aria-label="Search models"]')).toBeTruthy();
+    expect(host.querySelectorAll('[data-model-row]')).toHaveLength(2);
+    expect(host.querySelectorAll('[role="switch"]')).toHaveLength(2);
+    expect([...host.querySelectorAll<HTMLButtonElement>("button")].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => item.disabled)).toBe(true);
+    expect(host.textContent).toContain("Choosing which models show: Not built yet.");
+    await fill("Search models", "qwen");
+    expect(host.querySelectorAll('[data-model-row]')).toHaveLength(1);
+    expect(host.textContent).toContain("qwen3-32b");
+    expect(host.textContent).not.toContain("llama-3.3");
+  });
+
+  it("scrolls connection success and failure results into view", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await click("Next");
+    await fill("Base URL", "http://localhost:1234/v1");
+    await click("Check Connection");
+    expect(scrollIntoView).toHaveBeenCalled();
+
+    scrollIntoView.mockClear();
+    api.checkProvider.mockResolvedValue({ success: false, message: "Connection refused", models: [] });
+    await click("Check Connection");
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connection refused");
+  });
+
+  it("orders custom connection fields as format, URL, optional key, then results", async () => {
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await click("Next");
+    const connect = host.querySelector('[data-slot="dialog-content"]')!;
+    const labels = [...connect.querySelectorAll("label")].map((label) => label.textContent?.trim());
+    expect(labels.indexOf("API Format")).toBeLessThan(labels.indexOf("Base URL"));
+    expect(labels.indexOf("Base URL")).toBeLessThan(labels.indexOf("API Key"));
+  });
+
+  it("gives editable fields coarse-pointer height and anchors footer actions to opposite edges", async () => {
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Name"]')?.className).toContain("pointer-coarse:min-h-11");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Description"]')?.className).toContain("pointer-coarse:min-h-11");
+    await click("Next");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Base URL"]')?.className).toContain("pointer-coarse:min-h-11");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="API Key"]')?.className).toContain("pointer-coarse:min-h-11");
+    expect(host.querySelector('[data-slot="dialog-footer"]')?.className).toContain("sm:justify-between");
   });
 
   it("shows the real connection error and permits typing a model when discovery is empty", async () => {
