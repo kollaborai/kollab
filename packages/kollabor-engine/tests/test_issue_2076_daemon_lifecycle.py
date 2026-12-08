@@ -12,7 +12,17 @@ from kollabor_engine.daemon_pool import DaemonHandle, DaemonPool
 
 
 @pytest.mark.asyncio
-async def test_failed_attach_closes_and_awaits_its_socket_writer():
+async def test_failed_attach_closes_and_awaits_its_socket_writer(monkeypatch):
+    from kollabor_rpc import open_unix_connection_with_large_buffer
+
+    writers = []
+
+    async def capture_writer(path):
+        reader, writer = await open_unix_connection_with_large_buffer(path)
+        writers.append(writer)
+        return reader, writer
+
+    monkeypatch.setattr("kollabor_rpc.open_unix_connection_with_large_buffer", capture_writer)
     async def daemon(reader, writer):
         await reader.readline()
         writer.write(b'{"type":"refuse","msg":"not ready"}\n')
@@ -27,13 +37,14 @@ async def test_failed_attach_closes_and_awaits_its_socket_writer():
         with pytest.raises(RuntimeError, match="refused attach"):
             await handle.connect(socket_path)
 
-        assert handle._writer is not None
-        assert handle._writer.is_closing()
-        await handle._writer.wait_closed()
+        assert handle._writer is None
+        assert len(writers) == 1
+        assert writers[0].is_closing()
+        await writers[0].wait_closed()
     finally:
-        if handle._writer is not None and not handle._writer.is_closing():
-            handle._writer.close()
-            await handle._writer.wait_closed()
+        for writer in writers:
+            writer.close()
+            await writer.wait_closed()
         server.close()
         await server.wait_closed()
 
@@ -131,4 +142,5 @@ async def test_spawn_reaps_detached_launcher_after_attach(tmp_path):
     ):
         await pool.spawn("issue-2076", workspace=str(tmp_path))
 
-    process.wait.assert_called_once_with()
+    process.wait.assert_called_once()
+    assert process.wait.call_args.kwargs["timeout"] > 0
