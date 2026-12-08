@@ -354,12 +354,12 @@ class HubBridge:
         # and it can outlive the agent: a successor with the same identity binds the same identity-named
         # socket path, even with the same pid when the process re-execs in place (#566). The agent id is
         # per process image, so only a fresh read tells whether this id still holds the socket.
-        agent_data = self._fresh_agent(agent_id)
+        agent_data = await asyncio.to_thread(self._fresh_agent, agent_id)
         sock_path = self._socket_path_for_agent(agent_data) if agent_data is not None else None
         if agent_data is None:
             logger.debug(f"No presence data for agent {agent_id}")
             return None
-        if sock_path is None or not sock_path.exists():
+        if sock_path is None or not await asyncio.to_thread(sock_path.exists):
             logger.debug(f"Socket not found for {agent_id}: {sock_path}")
             return None
 
@@ -376,15 +376,17 @@ class HubBridge:
         # A cached record can predate its socket: an agent's first record has none (#555). It is read
         # again by its own id, and a name the cache lacks is refused: a name repeats across folders,
         # so a fresh lookup by name could find another folder's agent (#556).
-        agent_data = self.get_agent_by_identity(identity)
+        agent_data = await asyncio.to_thread(self.get_agent_by_identity, identity)
         if agent_data is None:
             logger.debug(f"No presence data for identity {identity}")
             return None
         sock_path = self._socket_path_for_agent(agent_data)
-        if sock_path is None or not sock_path.exists():
-            agent_data = self._fresh_agent(str(agent_data.get("agent_id") or ""))
+        if sock_path is None or not await asyncio.to_thread(sock_path.exists):
+            agent_data = await asyncio.to_thread(
+                self._fresh_agent, str(agent_data.get("agent_id") or "")
+            )
             sock_path = self._socket_path_for_agent(agent_data) if agent_data is not None else None
-        if sock_path is None or not sock_path.exists():
+        if sock_path is None or not await asyncio.to_thread(sock_path.exists):
             logger.debug(f"Socket not found for identity {identity}: {sock_path}")
             return None
 
