@@ -7,7 +7,9 @@ const read = (path: string) => readFileSync(resolve(__dirname, "../src", path), 
 describe("Settings pages carry the design's surfaces (#2038)", () => {
   it("Prompts uses the design's sidebar, row, search and selection surfaces", () => {
     const prompts = read("components/prompts/PromptsPage.tsx");
-    expect(prompts).toContain('className="-ml-2.5 hidden w-52 shrink-0 overflow-y-auto pt-1 pb-3 lg:block"');
+    expect(prompts).toContain(
+      'relative -ml-2.5 hidden w-full shrink-0 overflow-y-auto pt-1 pb-3 lg:block lg:w-[var(--prompts-roles-width)]',
+    );
     expect(prompts).toContain('current && "bg-white/[0.1] hover:bg-white/[0.1]"');
     expect(prompts).toContain('<label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-white/[0.05] px-2.5">');
     expect(prompts).toContain("lg:bg-white/[0.03] lg:px-5");

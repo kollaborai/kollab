@@ -64,7 +64,7 @@ import { AppSidebar } from "@/components/shell/AppSidebar";
 import { networkOf, prepareRemoteOpen, targetsOn } from "@/components/shell/agent-network";
 import { AgentVersionNotice, agentVersionNotice, versionNoticeKey } from "@/components/shell/AgentVersionNotice";
 import type { DaemonNoticeProps } from "@/components/code/DaemonNotice";
-import { liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
+import { agentSettingsAreas, liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
 import { PanelHost } from "@/components/panels/PanelHost";
 import { WaiterChat } from "@/components/shell/WaiterChat";
 import { panelHostMount } from "@/components/panels/panel-model";
@@ -1528,7 +1528,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     ? { ...activeSession, ...selectedSettingsSession, session_id: agentSettingsFor ?? selectedSettingsSession.session_id }
     : selectedSettingsSession || undefined;
   const settingsAgent = settingsSession ? liveAgentOf(settingsSession, liveAgents) : undefined;
-  const settingsHub = settingsSession?.identity ? {
+  const settingsAreas = settingsSession
+    ? agentSettingsAreas(settingsSession, settingsAgent)
+    : { appearance: false, hub: false };
+  const settingsHub = settingsSession?.identity && settingsAreas.hub ? {
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
       const result = await api.setSessionHub(settingsSession.session_id, enabled);
@@ -1536,7 +1539,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       await refreshAgentPool();
     },
   } : undefined;
-  const settingsAppearance = settingsSession?.identity && settingsAgent ? {
+  const settingsAppearance = settingsSession?.identity && settingsAreas.appearance ? {
     agents,
     focus: {
       gem: settingsSession.identity,
