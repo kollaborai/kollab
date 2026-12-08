@@ -76,7 +76,10 @@ async def test_terminal_session_state_and_events_are_evicted_after_grace(rig, mo
             "DELETE", f"/voice/sessions/{sid}", json={"generation": 1, "reason": "user"}
         )
         assert stopped.status_code == 200
-        await wait_for(lambda: rig.control.host._sessions[sid].state == "stopped")
+        await wait_for(
+            lambda: sid not in rig.control.host._sessions
+            or rig.control.host._sessions[sid].state == "stopped"
+        )
         await asyncio.sleep(0.05)
         assert sid not in rig.control.host._sessions
         assert sid not in rig.control.hub._streams
