@@ -4,7 +4,8 @@
 // drawing more than two hands in one frame.
 //   node tests/gem-lab-2326.browser.mjs <outDir>
 //   GEM_LAB_SCENARIOS=routines-busy,hats    only these scenarios (default: all)
-//   GEM_LAB_SAMPLE_MS=6000                  how long each scenario plays before the hand count is read
+//   GEM_LAB_SAMPLE_FRAMES=360               frames every gem on screen draws before the hand count is read
+// Every wait follows the page's own frames or DOM state, never a clock.
 //   CHROME_PATH=/path/to/chrome             browser binary (default: Playwright's Chromium)
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -19,7 +20,7 @@ const out = process.argv[2] ? path.resolve(process.argv[2]) : null;
 if (!out) throw new Error("Pass an output directory for the screenshots.");
 fs.mkdirSync(out, { recursive: true });
 const site = path.join(out, "gem-lab-build");
-const sampleMs = Number(process.env.GEM_LAB_SAMPLE_MS || 6000);
+const sampleFrames = Number(process.env.GEM_LAB_SAMPLE_FRAMES || 360);
 
 const MODES = ["resting", "thinking", "busy", "reading", "talking", "done", "dreaming", "stuck", "error"];
 const ALL = [...MODES.map((m) => [`routines-${m}`, `view=routines&mode=${m}`]), ["hats", "view=hats"], ["seasons", "view=seasons"]];
@@ -49,17 +50,36 @@ const base = `http://127.0.0.1:${server.address().port}/gem-lab.html`;
 
 // A hand is a filled ellipse with the 0.042 x 0.027 proportions of routines/kit.ts hand() and
 // gem-props.ts handAt(). The engine clears a gem's whole 2D canvas before each frame, so one
-// clear closes one frame's count.
+// clear closes one frame's count, and also counts the frame for the waits below.
 const HAND_PROBE = `(() => {
-  const P = CanvasRenderingContext2D.prototype, ratio = 0.042 / 0.027, stats = new Map();
+  const P = CanvasRenderingContext2D.prototype, ratio = 0.042 / 0.027, stats = new Map(), frames = new Map();
+  window.__frameCount = (c) => frames.get(c) ?? 0;
+  window.__inView = (c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
   const oB = P.beginPath, oE = P.ellipse, oF = P.fill, oC = P.clearRect;
   const flush = (s) => { s.max = Math.max(s.max, s.cur); s.cur = 0; };
   window.__handsMax = () => { let m = 0; for (const s of stats.values()) { flush(s); m = Math.max(m, s.max); } return m; };
   P.beginPath = function (...a) { this.__hand = false; return oB.apply(this, a); };
   P.ellipse = function (x, y, rx, ry, ...a) { if (ry > 0 && rx > 0.3 && Math.abs(rx / ry - ratio) < 1e-6) this.__hand = true; return oE.call(this, x, y, rx, ry, ...a); };
   P.fill = function (...a) { if (this.__hand) { let s = stats.get(this.canvas); if (!s) stats.set(this.canvas, (s = { cur: 0, max: 0 })); s.cur += 1; } return oF.apply(this, a); };
-  P.clearRect = function (x, y, w, h) { const s = stats.get(this.canvas); if (s && x <= 0 && y <= 0 && w >= this.canvas.width * 0.9) flush(s); return oC.call(this, x, y, w, h); };
+  P.clearRect = function (x, y, w, h) {
+    if (x <= 0 && y <= 0 && w >= this.canvas.width * 0.9) {
+      frames.set(this.canvas, (frames.get(this.canvas) ?? 0) + 1);
+      const s = stats.get(this.canvas);
+      if (s) flush(s);
+    }
+    return oC.call(this, x, y, w, h);
+  };
 })();`;
+
+// Resolves once every gem canvas on screen has drawn `n` frames since the call.
+async function drawn(page, n, timeout = 30_000) {
+  await page.evaluate(() => { window.__mark = new Map([...document.querySelectorAll("canvas")].map((c) => [c, window.__frameCount(c)])); });
+  await page.waitForFunction(
+    (k) => [...document.querySelectorAll("canvas")].filter(window.__inView).every((c) => window.__frameCount(c) - (window.__mark.get(c) ?? 0) >= k),
+    n,
+    { timeout },
+  );
+}
 
 // The engine only draws a gem once it has been on screen, and a full-page shot does not scroll:
 // scroll the page through once so every gem below the fold has drawn before the shot.
@@ -67,10 +87,10 @@ async function wakeAll(page) {
   const [total, step] = await page.evaluate(() => [document.documentElement.scrollHeight, innerHeight]);
   for (let y = 0; y < total; y += step) {
     await page.evaluate((top) => scrollTo(0, top), y);
-    await page.waitForTimeout(500);
+    await drawn(page, 2);
   }
   await page.evaluate(() => scrollTo(0, 0));
-  await page.waitForTimeout(300);
+  await drawn(page, 2);
 }
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || chromium.executablePath() });
@@ -86,13 +106,14 @@ try {
     page.on("response", (r) => r.status() >= 400 && errors.push(`HTTP ${r.status()} ${new URL(r.url()).pathname}`));
     await page.goto(`${base}?${query}`, { waitUntil: "load" });
     await page.waitForFunction(() => document.querySelectorAll("canvas").length > 0);
-    await page.waitForTimeout(sampleMs);
+    await drawn(page, sampleFrames, 120_000);
     const light = page.getByRole("button", { name: "Light", exact: true });
     for (const [width, height] of SIZES) {
       await page.setViewportSize({ width, height });
       for (const theme of ["dark", "light"]) {
         if (theme === "light") await light.click();
-        await page.waitForTimeout(400);
+        await page.waitForFunction((dark) => !!document.querySelector(".dark") === dark, theme === "dark");
+        await drawn(page, 2);
         await wakeAll(page);
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         if (overflow > 0) failures.push(`${name} ${width} ${theme}: page is ${overflow}px wider than the window`);
