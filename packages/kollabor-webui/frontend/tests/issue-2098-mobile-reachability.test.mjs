@@ -17,12 +17,12 @@ async function boot(saved = null) {
   return globalThis.location;
 }
 
-async function startInvite() {
+async function startInvite(waitForFetch = true) {
   document.querySelector('button.link').click();
   const field = document.querySelector("textarea");
   field.value = INVITE;
   Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Link This Phone").click();
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+  if (waitForFetch) await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
 }
 
 beforeEach(() => {
@@ -44,6 +44,14 @@ describe("PhoneLink mobile reachability (#2098)", () => {
     expect(location.replace).toHaveBeenCalledWith(DIRECTORY);
   });
 
+  it("lets an offline invite reach the loader's verified cache", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    const location = await boot();
+    await startInvite(false);
+    await vi.waitFor(() => expect(location.replace).toHaveBeenCalledWith(INVITE));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it.each([
     [404, { protocol: "kollab-phonelink/1", ready: true }],
     [503, { protocol: "kollab-phonelink/1", ready: true }],
@@ -53,7 +61,7 @@ describe("PhoneLink mobile reachability (#2098)", () => {
     const location = await boot();
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), { status })));
     await startInvite();
-    await vi.waitFor(() => expect(location.replace).not.toHaveBeenCalled());
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Check this phone's internet connection"));
     expect(document.body.textContent).toContain("Check this phone's internet connection");
     expect(fetch).toHaveBeenCalledWith(DIRECTORY + "status", expect.objectContaining({ mode: "cors" }));
   });
@@ -83,14 +91,17 @@ describe("PhoneLink mobile reachability (#2098)", () => {
 
     vi.resetModules();
     document.body.innerHTML = '<div id="app"></div>';
-    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    location.replace.mockClear();
+    vi.stubGlobal("fetch", vi.fn((_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    })));
     localStorage.removeItem("kollab.phone.directory");
     await import("../../../../desktop/mobile/app.js");
     await startInvite();
     const cancel = Array.from(document.querySelectorAll("button")).find((el) => el.textContent === "Cancel");
     expect(cancel).toBeTruthy();
     cancel.click();
-    expect(document.body.textContent).toContain("Open Settings");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Paste the link from Settings"));
     expect(location.replace).not.toHaveBeenCalled();
   });
 });
