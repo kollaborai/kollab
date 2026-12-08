@@ -2334,7 +2334,7 @@ class TerminalLLMChat:
                     "kollabor.updates.auto_update_enabled", False
                 ) and not getattr(self.args, "detached", False):
                     update_result: AutoUpdateResult = await asyncio.to_thread(
-                        run_auto_update
+                        run_auto_update, latest_version=release_info.version
                     )
                     if update_result.success and update_result.changed:
                         update_msg = (
