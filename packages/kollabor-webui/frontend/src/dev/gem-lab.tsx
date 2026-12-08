@@ -56,7 +56,10 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-md border px-2.5 py-1 text-xs capitalize transition-colors ${
+      // Lowercase ids get capitals; a label that has its own ("Fourth of July") keeps them.
+      className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
+        typeof children === "string" && children === children.toLowerCase() ? "capitalize" : ""
+      } ${
         active ? "bg-primary text-primary-foreground border-primary" : "hover:bg-accent"
       }`}
     >
@@ -190,15 +193,22 @@ function Lab() {
               ["newyear", "Dec 31 – Jan 1"], ["valentines", "Feb 1 – 14"], ["stpatricks", "Mar 1 – 17"],
               ["easter", "7 days before Easter through Easter Monday"], ["july4", "Jun 27 – Jul 4"],
               ["halloween", "October"], ["thanksgiving", "Nov 1 – fourth Thursday"], ["xmas", "Dec 1 – 30"],
-            ] as [Season, string][]).map(([id, window]) => (
-              <div key={id} data-season={id} className="flex flex-wrap items-center gap-5 border-b pb-5">
-                <div className="w-40 shrink-0"><div className="text-sm font-medium">{SEASONS.find((s) => s.id === id)?.label}</div><div className="text-muted-foreground text-xs">{window}</div></div>
-                {["sapphire", "ruby", "peridot", "amethyst", "diamond"].map((name, i) => {
-                  const [, color, caste] = POOL.find(([n]) => n === name)!;
-                  return <GemAvatar key={name} gem={name} color={color} caste={caste} face={face} hat="auto" season={id} activity="idle" state="working" live size={i === 4 ? 200 : size} routine={0} />;
-                })}
-              </div>
-            ))}
+            ] as [Season, string][]).map(([id, window]) => {
+              const look = (name: string, gemSize: number) => {
+                const [, color, caste] = POOL.find(([n]) => n === name)!;
+                return <GemAvatar key={name} gem={name} color={color} caste={caste} face={face} hat="auto" season={id} activity="idle" state="working" live size={gemSize} routine={0} />;
+              };
+              // On a phone the label sits on top and the four small gems form a 2 x 2 block, so a holiday still reads as one set.
+              return (
+                <div key={id} data-season={id} className="flex flex-col gap-4 border-b pb-5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5">
+                  <div className="w-40 shrink-0"><div className="text-sm font-medium">{SEASONS.find((s) => s.id === id)?.label}</div><div className="text-muted-foreground text-xs">{window}</div></div>
+                  <div className="grid grid-cols-2 place-items-center gap-4 self-start sm:flex sm:items-center sm:gap-5">
+                    {["sapphire", "ruby", "peridot", "amethyst"].map((name) => look(name, size))}
+                  </div>
+                  {look("diamond", 200)}
+                </div>
+              );
+            })}
           </div>
         ) : view === "hats" ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-x-4 gap-y-8 pt-6" data-view="hats">
