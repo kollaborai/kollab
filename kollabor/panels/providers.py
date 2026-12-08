@@ -77,27 +77,59 @@ def remove_provider(
     dependents = sorted(set(explicit) | in_use)
     if not confirm:
         return dependents
-    raw_jobs = get_jobs(config)
+
+    save_keys = getattr(config, "save_keys", None)
+    delete_profile = getattr(profile_manager, "delete_profile", None)
+    if not callable(delete_profile):
+        delete_profile = getattr(profile_manager, "remove_profile", None)
+    if (
+        not callable(save_keys)
+        or not callable(delete_profile)
+        or getattr(profile_manager, "active_profile_name", None) == name
+        or getattr(profile, "is_provisioned", False)
+    ):
+        return []
+
+    raw_loadouts = config.get("kollabor.llm.loadouts", {})
+    raw_profiles = config.get("kollabor.llm.profiles", {})
+    if not isinstance(raw_loadouts, dict) or not isinstance(raw_profiles, dict):
+        return []
+    next_loadouts = dict(raw_loadouts)
+    for loadout_name in explicit:
+        next_loadouts.pop(loadout_name, None)
+    next_profiles = dict(raw_profiles)
+    next_profiles.pop(name, None)
+
     clear: dict[str, str] = {}
     for job in JOBS:
         for field in ("use", "fallback"):
-            value = getattr(raw_jobs[job], field)
+            value = getattr(jobs[job], field)
             entry = manager.get(value) if value else None
             if value in dependents or (
                 entry is not None and entry.provider_profile == name
             ):
                 clear[f"kollabor.llm.jobs.{job}.{field}"] = ""
-    for entry in manager.list_loadouts():
-        if not entry.implicit and entry.provider_profile == name:
-            if not manager.delete(entry.name):
-                return []
-    save_keys = getattr(config, "save_keys", None)
-    if clear and callable(save_keys) and not save_keys(clear):
+
+    changes: dict[str, Any] = {
+        "kollabor.llm.loadouts": next_loadouts,
+        "kollabor.llm.profiles": next_profiles,
+        **clear,
+    }
+    if not save_keys(changes):
         return []
-    delete_profile = getattr(profile_manager, "delete_profile", None)
-    if not callable(delete_profile):
-        delete_profile = getattr(profile_manager, "remove_profile", None)
-    if not callable(delete_profile) or not delete_profile(name):
+    if not delete_profile(name):
+        rollback = {
+            "kollabor.llm.loadouts": raw_loadouts,
+            "kollabor.llm.profiles": raw_profiles,
+            **{
+                key: getattr(jobs[job], field)
+                for job in JOBS
+                for field in ("use", "fallback")
+                if (key := f"kollabor.llm.jobs.{job}.{field}") in clear
+            },
+        }
+        if not save_keys(rollback):
+            return []
         return []
     return dependents
 
