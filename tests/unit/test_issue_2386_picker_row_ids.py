@@ -102,10 +102,15 @@ async def test_provider_remove_action_confirms_then_removes(monkeypatch):
         get_provider=lambda: "openai",
         get_endpoint=lambda: "",
     )
+    state = {"profile": profile}
     manager = SimpleNamespace(
-        get_profile=lambda name: profile if name == "conn" else None
+        get_profile=lambda name: state["profile"] if name == "conn" else None
     )
-    monkeypatch.setattr(providers, "provider_profiles", lambda manager: [profile])
+    monkeypatch.setattr(
+        providers,
+        "provider_profiles",
+        lambda manager: [state["profile"]] if state["profile"] else [],
+    )
     monkeypatch.setattr(
         providers,
         "get_jobs",
@@ -129,10 +134,11 @@ async def test_provider_remove_action_confirms_then_removes(monkeypatch):
     monkeypatch.setattr(
         providers,
         "remove_provider",
-        lambda config, manager, name, confirm=False: removed.append(
-            (name, confirm)
-        )
-        or ["Model A"],
+        lambda config, manager, name, confirm=False: (
+            removed.append((name, confirm)),
+            state.update(profile=None),
+            ["Model A"],
+        )[-1],
     )
     ctx = SimpleNamespace(_config=Config(), _profile_manager=manager)
     panel = providers.ProvidersPanel()
