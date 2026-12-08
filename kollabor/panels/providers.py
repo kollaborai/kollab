@@ -6,6 +6,7 @@ from typing import Any
 
 from kollabor_ai.jobs import JOBS, get_jobs
 from kollabor_ai.loadout_manager import LoadoutManager
+from kollabor_ai.profile_manager import redact_profile_endpoint
 
 from .base import error_result, ok_result, unknown_action
 
@@ -139,7 +140,7 @@ class ProvidersPanel:
             models = loadouts.models_for_profile(profile) if loadouts else []
             detail = {
                 "kind": "Harness" if provider.lower() == "acp" else "Direct connection",
-                "base_url": profile.get_display_endpoint() or "",
+                "base_url": str(redact_profile_endpoint(profile.get_endpoint())[0] or ""),
                 "command": (
                     " ".join(profile.command) if provider.lower() == "acp" else ""
                 ),

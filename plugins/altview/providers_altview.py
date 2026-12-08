@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from kollabor.panels.providers import provider_profiles, remove_provider
+from kollabor_ai.profile_manager import redact_profile_endpoint
 from kollabor_tui.altview.base import AltView, AltViewMetadata
 from kollabor_tui.design_system import C, T, solid, solid_fg
 from kollabor_tui.key_parser import KeyPress
@@ -128,7 +129,10 @@ class ProvidersAltView(AltView):
                     left + 2, detail_top, width, "Kind: Direct connection", theme
                 )
                 detail_top += 1
-                endpoint = profile.get_display_endpoint() or "Provider default"
+                endpoint = (
+                    redact_profile_endpoint(profile.get_endpoint())[0]
+                    or "Provider default"
+                )
                 self._line(left + 2, detail_top, width, f"Base URL: {endpoint}", theme)
                 detail_top += 1
                 self._line(
