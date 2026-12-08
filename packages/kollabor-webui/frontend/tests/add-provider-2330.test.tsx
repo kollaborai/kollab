@@ -17,6 +17,7 @@ vi.mock("@/components/ui/dialog", async () => {
     DialogTitle: ({ children }: { children?: React.ReactNode }) => React.createElement("h2", null, children),
   };
 });
+vi.mock("@/components/ui/hover-help", () => ({ HoverHelp: ({ children }: { children: React.ReactNode }) => children }));
 
 const emptyJobs = {
   default: { use: "", fallback: "" },
@@ -178,6 +179,8 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Next");
     await click("Sign In With ChatGPT");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_start", expect.anything());
+    await click("Back");
+    await click("Back");
     await click("Cancel");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_cancel", { flow_id: "flow-1" });
   });

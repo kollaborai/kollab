@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
 import { APP_SETTINGS_TABS, SETTINGS_TABS } from "@/components/panels/panel-model";
 import { Providers } from "@/components/panels/Providers";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 const profiles = [
   { name: "Codex", provider: "acp", model: "", acp_adapter: "codex-acp", env_keys: ["CODEX_HOME"] },
@@ -39,7 +40,7 @@ let api: {
 };
 
 async function render(propsApi = api, onAddProvider?: () => void) {
-  await act(async () => { root.render(<Providers api={propsApi as unknown as EngineApi} onAddProvider={onAddProvider} />); });
+  await act(async () => { root.render(<TooltipProvider><Providers api={propsApi as unknown as EngineApi} onAddProvider={onAddProvider} /></TooltipProvider>); });
   await act(async () => {});
 }
 function button(label: string) {
@@ -133,15 +134,16 @@ describe("Settings Providers area (#2330)", () => {
     await click("Local Models");
     expect(button("‹ Providers")).toBeTruthy();
     expect(button("Edit")).toBeTruthy();
-    expect(button("Check Connection")?.className).toContain("w-full");
+    expect(document.querySelector('[aria-label="Phone Check Connection"]')?.className).toContain("w-full");
     expect(host.querySelector('[aria-label="Remove Provider"]')?.tagName).toBe("BUTTON");
   });
 
   it("uses destructive AlertDialogs for both removal flows", async () => {
     await render();
+    await click("Local Models");
     await click("Remove");
-    expect(host.querySelector('[data-slot="alert-dialog-content"]')).toBeTruthy();
-    expect(host.textContent).toContain("Remove Provider Local Models?");
+    expect(document.body.querySelector('[data-slot="alert-dialog-content"]')).toBeTruthy();
+    expect(document.body.textContent).toContain("Remove Provider Local Models?");
   });
 
   it("shows skeleton rows during initial loading and help beside Profiles", async () => {
@@ -149,7 +151,7 @@ describe("Settings Providers area (#2330)", () => {
     await render();
     expect(host.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
     expect(host.textContent).not.toContain("Loading Providers");
-    await act(async () => root.render(<Providers api={{ ...api, listProfiles: vi.fn().mockResolvedValue({ profiles, providers: [] }) } as unknown as EngineApi} />));
+    await act(async () => root.render(<TooltipProvider><Providers api={{ ...api, listProfiles: vi.fn().mockResolvedValue({ profiles, providers: [] }) } as unknown as EngineApi} /></TooltipProvider>));
     await act(async () => {});
     expect(host.querySelector('[aria-label="What is this?"]')).toBeTruthy();
   });
