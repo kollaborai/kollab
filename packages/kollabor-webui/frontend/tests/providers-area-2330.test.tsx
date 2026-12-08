@@ -115,20 +115,18 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 describe("Settings Providers area (#2330)", () => {
-  it("does not classify deceptive Anthropic hostnames as the Anthropic API", async () => {
+  it.each([
+    ["suffix host", "https://api.anthropic.com.evil.test/v1"],
+    ["path match", "https://evil.test/api.anthropic.com"],
+  ])("does not classify an Anthropic hostname substring in a %s as Anthropic", async (_case, base_url) => {
     api.listProfiles.mockResolvedValue({ profiles: [
-      { name: "Suffix Host", provider: "anthropic", model: "claude-test", base_url: "https://api.anthropic.com.evil.test/v1" },
-      { name: "Path Match", provider: "anthropic", model: "claude-test", base_url: "https://evil.test/api.anthropic.com" },
+      { name: "Suspicious", provider: "anthropic", model: "claude-test", base_url },
     ], providers: [] });
     await render();
-    for (const name of ["Suffix Host", "Path Match"]) {
-      await click(name);
-      expect(host.textContent).toContain("Custom Endpoint");
-      await click("Edit");
-      expect(host.textContent).toContain("API Format");
-      await click("Cancel");
-      await click("‹ Providers");
-    }
+    await click("Suspicious");
+    expect(host.textContent).toContain("Custom Endpoint");
+    await click("Edit");
+    expect(host.textContent).toContain("API Format");
   });
 
   it("adds Providers immediately after Agent Types in Settings", () => {
