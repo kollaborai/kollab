@@ -1583,21 +1583,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
+  const pluginHostActions = useRef({ returnToChat, selectSession });
+  pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
   useEffect(() => startPluginRuntime(api), []);
-  useEffect(() =>
-    setPluginHost({
-      // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
-      openView: (key) => {
-        returnToChat();
-        setSessionView(key);
-      },
-      openSession: (sessionId) => {
-        returnToChat();
-        void selectSession(sessionId);
-      },
-    }),
+  useEffect(
+    () =>
+      setPluginHost({
+        // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
+        openView: (key) => {
+          pluginHostActions.current.returnToChat();
+          setSessionView(key);
+        },
+        openSession: (sessionId) => {
+          pluginHostActions.current.returnToChat();
+          void pluginHostActions.current.selectSession(sessionId);
+        },
+      }),
+    [],
   );
 
   return (
