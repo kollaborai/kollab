@@ -75,6 +75,12 @@ def test_prelaunch_auto_update_passes_known_release(monkeypatch):
         def isatty(self):
             return True
 
+        def write(self, value):
+            return len(value)
+
+        def flush(self):
+            pass
+
     monkeypatch.setattr(cli.sys, "argv", ["kollab"])
     monkeypatch.setattr(cli.sys, "stdout", _Stdout())
     monkeypatch.setattr(cli, "_interactive_app_launch", lambda args: True)
