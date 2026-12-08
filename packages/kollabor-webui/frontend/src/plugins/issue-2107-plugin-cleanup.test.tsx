@@ -66,6 +66,7 @@ describe("issue 2107 plugin cleanup", () => {
       api: { get: vi.fn((_path: string, signal?: AbortSignal) => { if (signal) calls.push(signal); return gate.promise; }) },
       events: { on: vi.fn(() => () => {}) },
     } as unknown as PluginApi;
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -86,8 +87,8 @@ describe("issue 2107 plugin cleanup", () => {
     expect(k.api.get).toHaveBeenCalledTimes(1);
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
     document.dispatchEvent(new Event("visibilitychange"));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-    expect(k.api.get.mock.calls.length).toBeLessThanOrEqual(2);
+    await act(async () => { await Promise.resolve(); });
+    expect(k.api.get).toHaveBeenCalledTimes(2);
     await act(async () => root.unmount());
     expect(calls.every((signal) => signal.aborted)).toBe(true);
   });
