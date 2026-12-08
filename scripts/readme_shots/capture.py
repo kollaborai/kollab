@@ -74,7 +74,7 @@ def align_thread_card(card: Locator) -> None:
         }'''
     )
     print(
-        "ACP viewport alignment "
+        "Thread viewport alignment "
         f"offset={position['offset']:.1f}px scrollTop={position['scrollTop']:.1f}px "
         f"maxScroll={position['maxScroll']:.1f}px",
         flush=True,
@@ -190,6 +190,10 @@ def capture(out: Path, port: int) -> None:
         ).count()
         if not diff_visible:
             print("ACP edit diff metadata is not rendered in the expanded tool card", flush=True)
+            # A collapsed card is still an actual UI state. Do not present the
+            # fallback raw JSON as if it were the intended before/after view.
+            checkout_tools.last.click()
+            page.wait_for_timeout(300)
         dismiss_notices(page)
         save(page, output / "shot-acp-dark.png", deny)
 
@@ -209,6 +213,11 @@ def capture(out: Path, port: int) -> None:
             koordinator.first.click()
             mobile.wait_for_timeout(400)
         dismiss_notices(mobile)
+        review = mobile.get_by_text("Reviewed the diff:", exact=False).last
+        if not review.count():
+            raise RuntimeError("phone chat has no scripted review to frame")
+        align_thread_card(review)
+        mobile.wait_for_timeout(300)
         save(mobile, output / "shot-mobile-dark.png", deny)
         context.close()
         browser.close()

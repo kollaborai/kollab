@@ -71,6 +71,12 @@ capability endpoint before offering a QR code.
   listener, arbitrary destination proxy, or phone-management API is exposed.
   Chat streaming, explicit Stop, history, and normal tool approvals retain
   their existing engine behavior. Dropping a stream does not cancel agent work.
+- Terminal tabs use the encrypted phone session to open the engine's terminal
+  WebSocket route directly. Terminal input and output stay on the computer, and
+  the loopback bearer token is injected there rather than sent to the phone.
+  Multiple tabs have independent streams; waiting for terminal output does not
+  occupy the ordinary app request lane. The HTTP fallback remains available for
+  LAN proxy and older peers, with poll cancellation on close.
 - Saved phone identities reconnect after an engine restart, even without a
   running terminal agent. A changed relay session triggers a new encrypted
   handshake with the same approved identity; packet keys from the previous

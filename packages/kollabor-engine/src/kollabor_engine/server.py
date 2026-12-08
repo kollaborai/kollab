@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request  # type: ignore[import-not-found]
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore[import-not-found]
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
+from starlette.requests import HTTPConnection
 
 from .auth import validate_token
 from .daemon_pool import get_daemon_pool
@@ -102,7 +103,7 @@ async def _open_remote(handle: str) -> Optional[EngineSession]:
 
 
 async def open_named_session(
-    request: Request, *, session_id: Optional[str] = None
+    request: HTTPConnection, *, session_id: Optional[str] = None
 ) -> Optional[EngineSession]:
     """Attach a discovered live agent named by a route or proxy request.
 

@@ -353,7 +353,7 @@ jobs:
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
-            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,failed-turn-label
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,trajectory-records,failed-turn-label
           - lane: notices
             suites: learn-notices,learn-retries
 
