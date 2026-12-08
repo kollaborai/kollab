@@ -80,13 +80,13 @@ describe("issue 2107 plugin cleanup", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
     expect(k.api.get).toHaveBeenCalledTimes(1);
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
-    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new window.Event("visibilitychange"));
     gate.resolve({ count: 1 });
     await act(async () => { await Promise.resolve(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(k.api.get).toHaveBeenCalledTimes(1);
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
-    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new window.Event("visibilitychange"));
     await act(async () => { await Promise.resolve(); });
     expect(k.api.get).toHaveBeenCalledTimes(2);
     await act(async () => root.unmount());
