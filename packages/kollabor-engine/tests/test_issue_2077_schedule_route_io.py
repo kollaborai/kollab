@@ -46,6 +46,30 @@ async def test_schedule_listing_offloads_schedule_rows_read(monkeypatch, tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_schedule_listing_offloads_run_log_reads(monkeypatch, tmp_path):
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    canary = threading.Event()
+    observed = []
+
+    class FakeRunLog:
+        def __init__(self, _path):
+            pass
+
+        def last_run(self, _schedule_id):
+            threading.Event().wait(0.08)
+            observed.append((canary.is_set(), threading.get_ident() != loop_thread))
+            return None
+
+    monkeypatch.setattr(hub, "_schedules_dir", lambda: tmp_path)
+    monkeypatch.setattr("plugins.hub.schedules.RunLog", FakeRunLog)
+    monkeypatch.setattr(hub, "_load_schedule_rows", lambda: [{"id": "schedule"}])
+    loop.call_later(0.01, canary.set)
+    await hub.list_schedules()
+    assert observed == [(True, True)], f"RunLog.last_run blocked the event loop: {observed}"
+
+
+@pytest.mark.asyncio
 async def test_schedule_creation_offloads_disk_backed_helpers(monkeypatch):
     async def save(_rows):
         return "test"
@@ -57,6 +81,8 @@ async def test_schedule_creation_offloads_disk_backed_helpers(monkeypatch):
         "_mutable_schedule_rows",
         [],
         lambda: hub.create_schedule(
-            hub.ScheduleFields(prompt="check schedule I/O", interval_seconds=30)
+            hub.ScheduleFields(
+                agents=["agent"], prompt="check schedule I/O", interval_seconds=30
+            )
         ),
     )
