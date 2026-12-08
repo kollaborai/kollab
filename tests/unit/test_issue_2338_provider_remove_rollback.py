@@ -69,8 +69,12 @@ def test_rejected_profile_delete_does_not_persist_dependent_cleanup(monkeypatch)
     monkeypatch.setattr(panel, "LoadoutManager", Loadouts)
     config, profiles = Config(), Profiles()
 
+    assert callable(getattr(profiles, "remove_profile", None))
+    assert callable(getattr(profiles, "add_profile", None))
+
     assert remove_provider(config, profiles, "conn", confirm=True) == []
 
+    assert profiles.remove_calls == ["conn"]
     assert config.saves == 0
     assert config.get("kollabor.llm.loadouts") == {
         "Model": {"provider_profile": "conn", "model": "m"}
