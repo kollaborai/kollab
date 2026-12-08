@@ -105,3 +105,35 @@ async def test_schedule_creation_offloads_cache_signature_stat(monkeypatch):
             )
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_schedule_file_fallback_offloads_disk_write(monkeypatch, tmp_path):
+    from plugins.hub.schedules import ScheduleStore
+
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    canary = threading.Event()
+    observed = []
+
+    def slow_save(_store, _rows):
+        threading.Event().wait(0.08)
+        observed.append((canary.is_set(), threading.get_ident() != loop_thread))
+
+    monkeypatch.setattr(hub, "_schedules_dir", lambda: tmp_path)
+    monkeypatch.setattr(hub._bridge, "get_agents", lambda **_kwargs: [])
+    monkeypatch.setattr(ScheduleStore, "save", slow_save)
+    loop.call_later(0.01, canary.set)
+    result = await hub._save_schedule_rows(
+        [
+            {
+                "id": "schedule",
+                "agents": ["agent@device"],
+                "prompt": "save schedule",
+                "interval_seconds": 30,
+                "anchor": 0,
+            }
+        ]
+    )
+    assert result == "file"
+    assert observed == [(True, True)], f"schedule file write blocked the event loop: {observed}"
