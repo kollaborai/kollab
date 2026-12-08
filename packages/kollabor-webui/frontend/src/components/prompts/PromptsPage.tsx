@@ -801,7 +801,7 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
       data-testid="prompts-editor"
       className={cn(
         "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:rounded-xl lg:bg-white/[0.03] lg:px-5",
-        props.editorOpen ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]" : "hidden lg:flex",
+        props.editorOpen ? "absolute inset-0 z-10 bg-background md:left-auto md:w-[36rem]" : "hidden lg:flex",
       )}
     >
       {props.editorOpen && <div aria-hidden className="fixed inset-0 -z-10 hidden bg-black/50 md:block lg:hidden" />}
