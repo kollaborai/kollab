@@ -65,10 +65,14 @@ async def test_limited_disk_response_keeps_full_history_in_the_mirror(tmp_path, 
     disk_messages = [
         {"role": "user", "content": f"message {number}"} for number in range(3)
     ]
+
+    async def read_disk(directory, conversation_id, limit=None):
+        return disk_messages[-limit:] if limit else disk_messages
+
     monkeypatch.setattr(
         session_module,
         "read_history_from_disk_async",
-        AsyncMock(return_value=disk_messages[-1:]),
+        AsyncMock(side_effect=read_disk),
     )
 
     result = await session.get_history_nonblocking(limit=1)
