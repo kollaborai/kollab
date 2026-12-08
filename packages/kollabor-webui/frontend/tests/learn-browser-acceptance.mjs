@@ -519,7 +519,24 @@ async function verifyMobileLearnLayout(browser, baseUrl) {
     {
       name: "mobile preview preserves readable native size and can pan",
       run: async (page) => {
-        await page.goto(`${baseUrl}/learn?topic=networks`, { waitUntil: "domcontentloaded" });
+        const eagerProviderRequests = [];
+        page.on("request", (request) => {
+          if (new URL(request.url()).pathname.endsWith("/components/panels/Providers.tsx")) {
+            eagerProviderRequests.push(request.url());
+          }
+        });
+        let navigationError;
+        try {
+          await page.goto(`${baseUrl}/learn?topic=networks`, { waitUntil: "domcontentloaded" });
+        } catch (error) {
+          navigationError = error;
+        }
+        assert.equal(
+          eagerProviderRequests.length,
+          0,
+          "the Providers editor should not load as part of the Learn page startup",
+        );
+        if (navigationError) throw navigationError;
         await waitForLesson(page, "Connect");
         const main = page.getByRole("main", { name: "Learn", exact: true });
         await main.getByRole("button", { name: "Enlarge product preview", exact: true }).click();
