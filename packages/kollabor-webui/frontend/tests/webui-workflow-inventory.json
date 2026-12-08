@@ -334,6 +334,7 @@
         "switch session and return",
         "reload and recreate browser profile",
         "history error with cached messages",
+        "reply growing past the bottom of the chat",
         "failed turn after an accepted message",
         "engine failure reason appears once in the failed reply",
         "send the daemon did not accept"
@@ -341,11 +342,13 @@
       "status": "partial",
       "suites": [
         "remote-chat-lifecycle",
+        "chat-follow",
         "failed-turn-label",
         "failed-turn-error"
       ],
       "coverage": [
         "tests/remote-chat-lifecycle-browser-acceptance.mjs",
+        "tests/acceptance/chat-follow-2035.browser.mjs",
         "tests/acceptance/failed-turn-label-2043.browser.mjs",
         "tests/acceptance/failed-turn-error-2040.browser.mjs"
       ],
