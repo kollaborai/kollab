@@ -213,6 +213,26 @@ describe("Add Provider dialog (#2330)", () => {
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "my-local-model" }));
   });
 
+  it("creates the first Profile from the chosen model when catalog refresh fails", async () => {
+    api.checkProvider.mockResolvedValue({ success: false, message: "Connection refused", models: [] });
+    api.listModelChoices.mockRejectedValueOnce(new Error("catalog unavailable"));
+    api.createLoadout.mockResolvedValue({ name: "offline-model" });
+    await renderDialog({ profiles: [] });
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Offline Endpoint");
+    await click("Next");
+    await fill("Base URL", "http://127.0.0.1:9/v1");
+    await click("Check Connection");
+    await fill("Model", "offline-model");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "offline-model" }));
+    expect(api.createLoadout).toHaveBeenCalledWith({
+      name: "offline-model", provider_profile: "Offline Endpoint", model: "offline-model",
+    });
+    expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "offline-model" } });
+  });
+
   it("shows the returned ACP command and arguments in provider details", async () => {
     api.listProfiles.mockResolvedValue({ profiles: [
       { name: "Codex Work", provider: "acp", command: ["codex-acp", "--profile", "work", "--token", "••••••••"] },
