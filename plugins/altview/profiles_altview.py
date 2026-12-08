@@ -18,6 +18,9 @@ _JOBS = (
     ("3", "utility", "Utility"),
 )
 
+# ponytail: drop this note when #2340 gives the Utility job its first real chore.
+_UTILITY_NOTE = "  Utility job: Not built yet. Nothing uses it today."
+
 
 class ProfilesAltView(AltView):
     """Select model Profiles and cycle their job cells."""
@@ -129,6 +132,14 @@ class ProfilesAltView(AltView):
                 ),
                 "",
             )
+        self._renderer.write_at(
+            0,
+            height - 3,
+            solid(
+                _UTILITY_NOTE[:width].ljust(width), theme.dark[0], theme.text_dim, width
+            ),
+            "",
+        )
         footer = "  ↑↓ select  Enter activate  1 Default  2 Voice  3 Utility  N new  E edit  D remove  Esc close"
         self._renderer.write_at(
             0,
