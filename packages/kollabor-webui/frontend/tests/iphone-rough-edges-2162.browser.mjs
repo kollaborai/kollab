@@ -12,6 +12,10 @@ const assets = path.join(frontendRoot, "dist", "assets");
 const cssFile = (await fs.readdir(assets)).find((file) => file.startsWith("index-") && file.endsWith(".css"));
 assert.ok(cssFile, "production CSS must exist; run npm run build first");
 const css = await fs.readFile(path.join(assets, cssFile), "utf8");
+const appSource = await fs.readFile(path.join(frontendRoot, "src", "App.tsx"), "utf8");
+const sessionLabelClasses = appSource.match(/<span className="([^"]+)" aria-label={sessionLabel}>/)?.[1];
+assert.ok(sessionLabelClasses, "mobile session heading classes must exist in App.tsx");
+const sessionLabel = "A session name that is much longer than the available header width";
 const browser = await launchAcceptanceBrowser();
 
 try {
@@ -27,7 +31,9 @@ try {
     <body class="dark m-0 overflow-hidden">
       <div id="shell" class="group/sidebar-wrapper safe-top safe-sides flex w-full flex-col bg-muted/40 dark:bg-black" style="height:var(--visual-viewport-height,100svh);--visual-viewport-height:844px;--safe-top:16px;--safe-left:24px;--safe-right:18px;--safe-bottom:20px">
         <main class="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <header class="flex h-12 shrink-0 items-center px-3">Phone session</header>
+          <header class="flex min-h-12 shrink-0 items-center px-3 py-1.5">
+            <span id="session-label" class="${sessionLabelClasses}" aria-label="${sessionLabel}">${sessionLabel}</span>
+          </header>
           <section class="flex min-h-0 flex-1 flex-col justify-end gap-3 p-3">
             <div class="group/menu-item relative flex items-center">
               <button class="h-11 min-h-11 w-full text-left">Session row</button>
@@ -56,6 +62,13 @@ try {
   assert.match(meta ?? "", /interactive-widget=resizes-content/);
   assert.doesNotMatch(meta ?? "", /user-scalable\s*=\s*no/i);
   assert.equal(await page.locator("#row-action").evaluate((element) => getComputedStyle(element).opacity), "1");
+  const headerLabel = await page.locator("#session-label").evaluate((element) => ({
+    clientWidth: element.clientWidth,
+    scrollWidth: element.scrollWidth,
+    text: element.textContent,
+  }));
+  assert.equal(headerLabel.text, sessionLabel);
+  assert.ok(headerLabel.clientWidth > 0 && headerLabel.scrollWidth <= headerLabel.clientWidth, "the full session heading must wrap instead of clipping");
   const insets = await page.locator("#shell").evaluate((element) => {
     const shell = getComputedStyle(element);
     const footer = getComputedStyle(document.querySelector("#composer-footer"));

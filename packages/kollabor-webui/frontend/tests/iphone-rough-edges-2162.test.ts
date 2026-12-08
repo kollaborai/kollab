@@ -47,4 +47,17 @@ describe("iPhone web UI rough edges (#2162)", () => {
     expect(read("src/App.tsx")).not.toMatch(/title=\{sessionLabel\}/);
     expect(read("src/components/shell/SessionPanel.tsx")).not.toMatch(/title=\{session\.session_id\}/);
   });
+
+  it("keeps long session headings fully visible on touch screens", () => {
+    const app = read("src/App.tsx");
+    const appHeadingClasses = app.match(/<span className="([^"]+)" aria-label=\{sessionLabel\}>/)?.[1].split(/\s+/);
+    expect(appHeadingClasses).toContain("break-words");
+    expect(appHeadingClasses).not.toContain("truncate");
+
+    const sessionPanel = read("src/components/shell/SessionPanel.tsx");
+    const panelHeadingClasses = sessionPanel.match(/<h2 className="([^"]+)"[^>]*>\{sessionLabel\}<\/h2>/)?.[1].split(/\s+/);
+    expect(panelHeadingClasses).toContain("break-words");
+    expect(panelHeadingClasses).not.toContain("truncate");
+    expect(sessionPanel).not.toMatch(/<h2[^>]*title=\{sessionLabel\}/);
+  });
 });
