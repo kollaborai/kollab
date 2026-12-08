@@ -14,7 +14,6 @@ holding.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import logging
@@ -1123,9 +1122,9 @@ class RemoteStateService(StateService):
         timeout = max(
             self._timeout, self.CODE_CALL_TIMEOUT if op.startswith("terminal.") else self.BULK_CODE_CALL_TIMEOUT
         )
-        # RpcClient's own reply deadline starts after its writer lock and drain; bound those waits too.
-        async with asyncio.timeout(timeout):
-            result = await self._rpc.call("state.code_call", {"op": op, "params": params}, timeout=timeout)
+        result = await self._rpc.call(
+            "state.code_call", {"op": op, "params": params}, timeout=timeout
+        )
         answer = result.get("answer") if isinstance(result, dict) else None
         if (
             not isinstance(answer, dict)
