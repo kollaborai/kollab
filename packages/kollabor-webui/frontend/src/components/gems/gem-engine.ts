@@ -1582,8 +1582,9 @@ class GemEngine {
       play.r.fx(frame, play.c);
       ctx.restore();
     }
-    // The typing hands come last: on a frame the routine drew its own (a mug, a jabbing finger), the laptop keeps none.
-    if ((frame.hands?.drawn ?? 0) > 0) frame.keyHands = false;
+    // The typing hands come last: on a frame the routine drew its own (a mug, a jabbing finger), or a
+    // tool is in hand or still being put away, the laptop keeps none.
+    if ((frame.hands?.drawn ?? 0) > 0 || handsTaken(avatar, away)) frame.keyHands = false;
     drawKeyHands(frame);
     // What the last activity put around the gem fades out instead of vanishing.
     if (leaving && away < 0.4) drawActivityEffects({ ...frame, activity: avatar.prev, since: 10 }, 1 - away / 0.4);
