@@ -204,6 +204,8 @@ issue #905 and must use their own explicit authorization and report.
 
 ## Reporting acceptance
 
+No live source-mode or installed-package run was supplied for the current build. No controlled device pair or exact installed artifact was provided; acceptance for both modes is not established. Do not report current-build acceptance until separate run records identify the exact source commit and installed artifact digest and document each outcome.
+
 Acceptance requires separate current-source and installed-package live runs
 against the exact current build, even when a work item does not list both runs
 as acceptance criteria. If either run cannot be performed, report the work as
