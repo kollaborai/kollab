@@ -2,10 +2,19 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 
 
-def test_live_preview_does_not_show_unexecuted_hub_task_markup():
+@pytest.mark.parametrize(
+    "markup",
+    [
+        '<task_checkpoint id="task-1">progress</task_checkpoint>',
+        "<task_checkpoint id='task-1'>progress</task_checkpoint>",
+    ],
+)
+def test_live_preview_does_not_show_unexecuted_hub_task_markup(markup):
     class Display:
         renderer = SimpleNamespace(pipe_mode=False)
 
@@ -43,7 +52,7 @@ def test_live_preview_does_not_show_unexecuted_hub_task_markup():
         "kind": "text",
         "request_id": "request",
         "turn_id": 1,
-        "text": '<task_checkpoint id="task-1">progress</task_checkpoint>',
+        "text": markup,
     })
 
     assert display.previews
