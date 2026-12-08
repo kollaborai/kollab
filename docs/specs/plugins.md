@@ -556,7 +556,9 @@ What `k` gives a plugin:
 - `k.api.get`, `post`, `put`, `delete`: its own engine routes, with auth, through `/engine` when the
   page is remote.
 - `k.useApi(path, {refreshOn?, everyMs?})`: a React hook that reads one of its routes and refreshes on
-  an event topic or a timer. `k.events.on(topic, fn)` for anything else.
+  an event topic or a timer. Periodic reads pause while the page is hidden and resume when it becomes
+  visible; reads do not overlap, and cleanup aborts an in-flight request. `k.events.on(topic, fn)` for
+  anything else.
 - `k.settings.get()` and `k.settings.save(values)`: the same store Settings → Plugins edits.
 - `k.agents.open(sessionId)` opens an agent's Chat. `k.navigate(target)`, `k.copy(text)`,
   `k.toast(text)`.
