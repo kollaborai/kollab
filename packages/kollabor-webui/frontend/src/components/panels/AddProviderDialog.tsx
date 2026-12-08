@@ -203,6 +203,7 @@ export function AddProviderDialog({
       if (profile) {
         const update: ProfileUpdate = {
           ...(name.trim() !== profile.name ? { new_name: name.trim() } : {}),
+          ...(choice.kind !== "custom" && choice.provider !== profile.provider ? { provider: choice.provider } : {}),
           ...(description.trim() !== (profile.description ?? "") ? { description: description.trim() } : {}),
           ...(model.trim() && model.trim() !== profile.model ? { model: model.trim() } : {}),
           ...(apiKey ? { api_key: apiKey } : {}),
