@@ -64,6 +64,15 @@ the call too. Platforms without descriptor-relative traversal refuse it, as the
 workspace search in `file_operations_executor.py` does. Keep the action allowlist
 and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
 
+### Engine daemon transports (`kollabor_engine`)
+
+`daemon_pool.py` keeps a connection attempt's socket local until handshake and
+RPC/state setup succeed. Only its reader task may transfer an established
+transport to a reconnect; every terminal reader exit closes RPC and the socket.
+Close is irreversible, including during an in-flight attach. Detach failure or
+cancellation still releases the transport. Reconnect delays use capped doubling,
+and launcher reaping uses bounded waits with terminate/kill escalation.
+
 ### Terminal UI Package (`kollabor_tui`)
 
 - `terminal_renderer.py` - Main terminal rendering with status areas

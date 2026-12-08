@@ -288,6 +288,7 @@ class DaemonHandle:
         self._subscriber_contexts: Dict[asyncio.Queue, SessionReadContext] = {}
         self._closed = False
         self._transport_closed = False
+        self._connecting = False
         self._connected_at: Optional[float] = None
         self._consecutive_short_sessions = 0
         self.startup_error: str = ""
@@ -318,7 +319,20 @@ class DaemonHandle:
         from kollabor.state import RemoteStateService
         from kollabor_rpc import RpcClient, open_unix_connection_with_large_buffer
 
-        self.socket_path = socket_path
+        if self._closed:
+            raise RuntimeError("cannot attach a closed daemon handle")
+        if self._connecting or (
+            self._read_task is not None
+            and not self._read_task.done()
+            and self._read_task is not asyncio.current_task()
+        ):
+            raise RuntimeError("daemon handle already has an active attach")
+
+        # An attempt owns its socket until the entire transport is ready. Close
+        # and failed/reentrant attaches must never replace that attempt's writer.
+        self._connecting = True
+        writer = None
+        rpc = None
         try:
             if os.name == "nt":
                 # An endpoint file naming a loopback port; local_ipc checks it is ours
@@ -327,18 +341,17 @@ class DaemonHandle:
                 from kollabor_rpc.transport import LARGE_BUFFER_LIMIT
 
                 try:
-                    self._reader, self._writer = await local_ipc.connect(
+                    reader, writer = await local_ipc.connect(
                         socket_path, limit=LARGE_BUFFER_LIMIT
                     )
                 except (ConnectionError, TimeoutError, PermissionError) as exc:
                     # The spawn loop retries while the endpoint is starting.
                     raise ConnectionRefusedError(str(exc)) from exc
             else:
-                self._reader, self._writer = await open_unix_connection_with_large_buffer(
+                reader, writer = await open_unix_connection_with_large_buffer(
                     socket_path
                 )
 
-            assert self._writer is not None and self._reader is not None
             request = (
                 json.dumps(
                     {
@@ -351,10 +364,10 @@ class DaemonHandle:
                 )
                 + "\n"
             )
-            self._writer.write(request.encode())
-            await self._writer.drain()
+            writer.write(request.encode())
+            await writer.drain()
 
-            ack_line = await asyncio.wait_for(self._reader.readline(), timeout=10.0)
+            ack_line = await asyncio.wait_for(reader.readline(), timeout=10.0)
             if not ack_line:
                 raise RuntimeError(f"daemon {self.identity} closed during attach")
             ack = json.loads(ack_line.decode().strip())
@@ -362,22 +375,32 @@ class DaemonHandle:
                 raise RuntimeError(
                     f"daemon {self.identity} refused attach: {ack.get('msg', ack)}"
                 )
-        except BaseException:
-            await self._close_writer()
-            raise
-        image = ack.get("agent_id")
-        if image != self._daemon_image:
-            self._last_seq = None  # another image of this daemon: its seq starts over
-            self._daemon_image = image
+            rpc = RpcClient(writer)
+            state = RemoteStateService(rpc_client=rpc, timeout=self.state_timeout)
+            if self._closed:
+                raise RuntimeError("daemon handle closed during attach")
 
-        # RPC replies and display events share this one connection, so the read
-        # loop below is the only thing allowed to consume the reader.
-        self.rpc = RpcClient(self._writer)
-        self.state = RemoteStateService(rpc_client=self.rpc, timeout=self.state_timeout)
-        self._read_task = asyncio.create_task(
-            self._read_loop(), name=f"daemon-read-{self.session_id}"
-        )
-        self._connected_at = time.monotonic()
+            image = ack.get("agent_id")
+            if image != self._daemon_image:
+                self._last_seq = None  # a new daemon image starts its seq over
+                self._daemon_image = image
+
+            # No await between the closed check and transferring ownership to
+            # the reader task. It owns cleanup on every terminal exit below.
+            self.socket_path = socket_path
+            self._reader, self._writer = reader, writer
+            self.rpc, self.state = rpc, state
+            self._connected_at = time.monotonic()
+            self._read_task = asyncio.create_task(
+                self._read_loop(), name=f"daemon-read-{self.session_id}"
+            )
+            writer = None
+        finally:
+            self._connecting = False
+            if writer is not None:
+                if rpc is not None:
+                    rpc.close()
+                await self._close_writer(writer)
         logger.info(
             "engine session %s attached to daemon %s (pid %s)",
             self.session_id,
@@ -387,6 +410,22 @@ class DaemonHandle:
 
     async def _read_loop(self) -> None:
         """Split the socket into RPC replies and display events."""
+        reattached = False
+        try:
+            reattached = await self._pump_events()
+        finally:
+            if not reattached:
+                self._closed = True
+                if self.rpc is not None:
+                    self.rpc.close()
+                try:
+                    await self._close_writer()
+                finally:
+                    self._transport_closed = True
+                    self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+
+    async def _pump_events(self) -> bool:
+        """Return True only after ownership transfers to a new reader task."""
         assert self._reader is not None
         try:
             while True:
@@ -416,7 +455,6 @@ class DaemonHandle:
                     self.startup_error = str(message.get("message") or "ACP startup failed")
                 self._fan_out(_normalize_event(message))
         except asyncio.CancelledError:
-            self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
             raise
         except Exception as e:  # any read failure takes the reattach path below
             logger.info("daemon %s stream closed: %s", self.identity, e)
@@ -433,9 +471,8 @@ class DaemonHandle:
         # BrokenPipeError until the engine restarts.
         if not self._closed and self.socket_path and self.pid and self.alive:
             if await self._reattach():
-                return
-        # Wake every SSE consumer so requests don't hang on a dead daemon.
-        self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+                return True
+        return False
 
     async def _read_line(self) -> bytes:
         """The next line from the daemon; ``b""`` once the stream ends.
@@ -528,7 +565,7 @@ class DaemonHandle:
         """Attach again to the same socket. True once a new read loop runs.
 
         A daemon that stays alive is retried for as long as it lives: ``attempts``
-        quick tries, then one every ``slow_delay`` seconds. Giving up while it
+        tries before a warning, with a delay capped at ``slow_delay``. Giving up while it
         lived left a handle whose every call failed "client closed" until the
         engine restarted (#541). False only once the handle closes or the
         daemon dies.
@@ -537,11 +574,17 @@ class DaemonHandle:
             self.rpc.close()  # pending calls fail now instead of hanging
         await self._close_writer()
         tries = 0
+        wait = min(delay, slow_delay)
+        # Cap before exponentiation: a daemon may drop connections indefinitely.
+        # Stop doubling as soon as the cap is reached, regardless of the count.
+        remaining = self._consecutive_short_sessions
+        while remaining > 0 and wait < slow_delay:
+            wait = min(wait * 2, slow_delay)
+            remaining -= 1
         while True:
-            exponent = self._consecutive_short_sessions + tries
-            wait = min(delay * (2**exponent), slow_delay)
             await asyncio.sleep(random.uniform(wait * 0.8, min(wait * 1.2, slow_delay)))
-            tries += 1
+            tries = min(tries + 1, attempts + 1)
+            wait = min(wait * 2, slow_delay)
             if self._closed or not self.alive:
                 return False
             try:
@@ -562,9 +605,10 @@ class DaemonHandle:
             logger.info("engine session %s reattached to daemon %s", self.session_id, self.identity)
             return True
 
-    async def _close_writer(self) -> None:
+    async def _close_writer(self, writer: Optional[asyncio.StreamWriter] = None) -> None:
         """Close the current socket and wait for its transport to release."""
-        writer = self._writer
+        if writer is None:
+            writer = self._writer
         if writer is None:
             return
         try:
@@ -678,25 +722,36 @@ class DaemonHandle:
 
         if not self._transport_closed:
             self._closed = True
-
-            if self._read_task is not None:
-                self._read_task.cancel()
-                try:
-                    await self._read_task
-                except (asyncio.CancelledError, Exception):
-                    pass
-
-            if self.rpc is not None:
-                self.rpc.close()
-
-            if self._writer is not None:
-                try:
+            try:
+                # Preserve the detach protocol before the reader's finalizer
+                # closes the socket. Failure still cancels and releases below.
+                if self._writer is not None:
                     self._writer.write((json.dumps({"type": "detach"}) + "\n").encode())
                     await self._writer.drain()
-                except (ConnectionError, OSError):
-                    pass
-                await self._close_writer()
-            self._transport_closed = True
+            except (ConnectionError, OSError):
+                pass
+            finally:
+                try:
+                    if self._read_task is not None:
+                        self._read_task.cancel()
+                        try:
+                            await self._read_task
+                        except asyncio.CancelledError:
+                            # Consume the reader's cancellation, never the caller's.
+                            if asyncio.current_task().cancelling():
+                                raise
+                        except Exception:
+                            logger.debug("daemon reader failed during close", exc_info=True)
+                finally:
+                    # A reader cancelled before it started cannot run its own
+                    # finalizer, so close owns that case as well as unattached handles.
+                    if not self._transport_closed:
+                        if self.rpc is not None:
+                            self.rpc.close()
+                        try:
+                            await self._close_writer()
+                        finally:
+                            self._transport_closed = True
 
         if not stop_process or not self.owned:
             logger.info("detached from %s (session %s)", self.identity, self.session_id)
@@ -1185,7 +1240,19 @@ class DaemonPool:
         wait = getattr(launcher, "wait", None)
         if wait is None:
             return
-        await asyncio.to_thread(wait)
+        # The Popen is ours, unlike a discovered daemon PID. A launcher that
+        # never exits must not hold the pool lock or an executor thread forever,
+        # including when startup itself failed before publishing a daemon PID.
+        try:
+            await asyncio.to_thread(wait, timeout=SPAWN_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            logger.warning("daemon %s launcher did not exit; terminating it", handle.identity)
+            launcher.terminate()
+            try:
+                await asyncio.to_thread(wait, timeout=2.0)
+            except subprocess.TimeoutExpired:
+                launcher.kill()
+                await asyncio.to_thread(wait, timeout=2.0)
         handle.launcher = None
 
     async def _await_socket(self, handle: DaemonHandle) -> str:
