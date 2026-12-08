@@ -150,8 +150,8 @@ def test_removing_provider_clears_profiles_and_all_job_cells_together():
 def test_first_added_provider_creates_default_profile_pick(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
-    from kollabor_config.service import ConfigService
     from kollabor_ai.profile_manager import ProfileManager
+    from kollabor_config.service import ConfigService
 
     config = ConfigService(tmp_path / ".kollab" / "config.json", None, fast_mode=True)
     pm = ProfileManager(config)
