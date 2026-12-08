@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MODE_OF, ROUTINES, ROUTINE_MODES, pickRoutine, rotate, routineSpan } from "../src/components/gems/gem-routines";
+import { MODE_OF, ROUTINES, ROUTINE_MODES, pickRoutine, plainLook, rotate, routineSpan, type RoutineMode } from "../src/components/gems/gem-routines";
 
 /** A seeded stand-in for Math.random, so the counts below are the same every run. */
 function seeded(seed: number) {
@@ -174,5 +174,40 @@ describe("Super Mode's second laptop (#2326)", () => {
     };
     expect(peak(0.019)).toBeCloseTo(1);
     expect(peak(0.021)).toBeCloseTo(1);
+  });
+});
+
+describe("a gem coming back to a mode (#2326)", () => {
+  const fresh = () => ({ mode: null as RoutineMode | null, index: 0, since: 0, until: 0 });
+
+  it("does not replay the routine it last showed there, after another mode in between", () => {
+    for (const roll of [0, 0.25, 0.5, 0.75, 0.99]) {
+      const rt = fresh();
+      rotate(rt, "done", 0, 0, { random: () => roll });
+      const first = rt.index;
+      rotate(rt, "resting", 2, 2, { random: () => roll });
+      rotate(rt, "done", 9, 9, { random: () => roll });
+      expect(rt.index, `roll ${roll}`).not.toBe(first);
+    }
+  });
+
+  it("does not replay it after a stretch with no mode (booting, offline)", () => {
+    for (const roll of [0, 0.25, 0.5, 0.75, 0.99]) {
+      const rt = fresh();
+      rotate(rt, "resting", 0, 0, { random: () => roll });
+      const first = rt.index;
+      rt.mode = null; // what the engine does while an activity has no routines
+      rotate(rt, "resting", 5, 5, { random: () => roll });
+      expect(rt.index, `roll ${roll}`).not.toBe(first);
+    }
+  });
+});
+
+describe("a saved headshot (#2326)", () => {
+  it("is taken only on a plain frame: no routine, or Classic once the body has blended in from the last one", () => {
+    expect(plainLook({ mode: null, index: 4, since: 0, until: 9 }, 1, 0.6)).toBe(true);
+    expect(plainLook({ mode: "resting", index: 3, since: 0, until: 9 }, 5, 0.6)).toBe(false);
+    expect(plainLook({ mode: "resting", index: 0, since: 5, until: 9 }, 5.2, 0.6)).toBe(false);
+    expect(plainLook({ mode: "resting", index: 0, since: 5, until: 9 }, 5.7, 0.6)).toBe(true);
   });
 });
