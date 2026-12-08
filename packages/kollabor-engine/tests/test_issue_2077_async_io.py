@@ -80,11 +80,12 @@ async def test_adopt_in_another_folder_progresses_during_spawn_socket_wait(tmp_p
         )
         await waiting.wait()
         try:
-            result = await asyncio.wait_for(
+            result, reused = await asyncio.wait_for(
                 pool.adopt("other", {"socket_path": "/tmp/other.sock"}),
                 timeout=0.2,
             )
             assert result is adopted_handle
+            assert reused is False
         finally:
             release.set()
         await spawning
