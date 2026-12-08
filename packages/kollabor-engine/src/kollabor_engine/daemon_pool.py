@@ -1171,9 +1171,9 @@ class DaemonPool:
             return existing
 
         cwd = workspace or os.getcwd()
-        if not Path(cwd).is_dir():
+        if not await asyncio.to_thread(Path(cwd).is_dir):
             raise ValueError(f"workspace does not exist: {cwd}")
-        folder = os.path.realpath(cwd)
+        folder = await asyncio.to_thread(os.path.realpath, cwd)
         async with self._spawn_lock:
             if session_id in self._starting:
                 raise RuntimeError(f"daemon session {session_id} is already starting")
