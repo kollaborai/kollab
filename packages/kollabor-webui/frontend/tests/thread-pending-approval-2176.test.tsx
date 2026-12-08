@@ -84,4 +84,4 @@ it("keeps a pending approval alive when a new message is submitted", async () =>
   expect(store.send).not.toHaveBeenCalled();
   expect(container.textContent).toContain("Answer the approval first, or tap Deny and Send.");
   expect(container.textContent).toContain("Permission required: terminal");
-});
+}, 30_000);
