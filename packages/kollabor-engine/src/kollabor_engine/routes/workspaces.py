@@ -96,9 +96,15 @@ async def browse(path: str = Query("", description="Folder to list; empty is the
         folder_or_400, path or os.path.expanduser("~")
     )
     try:
-        names = sorted(
-            (entry.name for entry in os.scandir(folder) if entry.is_dir() and not entry.name.startswith(".")),
-            key=str.lower,
+        names = await asyncio.to_thread(
+            lambda: sorted(
+                (
+                    entry.name
+                    for entry in os.scandir(folder)
+                    if entry.is_dir() and not entry.name.startswith(".")
+                ),
+                key=str.lower,
+            )
         )
     except OSError as exc:
         reason = exc.strerror or exc
