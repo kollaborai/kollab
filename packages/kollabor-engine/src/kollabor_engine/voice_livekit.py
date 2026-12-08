@@ -434,7 +434,7 @@ class LiveKitRuntime:
             self._api_key,
             self._api_secret,
             identity="engine-health",
-            video={"roomAdmin": True},
+            video={"roomList": True},
             expires_at_s=int(time.time()) + 60,
         )
         request = urllib.request.Request(
