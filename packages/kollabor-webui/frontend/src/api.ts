@@ -1082,6 +1082,7 @@ export class EngineApi {
   private baseUrl: string;
   private token: string | null;
   private config: Promise<EngineConfig | null> | null = null;
+  private tokenRefresh: Promise<boolean> | null = null;
 
   constructor(baseUrl = "http://127.0.0.1:7433") {
     this.baseUrl = baseUrl.replace(/\/$/, "");
@@ -1117,7 +1118,18 @@ export class EngineApi {
     return headers;
   }
 
-  async refreshToken() {
+  refreshToken(): Promise<boolean> {
+    if (!this.tokenRefresh) {
+      const pending = this.refreshTokenOnce();
+      const refresh = pending.finally(() => {
+        if (this.tokenRefresh === refresh) this.tokenRefresh = null;
+      });
+      this.tokenRefresh = refresh;
+    }
+    return this.tokenRefresh;
+  }
+
+  private async refreshTokenOnce() {
     try {
       const response = await fetch("/api/config", { cache: "no-store" });
       if (response.status === 404) return false;
@@ -1157,12 +1169,15 @@ export class EngineApi {
     // Requests fired on mount (the session poll) would otherwise go to the
     // default URL without a token before the config arrives.
     await this.loadConfig();
+    const usedToken = this.token;
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...init,
       headers: this.headers(init.headers),
     });
-    if (response.status === 401 && retry && (await this.refreshToken())) {
-      return this.request(path, init, false);
+    if (response.status === 401 && retry) {
+      if (this.token !== usedToken || (await this.refreshToken())) {
+        return this.request(path, init, false);
+      }
     }
     if (!response.ok) {
       let detail = response.statusText || `HTTP ${response.status}`;
@@ -1736,10 +1751,14 @@ export class EngineApi {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let streamEnded = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          streamEnded = true;
+          break;
+        }
         buffer += decoder.decode(value, { stream: true });
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() || "";
@@ -1775,6 +1794,7 @@ export class EngineApi {
         }
       }
     } finally {
+      if (!streamEnded) void reader.cancel().catch(() => {});
       reader.releaseLock();
     }
   }
@@ -2145,3 +2165,6 @@ export class EngineApi {
     );
   }
 }
+
+/** Shared engine client for Web UI modules that do not need an isolated transport. */
+export const engineApi = new EngineApi();
