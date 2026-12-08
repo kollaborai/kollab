@@ -362,6 +362,8 @@ export type ProfileWrite = {
 
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
   new_name?: string;
+  /** Remove selected ACP environment variable names without exposing their saved values. */
+  env_remove?: string[];
 };
 
 /** An explicit named model and effort used by one of the app's jobs. */

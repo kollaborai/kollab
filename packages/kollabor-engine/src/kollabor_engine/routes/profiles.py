@@ -203,6 +203,7 @@ class UpdateProfileRequest(BaseModel):
     api_key: Optional[str] = None
     command: Optional[list[str]] = None
     env: Optional[Dict[str, str]] = None
+    env_remove: Optional[list[str]] = None
     base_url: Optional[str] = None
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(default=None, ge=1)
@@ -395,7 +396,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
 def _validate_acp_request_fields(body: Any, provider: str, *, creating: bool) -> None:
     """Validate command/env fields against the selected profile provider."""
     fields_set = body.model_fields_set
-    for field_name in ("command", "env"):
+    for field_name in ("command", "env", "env_remove"):
         if field_name in fields_set and provider.lower() != "acp":
             raise HTTPException(
                 status_code=400,
@@ -418,6 +419,9 @@ def _validate_acp_request_fields(body: Any, provider: str, *, creating: bool) ->
         )
     if "env" in fields_set and body.env is None:
         raise HTTPException(status_code=400, detail="env must be a name-to-value object")
+    env_remove = getattr(body, "env_remove", None)
+    if env_remove is not None and any(not isinstance(name, str) or not name.strip() for name in env_remove):
+        raise HTTPException(status_code=400, detail="env_remove must contain non-empty variable names")
 
 
 class _DictConfig:
@@ -930,8 +934,12 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         kwargs["command"] = _restore_masked_acp_arguments(
             body.command, profile.command
         )
-    if body.env is not None:
-        kwargs["env"] = body.env
+    if body.env is not None or body.env_remove:
+        environment = dict(profile.env or {})
+        environment.update(body.env or {})
+        for key in body.env_remove or []:
+            environment.pop(key, None)
+        kwargs["env"] = environment
     if body.base_url is not None:
         kwargs["base_url"] = body.base_url
     if body.temperature is not None:

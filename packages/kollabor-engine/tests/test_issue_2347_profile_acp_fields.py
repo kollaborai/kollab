@@ -125,6 +125,22 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
     assert manager.get_profile("harness").command[4] == secret_argument
     assert manager.get_profile("harness").env == {"CODEX_HOME": secret_env}
 
+    add_variable = await client.put(
+        "/profiles/harness", json={"env": {"RUNNER_LOG": "trace"}}
+    )
+    assert add_variable.status_code == 200, add_variable.text
+    assert manager.get_profile("harness").env == {
+        "CODEX_HOME": secret_env,
+        "RUNNER_LOG": "trace",
+    }
+    remove_variable = await client.put(
+        "/profiles/harness", json={"env_remove": ["CODEX_HOME"]}
+    )
+    assert remove_variable.status_code == 200, remove_variable.text
+    assert remove_variable.json()["env_keys"] == ["RUNNER_LOG"]
+    assert "trace" not in remove_variable.text
+    assert manager.get_profile("harness").env == {"RUNNER_LOG": "trace"}
+
 
 @pytest.mark.asyncio
 async def test_command_is_acp_only_and_must_not_be_empty(api):
