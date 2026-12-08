@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import threading
 
 import httpx
 import kollabor_webui.server as webui_server
@@ -56,6 +57,28 @@ async def test_config_survives_non_json_version_and_bounds_stalled_probe(monkeyp
     )
     assert response.status_code == 200
     assert response.json()["engine_version"] == ""
+
+
+@pytest.mark.asyncio
+async def test_config_token_read_does_not_block_event_loop(monkeypatch):
+    loop = asyncio.get_running_loop()
+    loop_progress = threading.Event()
+    read_finished_after_loop_progress = []
+
+    def blocking_token_read():
+        loop.call_soon_threadsafe(loop_progress.set)
+        # The timeout prevents a regression from hanging the test if this runs inline.
+        read_finished_after_loop_progress.append(loop_progress.wait(timeout=2))
+        return "test-token"
+
+    app = make_app(monkeypatch)
+    monkeypatch.setattr(
+        "kollabor_engine.auth.read_token_from_disk", blocking_token_read
+    )
+    response = await request(app, "GET", "/api/config", headers={"Origin": ORIGIN})
+
+    assert response.status_code == 200
+    assert read_finished_after_loop_progress == [True]
 
 
 @pytest.mark.asyncio
