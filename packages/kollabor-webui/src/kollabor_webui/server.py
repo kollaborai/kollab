@@ -187,17 +187,33 @@ def create_app(
     bind_hosts = validate_bind_hosts(bind_hosts or configured_bind_hosts())
     trusted_hosts = allowed_hostnames(bind_hosts)
     interface_networks = interface_networks_for_hosts(bind_hosts)
-    engine = httpx.AsyncClient(
-        base_url=engine_url, transport=transport, timeout=httpx.Timeout(10.0, read=None)
-    )
+    from importlib.metadata import version as pkg_version
+
+    try:
+        server_version = pkg_version("kollabor-webui")
+    except Exception:
+        server_version = ""
+    try:
+        kollab_version = pkg_version("kollab")
+    except Exception:
+        kollab_version = ""
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        yield
-        update_service = getattr(app.state, "update_service", None)
-        if update_service:
-            await update_service.shutdown()
-        await engine.aclose()
+        app.state.engine = httpx.AsyncClient(
+            base_url=engine_url,
+            transport=transport,
+            timeout=httpx.Timeout(10.0, read=None),
+        )
+        try:
+            yield
+        finally:
+            try:
+                update_service = getattr(app.state, "update_service", None)
+                if update_service:
+                    await update_service.shutdown()
+            finally:
+                await app.state.engine.aclose()
 
     app = FastAPI(title="Kollab WebUI", docs_url=None, redoc_url=None, lifespan=lifespan)
 
@@ -340,12 +356,10 @@ def create_app(
     # server's /engine proxy instead.
     @app.get("/api/config")
     async def get_config(request: Request):
-        from importlib.metadata import version as pkg_version
-
         from kollabor_engine.auth import read_token_from_disk
 
         url = engine_url if _is_local(request) else f"{request.base_url}engine"
-        token = read_token_from_disk()
+        token = await asyncio.to_thread(read_token_from_disk)
         if not token:
             return JSONResponse(
                 {"detail": "Kollab Engine authentication is not ready; retry shortly."},
@@ -353,17 +367,16 @@ def create_app(
                 headers=NO_STORE_HEADERS,
             )
         try:
-            engine_version = (await engine.get("/version")).json().get("version", "")
-        except httpx.HTTPError:
+            version_data = (
+                await request.app.state.engine.get("/version", timeout=2.0)
+            ).json()
+            engine_version = (
+                version_data.get("version", "")
+                if isinstance(version_data, dict)
+                else ""
+            )
+        except (httpx.HTTPError, ValueError, TypeError):
             engine_version = ""
-        try:
-            server_version = pkg_version("kollabor-webui")
-        except Exception:
-            server_version = ""
-        try:
-            kollab_version = pkg_version("kollab")
-        except Exception:
-            kollab_version = ""
         return {
             "engine_url": url,
             "token": token,
@@ -378,27 +391,23 @@ def create_app(
     # schema documents what this forwards, and /openapi.json only has to carry the title.
     @app.api_route(
         "/engine/{path:path}",
-        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
         include_in_schema=False,
     )
     async def engine_proxy(path: str, request: Request):
+        engine = request.app.state.engine
         query = f"?{request.url.query}" if request.url.query else ""
-        upstream = engine.build_request(
-            request.method,
-            f"/{path}{query}",
-            headers=[
-                (k, v)
-                for k, v in request.headers.items()
-                if k.lower() not in _HOP_BY_HOP
-                and k.lower() not in {"x-kollab-client-ip", "x-kollab-plugin-remote"}
-                and not is_forwarded_client_header(k)
-            ],
-            content=await request.body(),
-        )
+        connection_tokens = {
+            token.strip().lower()
+            for value in request.headers.getlist("connection")
+            for token in value.split(",")
+            if token.strip()
+        }
+        routed_request = engine.build_request(request.method, f"/{path}{query}")
         # Judge the path the engine will route: httpx has dropped the query and
         # the fragment and resolved dot segments, so an encoded ?, # or .. cannot
         # carry a phone request past this check.
-        routed = posixpath.normpath(upstream.url.path or "/")
+        routed = posixpath.normpath(routed_request.url.path or "/")
         base = posixpath.normpath(engine.base_url.path or "/")
         if base != "/" and (routed == base or routed.startswith(base + "/")):
             routed = routed[len(base) :] or "/"
@@ -412,7 +421,6 @@ def create_app(
                     status_code=403,
                     headers=NO_STORE_HEADERS,
                 )
-            upstream.headers["x-kollab-plugin-remote"] = "1"
         if first.lower() == "phonelink" and not _is_local(request):
             return JSONResponse(
                 {
@@ -421,6 +429,23 @@ def create_app(
                 status_code=403,
                 headers=NO_STORE_HEADERS,
             )
+        # Build the outbound request only after local-only guards have passed;
+        # the ASGI request body remains an iterator until httpx sends it.
+        upstream = engine.build_request(
+            request.method,
+            f"/{path}{query}",
+            headers=[
+                (key, value)
+                for key, value in request.headers.items()
+                if key.lower() not in _HOP_BY_HOP
+                and key.lower() not in connection_tokens
+                and key.lower() not in {"x-kollab-client-ip", "x-kollab-plugin-remote"}
+                and not is_forwarded_client_header(key)
+            ],
+            content=request.stream(),
+        )
+        if first == "plugins" and not _is_local(request):
+            upstream.headers["x-kollab-plugin-remote"] = "1"
         try:
             response = await engine.send(upstream, stream=True)
         except httpx.HTTPError as exc:
@@ -441,11 +466,24 @@ def create_app(
                 with anyio.CancelScope(shield=True):
                     await response.aclose()
 
-        return StreamingResponse(
+        response_connection_tokens = {
+            token.strip().lower()
+            for value in response.headers.get_list("connection")
+            for token in value.split(",")
+            if token.strip()
+        }
+        response_headers = [
+            (name, value)
+            for name, value in response.headers.raw
+            if name.decode("latin-1").lower() not in _HOP_BY_HOP
+            and name.decode("latin-1").lower() not in response_connection_tokens
+        ]
+        proxied_response = StreamingResponse(
             body(),
             status_code=response.status_code,
-            headers={k: v for k, v in response.headers.items() if k.lower() not in _HOP_BY_HOP},
         )
+        proxied_response.raw_headers[:] = response_headers
+        return proxied_response
 
     # Keep the legacy entrypoint available while the assistant-ui app rolls out.
     # Existing bookmarks and scripts may still request /app.js directly.

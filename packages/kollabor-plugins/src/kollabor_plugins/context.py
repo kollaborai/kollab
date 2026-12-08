@@ -37,15 +37,18 @@ class _Settings:
 
 
 class _Secrets:
-    def __init__(self, grants):
+    def __init__(self, grants, plugin_id=""):
         self.grants = frozenset(grants)
+        self.plugin_id = plugin_id
 
     def get(self, name):
         if not isinstance(name, str) or f"secret:{name}" not in self.grants:
             raise PermissionError("Plugin does not have this secret grant")
         from kollabor_ai.profile_manager import _keyring_get
 
-        return _keyring_get(name)
+        from .packages import secret_key
+
+        return _keyring_get(secret_key(self.plugin_id, name))
 
 
 class _Agents:
@@ -117,7 +120,7 @@ class PluginContext:
         self.manifest = manifest
         self.token = token
         self.settings = _Settings(self)
-        self.secrets = _Secrets(grants)
+        self.secrets = _Secrets(grants, plugin_id)
         self.events = _Events(plugin_id, publish)
         self.services = _Services(self)
         self.agents = _Agents(agent_runner)
