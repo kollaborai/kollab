@@ -1082,6 +1082,7 @@ class DaemonPool:
         effort: Optional[str] = None,
         harness_pick: bool = False,
         clear_effort: bool = False,
+        base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
         """Start a daemon for `session_id` and attach to it.
 
@@ -1113,7 +1114,8 @@ class DaemonPool:
             if effort and not harness_pick:
                 argv += ["--effort", effort]
 
-            env = dict(os.environ)
+            # base_env replaces the engine's environment (plugin agent runs).
+            env = dict(os.environ if base_env is None else base_env)
             if system_prompt:
                 env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
             # Never inherit another agent's brief from the engine's own env.

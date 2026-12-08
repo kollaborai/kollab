@@ -316,30 +316,21 @@ class TerminalLLMChat:
         # Initialize profile manager (for LLM endpoint profiles)
         # Pass cli_profile so auto-detection is skipped when --llm is used
         self.profile_manager = ProfileManager(self.config, cli_profile=profile_name)
+        from kollabor_ai.jobs import get_jobs, migrate_legacy_keys, resolve
+        from kollabor_config.config_utils import get_global_config_path
+
+        migrate_legacy_keys(self.config, get_global_config_path())
         self.acp_orchestrator = None
         self._startup_acp_loadout: tuple[str, str, str] | None = None
 
-        # Apply a persisted loadout default when no explicit --llm override was given.
+        # Apply the Default job Profile when no explicit --llm override was given.
         if not profile_name:
             try:
-                from kollabor_ai.loadout_manager import LoadoutManager
-
-                default_loadout = LoadoutManager(
-                    self.profile_manager, config=self.config
-                ).get_default()
-                if default_loadout:
-                    loadout_manager = LoadoutManager(
-                        self.profile_manager, config=self.config
-                    )
-                    # The saved default is an exact name, not typed input: a forgiving
-                    # match would start on a similarly named loadout nobody chose once
-                    # the default is deleted (#964). resolve() stays for --llm and
-                    # /llm typed names.
-                    loadout = loadout_manager.get(default_loadout)
+                default_job_profile = get_jobs(self.config)["default"].use
+                loadout = resolve(self.config, self.profile_manager, "default")
+                if loadout:
                     loadout_profile = (
                         self.profile_manager.get_profile(loadout.provider_profile)
-                        if loadout
-                        else None
                     )
                     if loadout and getattr(loadout_profile, "provider", "") == "acp":
                         validate_acp_loadout(loadout)
@@ -377,19 +368,25 @@ class TerminalLLMChat:
                             loadout.provider_profile, persist=False
                         )
                         self.profile_manager.active_loadout_name = loadout.name
-                        logger.info("Applied default loadout '%s'", loadout.name)
-                    elif not loadout:
-                        # Exact-name miss (a deleted or re-cased default): the
-                        # terminal stays on the active profile; say why (#964).
-                        logger.warning(
-                            "Default loadout '%s' matches no saved loadout; "
-                            "starting on the active profile",
-                            default_loadout,
+                        logger.info(
+                            "Applied default loadout '%s' as the Default job Profile",
+                            loadout.name,
                         )
+                    elif loadout:
+                        logger.warning(
+                            "Could not apply Default job Profile '%s'; starting on the active profile",
+                            loadout.name,
+                        )
+                elif default_job_profile:
+                    logger.warning(
+                        "Default job Profile '%s' matches no available Profile; "
+                        "starting on the active profile",
+                        default_job_profile,
+                    )
             except InvalidACPLoadoutError:
                 raise
             except Exception as exc:
-                logger.warning("Could not apply default loadout: %s", exc)
+                logger.warning("Could not apply the Default job Profile: %s", exc)
 
         # Log auto-detection result
         if self.profile_manager.is_auto_detected:
@@ -1974,6 +1971,11 @@ class TerminalLLMChat:
 
             # Check for first-run wizard after startup is ready
             await self._check_first_run_wizard()
+
+            if os.environ.get("KOLLAB_PLUGIN_RUN_ID"):
+                from kollabor.plugin_run import drive
+
+                self.create_background_task(drive(self), "plugin_run")
 
             # Send initial message if provided
             if initial_message:
