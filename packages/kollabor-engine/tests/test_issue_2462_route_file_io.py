@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from kollabor_engine import media_store
-from kollabor_engine.routes import artifacts, media, plugins, prompts
+from kollabor_engine.routes import artifacts, media, mcp, plugins, prompts
 
 
 async def _assert_canary_runs_during(operation):
@@ -157,3 +157,15 @@ async def test_get_library_section_does_not_block_event_loop(monkeypatch, tmp_pa
     )
     assert result["content"] == "prompt text"
     assert result["tokens"] == 2
+
+
+@pytest.mark.asyncio
+async def test_list_mcp_servers_does_not_block_event_loop(monkeypatch):
+    def slow_load_config():
+        time.sleep(0.08)
+        return {"servers": {"local": {"enabled": True}}}
+
+    monkeypatch.setattr(mcp, "_load_mcp_config", slow_load_config)
+
+    result = await _assert_canary_runs_during(mcp.list_servers())
+    assert result["servers"] == {"local": {"enabled": True}}
