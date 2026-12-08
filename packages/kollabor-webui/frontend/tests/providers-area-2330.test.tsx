@@ -116,11 +116,42 @@ describe("Settings Providers area (#2330)", () => {
     await render();
     await click("Local Models");
     expect(host.textContent).toContain("API Format");
+    expect(host.textContent).toContain("OpenAI Format");
+    expect(host.textContent).toContain("Anthropic Format");
     expect(host.textContent).toContain("Base URL");
     expect(host.textContent).toContain("http://localhost:1234/v1");
     await click("Anthropic API");
     expect(host.textContent).toContain("Direct Connection");
     expect(host.textContent).toContain("claude-sonnet-5-5");
+  });
+
+  it("drills into one provider on phone and exposes a back row, chevron, Edit, and bottom actions", async () => {
+    await render();
+    const list = button("Local Models");
+    expect(list?.querySelector("svg")).toBeTruthy();
+    expect(list?.className).toContain("pointer-coarse:min-h-11");
+    await click("Local Models");
+    expect(button("‹ Providers")).toBeTruthy();
+    expect(button("Edit")).toBeTruthy();
+    expect(button("Check Connection")?.className).toContain("w-full");
+    expect(host.querySelector('[aria-label="Remove Provider"]')?.tagName).toBe("BUTTON");
+  });
+
+  it("uses destructive AlertDialogs for both removal flows", async () => {
+    await render();
+    await click("Remove");
+    expect(host.querySelector('[data-slot="alert-dialog-content"]')).toBeTruthy();
+    expect(host.textContent).toContain("Remove Provider Local Models?");
+  });
+
+  it("shows skeleton rows during initial loading and help beside Profiles", async () => {
+    api.listProfiles.mockReturnValue(new Promise(() => {}));
+    await render();
+    expect(host.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(host.textContent).not.toContain("Loading Providers");
+    await act(async () => root.render(<Providers api={{ ...api, listProfiles: vi.fn().mockResolvedValue({ profiles, providers: [] }) } as unknown as EngineApi} />));
+    await act(async () => {});
+    expect(host.querySelector('[aria-label="What is this?"]')).toBeTruthy();
   });
 
   it("shows the empty state and Add Provider action", async () => {
@@ -157,6 +188,14 @@ describe("Settings Providers area (#2330)", () => {
     await click("Sonnet High Default Fallback");
     expect(api.putJobs).toHaveBeenLastCalledWith({ default: { fallback: "" } });
     expect(api.getJobs).toHaveBeenCalledTimes(4);
+  });
+
+  it("shows the single Use-Fallback-off instruction and a check mark on Use cells", async () => {
+    currentJobs.default.use = "Sonnet High";
+    await render();
+    expect(host.textContent).toContain("Tap or click a job cell to set Use, then Fallback, then off.");
+    expect(host.textContent).not.toContain("Tap a Profile to set Use");
+    expect(button("Sonnet High Default Use")?.querySelector("svg")).toBeTruthy();
   });
 
   it("shows the server error when a job update is refused", async () => {

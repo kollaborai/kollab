@@ -13,7 +13,7 @@ vi.mock("@/components/ui/dialog", async () => {
   const block = ({ children }: { children?: React.ReactNode }) => React.createElement("div", null, children);
   return {
     Dialog: ({ open, children }: { open?: boolean; children?: React.ReactNode }) => open ? React.createElement("div", null, children) : null,
-    DialogContent: block, DialogDescription: block, DialogFooter: block, DialogHeader: block,
+    DialogContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => React.createElement("div", { ...props, "data-slot": "dialog-content" }, children), DialogDescription: block, DialogFooter: block, DialogHeader: block,
     DialogTitle: ({ children }: { children?: React.ReactNode }) => React.createElement("h2", null, children),
   };
 });
@@ -104,6 +104,28 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "Anthropic");
     await click("Next");
     expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/already exists/i);
+  });
+
+  it("shows a read-only derived Id, helper copy, and optional description on the Name step", async () => {
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Local Models");
+    const id = document.querySelector<HTMLInputElement>('[aria-label="Id"]');
+    expect(id?.value).toBe("local-models");
+    expect(id?.readOnly).toBe(true);
+    expect(host.textContent).toContain("Shown in the provider list and every model picker.");
+    expect(host.textContent).toContain("Made from the name. Config files and the terminal use it.");
+    expect(document.querySelector('[aria-label="Description"]')).toBeTruthy();
+  });
+
+  it("keeps Cancel on Provider only and marks completed steps with filled icons", async () => {
+    await renderDialog();
+    expect(buttonExists("Cancel")).toBe(true);
+    await click("Custom Endpoint");
+    await click("Next");
+    expect(buttonExists("Cancel")).toBe(false);
+    expect(host.querySelector('[aria-label="Add Provider steps"] [data-step-complete="true"]')).toBeTruthy();
   });
 
   it("saves a direct API key provider with the current provider kind", async () => {
@@ -222,9 +244,29 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connection refused");
     expect(host.textContent).toContain("No models found");
     await fill("Model", "my-local-model");
+    expect(host.textContent).not.toContain("No models found. Enter a model name to continue.");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "my-local-model" }));
   });
+
+  it("uses the shared Select for discovered models and keeps the dialog geometry stable", async () => {
+    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
+    await renderDialog();
+    const dialog = host.querySelector('[data-slot="dialog-content"]');
+    expect(dialog?.className).toContain("h-[640px]");
+    await click("Custom Endpoint");
+    await click("Next");
+    await click("Next");
+    const nameHeight = dialog?.className;
+    await fill("Base URL", "http://localhost:1234/v1");
+    await click("Check Connection");
+    expect(host.querySelector('[data-slot="select-trigger"]')).toBeTruthy();
+    expect(dialog?.className).toBe(nameHeight);
+  });
+
+  function buttonExists(label: string) {
+    return [...document.querySelectorAll<HTMLButtonElement>("button")].some((item) => item.textContent?.trim() === label);
+  }
 
   it("creates the first Profile from the chosen model when catalog refresh fails", async () => {
     api.checkProvider.mockResolvedValue({ success: false, message: "Connection refused", models: [] });
