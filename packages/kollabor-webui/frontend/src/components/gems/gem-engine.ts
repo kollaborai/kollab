@@ -38,7 +38,7 @@ import {
 import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur";
 import { drawn } from "./gem-look";
 import { HOLDS, LEAVE, drawHeld, drawKeyHands, drawProps, handsTaken } from "./gem-props";
-import { MODE_OF, ROUTINES, rotate, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
+import { MODE_OF, ROUTINES, plainLook, rotate, type Rotation, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
 import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
 import {
   BLINK,
@@ -246,7 +246,7 @@ type Avatar = {
   sparks: Spark[];
   sparkCarry: number;
   /** The routine on show (gem-routines.ts): its mode, its place, when it started and when the next is picked. */
-  routine: { mode: RoutineMode | null; index: number; since: number; until: number };
+  routine: Rotation;
   /** Which side the laptop is on: 1 right, -1 left (eased, so a routine can whip between two); the side picked for this stretch at the desk; how far a second laptop is out (0..1). */
   side: number;
   sideGoal: number;
@@ -1447,7 +1447,7 @@ class GemEngine {
     const started = performance.now();
     for (const p of batch) {
       this.paint2d(p, copy.canvas);
-      this.headshotCallbacks.get(p.avatar.canvas)?.();
+      if (plainLook(p.avatar.routine, p.frame.t, ROUTINE_BLEND)) this.headshotCallbacks.get(p.avatar.canvas)?.();
     }
     this.paintCost += ((performance.now() - started) / batch.length - this.paintCost) * 0.1;
     batch.length = 0;

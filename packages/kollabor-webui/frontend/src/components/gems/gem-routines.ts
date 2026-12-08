@@ -97,8 +97,8 @@ export function pickRoutine(mode: RoutineMode, last: number, random = Math.rando
   return 0; // float rounding at the very top of the roll
 }
 
-/** A gem's place in its routines: which one plays, since when, and until when. */
-export type Rotation = { mode: RoutineMode | null; index: number; since: number; until: number };
+/** A gem's place in its routines: which one plays, since when, until when, and the last one each mode showed. */
+export type Rotation = { mode: RoutineMode | null; index: number; since: number; until: number; last?: Partial<Record<RoutineMode, number>> };
 
 /**
  * Moves `rt` on to time `t`: a new mode picks a routine, the one playing holds
@@ -116,11 +116,23 @@ export function rotate(
   const crowded = handsFull && rt.mode === mode && ROUTINES[mode][rt.index]?.hands;
   const due = rt.mode !== mode || (mode === "done" ? Math.abs(rt.since - start) > 0.05 : pin == null && (t >= rt.until || !!crowded));
   if (!due) return false;
-  rt.index = pin ?? pickRoutine(mode, rt.mode === mode ? rt.index : -1, random, handsFull);
+  // Coming back to a mode (a second celebration, resting again after work) never replays the routine it showed last.
+  const last = (rt.last ??= {});
+  rt.index = pin ?? pickRoutine(mode, last[mode] ?? (rt.mode === mode ? rt.index : -1), random, handsFull);
+  last[mode] = rt.index;
   rt.mode = mode;
   rt.since = start;
   rt.until = t + routineSpan(mode, random, rt.index);
   return true;
+}
+
+/**
+ * True on a frame that shows the gem's plain look: no routine, or Classic
+ * (routine 0) once the body has blended in from the last one (`blend` seconds).
+ * A saved headshot is taken only then, never mid-routine with a yo-yo or a mug.
+ */
+export function plainLook(rt: Rotation, t: number, blend: number): boolean {
+  return rt.mode === null || (rt.index === 0 && t - rt.since >= blend);
 }
 
 /** Seconds the next routine of `mode` runs: the mode's ROTATE, or longer when routine `index` needs it. */
