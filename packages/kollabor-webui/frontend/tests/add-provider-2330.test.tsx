@@ -694,4 +694,27 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[role="status"]')?.textContent).toBe("ACP adapter connected.");
     expect(host.textContent).not.toContain("0 models found");
   });
+
+  it("caps only credential fields at 520px and lets harness fields use the full Connect width", async () => {
+    const capped = (selector: string) => {
+      let node = host.querySelector(selector)?.parentElement ?? null;
+      while (node && node.getAttribute("data-slot") !== "dialog-content") {
+        if (node.className.includes("max-w-[520px]")) return true;
+        node = node.parentElement;
+      }
+      return false;
+    };
+    await renderDialog();
+    await click("Codex");
+    await click("Next");
+    await click("Next");
+    expect(capped('[aria-label="Command"]')).toBe(false);
+    await click("Back");
+    await click("Back");
+    await click("Anthropic API");
+    await click("Next");
+    await click("Next");
+    expect(capped('[aria-label="API Key"]')).toBe(true);
+    expect(capped('[aria-label="Server Address"]')).toBe(true);
+  });
 });
