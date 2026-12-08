@@ -163,6 +163,7 @@ export default defineConfig(({ mode }) => {
       : {}),
     define: {
       __APP_VERSION__: __APP_VERSION__,
+      __KOLLAB_STORE_BUILD__: JSON.stringify(process.env.KOLLAB_STORE_BUILD === "1"),
       ...(mode === "phone-app"
         ? {
             __KOLLAB_BUILD_BRANCH__: JSON.stringify(BUILD_IDENTITY.branch),
@@ -197,6 +198,7 @@ const mainConfig = defineConfig({
   base: "./",
   define: {
     __APP_VERSION__: __APP_VERSION__,
+    __KOLLAB_STORE_BUILD__: JSON.stringify(process.env.KOLLAB_STORE_BUILD === "1"),
     __KOLLAB_BUILD_BRANCH__: JSON.stringify(BUILD_IDENTITY.branch),
     __KOLLAB_BUILD_SHA__: JSON.stringify(BUILD_IDENTITY.sha),
   },
