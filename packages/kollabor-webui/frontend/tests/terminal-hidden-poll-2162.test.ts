@@ -37,6 +37,11 @@ it("aborts a hidden-page poll and resumes one poll when the page becomes visible
   await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith("/poll"))).toHaveLength(1));
   const firstPoll = request.mock.calls.find(([path]) => String(path).endsWith("/poll"));
 
+  const setPollingEnabled = (socket as unknown as { setPollingEnabled?: (enabled: boolean) => void }).setPollingEnabled;
+  expect(setPollingEnabled).toBeTypeOf("function");
+  setPollingEnabled?.call(socket, false);
+  expect(firstPoll?.[1]?.signal?.aborted).toBe(true);
+
   hidden = true;
   listeners.get("visibilitychange")?.(new Event("visibilitychange"));
   expect(firstPoll?.[1]?.signal?.aborted).toBe(true);
@@ -44,6 +49,8 @@ it("aborts a hidden-page poll and resumes one poll when the page becomes visible
 
   hidden = false;
   listeners.get("visibilitychange")?.(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith("/poll"))).toHaveLength(1));
+  setPollingEnabled?.call(socket, true);
   await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith("/poll"))).toHaveLength(2));
   socket.close();
   await vi.waitFor(() => expect(request.mock.calls.some(([path, init]) => path === "/terminal/links/link-hidden" && init.method === "DELETE")).toBe(true));
