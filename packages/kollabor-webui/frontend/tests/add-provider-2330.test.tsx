@@ -148,25 +148,25 @@ describe("Add Provider dialog (#2330)", () => {
     });
   });
 
-  it("supports the Anthropic server address and environment key without exposing the key", async () => {
+  it("supports the Anthropic server address and leaves unsupported key-source controls out", async () => {
     await renderDialog();
     await click("Anthropic API");
     await click("Next");
     await fill("Name", "Anthropic Local");
     await click("Next");
     expect(document.querySelector('[aria-label="Server Address"]')).toBeTruthy();
-    expect(document.querySelector('[aria-label="Read key from KOLLAB_ANTHROPIC_API_KEY"]')).toBeTruthy();
+    expect(host.textContent).not.toContain("KOLLAB_ANTHROPIC_API_KEY");
     await fill("Server Address", "https://gateway.example/v1");
-    await click("Read the key from KOLLAB_ANTHROPIC_API_KEY instead");
+    await fill("API Key", "test-anthropic-key");
     await fill("Model", "claude-sonnet-5-5");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
       name: "Anthropic Local", provider: "anthropic", model: "claude-sonnet-5-5", base_url: "https://gateway.example/v1",
     }));
-    expect(api.createProfile.mock.calls[0][0]).not.toHaveProperty("api_key");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ api_key: "test-anthropic-key" }));
   });
 
-  it("keeps the approved model visibility controls explicitly unbuilt", async () => {
+  it("marks a successful connection with the filled status icon", async () => {
     api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
     await renderDialog();
     await click("Custom Endpoint");
@@ -174,9 +174,9 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Next");
     await fill("Base URL", "http://localhost:1234/v1");
     await click("Check Connection");
-    expect(host.textContent).toContain("Choosing which models show: Not built yet.");
-    expect(host.querySelectorAll('[aria-label^="Model visibility"]').length).toBe(2);
-    expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every((item) => item.disabled)).toBe(true);
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("Connected · 2 models found");
+    expect(status?.querySelector("svg")).toBeTruthy();
   });
 
   it("closes after a provider saves successfully", async () => {
@@ -313,6 +313,10 @@ describe("Add Provider dialog (#2330)", () => {
       expect(tile?.disabled).toBe(true);
     }
     expect(host.textContent).toContain("Not built yet");
+    const more = host.querySelector('[aria-disabled="true"]');
+    expect(more?.className).toContain("w-full");
+    expect(more?.textContent).toContain("More API providers:");
+    expect(more?.textContent).toContain("Not built yet");
   });
 
   it("shows connection discovery guidance only after a successful empty result", async () => {
@@ -352,13 +356,14 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Next");
     expect(host.querySelector('[aria-label="Id"]')?.className).toMatch(/font-mono/);
     expect(host.querySelector('[aria-label="Id"]')?.className).toMatch(/text-muted-foreground/);
-    expect(host.textContent).toContain("Custom Endpoint · OpenAI or Anthropic format");
+    expect(host.textContent).toContain("Direct Connection");
     await fill("Name", "Local Models");
     await click("Next");
     expect(host.textContent).toContain("Custom Endpoint");
     expect(host.textContent).toContain("Any server that speaks the OpenAI or Anthropic API.");
     const formats = [...host.querySelectorAll('[aria-label="API Format"] > *')];
     expect(formats.map((item) => item.className.match(/text-sm|text-base/)?.[0])).toEqual(["text-sm", "text-sm"]);
+    expect(formats.every((item) => item.className.includes("min-h-11"))).toBe(true);
   });
 
   function buttonExists(label: string) {

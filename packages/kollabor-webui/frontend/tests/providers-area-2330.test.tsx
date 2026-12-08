@@ -174,9 +174,26 @@ describe("Settings Providers area (#2330)", () => {
   it("refreshes the selected provider model catalog after Check Connection", async () => {
     await render();
     await click("Local Models");
+    api.listModelChoices.mockResolvedValueOnce({ choices: [
+      { profile: "Local Models", provider: "openai-compatible", model: "new-model-from-check", effort: "" },
+    ] });
     await click("Phone Check Connection");
     expect(api.testProfile).toHaveBeenCalledWith("Local Models");
     expect(api.listModelChoices).toHaveBeenLastCalledWith("", true);
+    const details = host.querySelector('[aria-label="Local Models Provider Details"]');
+    expect(details?.textContent).toContain("new-model-from-check");
+    expect(details?.textContent).not.toContain("llama-4-scout");
+  });
+
+  it("filters the model rows without changing the saved model count", async () => {
+    await render();
+    await click("Local Models");
+    await change("Search models", "llama");
+    const details = host.querySelector('[aria-label="Local Models Provider Details"]');
+    expect(details?.querySelectorAll("[data-model-row]")).toHaveLength(1);
+    expect(details?.textContent).toContain("Models 3");
+    expect(details?.textContent).toContain("llama-4-scout");
+    expect(details?.textContent).not.toContain("nomic-embed-text");
   });
 
   it("uses destructive AlertDialogs for both removal flows", async () => {
@@ -248,7 +265,7 @@ describe("Settings Providers area (#2330)", () => {
     const row = host.querySelector('[data-testid="profile-job-row"]');
     expect(header?.getAttribute("class")).toContain("grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px]");
     expect(row?.getAttribute("class")).toContain("grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px]");
-    expect(button("Sonnet High Default off")?.className).toContain("pointer-coarse:min-w-11");
+    expect(button("Sonnet High Default off")?.className).toContain("min-w-11");
   });
 
   it("shows the server error when a job update is refused", async () => {
@@ -287,7 +304,7 @@ describe("Settings Providers area (#2330)", () => {
     const details = host.querySelector('[aria-label="Local Models Provider Details"]');
     expect(details?.querySelector('[aria-label="Profiles"]') ?? null).toBeNull();
     expect(details?.textContent).toContain("Models");
-    expect(details?.textContent).toContain("Check Connection to list models.");
+    expect(details?.textContent).toContain("Models 3");
     const profilesHeading = [...host.querySelectorAll("h2")].find((item) => item.textContent?.includes("Profiles"));
     expect(profilesHeading?.querySelector('[aria-label="What is this?"]')).toBeTruthy();
     expect(profilesHeading?.querySelector("[data-hover-help]")?.getAttribute("data-hover-help")).toContain("Default is for standard chats.");
@@ -334,6 +351,28 @@ describe("Settings Providers area (#2330)", () => {
     const details = host.querySelector('[aria-label="Local Models Provider Details"]');
     expect(details?.firstElementChild?.textContent).toContain("‹ Providers");
     expect(details?.querySelector('[aria-label="Remove Provider"]')?.tagName).toBe("BUTTON");
-    expect(details?.querySelector('[aria-label="Phone Check Connection"]')?.parentElement?.className).toContain("sticky");
+    expect(details?.className).toContain("h-[calc(100dvh-3.5rem)]");
+    expect(details?.querySelector('[aria-label="Phone Check Connection"]')?.parentElement?.className).toContain("shrink-0");
+    expect(details?.querySelector('[aria-label="Remove Provider"]')?.textContent).toBe("Remove Provider");
+  });
+
+  it("opens the saved masked environment editor directly from Add Variable", async () => {
+    await render();
+    await click("Codex");
+    await click("Add Variable");
+    expect(document.body.textContent).toContain("Environment Variables");
+    expect(document.body.querySelector('[aria-label="Environment name 1"]')?.getAttribute("readonly")).not.toBeNull();
+    expect(document.body.querySelector('[aria-label="Environment value 1"]')?.getAttribute("placeholder")).toBe("••••••••");
+  });
+
+  it("shows a dash instead of None when a harness has no arguments", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [
+      { name: "Bare Harness", provider: "acp", command: ["runner"] },
+    ], providers: [] });
+    await render();
+    await click("Bare Harness");
+    const argumentsLabel = [...host.querySelectorAll("h3")].find((item) => item.textContent === "Arguments");
+    expect(argumentsLabel?.nextElementSibling?.textContent).toBe("—");
+    expect(argumentsLabel?.nextElementSibling?.textContent).not.toBe("None");
   });
 });
