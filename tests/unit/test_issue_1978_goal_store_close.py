@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gc
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -9,6 +11,23 @@ import pytest
 
 from kollabor.application import TerminalLLMChat
 from kollabor.state.goal_store import GoalStore
+
+
+def _leave_socket_for_collection():
+    leaked, peer = socket.socketpair()
+    peer.close()
+    cycle = [leaked]
+    cycle.append(cycle)
+
+
+def test_1_unopted_test_leaves_socket_for_collection():
+    gc.disable()
+    _leave_socket_for_collection()
+
+
+@pytest.mark.usefixtures("no_unclosed_resources")
+def test_2_opted_in_test_is_not_blamed_for_prior_socket():
+    gc.enable()
 
 
 def test_close_waits_for_store_lock(tmp_path):
