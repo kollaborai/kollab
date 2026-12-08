@@ -30,7 +30,9 @@ The runner executes all registered independent browser suites; locally it defaul
 two workers, and CI fans the suites out across four parallel webui lane jobs
 (core, learn, topics, notices) selected with `KOLLAB_BROWSER_SUITES` (#1022). Each has its own scratch home, temporary directory, browser context,
 and dynamically allocated local listener. It does not inherit unrelated
-environment variables. `KOLLAB_BROWSER_WORKERS` accepts 1–4
+environment variables. Each suite home is removed after it finishes; set
+`KOLLAB_BROWSER_KEEP_TEMP=1` to retain those homes while debugging.
+`KOLLAB_BROWSER_WORKERS` accepts 1–4
 (CI sets it to 4); `KOLLAB_BROWSER_TIMEOUT_MS` bounds each suite (900 seconds
 by default).
 `CHROME_PATH` may select an existing Chromium executable. Results, captured
