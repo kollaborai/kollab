@@ -590,4 +590,3 @@ export const DONE_ROUTINES: readonly Routine[] = [
     held: (f, { u }) => { const p = at(u); if (p === null) return; const k = bump(p, 0.1, 0.92); const s = f.box.s; hand(f, -0.38 * s, (0.3 - 0.16 * k) * s, 0.5); hand(f, (0.36 + 0.13 * k) * s, (0.3 - 0.28 * k) * s, -1.2 * k); },
   },
 ];
-

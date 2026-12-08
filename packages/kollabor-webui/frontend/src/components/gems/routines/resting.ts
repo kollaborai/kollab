@@ -450,4 +450,3 @@ function coastSide(c: number): number {
   if (c < 4) return 1 - smooth((c - 3.4) / 0.6);
   return 0;
 }
-

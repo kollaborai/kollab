@@ -74,8 +74,9 @@ const HAND_PROBE = `(() => {
   };
 })();`;
 
-// Resolves once every gem canvas on screen has drawn `n` frames since the call.
-async function drawn(page, n, timeout = 30_000) {
+// Resolves once every gem canvas on screen has drawn `n` frames since the call. The time limit
+// only catches a page that stopped drawing; it allows a second a frame for slow software rendering.
+async function drawn(page, n, timeout = 30_000 + n * 1000) {
   await page.evaluate(() => { window.__mark = new Map([...document.querySelectorAll("canvas")].map((c) => [c, window.__frameCount(c)])); });
   await page.waitForFunction(
     (k) => [...document.querySelectorAll("canvas")].filter(window.__inView).every((c) => window.__frameCount(c) - (window.__mark.get(c) ?? 0) >= k),
@@ -93,7 +94,7 @@ async function wakeAll(page, frames = 2) {
   });
   for (let y = 0; y < total; y += step) {
     await page.evaluate((top) => scrollTo(0, top), y);
-    await drawn(page, frames, 30_000 + frames * 250);
+    await drawn(page, frames);
   }
   // Every gem on the page, not only those on the first screen, drew its frames in this pass.
   const short = await page.evaluate(

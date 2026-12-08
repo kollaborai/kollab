@@ -129,4 +129,3 @@ export function routineSpan(mode: RoutineMode, random = Math.random, index = -1)
   // lo === hi covers done's [Infinity, Infinity]: Infinity - Infinity is NaN.
   return Math.max(lo === hi ? lo : lo + (hi - lo) * random(), ROUTINES[mode][index]?.span ?? 0);
 }
-
