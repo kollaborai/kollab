@@ -4395,7 +4395,13 @@ class TerminalLLMChat:
 
         goal_service = getattr(self, "_goal_service", None)
         if goal_service is not None:
-            goal_service.store.close()
+            try:
+                goal_service.store.close()
+            except Exception:
+                logger.warning(
+                    "Goal store close failed during application cleanup",
+                    exc_info=True,
+                )
 
         logger.info("Application cleanup complete")
         return True
