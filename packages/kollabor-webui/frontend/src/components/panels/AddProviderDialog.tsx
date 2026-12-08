@@ -55,10 +55,11 @@ export function AddProviderDialog({
   const [environment, setEnvironment] = useState("");
   const [environmentChanged, setEnvironmentChanged] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [apiFormat, setApiFormat] = useState<"openai" | "anthropic">("openai");
   const [flowId, setFlowId] = useState("");
   const [oauthContext, setOauthContext] = useState<Record<string, unknown>>({});
-  const [savedName, setSavedName] = useState("");
   const [modelCount, setModelCount] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -85,11 +86,12 @@ export function AddProviderDialog({
     setEnvironmentChanged(false);
     setApiKey("");
     setBaseUrl(profile?.base_url ?? "");
+    setModel(profile?.model ?? "");
+    setDiscoveredModels([]);
     setApiFormat(profile?.provider === "anthropic" ? "anthropic" : "openai");
     setStep(initialStep);
     setFlowId("");
     setOauthContext({});
-    setSavedName("");
     setModelCount(null);
     setError("");
     setStatus("");
@@ -152,6 +154,7 @@ export function AddProviderDialog({
       }));
       const body: ProfileWrite & Record<string, unknown> = {
         name: name.trim(), provider: choice.provider,
+        ...((choice.kind === "key" || choice.kind === "custom") ? { model: model.trim() || discoveredModels[0] || "" } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
         ...(choice.kind === "custom" ? { provider: apiFormat === "anthropic" ? "anthropic" : "custom", base_url: baseUrl.trim() } : {}),
@@ -160,25 +163,45 @@ export function AddProviderDialog({
       if (profile) {
         const update: ProfileUpdate = {
           ...(name.trim() !== profile.name ? { new_name: name.trim() } : {}),
+          ...(model.trim() && model.trim() !== profile.model ? { model: model.trim() } : {}),
           ...(apiKey ? { api_key: apiKey } : {}),
           ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider } : {}),
           ...(choice.kind === "harness" ? { command: commandParts, ...(environmentChanged ? { env: environmentValues } : {}) } : {}),
         };
         await api.updateProfile(profile.name, update);
       } else {
+        if ((choice.kind === "key" || choice.kind === "custom") && !String(body.model ?? "").trim()) {
+          setError("Enter a model name, or check the connection to find models.");
+          return null;
+        }
         await api.createProfile(body);
       }
-      setSavedName(saved);
       setStatus("Provider saved");
       const [choices] = await Promise.all([api.listModelChoices("", true)]);
       const models = choices.choices.filter((item) => item.profile === saved);
-      setModelCount(models.length);
-      if (!profile && profiles.length === 0 && models[0]) {
-        const profileName = saved;
-        const firstModel = models[0];
-        const defaultProfile = `${firstModel.model || profileName}`;
-        const created = await api.createLoadout({ name: defaultProfile, provider_profile: profileName, model: firstModel.model });
-        await api.putJobs({ default: { use: created.name ?? defaultProfile } });
+      setModelCount(models.length || discoveredModels.length);
+      if (!profile && profiles.length === 0) {
+        const firstModel = models.find((item) => item.model === String(body.model ?? ""))
+          ?? models[0]
+          ?? (choice.kind === "harness" || !body.model ? undefined : { model: String(body.model) });
+        if (firstModel?.model) {
+          const defaultProfile = firstModel.model;
+          let created: { name?: string } | null = null;
+          try {
+            created = await api.createLoadout({ name: defaultProfile, provider_profile: saved, model: firstModel.model });
+          } catch (reason) {
+            setStatus(`Provider saved. The first Profile could not be created: ${errorText(reason)}`);
+          }
+          if (created) {
+            try {
+              await api.putJobs({ default: { use: created.name ?? defaultProfile } });
+            } catch (reason) {
+              setStatus(`Profile ${created.name ?? defaultProfile} was created but could not be set as Default: ${errorText(reason)}`);
+            }
+          }
+        } else {
+          setStatus("Provider saved. Kollab did not report a model, so no Profile was created.");
+        }
       }
       await onSaved();
       return saved;
@@ -187,14 +210,29 @@ export function AddProviderDialog({
   };
   const checkConnection = async () => {
     try {
-      const target = savedName || await save();
-      if (!target) return;
       setBusy(true); setError("");
-      const result = await api.testProfile(target);
-      if (!result.success) throw new Error(result.message ?? result.error ?? "Connection failed");
-      const choices = await api.listModelChoices("", true);
-      setModelCount(choices.choices.filter((item) => item.profile === target).length);
-      setStatus("Connected");
+      const executable = command.trim() || choice.adapter || "";
+      const commandParts = [executable, ...args.trim().split(/\s+/).filter(Boolean)];
+      const environmentValues = Object.fromEntries(environment.split(/\r?\n/).flatMap((line) => {
+        const separator = line.indexOf("=");
+        if (separator <= 0) return [];
+        const key = line.slice(0, separator).trim();
+        return key ? [[key, line.slice(separator + 1)]] : [];
+      }));
+      const checkBody: ProfileWrite = {
+        name: name.trim(),
+        provider: choice.kind === "custom" ? (apiFormat === "anthropic" ? "anthropic" : "custom") : choice.provider,
+        ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
+        ...(choice.kind === "custom" ? { base_url: baseUrl.trim() } : {}),
+        ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
+      };
+      const result = await api.checkProvider(checkBody);
+      const models = result.models ?? [];
+      setDiscoveredModels(models);
+      setModelCount(models.length);
+      setStatus(result.success ? result.message : "No models found. Enter a model name to continue.");
+      if (!result.success) setError(result.message || "Connection failed.");
+      else if (!model.trim() && models[0]) setModel(models[0]);
     } catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   };
@@ -223,8 +261,9 @@ export function AddProviderDialog({
             {choice.kind === "custom" ? <div className="space-y-2"><Label>API Format</Label><div className="flex gap-4">{(["openai", "anthropic"] as const).map((format) => <button type="button" aria-pressed={apiFormat === format} key={format} onClick={() => setApiFormat(format)} className={apiFormat === format ? "border-b-2 border-highlight pb-1" : "pb-1 text-muted-foreground"}>{format === "openai" ? "OpenAI Format" : "Anthropic Format"}</button>)}</div></div> : null}
             <div className="max-w-lg space-y-1"><Label htmlFor="provider-api-key">API Key</Label><Input id="provider-api-key" aria-label="API Key" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? "Leave blank to keep the saved key" : choice.kind === "custom" ? "Optional" : ""} /></div>
             {choice.kind === "custom" || choice.id === "azure" ? <div className="max-w-lg space-y-1"><Label htmlFor="provider-base-url">{choice.id === "azure" ? "Server Address" : "Base URL"}</Label><Input id="provider-base-url" aria-label="Base URL" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://..." /></div> : null}
+            {choice.kind === "key" || choice.kind === "custom" ? <div className="max-w-lg space-y-1"><Label htmlFor="provider-model">Model</Label>{discoveredModels.length ? <select id="provider-model" aria-label="Model" className="bg-muted w-full rounded-lg px-3 py-2 text-sm" value={model} onChange={(event) => setModel(event.target.value)}>{discoveredModels.map((item) => <option key={item} value={item}>{item}</option>)}</select> : <Input id="provider-model" aria-label="Model" value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model name" />}{discoveredModels.length === 0 && status ? <p className="text-muted-foreground text-xs">No models found. Enter a model name to continue.</p> : null}</div> : null}
           </>}
-          {modelCount !== null ? <p role="status" className="text-sm text-highlight">✓ Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
+          {modelCount !== null && !error ? <p role="status" className="text-sm text-highlight">{status} · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
           {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         </div> : null}
@@ -232,7 +271,7 @@ export function AddProviderDialog({
       </div>
       <DialogFooter className="shrink-0 flex-row items-center justify-between border-t bg-muted/30 px-6 py-3">
         <div className="flex gap-2"><Button type="button" variant="ghost" onClick={() => close(false)}>Cancel</Button>{step === "provider" ? null : <Button type="button" variant="ghost" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
-        <div className="flex gap-2">{step === "connect" ? <Button type="button" variant="secondary" disabled={busy || (!savedName && !profile && !apiKey && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
+        <div className="flex gap-2">{step === "connect" ? <Button type="button" variant="secondary" disabled={busy || (!profile && !apiKey && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
           {step !== "connect" ? <Button type="button" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in")} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>

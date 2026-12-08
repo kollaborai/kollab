@@ -285,6 +285,8 @@ export type Effort = (typeof EFFORT_LEVELS)[number];
 
 export type Profile = {
   name: string;
+  /** Engine default or auto-detected profile; hidden from the added Providers list. */
+  is_builtin?: boolean;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -1931,6 +1933,13 @@ export class EngineApi {
       latency_ms?: number;
       warning?: string;
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
+  }
+
+  checkProvider(body: ProfileWrite) {
+    return this.json<{ success: boolean; message: string; models: string[] }>("/profiles/check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
 
   /** Every gem's live state on this computer, whatever folder it runs in: the sidebar's view. */

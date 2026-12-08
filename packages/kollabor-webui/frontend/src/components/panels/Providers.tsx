@@ -74,11 +74,12 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
       const [profileResult, loadoutResult, jobResult] = await Promise.all([
         api.listProfiles(), api.listLoadouts(), api.getJobs(),
       ]);
-      setProfiles(profileResult.profiles);
+      const addedProfiles = profileResult.profiles.filter((profile) => !profile.is_builtin);
+      setProfiles(addedProfiles);
       setLoadouts(loadoutResult.loadouts);
       setJobs(jobResult);
-      setSelectedName((current) => profileResult.profiles.some((profile) => profile.name === current)
-        ? current : profileResult.profiles[0]?.name ?? "");
+      setSelectedName((current) => addedProfiles.some((profile) => profile.name === current)
+        ? current : addedProfiles[0]?.name ?? "");
       try {
         setChoices((await api.listModelChoices()).choices);
       } catch {
@@ -328,7 +329,6 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             </div>
           </div>
         ) : <p className="text-muted-foreground py-2 text-sm">No Profiles Yet.</p>}
-        <p className="text-muted-foreground text-xs">Utility job: Not built yet. Today session names come from the Default model.</p>
       </section>
 
       {draft ? <Dialog open onOpenChange={(open) => { if (!open) { setDraft(null); setError(""); } }}>

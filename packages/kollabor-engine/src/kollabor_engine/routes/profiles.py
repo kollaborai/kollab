@@ -529,6 +529,13 @@ async def list_profiles(workspace: _Workspace = ""):
         "profiles": [
             {
                 **_redacted_profile_dict(profile),
+                "is_builtin": (
+                    profile.name in pm.DEFAULT_PROFILES
+                    or (
+                        profile.name == pm.active_profile_name
+                        and bool(getattr(pm, "is_auto_detected", False))
+                    )
+                ),
                 "last_completed_turn": (
                     dict(profile.last_completed_turn)
                     if isinstance(getattr(profile, "last_completed_turn", None), dict)
@@ -546,6 +553,82 @@ async def list_profiles(workspace: _Workspace = ""):
         "invalid_profiles": getattr(pm, "get_invalid_profiles", lambda: {})(),
         "default_loadout": _default_loadout(pm, workspace),
     }
+
+
+@router.post("/check")
+async def check_provider(body: CreateProfileRequest):
+    """Check an unsaved direct provider and return model ids when available."""
+    provider = (body.provider or "").strip().lower()
+    if provider == "acp" or provider == "openai_responses":
+        raise HTTPException(
+            status_code=422,
+            detail="This provider must be connected through its sign-in or harness flow",
+        )
+    if provider == "anthropic":
+        base_url = body.base_url.strip() or "https://api.anthropic.com/v1"
+        headers = {"anthropic-version": "2023-06-01"}
+        if body.api_key:
+            headers["x-api-key"] = body.api_key
+        model_path = "/models"
+    elif provider == "gemini":
+        base_url = body.base_url.strip() or "https://generativelanguage.googleapis.com"
+        headers = {}
+        model_path = "/v1beta/models"
+    elif provider in {"openai", "openai-compatible", "custom", "openrouter", "azure_openai"}:
+        base_url = body.base_url.strip() or {
+            "openai": "https://api.openai.com/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
+        }.get(provider, "")
+        if provider == "azure_openai":
+            headers = {"api-key": body.api_key} if body.api_key else {}
+            model_path = "/openai/models?api-version=2024-02-15-preview"
+        else:
+            headers = {"Authorization": f"Bearer {body.api_key}"} if body.api_key else {}
+            model_path = "/models"
+    else:
+        base_url = body.base_url.strip()
+        headers = {"Authorization": f"Bearer {body.api_key}"} if body.api_key else {}
+        model_path = "/models"
+    if not base_url:
+        return {"success": False, "message": "Enter a base URL to check this provider.", "models": []}
+
+    endpoint = base_url.rstrip("/")
+    if not endpoint.endswith("/models"):
+        endpoint += model_path
+    if provider == "gemini" and body.api_key:
+        endpoint += f"?key={body.api_key}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            response = await client.get(endpoint, headers=headers)
+        if response.is_error:
+            return {
+                "success": False,
+                "message": f"Endpoint returned HTTP {response.status_code}.",
+                "models": [],
+            }
+        payload = response.json()
+        rows = payload.get("data", payload.get("models", [])) if isinstance(payload, dict) else []
+        models = (
+            list(dict.fromkeys(
+                str(row.get("id") or row.get("name")).removeprefix("models/")
+                for row in rows
+                if isinstance(row, dict) and (row.get("id") or row.get("name"))
+            ))
+            if isinstance(rows, list)
+            else []
+        )
+        return {"success": True, "message": "Endpoint is reachable.", "models": models}
+    except httpx.TimeoutException:
+        return {
+            "success": False,
+            "message": "The endpoint did not respond before the connection timed out.",
+            "models": [],
+        }
+    except httpx.ConnectError as exc:
+        detail = "connection refused" if "refused" in str(exc).lower() else "could not connect"
+        return {"success": False, "message": f"The endpoint {detail}.", "models": []}
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"success": False, "message": f"Could not reach the endpoint: {type(exc).__name__}.", "models": []}
 
 
 _CATALOG_WAIT_SECONDS = 1.5  # a cold start waits this long, once, for the first catalog refresh
