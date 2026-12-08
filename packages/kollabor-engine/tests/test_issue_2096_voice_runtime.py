@@ -3,8 +3,8 @@ import base64
 import json
 import socket
 import sys
-from types import SimpleNamespace
 import urllib.error
+from types import SimpleNamespace
 
 import pytest
 from kollabor_engine import voice_livekit
