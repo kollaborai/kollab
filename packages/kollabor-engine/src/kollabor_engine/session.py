@@ -652,11 +652,20 @@ class EngineSession:
         # project data directory; never guess by newest mtime.
         session_log = str(found.get("session_log") or "")
         if session_log and not session.device:
-            log_path = Path(session_log).expanduser()
+            def is_valid_session_log() -> bool:
+                log_path = Path(session_log).expanduser()
+                conversations_dir = Path(
+                    session._disk_conversation_dir() or ""
+                ).resolve()
+                return (
+                    log_path.is_file()
+                    and conversations_dir in log_path.resolve().parents
+                )
+
             try:
-                conversations_dir = Path(session._disk_conversation_dir() or "").resolve()
-                if log_path.is_file() and conversations_dir in log_path.resolve().parents:
-                    session.conversation_id = log_path.stem
+                valid_log = await asyncio.to_thread(is_valid_session_log)
+                if valid_log:
+                    session.conversation_id = Path(session_log).stem
             except OSError:
                 pass
         if created_at is not None:
