@@ -176,8 +176,11 @@ class ProvidersPanel:
             "kind": self.kind,
             "title": "Providers",
             "rows": rows,
-            "row_actions": ["details", "edit", "remove"],
-            "toolbar_actions": ["add"],
+            "row_actions": [
+                {"id": "edit", "label": "Edit"},
+                {"id": "remove", "label": "Remove"},
+            ],
+            "toolbar_actions": [{"id": "add", "label": "Add Provider"}],
         }
 
     async def act(

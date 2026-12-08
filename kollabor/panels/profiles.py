@@ -95,14 +95,11 @@ class ProfilesPanel:
             "title": "Profiles",
             "rows": rows,
             "row_actions": [
-                "activate",
-                "edit",
-                "remove",
-                "default",
-                "voice",
-                "utility",
+                {"id": "default", "label": "Default"},
+                {"id": "voice", "label": "Voice"},
+                {"id": "utility", "label": "Utility"},
             ],
-            "toolbar_actions": ["new"],
+            "toolbar_actions": [],
         }
 
     async def act(
