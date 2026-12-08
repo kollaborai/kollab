@@ -148,16 +148,28 @@ async def _discover_and_adopt_named_session(
                 ),
                 None,
             )
-        if persistent is not None:
-            return await _adopt(
-                persistent,
-                owned=True,
-                webui_owned=True,
-                handover_store=store,
+        try:
+            if persistent is not None:
+                return await _adopt(
+                    persistent,
+                    owned=True,
+                    webui_owned=True,
+                    handover_store=store,
+                )
+            return await _adopt(found)
+        except Exception as e:
+            logger.warning("could not open session %s: %s", session_id, e)
+            raise HTTPException(
+                status_code=503, detail=f"could not open this agent: {e}"
             )
-        return await _adopt(found)
     if "@" in session_id:
-        return await _open_remote(session_id)
+        try:
+            return await _open_remote(session_id)
+        except Exception as e:
+            logger.warning("could not open session %s: %s", session_id, e)
+            raise HTTPException(
+                status_code=503, detail=f"could not open this agent: {e}"
+            )
     return None
 
 
@@ -189,13 +201,7 @@ async def open_named_session(
         )
         _adopting[session_id] = opening
         opening.add_done_callback(lambda task: _finish_opening(session_id, task))
-    try:
-        return await asyncio.shield(opening)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning("could not open session %s: %s", session_id, e)
-        raise HTTPException(status_code=503, detail=f"could not open this agent: {e}")
+    return await asyncio.shield(opening)
 
 
 async def _warm_model_choices() -> None:
