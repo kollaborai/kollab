@@ -63,6 +63,25 @@ def _explain_unexecuted_hub_task_tags(text: str) -> str:
 
     return _UNEXECUTED_HUB_TASK_TAG.sub(explain, text)
 
+
+def _hub_task_tag_preview(text: str) -> str:
+    """Hide incomplete task-tag prefixes until the final explanation is ready."""
+    preview = _explain_unexecuted_hub_task_tags(text)
+    tag_start = preview.lower().rfind("<task_")
+    if tag_start < 0:
+        return preview
+
+    opening = re.match(r"<task_(checkpoint|complete)\b[^>]*>", preview[tag_start:], re.I)
+    if opening is None:
+        return preview[:tag_start]
+    closing = re.search(
+        rf"</task_{opening.group(1)}\s*>",
+        preview[tag_start + opening.end():],
+        re.I,
+    )
+    return preview if closing else preview[:tag_start]
+
+
 # How long a close may hold the session transition. The runner's own teardown
 # is bounded well under this; a close still running after it is set aside.
 RUNNER_CLOSE_TIMEOUT = 30.0
@@ -2222,7 +2241,12 @@ class ACPOrchestrator:
                 # Match native streaming: the active area previews buffered text;
                 # only the coordinator writes the final transcript above it.
                 if not getattr(display.renderer, "pipe_mode", False) and observed.text.strip():
-                    display.show_loading("\n".join(observed.text.replace("\r\n", "\n").splitlines()[-5:]))
+                    preview = _hub_task_tag_preview(observed.text)
+                    display.show_loading(
+                        "\n".join(
+                            preview.replace("\r\n", "\n").splitlines()[-5:]
+                        )
+                    )
             elif kind == "turn_finished" and key == self._display_turn:
                 self._display_turn = None
                 display.hide_loading()
