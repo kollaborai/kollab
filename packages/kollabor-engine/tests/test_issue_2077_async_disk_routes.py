@@ -72,3 +72,31 @@ async def test_gem_appearance_listing_offloads_config_reads(monkeypatch):
         {},
         agents.get_gem_appearance,
     )
+
+
+@pytest.mark.asyncio
+async def test_profile_listing_offloads_profile_store_reads(monkeypatch):
+    from kollabor_engine.routes import profiles
+
+    class Manager:
+        active_profile_name = "default"
+
+        def list_profiles(self):
+            return []
+
+        def get_unavailable_models(self, _name):
+            return []
+
+        def get_invalid_profiles(self):
+            return {}
+
+    manager = Manager()
+    monkeypatch.setattr(profiles, "_folder_profile_manager", lambda _workspace: manager)
+    monkeypatch.setattr(profiles, "_default_loadout", lambda *_args: None)
+    await _assert_slow_work_off_loop(
+        monkeypatch,
+        manager,
+        "list_profiles",
+        [],
+        lambda: profiles.list_profiles(""),
+    )
