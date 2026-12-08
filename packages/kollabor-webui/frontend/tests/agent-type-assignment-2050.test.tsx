@@ -276,9 +276,12 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(button("Reload Type")).toBeTruthy();
   });
 
-  it("shows an error when the agent definition cannot be read", async () => {
+  it("shows a plain load error with retry when the agent definition cannot be read", async () => {
     api.getAgentDefinition.mockRejectedValueOnce(new Error("definition unavailable"));
     await render();
-    expect(host.textContent).toContain("definition unavailable");
+    expect(host.textContent).toContain("Couldn't load Agent Types.");
+    expect(host.textContent).not.toContain("definition unavailable");
+    expect(button("Try Again")).toBeTruthy();
+    expect(host.textContent).not.toContain("1 Shared Type");
   });
 });
