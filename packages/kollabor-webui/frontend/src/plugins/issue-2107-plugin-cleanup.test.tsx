@@ -1,5 +1,6 @@
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
+// @ts-expect-error jsdom is a test runtime dependency without bundled declarations.
 import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPluginLoader, LOAD_TIMEOUT_MS, type LoaderDeps } from "./loader";
@@ -94,6 +95,7 @@ describe("issue 2107 plugin cleanup", () => {
   });
 
   it("keeps App's plugin host effect mount-only", async () => {
+    // @ts-expect-error This frontend tsconfig intentionally omits Node ambient types.
     const { readFile } = await import("node:fs/promises");
     const source = await readFile(new URL("../App.tsx", import.meta.url), "utf8");
     expect(source).toMatch(/useEffect\(\(\) =>\s*setPluginHost\([\s\S]*?\),\s*\[\]\);/);
