@@ -176,7 +176,10 @@ at max, `claude code opus max` finds Claude Code's opus at max.
   (`LoadoutManager.list_choices`). The web UI asks for it when the shell loads,
   again when the profiles change and on each opening, and keeps it
   (`model-choices.ts`), so the Model button opens on a complete list; a
-  harness still loading is asked about every 1.5 s.
+  harness still loading is asked about every 1.5 s while the page is visible.
+  The sidebar waits for the initial profile list before its first request, so a
+  cold boot keeps the first choices answer instead of discarding it while the
+  profiles arrive.
 - Settings → Loadouts → Manage Profiles opens the profile editor.
 
 ## Launching with a loadout

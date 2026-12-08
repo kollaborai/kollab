@@ -42,6 +42,24 @@ type Store = {
 
 const stores = new WeakMap<EngineApi, Map<string, Store>>();
 
+async function waitForNextPoll(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  while (typeof document !== "undefined" && document.hidden) {
+    await new Promise<void>((resolve) => {
+      const onVisibilityChange = () => {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        resolve();
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      if (!document.hidden) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        resolve();
+      }
+    });
+  }
+}
+
 /** Profile changes that can alter the engine's model catalog or ACP warm result. */
 export function profileChoicesKey(
   profiles: readonly Pick<Profile, "name" | "provider" | "choices_fingerprint">[],
@@ -150,11 +168,12 @@ async function poll(api: EngineApi, store: Store): Promise<void> {
       return;
     }
     const changedDuringRequest = new Set<string>();
-    const requestedSignatures = requestSignatures ?? new Map<string, string>();
     const currentSignatures = store.profileSignatures ?? new Map<string, string>();
-    const comparedProfiles = new Set([...requestedSignatures.keys(), ...currentSignatures.keys()]);
-    for (const name of comparedProfiles) {
-      if (requestedSignatures.get(name) !== currentSignatures.get(name)) changedDuringRequest.add(name);
+    if (requestSignatures) {
+      const comparedProfiles = new Set([...requestSignatures.keys(), ...currentSignatures.keys()]);
+      for (const name of comparedProfiles) {
+        if (requestSignatures.get(name) !== currentSignatures.get(name)) changedDuringRequest.add(name);
+      }
     }
     const choices = (answer.choices ?? []).filter((choice) => !changedDuringRequest.has(choice.profile));
     const discovery = answer.discovery
@@ -174,7 +193,7 @@ async function poll(api: EngineApi, store: Store): Promise<void> {
       failed: false,
     });
     if (!again) return;
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await waitForNextPoll();
   }
 }
 
@@ -214,7 +233,9 @@ export function loadModelChoices(
         });
       }
     }
-    store.profileSignatures = nextSignatures;
+    // An empty list is ambiguous until the initial profile request settles. Treat it as unknown so a list
+    // arriving while the first choices request runs cannot invalidate every row in that answer.
+    store.profileSignatures = nextSignatures.size ? nextSignatures : null;
   }
   if (options.retry) store.retryNext = true;
   if (store.running) return store.running;

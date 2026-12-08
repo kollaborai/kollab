@@ -142,6 +142,7 @@ const AVATAR_SIZE = 40;
 export function AppSidebar({
   sessions,
   profiles,
+  profilesLoaded,
   api,
   agents,
   liveAgents,
@@ -190,6 +191,7 @@ export function AppSidebar({
 }: ComponentProps<typeof Sidebar> & {
   sessions: Session[];
   profiles: Profile[];
+  profilesLoaded: boolean;
   /** For the workspace picker's folder lists. */
   api: EngineApi;
   agents: AgentPoolEntry[];
@@ -281,8 +283,9 @@ export function AppSidebar({
   // button opens on a list that is already complete (#953). The engine has been learning it since it started.
   const profilesKey = profileChoicesKey(profiles);
   useEffect(() => {
+    if (!profilesLoaded) return;
     void loadModelChoices(api, { profiles });
-  }, [api, profilesKey]);
+  }, [api, profilesKey, profilesLoaded]);
   // Every live agent on this computer is a session row (the engine lists them); these are the other computers'.
   // The #158 tree: NETWORKS > DEVICES > WORKSPACES > AGENTS across every network
   // this device belongs to; an engine without the aggregate synthesizes one
