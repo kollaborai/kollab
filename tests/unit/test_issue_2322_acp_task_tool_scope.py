@@ -35,7 +35,7 @@ async def test_acp_task_tool_cannot_mutate_another_workers_card(
 
     assert result["success"] is False
     unchanged = hub._task_ledger.get(card.id)
-    assert unchanged.status == "assigned"
+    assert unchanged.status == "active"
     assert unchanged.last_checkpoint_note() == ""
 
 
