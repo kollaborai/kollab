@@ -11389,6 +11389,7 @@ class HubPlugin(BasePlugin):
             )
             if my_tasks:
                 task_lines = ["", "--- active tasks (DO NOT FORGET) ---"]
+                acp_worker = runs_on_acp(self._identity)
                 for task in my_tasks:
                     task_lines.append(
                         f"task {task.id} from {task.assigner}"
@@ -11413,11 +11414,15 @@ class HubPlugin(BasePlugin):
                             f" ({task.snooze_remaining_str()} left)"
                         )
                     task_lines.append("")
-                checkpoint, complete = task_report_calls(
-                    task.id, runs_on_acp(self._identity)
-                )
-                task_lines.append(f"when done, use {complete}")
-                task_lines.append(f"to checkpoint progress, use {checkpoint}")
+                    if acp_worker:
+                        checkpoint, complete = task_report_calls(task.id, True)
+                        task_lines.append(f"when done, use {complete}")
+                        task_lines.append(f"to checkpoint progress, use {checkpoint}")
+                        task_lines.append("")
+                if not acp_worker:
+                    checkpoint, complete = task_report_calls("TASK_ID", False)
+                    task_lines.append(f"when done, use {complete}")
+                    task_lines.append(f"to checkpoint progress, use {checkpoint}")
                 task_lines.append(
                     "to request QA:"
                     ' <task_qa id="TASK_ID">'
