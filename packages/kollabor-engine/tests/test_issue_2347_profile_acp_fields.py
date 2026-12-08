@@ -132,7 +132,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
         "••••••••",
     ]
     assert "command" not in update.json()
-    assert manager.get_profile("harness").command[4] == secret_argument
+    assert manager.get_profile("harness").command[6] == secret_argument
     assert manager.get_profile("harness").env == {"CODEX_HOME": secret_env}
 
     add_variable = await client.put(
