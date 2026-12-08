@@ -107,7 +107,7 @@ def stale_label_action(pr: dict, now: datetime, days: int = DEFAULT_DAYS) -> str
     """Classify the stale label update needed for an open PR."""
     labels = {label.get("name") for label in (pr.get("labels") or [])}
     if is_exempt(pr):
-        return "keep"
+        return "unflag" if STALE_LABEL in labels else "keep"
     if STALE_LABEL in labels:
         return "keep" if is_stale(pr, now, days) else "unflag"
     return "flag" if is_stale(pr, now, days) else "none"
