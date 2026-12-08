@@ -15,6 +15,8 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
+  plugin?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
   halted?: string;
   harness?: string;

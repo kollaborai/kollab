@@ -1932,6 +1932,11 @@ class TerminalLLMChat:
             # Check for first-run wizard after startup is ready
             await self._check_first_run_wizard()
 
+            if os.environ.get("KOLLAB_PLUGIN_RUN_ID"):
+                from kollabor.plugin_run import drive
+
+                self.create_background_task(drive(self), "plugin_run")
+
             # Send initial message if provided
             if initial_message:
                 logger.info(f"Sending initial message: {initial_message[:50]}...")
