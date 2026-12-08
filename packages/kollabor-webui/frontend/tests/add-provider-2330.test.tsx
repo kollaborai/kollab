@@ -585,6 +585,26 @@ describe("Add Provider dialog (#2330)", () => {
     });
   });
 
+  it.each([
+    "https://api.anthropic.com.attacker.test/v1",
+    "https://attacker.test/api.anthropic.com/v1",
+    "https://api.anthropic.com@attacker.test/v1",
+  ])("keeps an Anthropic lookalike endpoint in Custom Endpoint mode: %s", async (base_url) => {
+    await renderDialog({
+      profile: {
+        name: "Gateway",
+        provider: "anthropic",
+        model: "claude-test",
+        base_url,
+      },
+      initialStep: "provider",
+    });
+
+    const custom = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((item) => item.textContent?.includes("Custom Endpoint"));
+    expect(custom?.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("checks a saved provider and displays the discovered model count", async () => {
     api.listModelChoices.mockResolvedValue({ choices: [
       { profile: "Anthropic Two", provider: "anthropic", model: "claude-sonnet-5-5", effort: "" },

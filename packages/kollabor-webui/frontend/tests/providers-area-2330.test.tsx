@@ -146,6 +146,22 @@ describe("Settings Providers area (#2330)", () => {
     expect(host.textContent).toContain("claude-sonnet-5-5");
   });
 
+  it("treats an Anthropic hostname lookalike as a custom endpoint", async () => {
+    api.listProfiles.mockResolvedValue({ profiles: [
+      {
+        name: "Anthropic Lookalike",
+        provider: "anthropic",
+        model: "claude-test",
+        base_url: "https://api.anthropic.com.attacker.test/v1",
+      },
+    ], providers: [] });
+    await render();
+    await click("Anthropic Lookalike");
+
+    const details = host.querySelector('[aria-label="Anthropic Lookalike Provider Details"]');
+    expect(details?.textContent).toContain("Custom Endpoint");
+  });
+
   it("shows masked key and configured or default server address above the direct model catalog", async () => {
     await render();
     await click("Anthropic API");
