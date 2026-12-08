@@ -1416,7 +1416,13 @@ class DaemonPool:
         *,
         owned: bool = False,
         webui_owned: bool = False,
-    ) -> DaemonHandle:
+    ) -> tuple[DaemonHandle, bool]:
+        """Attach to an existing daemon, optionally reowning a saved WebUI PID.
+
+        Ordinary discovery defaults to unowned/detach-only. A validated
+        WebUI-manifest reown explicitly sets process-kill authority so Delete
+        can stop the same PID after the engine restarts.
+        """
         async with self._session_operation(session_id):
             return await self._adopt_handle(
                 session_id, found, owned=owned, webui_owned=webui_owned
@@ -1429,7 +1435,7 @@ class DaemonPool:
         *,
         owned: bool = False,
         webui_owned: bool = False,
-    ) -> DaemonHandle:
+    ) -> tuple[DaemonHandle, bool]:
         """Attach to an existing daemon, optionally reowning a saved WebUI PID."""
         existing = await self._live_handle(session_id)
         if existing is not None:
@@ -1457,7 +1463,7 @@ class DaemonPool:
                 existing.process_started_at = expected_start
                 existing.owned = True
                 existing.webui_owned = webui_owned
-            return existing
+            return existing, True
 
         handle = DaemonHandle(session_id, str(found.get("identity") or ""), None)
         handle.owned = owned
@@ -1485,9 +1491,9 @@ class DaemonPool:
             existing = self._daemons.get(session_id)
             if existing is None:
                 self._daemons[session_id] = handle
-                return handle
+                return handle, False
         await handle.close(stop_process=False)
-        return existing
+        return existing, True
 
     async def _live_handle(self, session_id: str) -> Optional[DaemonHandle]:
         """The session's handle if its daemon is alive; a dead one is closed."""

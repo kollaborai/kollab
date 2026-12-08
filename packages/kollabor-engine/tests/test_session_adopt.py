@@ -93,7 +93,7 @@ async def test_an_adopted_agent_is_detached_and_never_signalled(monkeypatch):
     monkeypatch.setattr(daemon_pool.os, "kill", kill)
     pool = daemon_pool.DaemonPool()
     try:
-        handle = await pool.adopt("a1b2c3", _row(pid=os.getpid(), socket_path=sock))
+        handle, _ = await pool.adopt("a1b2c3", _row(pid=os.getpid(), socket_path=sock))
         assert handle.alive
         assert frames[0]["action"] == "attach"
         assert frames[0]["client_id"] == f"engine-{os.getpid()}-a1b2c3"
@@ -303,7 +303,7 @@ async def test_adopt_does_not_await_slow_history_refresh(monkeypatch):
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
             assert owned is False
             assert webui_owned is False
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
@@ -351,7 +351,7 @@ async def test_an_adopted_row_keeps_what_presence_says_until_the_daemon_answers(
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
             assert owned is False
             assert webui_owned is False
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
@@ -394,7 +394,7 @@ async def test_an_adopted_harness_row_keeps_its_harness_name(monkeypatch):
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
             assert owned is False
             assert webui_owned is False
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
@@ -441,7 +441,7 @@ async def test_adopted_approval_mode_failure_is_unknown_and_recovers(monkeypatch
 
     class Pool:
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
