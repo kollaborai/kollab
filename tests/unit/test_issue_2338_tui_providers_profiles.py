@@ -138,6 +138,7 @@ def test_removing_provider_clears_profiles_and_all_job_cells_together():
         get_profile=lambda name: provider if name == "conn" else None,
         delete_profile=lambda name: True,
         remove_profile=lambda name: True,
+        add_profile=lambda profile, save_to_config=False: True,
     )
 
     removed = providers_panel.remove_provider(config, profiles, "conn", confirm=True)

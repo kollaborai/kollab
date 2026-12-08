@@ -79,12 +79,12 @@ def remove_provider(
         return dependents
 
     save_keys = getattr(config, "save_keys", None)
-    delete_profile = getattr(profile_manager, "delete_profile", None)
-    if not callable(delete_profile):
-        delete_profile = getattr(profile_manager, "remove_profile", None)
+    remove_profile = getattr(profile_manager, "remove_profile", None)
+    restore_profile = getattr(profile_manager, "add_profile", None)
     if (
         not callable(save_keys)
-        or not callable(delete_profile)
+        or not callable(remove_profile)
+        or not callable(restore_profile)
         or getattr(profile_manager, "active_profile_name", None) == name
         or getattr(profile, "is_provisioned", False)
     ):
@@ -115,9 +115,10 @@ def remove_provider(
         "kollabor.llm.profiles": next_profiles,
         **clear,
     }
-    if not delete_profile(name):
+    if not remove_profile(name):
         return []
     if not save_keys(changes):
+        restore_profile(profile, save_to_config=False)
         return []
     return dependents
 
