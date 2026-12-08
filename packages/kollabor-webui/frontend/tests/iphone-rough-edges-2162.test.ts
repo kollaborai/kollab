@@ -32,6 +32,11 @@ describe("iPhone web UI rough edges (#2162)", () => {
     expect(read("src/components/terminal/terminal-http-socket.ts")).toMatch(/visibilitychange/);
   });
 
+  it("pauses terminal polling while another session view is selected", () => {
+    expect(read("src/App.tsx")).toMatch(/pollingEnabled=\{shown === "terminal"\}/);
+    expect(read("src/components/terminal/TerminalView.tsx")).toMatch(/useTerminalWsConnection\(\{ sessionId, workspace, pollingEnabled \}\)/);
+  });
+
   it("shows sidebar actions on touch devices and gives sidebar controls 44px targets", () => {
     expect(read("src/components/ui/sidebar.tsx")).toMatch(/pointer:\s*fine/);
     expect(read("src/components/shell/AppSidebar.tsx")).toMatch(/pointer-coarse:min-h-11/);
