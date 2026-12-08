@@ -1467,7 +1467,7 @@ class DaemonPool:
                     agent.get("agent_name") or agent.get("name") or ""
                 )
                 socket_path = self._bridge._socket_path_for_agent(agent)
-                if socket_path and Path(socket_path).exists():
+                if socket_path and await asyncio.to_thread(Path(socket_path).exists):
                     return str(socket_path)
 
             await asyncio.sleep(0.25)
