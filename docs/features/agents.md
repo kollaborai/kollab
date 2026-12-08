@@ -376,6 +376,8 @@ but does not stop that daemon. This persistence applies only to sessions created
 through the Web UI; terminal/CLI-launched agents keep their existing lifecycle.
 The Web UI restart handover request flushes current metadata when available, but
 crash recovery does not depend on the request.
+If a live assistant stream disconnects while an event is being delivered, its
+handover keeps that event in order so the stream can resume after reconnecting.
 
 If Delete stops the agent but cannot update its saved record, the agent stays in
 the sidebar with a warning (also shown in its session panel) and a retried
