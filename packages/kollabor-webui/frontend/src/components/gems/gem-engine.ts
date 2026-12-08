@@ -37,7 +37,8 @@ import {
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur";
 import { drawn } from "./gem-look";
-import { HOLDS, drawHeld, drawProps } from "./gem-props";
+import { HOLDS, LEAVE, drawHeld, drawKeyHands, drawProps, handsTaken } from "./gem-props";
+import { MODE_OF, ROUTINES, plainLook, rotate, type Rotation, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
 import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
 import {
   BLINK,
@@ -138,6 +139,8 @@ export type GemProps = {
   auras?: readonly Aura[];
   sparkles?: Sparkle;
   auraColor?: readonly number[] | "gem" | null;
+  /** Pins one routine of the mode by its place (Gem Lab); absent, a random one that changes as the mode goes on (gem-routines.ts). */
+  routine?: number | null;
 };
 
 type Glint = { x: number; y: number; age: number; ttl: number; size: number; hue: number | null };
@@ -242,6 +245,16 @@ type Avatar = {
   /** Sparkles around the gem (its aura), apart from the glints on it. */
   sparks: Spark[];
   sparkCarry: number;
+  /** The routine on show (gem-routines.ts): its mode, its place, when it started and when the next is picked. */
+  routine: Rotation;
+  /** Which side the laptop is on: 1 right, -1 left (eased, so a routine can whip between two); the side picked for this stretch at the desk; how far a second laptop is out (0..1). */
+  side: number;
+  sideGoal: number;
+  dual: number;
+  /** How much nearer than full size the body is drawn (1 = here; a routine's depth walks it back). */
+  near: number;
+  /** This frame's routine and its clock, or null when the activity has none. */
+  play: { r: Routine; c: RoutineClock; mode: RoutineMode } | null;
 };
 
 /** An affine from face pixels to canvas pixels, and 0..1 for how squarely the patch faces the camera. */
@@ -301,8 +314,12 @@ const BUSY: ReadonlySet<Activity> = new Set([
 const TOOLS: ReadonlySet<Activity> = new Set(["typing", "reading", "searching", "messaging", "tasking"]);
 /** Seconds the working moves take to blend from one activity's into the next. */
 const MOVE_BLEND = 0.3;
-type Moves = { slide: number; roll: number; pitch: number; lift: number; squash: number; spin: number };
-const NO_MOVES: Moves = { slide: 0, roll: 0, pitch: 0, lift: 0, squash: 0, spin: 0 };
+/** Seconds one routine takes to blend into the next while a mode goes on. */
+const ROUTINE_BLEND = 0.6;
+type Moves = { slide: number; roll: number; pitch: number; lift: number; squash: number; spin: number; depth: number };
+const NO_MOVES: Moves = { slide: 0, roll: 0, pitch: 0, lift: 0, squash: 0, spin: 0, depth: 0 };
+/** World units a routine's depth of 1 walks the gem back from the camera: about half its size. */
+const DEPTH_RANGE = 4.2;
 /**
  * The tilt that goes with leaning toward the laptop (lean > 0) or jerking back
  * from it. Mostly a slide in: tipping far toward the screen turns the face
@@ -365,7 +382,7 @@ const REST_POSE: Posture = [0, 0, 0, 0];
 /** Standing to attention for the salute that opens a task. */
 const SALUTE_POSE: Posture = [-0.06, 0, 0, -0.01];
 /** Hats that close over the crown, so a head rising inside one is hidden by it. Crowns, horns, antlers and headphones leave the top bare. */
-const COVERS: ReadonlySet<HatStyle> = new Set(["party", "top", "beanie", "wizard", "cap", "hardhat", "beret", "witch", "pumpkin", "santa", "elf"]);
+const COVERS: ReadonlySet<HatStyle> = new Set(["party", "top", "beanie", "wizard", "cap", "hardhat", "beret", "witch", "pumpkin", "santa", "elf", "leprechaun", "starsstripes", "pilgrim", "newyearhat", "eggshell"]);
 /** Sparkles a second; working gems use 0.5. */
 const GLINTS: Partial<Record<Activity, number>> = { dance: 3, waiting: 0.25, dreaming: 0.1, idle: 0.12, booting: 1.5 };
 
@@ -676,6 +693,8 @@ class GemEngine {
     const seed = hashSeed(whose(props));
     const work = workPhase(activity);
     const offline = activity === "offline";
+    // Some gems keep their laptop on the right, some on the left.
+    const startSide = Math.random() < 0.5 ? 1 : -1;
     const avatar: Avatar = {
       canvas,
       ctx,
@@ -743,6 +762,12 @@ class GemEngine {
       stir: 0,
       strollAt: now + 8 + Math.random() * 10,
       stroll: shapeOf("dome"),
+      routine: { mode: null, index: 0, since: now, until: 0 },
+      side: startSide,
+      sideGoal: startSide,
+      dual: 0,
+      near: 1,
+      play: null,
       rest: offline ? 1 : 0,
       anger: activity === "error" ? 1 : 0,
       wob: 0,
@@ -821,6 +846,11 @@ class GemEngine {
     }
     // Thinking between two tool calls stays at the laptop instead of turning away and back.
     avatar.atDesk = activity === "thinking" && (avatar.desk > 0.5 || workPhase(was).laptop);
+    // Sitting down at the laptop afresh: some days it is on the right, some on the left.
+    if (workPhase(activity, avatar.atDesk).laptop && avatar.desk < 0.1) {
+      avatar.sideGoal = Math.random() < 0.5 ? 1 : -1;
+      avatar.side = avatar.sideGoal;
+    }
     avatar.prev = was;
     avatar.carry = { ...avatar.moves };
     avatar.activity = activity;
@@ -848,6 +878,29 @@ class GemEngine {
 
   private kick() {
     if (!this.raf && this.avatars.size && !document.hidden) this.raf = requestAnimationFrame(this.tick);
+  }
+
+  /**
+   * The routine this frame plays for the shown activity. A new mode picks one
+   * at random; while the mode goes on another takes over every ROTATE seconds,
+   * blending from the last one's moves. Done plays one per celebration.
+   */
+  private routineOf(avatar: Avatar, activity: Activity, t: number): Avatar["play"] {
+    const mode = this.still ? null : (MODE_OF[activity] ?? null);
+    const rt = avatar.routine;
+    if (!mode) {
+      rt.mode = null;
+      return null;
+    }
+    const pin = avatar.props.routine;
+    const count = ROUTINES[mode].length;
+    const start = mode === "done" ? t - this.danceSince(avatar, t) : t;
+    // A tool in hand or still being put away (the phone after messaging): no routine that draws hands too.
+    const handsFull = handsTaken(avatar, t - avatar.activitySince);
+    const same = rt.mode === mode;
+    if (rotate(rt, mode, t, start, { pin, handsFull }) && same) avatar.carry = { ...avatar.moves };
+    if (pin != null) rt.index = ((pin % count) + count) % count;
+    return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
   }
 
   /** The activity being shown: the short dance takes over idle after a long stretch of work. */
@@ -960,6 +1013,7 @@ class GemEngine {
     const { energy, pace } = avatar.spec;
     const offline = activity === "offline";
     const since = t - avatar.activitySince;
+    const play = (avatar.play = this.routineOf(avatar, activity, t));
     const ease = (from: number, to: number, rate: number) => {
       const v = still ? to : from + (to - from) * (1 - Math.exp(-dt * rate));
       return Math.abs(v - to) < 0.002 ? to : v;
@@ -1007,8 +1061,10 @@ class GemEngine {
 
     // Turning side-on to the laptop and back, and the thought bubble, ease.
     const work = workPhase(activity, avatar.atDesk);
-    avatar.desk = ease(avatar.desk, work.laptop ? 1 : 0, 6);
-    avatar.bubble = ease(avatar.bubble, work.bubble ? 1 : 0, 6);
+    avatar.desk = ease(avatar.desk, (play?.r.laptop ?? work.laptop) ? 1 : 0, 6);
+    avatar.bubble = ease(avatar.bubble, work.bubble && play?.r.bubble !== false ? 1 : 0, 6);
+    avatar.dual = ease(avatar.dual, play?.r.dual ? 1 : 0, 5);
+    avatar.side = ease(avatar.side, play?.r.deskSide?.(play.c) ?? avatar.sideGoal, play?.r.dual ? 14 : 6);
 
     // Blinks on an uneven rhythm, now and then twice, fewer while reading.
     if (t >= avatar.blinkAt + BLINK) {
@@ -1060,7 +1116,7 @@ class GemEngine {
     if (still) avatar.gaze.forEach((spring) => spring.set(0));
     avatar.look.x = avatar.gaze[0].to(tx, 300, 26, dt);
     avatar.look.y = avatar.gaze[1].to(ty, 300, 26, dt);
-    const aim = gazeFor({ activity, look: { x: tx, y: ty }, t, desk: avatar.desk });
+    const aim = (play && play.r.gaze?.(play.c)) || gazeFor({ activity, look: { x: tx, y: ty }, t, desk: avatar.desk, deskSide: avatar.side });
     const lag = still ? 1 : 1 - Math.exp(-dt / 0.12);
     avatar.lead.x += (aim.x - avatar.lead.x) * lag;
     avatar.lead.y += (aim.y - avatar.lead.y) * lag;
@@ -1087,10 +1143,10 @@ class GemEngine {
     const goal = this.shapeGoal(avatar, activity, t, near);
     const [k, c] = avatar.motion === "jelly" ? [45, 10] : [60, 14];
     avatar.shape.forEach((spring, i) => (still ? spring.set(goal[i]) : spring.to(goal[i], k, c, dt)));
-    const eyes = eyeShape(activity, cheer);
+    const eyes = (play && play.r.eyes?.(play.c)) || eyeShape(activity, cheer);
     avatar.eyes.forEach((spring, i) => (still ? spring.set(eyes[i]) : spring.to(eyes[i], 170, 19, dt)));
     avatar.lid = ease(avatar.lid, activity === "error" ? 0.5 : 0, 12);
-    const mouth = mouthShape(activity, t, avatar.talk, cheer);
+    const mouth = (play && play.r.mouth?.(play.c)) || mouthShape(activity, t, avatar.talk, cheer);
     avatar.mouth.forEach((spring, i) => (still ? spring.set(mouth.mix[i]) : spring.to(mouth.mix[i], 150, 17, dt)));
     avatar.mouthOpen = mouth.open;
     const posture = activity === "tasking" && since < 1.3 ? SALUTE_POSE : (POSE[activity] ?? REST_POSE);
@@ -1337,6 +1393,17 @@ class GemEngine {
       lid: avatar.lid,
       mouthShape: avatar.mouth.map((spring) => spring.x),
       mouthOpen: avatar.mouthOpen,
+      deskSide: avatar.side,
+      dual: avatar.dual,
+      hands: { drawn: 0 },
+      ...(avatar.play
+        ? {
+            gaze: avatar.play.r.gaze?.(avatar.play.c) ?? undefined,
+            eyesFromMix: Boolean(avatar.play.r.eyes?.(avatar.play.c)),
+            quiet: avatar.play.r.quiet,
+            keyHands: avatar.play.r.keyHands,
+          }
+        : {}),
     };
     const pending: Pending = { avatar, frame, sx, sy, glow, seat: null, hat: null, faceScale: FACE_SCALE, stretch: [1, 1] };
     if (face === "none") return pending;
@@ -1380,7 +1447,7 @@ class GemEngine {
     const started = performance.now();
     for (const p of batch) {
       this.paint2d(p, copy.canvas);
-      this.headshotCallbacks.get(p.avatar.canvas)?.();
+      if (plainLook(p.avatar.routine, p.frame.t, ROUTINE_BLEND)) this.headshotCallbacks.get(p.avatar.canvas)?.();
     }
     this.paintCost += ((performance.now() - started) / batch.length - this.paintCost) * 0.1;
     batch.length = 0;
@@ -1422,12 +1489,14 @@ class GemEngine {
     const oy = frame.box.y;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, px, px);
-    const unit = g / FRAME;
+    const near = avatar.near;
+    const unit = (g / FRAME) * near;
     const lift = avatar.bob * unit;
-    const slideX = avatar.slide * unit;
+    // Walked back (a routine's depth), the body sits smaller toward the middle.
+    const slideX = avatar.slide * unit + (g * (1 - near)) / 2;
     // Idle's tiny internal glow needs no extra full-canvas gradient.
     if (glow > 0.1) {
-      const cx = o + g / 2 + slideX;
+      const cx = o + g / 2 + slideX - (g * (1 - near)) / 2;
       const cy = oy + g / 2 - lift;
       haloTint.copy(avatar.base).lerp(WHITE, 0.3);
       if (avatar.anger > 0) haloTint.lerp(ANGRY, avatar.anger);
@@ -1440,7 +1509,7 @@ class GemEngine {
       ctx.fillRect(0, 0, px, px);
     }
     // Auras: what goes behind the body now, the rest once it is drawn.
-    const aura = this.auraPaint(avatar, ctx, t, o + g / 2 + slideX, oy + g / 2 - lift, g, glow, frame.activity);
+    const aura = this.auraPaint(avatar, ctx, t, o + g / 2 + slideX - (g * (1 - near)) / 2, oy + g / 2 - lift, g * near, glow, frame.activity);
     if (aura) drawAuraBehind(aura);
     // A pointed head (a pear's tip, an octahedron's point) rises inside its
     // hat rather than poking through it.
@@ -1450,7 +1519,7 @@ class GemEngine {
     ctx.drawImage(atlas, sx, sy, px, px, 0, 0, px, px);
     ctx.restore();
     if (!seat) {
-      this.drawGlints(ctx, avatar, o + slideX, oy - lift, g);
+      this.drawGlints(ctx, avatar, o + slideX, oy + (g * (1 - near)) / 2 - lift, g * near);
       if (aura) this.auraFront(aura, avatar);
       return;
     }
@@ -1480,7 +1549,7 @@ class GemEngine {
         paint.globalAlpha = 1;
       }
       paint.setTransform(1, 0, 0, 1, 0, 0);
-      this.drawGlints(paint, avatar, o + slideX, oy - lift, g);
+      this.drawGlints(paint, avatar, o + slideX, oy + (g * (1 - near)) / 2 - lift, g * near);
       paint.globalCompositeOperation = "destination-in";
       paint.drawImage(atlas, sx, sy, px, px, 0, 0, px, px);
       paint.globalCompositeOperation = "source-over";
@@ -1496,12 +1565,27 @@ class GemEngine {
     ctx.save();
     ctx.setTransform(seat.a, seat.b, seat.c, seat.d, seat.e, seat.f);
     drawHeld(local);
-    if (leaving && away < 0.3 && HOLDS.has(avatar.prev)) {
-      drawHeld({ ...local, activity: avatar.prev, since: 10, leave: away / 0.3 });
+    const play = avatar.play;
+    if (play?.r.held) {
+      ctx.save();
+      play.r.held(local, play.c);
+      ctx.restore();
+    }
+    if (leaving && away < LEAVE && HOLDS.has(avatar.prev)) {
+      drawHeld({ ...local, activity: avatar.prev, since: 10, leave: away / LEAVE });
     }
     ctx.restore();
     drawProps(frame);
     drawEffects(frame);
+    if (play?.r.fx) {
+      ctx.save();
+      play.r.fx(frame, play.c);
+      ctx.restore();
+    }
+    // The typing hands come last: on a frame the routine drew its own (a mug, a jabbing finger), or a
+    // tool is in hand or still being put away, the laptop keeps none.
+    if ((frame.hands?.drawn ?? 0) > 0 || handsTaken(avatar, away)) frame.keyHands = false;
+    drawKeyHands(frame);
     // What the last activity put around the gem fades out instead of vanishing.
     if (leaving && away < 0.4) drawActivityEffects({ ...frame, activity: avatar.prev, since: 10 }, 1 - away / 0.4);
     if (aura) this.auraFront(aura, avatar);
@@ -1539,6 +1623,7 @@ class GemEngine {
     let yaw = 0;
     let slide = 0;
     let spin = 0;
+    let depth = 0;
     avatar.jig = 0;
     if (!still) {
       const since = t - avatar.activitySince;
@@ -1551,19 +1636,20 @@ class GemEngine {
       // (and thinking over what a tool sent back). Away from it, thinking
       // rolls the head and nods along. Blended in from the last activity's.
       const want = { ...NO_MOVES };
+      const side = avatar.side;
       if (activity === "typing") {
         const m = frenzy(since, avatar.seed);
-        want.slide = 0.14 * m.lean * avatar.desk;
-        want.roll = (m.roll - leanRoll(m.lean)) * avatar.desk;
-        want.spin = leanTurn(m.lean) * avatar.desk;
+        want.slide = 0.14 * m.lean * avatar.desk * side;
+        want.roll = (m.roll - leanRoll(m.lean) * side) * avatar.desk;
+        want.spin = leanTurn(m.lean) * avatar.desk * side;
         want.pitch = m.pitch * avatar.desk;
         want.lift = m.lift * avatar.desk;
         want.squash = m.squash * avatar.desk;
       } else if (activity === "reading" || (activity === "thinking" && avatar.atDesk)) {
         const m = peer(since, avatar.seed);
-        want.slide = 0.14 * m.lean * avatar.desk;
-        want.roll = -leanRoll(m.lean) * avatar.desk;
-        want.spin = leanTurn(m.lean) * avatar.desk;
+        want.slide = 0.14 * m.lean * avatar.desk * side;
+        want.roll = -leanRoll(m.lean) * avatar.desk * side;
+        want.spin = leanTurn(m.lean) * avatar.desk * side;
         want.pitch = m.pitch * avatar.desk;
       } else if (activity === "thinking") {
         const m = ponder(since, avatar.seed);
@@ -1573,7 +1659,18 @@ class GemEngine {
         want.pitch = m.pitch * away;
         want.lift = m.lift * away;
       }
-      const k = since >= MOVE_BLEND ? 1 : smoothstep(since / MOVE_BLEND);
+      // The routine on show adds its own moves, or takes over from the mode's.
+      const play = avatar.play;
+      if (play && play.mode !== "done") {
+        if (play.r.replace) Object.assign(want, NO_MOVES);
+        const extra = play.r.body?.(play.c);
+        if (extra) for (const key of Object.keys(extra) as (keyof Moves)[]) want[key] += extra[key] ?? 0;
+      }
+      // Blend from the moves as they were when the activity, or the routine, last changed.
+      const rolled = play && play.mode !== "done" && avatar.routine.since > avatar.activitySince;
+      const from = rolled ? t - avatar.routine.since : since;
+      const span = rolled ? ROUTINE_BLEND : MOVE_BLEND;
+      const k = from >= span ? 1 : smoothstep(from / span);
       for (const key of Object.keys(want) as (keyof Moves)[]) {
         avatar.moves[key] = avatar.carry[key] + (want[key] - avatar.carry[key]) * k;
       }
@@ -1583,11 +1680,23 @@ class GemEngine {
       lift += avatar.moves.lift;
       squash += avatar.moves.squash;
       spin += avatar.moves.spin;
+      depth += avatar.moves.depth;
       // A lift with each syllable.
       if (activity === "speaking" || activity === "messaging") lift += 0.008 * avatar.talk;
       // The dance plays out even if work starts again mid-way, so it never
       // cuts off; the Dance state loops it. Each gem turns its own way.
-      const move = dance(this.danceSince(avatar, t) / DANCE);
+      const celebrating = avatar.play?.mode === "done" ? avatar.play : null;
+      const move = celebrating?.r.replace ? dance(0) : dance(this.danceSince(avatar, t) / DANCE);
+      const own = celebrating?.r.body?.(celebrating.c);
+      if (own) {
+        slide += own.slide ?? 0;
+        roll += own.roll ?? 0;
+        pitch += own.pitch ?? 0;
+        lift += own.lift ?? 0;
+        squash += own.squash ?? 0;
+        spin += own.spin ?? 0;
+        depth += own.depth ?? 0;
+      }
       const dir = avatar.seed < Math.PI ? 1 : -1;
       lift += move.lift;
       squash += move.squash;
@@ -1604,8 +1713,9 @@ class GemEngine {
     }
     // At the laptop the gem turns toward it and scoots left to make room; not
     // fully side-on, so its face stays in view.
-    spin += avatar.desk * 0.75 + avatar.whirl;
-    slide -= avatar.desk * 0.26;
+    // Its side: right (1) or left (-1); between two laptops it stays near the middle.
+    spin += avatar.desk * 0.75 * avatar.side + avatar.whirl;
+    slide -= avatar.desk * 0.26 * avatar.side * (1 - 0.8 * avatar.dual);
     yaw *= 1 - avatar.desk;
     const [bw, bh] = avatar.spec.build;
     const breath = 0.018 * avatar.inhale;
@@ -1614,7 +1724,8 @@ class GemEngine {
     // Squashed and stretched from the ground up: the base stays where it stands.
     lift += (tall - 1) * bh * 0.85;
     body.rotation.set(0.12 + pitch, yaw + spin, roll);
-    body.position.set(slide, lift, 0);
+    body.position.set(slide, lift, -DEPTH_RANGE * Math.max(0, depth));
+    avatar.near = CAMERA_DISTANCE / (CAMERA_DISTANCE + DEPTH_RANGE * Math.max(0, depth));
     body.scale.set(bw * wide, bh * tall, bw * wide);
     avatar.bob = lift;
     avatar.slide = slide;

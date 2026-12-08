@@ -234,7 +234,7 @@ async def test_an_agent_on_another_computer_is_alive_while_its_connection_is(soc
 
     listener = await asyncio.start_unix_server(tunnel, path=str(sock_dir / "t.sock"))
     row = {"identity": "koordinator", "socket_path": str(sock_dir / "t.sock"), "daemon_pid": 0}
-    handle = await daemon_pool.DaemonPool().adopt(HANDLE, row)
+    handle, _ = await daemon_pool.DaemonPool().adopt(HANDLE, row)
     try:
         assert handle.alive
         hang_up.set()
@@ -308,7 +308,7 @@ async def test_an_agent_on_another_computer_reports_its_own_folder(monkeypatch):
             state=State(), alive=True, pid=0, identity="koordinator", agent_name="", subscribe=asyncio.Queue,
             launcher=None,
             unsubscribe=lambda queue: None,
-        )
+        ), False
 
     monkeypatch.setattr(daemon_pool.DaemonPool, "adopt", adopt)
     remote = await EngineSession.adopt(
