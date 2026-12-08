@@ -337,6 +337,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
     { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
     { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
+    { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
   ];
   assert.deepEqual(
     browserSuites.map(({ name, script }) => ({ name, script })),
