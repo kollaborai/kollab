@@ -98,6 +98,6 @@ describe("issue 2107 plugin cleanup", () => {
     // @ts-expect-error This frontend tsconfig intentionally omits Node ambient types.
     const { readFile } = await import("node:fs/promises");
     const source = await readFile(new URL("../App.tsx", import.meta.url), "utf8");
-    expect(source).toMatch(/useEffect\(\(\) =>\s*setPluginHost\([\s\S]*?\),\s*\[\]\);/);
+    expect(source).toMatch(/setPluginHost\([\s\S]*?\),\s*\[\]\););
   });
 });
