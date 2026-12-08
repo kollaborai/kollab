@@ -25,7 +25,7 @@ Click, Enter, or Space toggles a row. Its chevron opens and its title, time, dur
 ## Failure modes
 - A scroll effect returning a Promise must not be treated as a React cleanup.
 - Long output stays within a maximum height and scrolls inside the detail.
-- Narrow screens wrap long content without horizontal overflow.
+- Narrow screens wrap long content, including unbroken strings, without horizontal overflow.
 - Selection remains a single shared record across both layouts.
 - Keyboard activation and Escape work without pointer input.
 

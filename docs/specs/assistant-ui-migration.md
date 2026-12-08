@@ -284,7 +284,9 @@ bar and stays visible while the conversation scrolls. It shares the selected
 session's real activity with the sidebar (thinking, tools, speaking and errors),
 uses the same saved appearance, and opens Properties on click. The empty chat
 keeps its large welcome gem without a second composer gem. The input remains
-shrinkable beside the gem at narrow widths, including with a wide sidebar.
+shrinkable beside the gem at narrow widths, including with a wide sidebar. On
+phone-width screens its placeholder shortens to “Message…” so it fits beside
+the gem; wider screens keep the agent's name in the placeholder.
 
 All gem surfaces (sidebar, toolbar, welcome, composer, thread and Gem Studio)
 use the same renderer and saved looks. A gem with no explicit season follows the
