@@ -52,7 +52,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { HoverHelp } from "@/components/ui/hover-help";
 import { Input } from "@/components/ui/input";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -547,9 +549,11 @@ export function SessionPanel({
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold" title={sessionLabel}>{sessionLabel}</h2>
-          <p className="text-muted-foreground truncate" title={session.session_id}>
-            {formatSessionName(session.name, session.session_id)}
-          </p>
+          <TooltipProvider>
+            <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
+              {formatSessionName(session.name, session.session_id)}
+            </HoverHelp>
+          </TooltipProvider>
         </div>
         {action}
       </div>
