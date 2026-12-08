@@ -186,7 +186,7 @@ def test_profiles_api_copies_acp_from_server_without_requiring_model_text(
 
     assert response["acp_adapter"] == "claude-agent-acp"
     assert response["env_keys"] == ["CLAUDE_CONFIG_DIR"]
-    assert "command" not in response
+    assert response["command"] == list(source.command)
     assert "cwd" not in response
     assert "workspace" not in response
     assert "pass_env" not in response
@@ -608,12 +608,12 @@ def test_profile_api_redacts_credentials_from_list_get_create_update_and_copy(
         "WORKSPACE_PATH_SENTINEL",
         "ENV_VALUE_SENTINEL",
         "COMMAND_ARG_SENTINEL",
-        "ACP_COMMAND_PATH_SENTINEL",
         "INSTALL_GUIDANCE_SENTINEL",
     ):
         assert secret not in serialized
 
     listed, fetched, updated, copied, created = responses
+    assert "ACP_COMMAND_PATH_SENTINEL" in json.dumps(copied["command"])
     listed_profile = next(
         item for item in listed["profiles"] if item["name"] == "redaction-acp"
     )
@@ -628,7 +628,6 @@ def test_profile_api_redacts_credentials_from_list_get_create_update_and_copy(
         for private_field in (
             "api_key",
             "extra_headers",
-            "command",
             "cwd",
             "workspace",
             "pass_env",
