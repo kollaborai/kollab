@@ -103,8 +103,8 @@ export function AddProviderDialog({
     setChoiceId(match?.id ?? "anthropic");
     setName(profile?.name ?? "");
     setDescription(profile?.description ?? "");
-    setCommand(profile?.command?.[0] ?? profile?.acp_adapter ?? "");
-    setArgs(profile?.command?.slice(1).join(" ") ?? "");
+    setCommand(profile?.acp_command?.[0] ?? profile?.acp_adapter ?? "");
+    setArgs(profile?.acp_command?.slice(1).join(" ") ?? "");
     setEnvironmentChanged(false);
     setEnvironmentRemoved([]);
     setEnvironmentRows((profile?.env_keys ?? []).map((key) => ({ name: key, value: "", saved: true })));

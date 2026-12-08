@@ -227,7 +227,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   const providerRows = (items: Profile[]) => items.map((profile) => {
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
-    const subtitle = isHarness(profile) ? profile.command?.[0] ?? profile.acp_adapter ?? "ACP" : kind;
+    const subtitle = isHarness(profile) ? profile.acp_command?.[0] ?? profile.acp_adapter ?? "ACP" : kind;
     return (
       <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
@@ -291,8 +291,8 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             {isHarness(selected) ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.[0] || selected.acp_adapter || selected.provider}</p></div>
-                <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.slice(1).join(" ") || "—"}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] || selected.acp_adapter || selected.provider}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.slice(1).join(" ") || "—"}</p></div>
                 </div>
                 <div>
                   <h3 className="mb-1 text-xs font-semibold">Environment Variables</h3>

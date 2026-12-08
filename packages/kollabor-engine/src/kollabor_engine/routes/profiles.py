@@ -285,6 +285,20 @@ _REDACTED_ACP_ARGUMENT = "••••••••"
 _ACP_SECRET_FLAGS = frozenset(
     {"token", "api-key", "api-token", "password", "secret", "key"}
 )
+_ACP_PRIVATE_PATH_FLAGS = frozenset(
+    {
+        "config",
+        "config-dir",
+        "cwd",
+        "directory",
+        "home",
+        "path",
+        "prefix",
+        "workdir",
+        "workspace",
+    }
+)
+_ACP_MASKED_FLAGS = _ACP_SECRET_FLAGS | _ACP_PRIVATE_PATH_FLAGS
 _ACP_KEY_PREFIXES = (
     "sk-",
     "aiza",
@@ -317,7 +331,7 @@ def _redacted_acp_command(command: Any) -> list[str]:
 
         flag, separator, _value = argument.partition("=")
         normalized_flag = flag.removeprefix("--").lower().replace("_", "-")
-        if argument.startswith("--") and normalized_flag in _ACP_SECRET_FLAGS:
+        if argument.startswith("--") and normalized_flag in _ACP_MASKED_FLAGS:
             if separator:
                 redacted.append(f"{flag}={_REDACTED_ACP_ARGUMENT}")
             else:
@@ -335,19 +349,64 @@ def _redacted_acp_command(command: Any) -> list[str]:
 
 
 def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str]:
-    """Keep existing secret arguments when an editor submits our mask marker."""
+    """Keep existing hidden values when an editor submits their mask marker."""
     if not isinstance(existing, (list, tuple)):
         return command
     previous = list(existing)
     previous_redacted = _redacted_acp_command(previous)
+    previous_flagged: set[int] = set()
+    values_by_flag: Dict[str, list[str]] = {}
+    for index, argument in enumerate(previous):
+        flag, separator, value = argument.partition("=")
+        normalized_flag = flag.removeprefix("--").lower().replace("_", "-")
+        if not argument.startswith("--") or normalized_flag not in _ACP_MASKED_FLAGS:
+            continue
+        if separator:
+            _redacted_flag, _redacted_separator, redacted_value = previous_redacted[index].partition("=")
+            if redacted_value == _REDACTED_ACP_ARGUMENT:
+                previous_flagged.add(index)
+                values_by_flag.setdefault(normalized_flag, []).append(value)
+        elif (
+            index + 1 < len(previous)
+            and previous_redacted[index + 1] == _REDACTED_ACP_ARGUMENT
+        ):
+            previous_flagged.add(index + 1)
+            values_by_flag.setdefault(normalized_flag, []).append(previous[index + 1])
+
     restored = list(command)
+    current_flagged: set[int] = set()
+    for index, argument in enumerate(restored):
+        flag, separator, value = argument.partition("=")
+        normalized_flag = flag.removeprefix("--").lower().replace("_", "-")
+        if not argument.startswith("--") or normalized_flag not in _ACP_MASKED_FLAGS:
+            continue
+        hidden_values = values_by_flag.get(normalized_flag, [])
+        if separator and value == _REDACTED_ACP_ARGUMENT:
+            current_flagged.add(index)
+            if hidden_values:
+                restored[index] = f"{flag}={hidden_values.pop(0)}"
+        elif (
+            not separator
+            and index + 1 < len(restored)
+            and restored[index + 1] == _REDACTED_ACP_ARGUMENT
+        ):
+            current_flagged.add(index + 1)
+            if hidden_values:
+                restored[index + 1] = hidden_values.pop(0)
+
+    unflagged_values = [
+        argument
+        for index, argument in enumerate(previous)
+        if previous_redacted[index] == _REDACTED_ACP_ARGUMENT
+        and index not in previous_flagged
+    ]
     for index, argument in enumerate(restored):
         if (
             argument == _REDACTED_ACP_ARGUMENT
-            and index < len(previous)
-            and previous_redacted[index] == _REDACTED_ACP_ARGUMENT
+            and index not in current_flagged
+            and unflagged_values
         ):
-            restored[index] = previous[index]
+            restored[index] = unflagged_values.pop(0)
     return restored
 
 
@@ -391,7 +450,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
 
     command = result.pop("command", None)
     if str(result.get("provider", "")).lower() == "acp":
-        result["command"] = _redacted_acp_command(command)
+        result["acp_command"] = _redacted_acp_command(command)
         result["acp_adapter"] = _safe_acp_adapter(command)
 
     base_url, has_hidden_data = redact_profile_endpoint(result.get("base_url"))
@@ -427,7 +486,7 @@ def _validate_acp_request_fields(body: Any, provider: str, *, creating: bool) ->
         )
     if creating and provider.lower() == "acp" and not command:
         raise HTTPException(
-            status_code=400,
+            status_code=422,
             detail="command is required for ACP providers",
         )
     if "env" in fields_set and body.env is None:

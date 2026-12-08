@@ -297,8 +297,8 @@ export type Profile = {
   description?: string;
   base_url?: string;
   base_url_has_hidden_data?: boolean;
-  /** ACP executable and arguments; secret-looking values are redacted by the engine. */
-  command?: string[];
+  /** Safe display form of the ACP executable and arguments returned by the engine. */
+  acp_command?: string[];
   acp_adapter?: string;
   /** Names of configured ACP environment variables; values remain engine-side. */
   env_keys?: string[];
