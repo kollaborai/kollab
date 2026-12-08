@@ -158,6 +158,11 @@ def main(argv: list[str]) -> int:
     run.add_argument("plugin_id")
     run.add_argument("service")
     run.add_argument("nonce")
+    if argv and argv[0] == "secret":
+        for token in argv[1:]:
+            option, separator, _ = token.partition("=")
+            if separator and option in {"--replace", "--help", "-h"}:
+                parser.error("secret options do not accept inline values")
     args, extra = parser.parse_known_args(argv)
     if extra and args.action == "secret":  # argparse would print it back, and it may be the secret
         raise ValueError("Give only the plugin id and the secret name; the value is asked for")
