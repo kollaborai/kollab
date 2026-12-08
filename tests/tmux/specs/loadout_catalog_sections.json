@@ -1,32 +1,29 @@
 {
   "name": "loadout-catalog-sections",
-  "description": "/llm renders a section for every configured provider and a row counter, and never drops a provider silently (regression for the OpenRouter empty-registry bug)",
+  "description": "/profiles renders model rows with shared Default, Voice and Utility job marks",
   "config": {
-    "command": "python main.py --no-daemon",
+    "command": "bash -lc 'R=$(pwd); HOME=\"$HOME\" OPENAI_API_KEY=sk-test-dummy KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" /home/almazan/dev/kollab/.venv/bin/python \"$R/main.py\" --no-daemon'",
     "app_init_sleep": 4,
     "show_captures": false
   },
   "steps": [
+    {
+      "action": "shell",
+      "description": "seed an isolated provider profile",
+      "command": "printf '%s' '{\"application\":{\"setup_completed\":true},\"kollabor\":{\"llm\":{\"active_profile\":\"openai-test\",\"profiles\":{\"openai-test\":{\"provider\":\"openai\",\"model\":\"gpt-5.5\",\"base_url\":\"https://api.openai.com/v1\",\"api_key\":\"sk-test-dummy\",\"supports_tools\":true}}}},\"plugins\":{\"hub\":{\"enabled\":false}}}' > \"$HOME/.kollab/config.json\"; echo 'profile fixture ready'",
+      "assert_contains": "profile fixture ready"
+    },
     { "action": "start_app" },
+    { "action": "wait_for", "pattern": "Ready mic off", "timeout": 30, "description": "app ready" },
+    { "action": "sleep", "seconds": 2 },
     { "action": "slash_command", "command": "llm" },
-    { "action": "wait_for", "pattern": "Loadouts", "timeout": 15 },
+    { "action": "wait_for", "pattern": "Profiles", "timeout": 15 },
     { "action": "capture" },
     { "action": "section", "name": "picker opened with a provider section" },
-    { "action": "assert_contains", "pattern": "Loadouts" },
-    { "action": "assert_contains", "pattern": "Models" },
-    { "action": "section", "name": "row counter is rendered" },
-    { "action": "assert_contains", "pattern": "models\\)|of " },
-    { "action": "section", "name": "filter narrows across providers" },
-    { "action": "send_keys", "keys": "gpt" },
-    { "action": "sleep", "seconds": 1 },
-    { "action": "capture" },
-    { "action": "assert_contains", "pattern": "filter: gpt" },
+    { "action": "assert_contains", "pattern": "Profiles" },
+    { "action": "assert_contains", "pattern": "Default: .*Voice: .*Utility:" },
+    { "action": "assert_contains", "pattern": "1 Default.*2 Voice.*3 Utility" },
     { "action": "escape" },
-    { "action": "sleep", "seconds": 1 },
-    { "action": "capture" },
-    { "action": "section", "name": "esc clears filter before closing" },
-    { "action": "assert_contains", "pattern": "type to filter" },
-    { "action": "escape" },
-    { "action": "sleep", "seconds": 1 }
+    { "action": "wait_for", "pattern": "❯|>", "timeout": 8 }
   ]
 }

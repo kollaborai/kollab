@@ -193,19 +193,19 @@
     "system-prompts": {
       "source_files": {
         "packages/kollabor-webui/frontend/src/styles.css": "d498155d5b880f1851cecf7e98290e4bcfd0aa097a3ab3e1be62ad702362a364",
-        "packages/kollabor-webui/frontend/src/api.ts": "ee2eac2f50c47291f8fbf78572153e1d9baa99815d065c189a7c60a40460f8ba",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
-        "packages/kollabor-webui/frontend/src/components/prompts/PromptsPage.tsx": "f37f1046b7c59a464a5f9b9f717d5ff85bfd1a9fcf84e9abe25135b56a9a4280"
+        "packages/kollabor-webui/frontend/src/api.ts": "9d69604a7604cfdad303876f7416485173157217d43d6cd0b46d3160969f12f3",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "464228b67a5e57a5bc2d440c54cec194659a8e49fb1419ac5a1ef27cf91c495e",
+        "packages/kollabor-webui/frontend/src/components/prompts/PromptsPage.tsx": "a981e221a067f7b7533a2b9bf5abb68d00a6ccc9d2991e22e84a12cea7b46ba3"
       },
-      "recipe_sha256": "4c00829c6c65befc4d074561aa573c894680fbc360ad7ef34421aeab3d03294b",
+      "recipe_sha256": "cd4e968e31bde9cb7c63f4d7dee84dbc6001200d7a2ac43651aceb6562fa7e9b",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 16556,
-          "sha256": "7f6ba6cf8a250fb9ebdbc68c861280e3ab213b6e054b5c5e271afc9ba13dff3e"
+          "bytes": 17154,
+          "sha256": "271b8ac44c5f55d12368e329bdb6571b1e94efd3c0b331fcae47392fb66b9354"
         }
       },
-      "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
+      "source_sha": "ec13f4b9a84c62ad64d05dba8d52ac5dec2624b8"
     },
     "phone-access": {
       "source_files": {
