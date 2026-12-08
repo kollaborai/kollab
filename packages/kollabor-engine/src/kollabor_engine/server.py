@@ -81,7 +81,18 @@ async def _adopt(
 
     # Registered before the open settles: a request that arrives after it
     # finds the session instead of opening the agent a second time.
-    return _sessions.setdefault(session.session_id, session)
+    existing = _sessions.setdefault(session.session_id, session)
+    if existing is not session:
+        await session.shutdown(stop_daemon=False)
+    return existing
+
+
+def _finish_opening(session_id: str, opening: "asyncio.Future[Any]") -> None:
+    """Forget a finished open and retrieve failures even when its waiter left."""
+    if _adopting.get(session_id) is opening:
+        _adopting.pop(session_id, None)
+    if not opening.cancelled():
+        opening.exception()
 
 
 async def _open_remote(handle: str) -> Optional[EngineSession]:
@@ -125,10 +136,13 @@ async def open_named_session(
         return existing
     opening = _adopting.get(session_id)
     if opening is None:
+        discovered = await asyncio.to_thread(
+            HubBridge().discover_sessions, use_cache=False
+        )
         found = next(
             (
                 row
-                for row in HubBridge().discover_sessions(use_cache=False)
+                for row in discovered
                 # This engine's own daemon, still starting, is not another agent.
                 if row["session_id"] == session_id and not get_daemon_pool().owns(row)
             ),
@@ -170,7 +184,7 @@ async def open_named_session(
         else:
             return
         _adopting[session_id] = opening
-        opening.add_done_callback(lambda _: _adopting.pop(session_id, None))
+        opening.add_done_callback(lambda task: _finish_opening(session_id, task))
     try:
         return await asyncio.shield(opening)
     except Exception as e:

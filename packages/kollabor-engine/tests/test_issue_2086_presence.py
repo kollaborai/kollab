@@ -13,8 +13,20 @@ from kollabor_engine.routes import sessions as sessions_route
 from kollabor_engine.session import EngineSession
 
 
+@pytest.fixture
+def registry():
+    sessions = server.get_session_registry()
+    before = dict(sessions)
+    sessions.clear()
+    yield sessions
+    sessions.clear()
+    sessions.update(before)
+
+
 @pytest.mark.asyncio
-async def test_list_sessions_reuses_presence_discovery_off_the_event_loop(monkeypatch):
+async def test_list_sessions_reuses_presence_discovery_off_the_event_loop(
+    monkeypatch, registry
+):
     calls = []
     main_thread = threading.current_thread()
 
@@ -45,7 +57,7 @@ async def test_open_named_session_discovers_off_the_event_loop(monkeypatch):
     )
 
     assert result is None
-    assert calls == [calls[0]]
+    assert len(calls) == 1
     assert calls[0] is not main_thread
 
 
