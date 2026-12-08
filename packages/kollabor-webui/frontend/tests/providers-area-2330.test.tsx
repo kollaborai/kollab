@@ -239,13 +239,13 @@ describe("Settings Providers area (#2330)", () => {
   it("never renders the internal loadout term", async () => {
     await render();
     expect(host.textContent?.toLowerCase()).not.toContain("loadout");
-    expect(host.textContent).toContain("Utility job: Not built yet. Today session names use random word pairs.");
+    expect(host.textContent).toContain("Utility job: Not built yet. Nothing uses it today.");
   });
 
   it("keeps the Utility job visible with its accurate implementation footnote", async () => {
     await render();
     expect(host.textContent).toContain("Utility");
-    expect(host.textContent).toContain("Utility job: Not built yet. Today session names use random word pairs.");
+    expect(host.textContent).toContain("Utility job: Not built yet. Nothing uses it today.");
   });
 
   it("keeps Profiles on the provider list and shows models on provider details", async () => {
