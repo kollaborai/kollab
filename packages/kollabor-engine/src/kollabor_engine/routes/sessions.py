@@ -32,6 +32,7 @@ from ..history_paging import (
 from ..hub_bridge import HubBridge, network_daemons
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
+from ..plugin_agent_runs import plugin_names_by_pid
 from ..server import get_session_registry, open_named_session
 from ..session import INLINE_PROFILE, EngineSession
 from ..workspace_folder import folder_or_400
@@ -942,6 +943,10 @@ async def list_sessions():
     ]
     rows = sessions + discovered
     hidden_agents.stamp_instances(rows, found)
+    plugin_pids = plugin_names_by_pid(Path.home() / ".kollab")
+    for row in rows:
+        if row.get("daemon_pid") in plugin_pids:
+            row["plugin"] = plugin_pids[row["daemon_pid"]]
     order_state = sidebar_order.read_order_state()
     network = merge_view_and_memberships(
         _network_view(await _network_snapshot(registry))

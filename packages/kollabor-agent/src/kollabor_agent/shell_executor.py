@@ -249,6 +249,9 @@ class ShellExecutor:
         # Accident guard (network-sync-and-control.md section 1): set on every
         # tool child, after the filter, whether the caller passed env or not.
         env = {**env, "KOLLAB_TOOL_SHELL": "1", "KOLLAB_AGENT_PID": str(os.getpid())}
+        # A plugin agent run's commands get a scratch HOME, not the user's.
+        if tool_home := os.environ.get("KOLLAB_PLUGIN_TOOL_HOME"):
+            env["HOME"] = tool_home
 
         try:
             # Voice-originated commands pass argv sequences and never enter a

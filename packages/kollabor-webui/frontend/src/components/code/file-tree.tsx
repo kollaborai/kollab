@@ -207,6 +207,7 @@ export function FileTree({
   const [gitStatusError, setGitStatusError] = useState("");
   const gitStatusSeq = useRef(0);
   const treeRequestSeq = useRef(0);
+  const fullTreeLoaded = useRef(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -220,11 +221,13 @@ export function FileTree({
       const raw: unknown = await response.json();
       if (!response.ok) throw new Error(envelopeError(raw, "Could not load this folder."));
       const page = unwrapCodeData<FilePage>(raw);
-      const children = fileNodes(page.entries);
-      setTree((old) => path === workspace
-        ? cursor ? [...old, ...children] : children
-        : replaceChildren(old, path, children, cursor !== null));
-      setNextByPath((old) => new Map(old).set(path, page.next));
+      if (!fullTreeLoaded.current) {
+        const children = fileNodes(page.entries);
+        setTree((old) => path === workspace
+          ? cursor ? [...old, ...children] : children
+          : replaceChildren(old, path, children, cursor !== null));
+        setNextByPath((old) => new Map(old).set(path, page.next));
+      }
       return page;
     } finally {
       setLoadingPaths((old) => {
@@ -263,12 +266,26 @@ export function FileTree({
     if (initialized) saveExpanded(workspace, expanded);
   }, [expanded, workspace, initialized]);
 
-  const fetchTree = useCallback(async () => {
+  const fetchTree = useCallback(async (rootFirst = false) => {
     const requestSeq = ++treeRequestSeq.current;
     const requestGeneration = getCodeSessionGeneration(sessionId);
+    fullTreeLoaded.current = false;
     setLoading(true);
     setError("");
     setLargeTree(false);
+    // On open, show the top folder from one small listing; the full tree can be hundreds of KiB,
+    // many round trips over PhoneLink. Folders open one at a time until it arrives (#2141).
+    let firstPage: FilePage | null = null;
+    if (rootFirst) {
+      setLargeTree(true);
+      setNextByPath(new Map());
+      try {
+        firstPage = await loadFolder(workspace);
+        if (requestSeq === treeRequestSeq.current) setLoading(false);
+      } catch {
+        // The full tree below still loads, or reports its own error.
+      }
+    }
     try {
       const res = await codeFetch(`/api/fs/tree?workspace=${encodeURIComponent(workspace)}`);
       const raw: unknown = await res.json();
@@ -281,9 +298,11 @@ export function FileTree({
         if (typeof raw === "object" && raw !== null && "error" in raw &&
             typeof raw.error === "object" && raw.error !== null && "code" in raw.error && raw.error.code === "tree_too_large") {
           setLargeTree(true);
-          setTree([]);
-          setNextByPath(new Map());
-          const rootPage = await loadFolder(workspace);
+          if (!firstPage) {
+            setTree([]);
+            setNextByPath(new Map());
+          }
+          const rootPage = firstPage ?? await loadFolder(workspace);
           const entriesByPath = new Map<string, Set<string>>([
             [workspace, new Set(rootPage.entries.map((entry) => entry.path))],
           ]);
@@ -329,24 +348,28 @@ export function FileTree({
               setError(reason instanceof Error ? reason.message : `Could not load ${path}`);
             }
           }
-          if (!initialized) setInitialized(true);
+          setInitialized(true);
           return;
         }
         setError(envelopeError(raw, "Failed to load"));
         return;
       }
       const data = unwrapCodeData<{ tree?: FileNode[] }>(raw);
+      fullTreeLoaded.current = true;
       setTree(data.tree || []);
-      if (!initialized) setInitialized(true);
+      setLargeTree(false);
+      setNextByPath(new Map());
+      setInitialized(true);
     } catch {
       if (requestSeq === treeRequestSeq.current) setError("Failed to load file tree");
     } finally {
       if (requestSeq === treeRequestSeq.current) setLoading(false);
     }
-  }, [sessionId, workspace, initialized, loadFolder]);
+    // `initialized` stays out of these deps: its first flip used to rerun the mount fetch (#2101).
+  }, [sessionId, workspace, loadFolder]);
 
   useEffect(() => {
-    fetchTree();
+    void fetchTree(true);
   }, [fetchTree]);
 
   const toggleExpand = useCallback((path: string) => {
