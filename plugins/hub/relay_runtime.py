@@ -811,6 +811,7 @@ class RelayRuntime:
             )
 
     async def _worker_exited(self, worker):
+        exited_at = time.monotonic()
         if worker.log_task:
             try:
                 await asyncio.wait_for(worker.log_task, 3)
@@ -821,6 +822,8 @@ class RelayRuntime:
         code = worker.process.returncode
         worker.process = None
         worker.ready = False
+        if worker.healthy_since and exited_at - worker.healthy_since >= 60:
+            worker.consecutive_failures = 0
         worker.healthy_since = 0
         worker.total_restarts += 1
         worker.consecutive_failures += 1
