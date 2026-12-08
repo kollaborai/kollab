@@ -110,21 +110,23 @@ def _save_secret(plugin_id: str, name: str, replace: bool = False) -> int:
     if f"secret:{name}" not in record.get("granted", []):
         raise ValueError(f"{plugin_id} was not granted a secret named {name}")
     key = secret_key(plugin_id, name)
-    if _vault_op(key)[1]:
-        raise ValueError("The secret vault cannot be opened; nothing saved")
-    if not replace and _keyring_get(key) is not None:
-        raise ValueError(f"A value for {name} is already stored; add --replace to overwrite it")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", GetPassWarning)  # never fall back to echoing the value
-        try:
-            value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
-        except GetPassWarning:
-            raise ValueError("This terminal cannot hide input; pipe the value in instead") from None
-    if not value:
-        raise ValueError("No value given; nothing saved")
-    if not _keyring_set(key, value):
-        raise ValueError("The secure store did not take the value")
-    print(f"Saved {name} for {plugin_id}")
+    lock_name = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    with locked_file(home / f"plugin-secret-{lock_name}.lock", private=True):
+        if _vault_op(key)[1]:
+            raise ValueError("The secret vault cannot be opened; nothing saved")
+        if not replace and _keyring_get(key) is not None:
+            raise ValueError(f"A value for {name} is already stored; add --replace to overwrite it")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)  # never fall back to echoing the value
+            try:
+                value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+            except GetPassWarning:
+                raise ValueError("This terminal cannot hide input; pipe the value in instead") from None
+        if not value:
+            raise ValueError("No value given; nothing saved")
+        if not _keyring_set(key, value):
+            raise ValueError("The secure store did not take the value")
+        print(f"Saved {name} for {plugin_id}")
     return 0
 
 
