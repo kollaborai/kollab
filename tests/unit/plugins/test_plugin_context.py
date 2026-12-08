@@ -10,7 +10,7 @@ from kollabor_plugins.context import PluginContext
 
 
 @pytest.mark.asyncio
-async def test_plugin_context_grants_defaults_and_agent_stub(tmp_path, monkeypatch):
+async def test_plugin_context_grants_defaults_and_agents_need_engine(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     root = Path(__file__).resolve().parents[3] / "bundles" / "plugins" / "hello"
@@ -20,8 +20,8 @@ async def test_plugin_context_grants_defaults_and_agent_stub(tmp_path, monkeypat
     assert isinstance(context.settings.get(), dict)
     with pytest.raises(PermissionError):
         context.secrets.get("NOT_GRANTED")
-    with pytest.raises(NotImplementedError, match="step 4"):
-        await context.agents.run("hello")
+    with pytest.raises(RuntimeError, match="need the engine"):
+        await context.agents.run(brief="hello")
     with pytest.raises(ValueError):
         context.lock("../escape")
 
@@ -108,7 +108,7 @@ async def test_plugin_context_full_contract(tmp_path, monkeypatch):
     assert [service["name"] for service in context.services.status()] == ["hello"]
     with context.lock("chain"):
         assert (data / "locks" / "chain.lock").is_file()
-    with pytest.raises(NotImplementedError, match="step 4"):
+    with pytest.raises(RuntimeError, match="need the engine"):
         await context.agents.run()
     # Old or manually edited values cannot turn the enable switch into a setting.
     (data / "values.json").write_text(json.dumps({"greeting": "Hi", "enabled": False, "old": 7}))
