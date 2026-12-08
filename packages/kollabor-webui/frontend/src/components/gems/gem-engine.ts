@@ -37,8 +37,8 @@ import {
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur";
 import { drawn } from "./gem-look";
-import { HOLDS, drawHeld, drawKeyHands, drawProps } from "./gem-props";
-import { MODE_OF, ROUTINES, pickRoutine, routineSpan, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
+import { HOLDS, LEAVE, drawHeld, drawKeyHands, drawProps, handsTaken } from "./gem-props";
+import { MODE_OF, ROUTINES, rotate, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
 import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
 import {
   BLINK,
@@ -895,17 +895,10 @@ class GemEngine {
     const pin = avatar.props.routine;
     const count = ROUTINES[mode].length;
     const start = mode === "done" ? t - this.danceSince(avatar, t) : t;
-    // A tool already in hand (the phone held up while messaging): no routine that draws hands too.
-    const handsFull = HOLDS.has(avatar.activity);
-    const crowded = handsFull && rt.mode === mode && ROUTINES[mode][rt.index]?.hands;
-    const fresh = rt.mode !== mode || (mode === "done" ? Math.abs(rt.since - start) > 0.05 : pin == null && (t >= rt.until || crowded));
-    if (fresh) {
-      if (rt.mode === mode) avatar.carry = { ...avatar.moves };
-      rt.index = pin ?? pickRoutine(mode, rt.mode === mode ? rt.index : -1, Math.random, handsFull);
-      rt.mode = mode;
-      rt.since = start;
-      rt.until = t + routineSpan(mode, Math.random, rt.index);
-    }
+    // A tool in hand or still being put away (the phone after messaging): no routine that draws hands too.
+    const handsFull = handsTaken(avatar, t - avatar.activitySince);
+    const same = rt.mode === mode;
+    if (rotate(rt, mode, t, start, { pin, handsFull }) && same) avatar.carry = { ...avatar.moves };
     if (pin != null) rt.index = ((pin % count) + count) % count;
     return { r: ROUTINES[mode][rt.index] ?? ROUTINES[mode][0], c: { u: t - rt.since, t, seed: avatar.seed, desk: avatar.desk }, mode };
   }
@@ -1578,8 +1571,8 @@ class GemEngine {
       play.r.held(local, play.c);
       ctx.restore();
     }
-    if (leaving && away < 0.3 && HOLDS.has(avatar.prev)) {
-      drawHeld({ ...local, activity: avatar.prev, since: 10, leave: away / 0.3 });
+    if (leaving && away < LEAVE && HOLDS.has(avatar.prev)) {
+      drawHeld({ ...local, activity: avatar.prev, since: 10, leave: away / LEAVE });
     }
     ctx.restore();
     drawProps(frame);

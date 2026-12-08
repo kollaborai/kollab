@@ -42,6 +42,13 @@ function facePoint(f: FaceFrame) {
 
 /** Whether an activity holds a tool (drawHeld), so a finished one is put away. */
 export const HOLDS: ReadonlySet<FaceFrame["activity"]> = new Set(["searching", "messaging", "tasking"]);
+/** Seconds the last activity's tool takes to be put away. */
+export const LEAVE = 0.3;
+
+/** Hands busy with a tool: the one in hand, or the last one, `away` seconds after the change, still being put away. */
+export function handsTaken(a: { activity: FaceFrame["activity"]; prev: FaceFrame["activity"] }, away: number): boolean {
+  return HOLDS.has(a.activity) || (a.prev !== a.activity && away < LEAVE && HOLDS.has(a.prev));
+}
 
 /** Tools in hand. Drawn with the body, so they ride its moves. */
 export function drawHeld(f: FaceFrame) {
@@ -311,7 +318,8 @@ function laptop(f: FaceFrame, dir: 1 | -1, active: boolean, dual: number, hands:
     ctx.scale(-1, 1);
     ctx.translate(-cx, 0);
   }
-  ctx.globalAlpha = Math.min(1, f.desk * 1.5) * (dual > 0 ? Math.min(1, dual * 1.5) : 1);
+  // The second laptop fades in and out; the one the gem faces stays solid.
+  ctx.globalAlpha = Math.min(1, f.desk * 1.5) * (dual > 0 && !active ? Math.min(1, dual * 1.5) : 1);
   const base = ctx.globalAlpha;
   // Every stomp jolts the laptop on the desk.
   if (m) ctx.translate(0, m.squash * s * 0.12);

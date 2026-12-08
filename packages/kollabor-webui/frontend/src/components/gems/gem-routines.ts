@@ -97,6 +97,32 @@ export function pickRoutine(mode: RoutineMode, last: number, random = Math.rando
   return 0; // float rounding at the very top of the roll
 }
 
+/** A gem's place in its routines: which one plays, since when, and until when. */
+export type Rotation = { mode: RoutineMode | null; index: number; since: number; until: number };
+
+/**
+ * Moves `rt` on to time `t`: a new mode picks a routine, the one playing holds
+ * for its span, then another takes over; done plays one per celebration
+ * (`start` is when the celebration began). A gem with its hands full drops a
+ * routine that draws hands. `pin` keeps one routine. True when it picked.
+ */
+export function rotate(
+  rt: Rotation,
+  mode: RoutineMode,
+  t: number,
+  start: number,
+  { pin = null, handsFull = false, random = Math.random }: { pin?: number | null; handsFull?: boolean; random?: () => number } = {},
+): boolean {
+  const crowded = handsFull && rt.mode === mode && ROUTINES[mode][rt.index]?.hands;
+  const due = rt.mode !== mode || (mode === "done" ? Math.abs(rt.since - start) > 0.05 : pin == null && (t >= rt.until || !!crowded));
+  if (!due) return false;
+  rt.index = pin ?? pickRoutine(mode, rt.mode === mode ? rt.index : -1, random, handsFull);
+  rt.mode = mode;
+  rt.since = start;
+  rt.until = t + routineSpan(mode, random, rt.index);
+  return true;
+}
+
 /** Seconds the next routine of `mode` runs: the mode's ROTATE, or longer when routine `index` needs it. */
 export function routineSpan(mode: RoutineMode, random = Math.random, index = -1): number {
   const [lo, hi] = ROTATE[mode];
