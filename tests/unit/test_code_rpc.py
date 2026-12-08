@@ -231,11 +231,12 @@ def test_code_rpc_timeout_releases_real_client_writer_lock():
         remote = RemoteStateService(rpc)
         remote._timeout = 0.01
         remote.BULK_CODE_CALL_TIMEOUT = 0.01
-        for _ in range(2):
-            with pytest.raises(RpcTimeoutError):
-                await remote.code_call("fs.write_file", {"path": "a", "content": "x"})
-            assert rpc.pending_count == 0
-        assert writer.writes == 2
+        with pytest.raises(RpcTimeoutError):
+            await remote.code_call("fs.write_file", {"path": "a", "content": "x"})
+        assert rpc.pending_count == 0
+        assert not rpc._lock.locked()
+        assert rpc._closed
+        assert writer.writes == 1
 
     run(exercise())
 
