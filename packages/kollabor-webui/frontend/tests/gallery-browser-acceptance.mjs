@@ -63,6 +63,7 @@ const ARTIFACT = {
 function wrapWithMedia(fixtures, { listedMedia = MEDIA, listFailure = false } = {}) {
   const original = fixtures.respond.bind(fixtures);
   const mediaListReads = [];
+  let failNextMediaList = false;
   async function respond(route) {
     const request = route.request();
     const url = new URL(request.url());
@@ -70,7 +71,8 @@ function wrapWithMedia(fixtures, { listedMedia = MEDIA, listFailure = false } = 
     const method = request.method();
     if (method === "GET" && endpoint === "/media") {
       mediaListReads.push(url.searchParams.get("session_id"));
-      if (listFailure) {
+      if (listFailure || failNextMediaList) {
+        failNextMediaList = false;
         return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
       }
       return route.fulfill({
@@ -111,7 +113,12 @@ function wrapWithMedia(fixtures, { listedMedia = MEDIA, listFailure = false } = 
     }
     return original(route);
   }
-  return { ...fixtures, mediaListReads, respond };
+  return {
+    ...fixtures,
+    mediaListReads,
+    failNextMediaList: () => { failNextMediaList = true; },
+    respond,
+  };
 }
 
 async function launchAcceptanceBrowser() {
@@ -329,6 +336,31 @@ async function verifyGallery(shell, width) {
   await sent.waitFor({ state: "hidden" });
 }
 
+async function verifyMobileGalleryRetry(shell) {
+  const { page, fixtures } = shell;
+  fixtures.failNextMediaList();
+  await openTab(page, "gallery");
+  const failure = page.getByRole("alert").filter({ hasText: "Could not load sent images:" });
+  await failure.waitFor({ state: "visible" });
+  await page.getByTestId(`artifact-${ARTIFACT.name}`).waitFor({ state: "visible" });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/sent-images-mobile-error.png` });
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const thumb = page.getByRole("button", { name: "Open image", exact: true }).first();
+  await thumb.waitFor({ state: "visible" });
+  await thumb.locator("img").evaluate((element) => element.decode());
+  assert.deepEqual(fixtures.mediaListReads.slice(-2), [SESSION, SESSION]);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/sent-images-mobile-retry.png` });
+
+  await thumb.click();
+  const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
+  await viewer.waitFor({ state: "visible" });
+  const displayed = viewer.locator("img");
+  await displayed.evaluate((element) => element.decode());
+  assert.ok(await displayed.getAttribute("src"), "the viewer should show a loaded sent image");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/sent-images-mobile-viewer.png` });
+}
+
 async function main() {
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   const { server, baseUrl } = await openVite();
@@ -337,18 +369,23 @@ async function main() {
   try {
     browser = await launchAcceptanceBrowser();
 
-    for (const [width, height, isMobile] of [
+    const viewports = process.env.GALLERY_MOBILE_ONLY
+      ? [[390, 844, true]]
+      : [
       [390, 844, true],
       [820, 1180, true],
       [1280, 900, false],
-    ]) {
+      ];
+    for (const [width, height, isMobile] of viewports) {
       const shell = await openSessionPage(browser, baseUrl, {
         openPage: { viewport: { width, height }, isMobile },
       }, width);
       await verifyViewer(shell);
       if (SHOTS) await shell.page.screenshot({ path: `${SHOTS}/chat-${width}.png` });
       await verifyGallery(shell, width);
+      if (width === 390) await verifyMobileGalleryRetry(shell);
       await shell.context.close();
+      if (process.env.GALLERY_MOBILE_ONLY) break;
 
       const staleShell = await openSessionPage(browser, baseUrl, {
         history: STALE_HISTORY,
@@ -379,10 +416,12 @@ async function main() {
       }
       console.log(`gallery acceptance ok at ${width}px`);
     }
-    try {
-      await verifySessionSwitch(browser, baseUrl);
-    } catch (error) {
-      failures.push(error);
+    if (!process.env.GALLERY_MOBILE_ONLY) {
+      try {
+        await verifySessionSwitch(browser, baseUrl);
+      } catch (error) {
+        failures.push(error);
+      }
     }
     if (failures.length) throw new AggregateError(failures, "media viewer browser acceptance failed");
     console.log(SHOTS ? `#1088 gallery browser acceptance PASS; screenshots in ${SHOTS}` : "#1088 gallery browser acceptance PASS");
