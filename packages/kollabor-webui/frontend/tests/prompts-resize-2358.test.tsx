@@ -79,6 +79,9 @@ describe("Prompts column resizing (#2358)", () => {
     act(() => roles?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
     expect(roles?.getAttribute("aria-valuenow")).toBe("312");
     expect(localStorage.getItem("kollab:prompts-roles-width:v1")).toBe("312");
+    act(() => roles?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(roles?.getAttribute("aria-valuenow")).toBe("180");
+    expect(localStorage.getItem("kollab:prompts-roles-width:v1")).toBe("180");
   });
 
   it("offers resettable, keyboard-operable dividers and Expand that Escape restores", () => {
@@ -92,10 +95,10 @@ describe("Prompts column resizing (#2358)", () => {
     expect(expand).toBeTruthy();
 
     act(() => expand?.click());
-    expect(host.querySelector('[data-testid="prompts-sections"]')?.className).toContain("hidden");
-    expect(host.querySelector('[data-testid="prompts-sidebar"]')?.className).toContain("hidden");
+    expect(host.querySelector('[data-testid="prompts-sections"]')?.className).toContain("lg:hidden");
+    expect(host.querySelector('[data-testid="prompts-sidebar"]')?.className).toContain("lg:hidden");
     act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(host.querySelector('[data-testid="prompts-sections"]')?.className).not.toContain("hidden");
-    expect(host.querySelector('[data-testid="prompts-sidebar"]')?.className).not.toContain("hidden");
+    expect(host.querySelector('[data-testid="prompts-sections"]')?.className).not.toContain("lg:hidden");
+    expect(host.querySelector('[data-testid="prompts-sidebar"]')?.className).not.toContain("lg:hidden");
   });
 });
