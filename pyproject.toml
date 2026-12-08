@@ -141,7 +141,7 @@ packages = {find = {where = [".", "packages/kollabor-ai/src", "packages/kollabor
 include-package-data = true
 
 [tool.setuptools.package-data]
-kollabor = ["py.typed", "updates/CHANGELOG.md"]
+kollabor = ["py.typed", "updates/CHANGELOG.md", "goals/reviewer_prompt.md"]
 kollabor_ai = ["*.json"]
 kollabor_voice = ["manifest.json", "*.safetensors"]
 plugins = ["**/*.json", "**/*.yaml", "**/*.yml"]
