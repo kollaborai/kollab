@@ -1,7 +1,8 @@
 // Browser proof for #2326: the dev-only Gem Lab, built with the app's own vite config,
 // shot at 1440, 820 and 390 wide in dark and light, per routine mode plus the hats and
-// seasons views. It fails on sideways overflow, a page or console error, or any gem
-// drawing more than two hands in one frame.
+// seasons views, plus a run of activity changes (a tool coming out or going away while the
+// laptop slides in or out). It fails on sideways overflow, a page or console error, or any
+// gem drawing more than two hands in one frame.
 //   node tests/gem-lab-2326.browser.mjs <outDir>
 //   GEM_LAB_SCENARIOS=routines-busy,hats    only these scenarios (default: all)
 //   GEM_LAB_SAMPLE_FRAMES=360               frames every gem draws, one screen at a time, before the hand count is read
@@ -23,7 +24,9 @@ const site = path.join(out, "gem-lab-build");
 const sampleFrames = Number(process.env.GEM_LAB_SAMPLE_FRAMES || 360);
 
 const MODES = ["resting", "thinking", "busy", "reading", "talking", "done", "dreaming", "stuck", "error"];
-const ALL = [...MODES.map((m) => [`routines-${m}`, `view=routines&mode=${m}`]), ["hats", "view=hats"], ["seasons", "view=seasons"]];
+const ALL = [...MODES.map((m) => [`routines-${m}`, `view=routines&mode=${m}`]), ["hats", "view=hats"], ["seasons", "view=seasons"], ["transitions", "view=hats"]];
+// Each step holds long enough for the laptop to finish sliding and the salute to end.
+const CHANGES = ["typing", "tasking", "typing", "messaging", "typing", "searching", "typing", "idle"];
 const wanted = process.env.GEM_LAB_SCENARIOS?.split(",").map((s) => s.trim()).filter(Boolean);
 const scenarios = wanted ? ALL.filter(([name]) => wanted.includes(name)) : ALL;
 assert.ok(scenarios.length, `no scenario matches ${wanted}; pick from ${ALL.map(([n]) => n).join(", ")}`);
@@ -104,6 +107,7 @@ async function wakeAll(page, frames = 2) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || chromium.executablePath() });
 const failures = [];
+let shots = 0;
 try {
   for (const [name, query] of scenarios) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
@@ -117,7 +121,13 @@ try {
     await page.waitForFunction(() => document.querySelectorAll("canvas").length > 0);
     let frames = sampleFrames; // the first pass samples every gem for the hand count; later passes only wake them
     const light = page.getByRole("button", { name: "Light", exact: true });
-    for (const [width, height] of SIZES) {
+    if (name === "transitions") {
+      for (const activity of CHANGES) {
+        await page.getByRole("button", { name: new RegExp(`^${activity}$`, "i") }).click();
+        await drawn(page, 90);
+      }
+    }
+    for (const [width, height] of name === "transitions" ? [] : SIZES) {
       await page.setViewportSize({ width, height });
       for (const theme of ["dark", "light"]) {
         if (theme === "light") await light.click();
@@ -128,6 +138,7 @@ try {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         if (overflow > 0) failures.push(`${name} ${width} ${theme}: page is ${overflow}px wider than the window`);
         await page.screenshot({ path: path.join(out, `${name}-${width}-${theme}.png`), fullPage: true, animations: "disabled" });
+        shots += 1;
         if (theme === "light") await light.click();
       }
     }
@@ -142,4 +153,4 @@ try {
   server.close();
 }
 assert.deepEqual(failures, [], failures.join("\n"));
-console.log(`PASS: ${scenarios.length} scenarios, ${scenarios.length * 6} screenshots in ${out}`);
+console.log(`PASS: ${scenarios.length} scenarios, ${shots} screenshots in ${out}`);
