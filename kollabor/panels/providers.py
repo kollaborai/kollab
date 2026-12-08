@@ -115,21 +115,9 @@ def remove_provider(
         "kollabor.llm.profiles": next_profiles,
         **clear,
     }
-    if not save_keys(changes):
-        return []
     if not delete_profile(name):
-        rollback = {
-            "kollabor.llm.loadouts": raw_loadouts,
-            "kollabor.llm.profiles": raw_profiles,
-            **{
-                key: getattr(jobs[job], field)
-                for job in JOBS
-                for field in ("use", "fallback")
-                if (key := f"kollabor.llm.jobs.{job}.{field}") in clear
-            },
-        }
-        if not save_keys(rollback):
-            return []
+        return []
+    if not save_keys(changes):
         return []
     return dependents
 
