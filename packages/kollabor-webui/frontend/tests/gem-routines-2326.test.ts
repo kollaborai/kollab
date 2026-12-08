@@ -71,7 +71,9 @@ describe("a routine's hands count on its frame (#2326)", () => {
 });
 
 describe("the laptop's typing hands (#2326)", () => {
-  it("come in their own pass, after the routine, and step aside when a routine drew hands", async () => {
+  // The engine's order (routine fx, then the tally turns keyHands off, then drawKeyHands) is checked
+  // at runtime by tests/gem-lab-2326.browser.mjs, which fails on any gem with more than two hands in a frame.
+  it("draw only in drawKeyHands, not drawProps, and none when keyHands is false", async () => {
     const { drawKeyHands, drawProps } = await import("../src/components/gems/gem-props");
     let hands = 0;
     let handPath = false;
