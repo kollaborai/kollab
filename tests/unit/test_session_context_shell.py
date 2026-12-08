@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-
 SECTION = (
     Path(__file__).resolve().parents[2]
     / "bundles/agents/_base/sections/01-session-context.md"
