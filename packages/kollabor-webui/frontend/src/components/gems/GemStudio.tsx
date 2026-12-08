@@ -646,6 +646,7 @@ function StudioBody({
   );
 }
 
+// The picker tiles' gems stay on Classic (routine 0): a routine's props (a yo-yo, a mug) would hang into the caption.
 function ShapeTile({
   active,
   onClick,
@@ -672,7 +673,7 @@ function ShapeTile({
         active ? "bg-accent" : "bg-muted/30 hover:bg-accent/50",
       )}
     >
-      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} cut={cut} state="idle" live season="auto" size={44} />
+      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} cut={cut} state="idle" live season="auto" size={44} routine={0} />
       <span className="mt-1.5">{label}</span>
     </button>
   );
@@ -714,6 +715,7 @@ function EyeTile({
         live
         season="auto"
         size={44}
+        routine={0}
       />
       <span className="mt-1.5">{label}</span>
     </button>
@@ -926,7 +928,7 @@ function AvatarPanel({
   const picture = picked?.kind === "image" ? picked : roster?.kind === "image" ? roster : null;
   const tile = (avatar: AvatarSpec | null | undefined) =>
     isGemAvatar(avatar) ? (
-      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={44} />
+      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={44} routine={0} />
     ) : (
       // No gem name: the tile draws what it is handed, not the agent's pick.
       <Avatar gem="" avatar={avatar} displayName={agentName(agent.name, agent.display_name)} color={color ? [...color] : agent.color} size={44} />
