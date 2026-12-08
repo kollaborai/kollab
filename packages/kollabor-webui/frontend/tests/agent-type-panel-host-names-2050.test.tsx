@@ -97,4 +97,16 @@ describe("Agent Type names in Settings (#2050)", () => {
     await act(async () => save!.click());
     expect(document.body.textContent).toContain("Only Devbox changes.");
   });
+
+  it("uses singular wording for one assigned agent", async () => {
+    await render(createApi(1));
+    const save = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "Save Agent Type");
+    expect(save).toBeTruthy();
+    await act(async () => save!.click());
+
+    const applyToAll = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim().startsWith("Apply To All 1 Agent"));
+    expect(applyToAll?.textContent?.trim()).toBe("Apply To All 1 Agent");
+  });
 });
