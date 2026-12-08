@@ -1,5 +1,6 @@
 """The scripted ACP startup must not create unanswered Hub requests."""
 import asyncio
+import ast
 import importlib.util
 import io
 import json
@@ -52,3 +53,26 @@ def test_startup_response_preserves_the_actual_checkout_story(tmp_path):
         if update.get('sessionUpdate') == 'agent_message_chunk'
     ]
     assert 'Fixed discount_for' in ''.join(messages)
+
+
+def test_capture_keeps_edit_fallback_collapsed_and_frames_phone_review():
+    capture_source = (ROOT / 'scripts/readme_shots/capture.py').read_text(encoding='utf-8')
+    tree = ast.parse(capture_source)
+    capture_function = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == 'capture'
+    )
+    source = ast.unparse(capture_function)
+    assert 'if not diff_visible' in source
+    assert source.count('checkout_tools.last.click()') == 2
+    assert 'align_thread_card(review)' in source
+    assert "get_by_text('Reviewed the diff:', exact=False)" in source
+
+
+def test_short_workspace_name_is_shared_by_story_repo_and_appearance_key():
+    runner_source = (ROOT / 'scripts/readme_shots/run.py').read_text(encoding='utf-8')
+    assert 'DEMO_WORKSPACE = "shop"' in runner_source
+    assert 'STORY = f"The checkout test in {DEMO_WORKSPACE}' in runner_source
+    assert 'repo = root / DEMO_WORKSPACE' in runner_source
+    assert 'workspace_key = str(project / DEMO_WORKSPACE)' in runner_source
+    assert len('shop') <= 12
