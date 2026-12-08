@@ -22,7 +22,7 @@ import { sidebarAgentKey } from "@/components/shell/hidden-agents";
 import type { HiddenAgents } from "@/hooks/use-hidden-agents";
 import type { SidebarOrder } from "@/hooks/use-sidebar-order";
 import { HaltedLine } from "@/components/shell/HaltedLine";
-import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName } from "@/components/shell/sidebar-order";
+import { buildLocalOrderRows, groupByFolder, orderedDevices, reorderDevicesWithinNetwork, reorderWithinFolder, orderKey, workspaceName, groupCount, isPluginGroup } from "@/components/shell/sidebar-order";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { MENU_CARDS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
 import { HoverHelp } from "@/components/ui/hover-help";
@@ -693,12 +693,12 @@ export function AppSidebar({
         >
           <SidebarGroupContent>
               {/* No folder picked yet: ask about the first listed folder (a halt holds the whole network). */}
-              <HaltedLine api={api} folder={workspacePath.trim() || folderGroups[0]?.folder || ""} onOpen={onHalt} />
+              <HaltedLine api={api} folder={workspacePath.trim() || folderGroups.find((group) => !isPluginGroup(group.folder))?.folder || ""} onOpen={onHalt} />
               {folderGroups.map((group) => (
                 <Fragment key={group.folder || "-"}>
                   <div className="text-muted-foreground flex h-7 items-center gap-2 px-2.5 text-xs" title={group.folder}>
                     <span className="min-w-0 truncate">{workspaceName(group.folder)}</span>
-                    <span className="ml-auto shrink-0 text-xs tabular-nums">{group.rows.length}</span>
+                    <span className="ml-auto shrink-0 text-xs tabular-nums">{groupCount(group.folder, group.rows.length)}</span>
                   </div>
                   <AgentSidebarList
                     id={JSON.stringify(["local", group.folder])}

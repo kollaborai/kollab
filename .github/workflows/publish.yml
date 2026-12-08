@@ -180,3 +180,29 @@ jobs:
           SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
           TAG_OBJECT: ${{ needs.validate.outputs.tag_object }}
         run: python scripts/release_publish.py github --tag "$RELEASE_TAG" --source "$SOURCE_SHA" --tag-object "$TAG_OBJECT" --dist dist/bin
+
+  notify-site:
+    needs: [validate, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Notify the site of the published source
+        env:
+          GH_TOKEN: ${{ secrets.SITE_RELEASE_DISPATCH_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::warning::Site dispatch token is not configured; the site reconciliation job must discover this release.'
+            echo 'Site dispatch was not configured; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          payload=$(jq -n --arg tag "$RELEASE_TAG" --arg sha "$SOURCE_SHA" \
+            '{event_type:"kollab-release-published",client_payload:{tag:$tag,source_sha:$sha}}')
+          if ! printf '%s' "$payload" | gh api --method POST repos/kollaborai/kollabor.ai/dispatches --input -; then
+            echo '::warning::Site dispatch failed after publication; the site reconciliation job must discover this release.'
+            echo 'Site dispatch failed; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
+          fi
