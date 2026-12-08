@@ -1715,7 +1715,10 @@ class ACPOrchestrator:
         try:
             result = callback(
                 request_id=request_id, turn_id=turn_id, thread_id=thread_id,
-                source=source, text=text, end_frame=dict(end_frame), failed=failed,
+                source=source,
+                text=_explain_unexecuted_hub_task_tags(text),
+                end_frame=dict(end_frame),
+                failed=failed,
             )
             if inspect.isawaitable(result):
                 await asyncio.wait_for(result, timeout=10.0)
