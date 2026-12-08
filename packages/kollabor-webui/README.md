@@ -18,6 +18,10 @@ Visual direction and review rules: [Web UI design guide](../../design.md).
 | `frontend/dist/` | local Vite output served by source checkouts (ignored) |
 | `src/kollabor_webui/static/` | legacy static fallback and packaged assistant-ui output |
 
+Frontend modules share one `EngineApi` instance, keeping the engine URL and
+rotating token in sync. Concurrent 401 responses share one configuration
+refresh, and an SSE reader is canceled when parsing stops the stream early.
+
 The checked-in frontend source is the source of truth. `hatch_build.py` runs
 `npm ci` and `npm run build` into an isolated temporary directory, then
 force-includes those assets in a wheel under `kollabor_webui/static/assistant`.
