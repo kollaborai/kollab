@@ -36,6 +36,7 @@ function fakeApi(...answers: (Answer | Error)[]) {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 test("the first load fills the store and tells the pickers listening", async () => {
@@ -89,6 +90,42 @@ test("a harness still loading is polled every 1.5 s until it is done", async () 
   assert.deepEqual(getModelChoices(api).discovering, []);
   assert.deepEqual(getModelChoices(api).incomplete, []);
   assert.deepEqual(getModelChoices(api).choices, [row("p", "a"), row("p", "b")]);
+});
+
+test("a hidden page pauses discovery polling until it becomes visible", async () => {
+  vi.useFakeTimers();
+  const page = new EventTarget();
+  Object.defineProperty(page, "hidden", { configurable: true, value: true });
+  vi.stubGlobal("document", page);
+  const { api, calls } = fakeApi(
+    { choices: [row("p")], discovery: { p: loading } },
+    { choices: [row("p", "a")], discovery: { p: ready } },
+  );
+  const done = loadModelChoices(api);
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+  assert.equal(calls.length, 1);
+
+  Object.defineProperty(page, "hidden", { configurable: true, value: false });
+  page.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(POLL_MS);
+  await done;
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(getModelChoices(api).choices, [row("p", "a")]);
+});
+
+test("an empty profile list still settles a successful first load", async () => {
+  const { api } = fakeApi({ choices: [], discovery: {} });
+
+  await loadModelChoices(api, { profiles: [] });
+
+  assert.deepEqual(getModelChoices(api), {
+    choices: [],
+    discovering: [],
+    incomplete: [],
+    failed: false,
+  });
 });
 
 test("a load that is running is joined, not repeated", async () => {
