@@ -162,7 +162,12 @@ def _existing_loadout_names(config: Any) -> set[str]:
     return names
 
 
-def migrate_legacy_keys(config: Any, config_path: str | Path) -> list[str]:
+def migrate_legacy_keys(
+    config: Any,
+    config_path: str | Path,
+    *,
+    project_folder: str | Path | None = None,
+) -> list[str]:
     """Move former model picks in each owning config file, preserving its contents."""
     if config is None:
         return []
@@ -175,9 +180,14 @@ def migrate_legacy_keys(config: Any, config_path: str | Path) -> list[str]:
     )
     paths: list[Path] = [Path(config_path)]
     try:
-        from kollabor_config.config_utils import get_local_config_path
+        from kollabor_config.config_utils import get_local_config_directory, get_local_config_path
 
-        paths.append(Path(get_local_config_path()))
+        local_config_path = (
+            get_local_config_path()
+            if project_folder is None
+            else get_local_config_directory(Path(project_folder)) / "config.json"
+        )
+        paths.append(Path(local_config_path))
     except (OSError, RuntimeError):
         logger.warning("Could not locate project config for jobs migration", exc_info=True)
 
