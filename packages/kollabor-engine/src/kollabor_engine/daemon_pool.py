@@ -1340,10 +1340,31 @@ class DaemonPool:
                     if is_alive
                 )
                 reservations = starting + active
+
+            # Adopted handles can carry a non-canonical project path. Resolve
+            # reservation folders away from the event loop before checking the
+            # in-memory snapshot again under the lock.
+            reserved_folders = await asyncio.gather(
+                *(
+                    asyncio.to_thread(os.path.realpath, reserved_folder)
+                    for _reserved_identity, reserved_folder in reservations
+                )
+            )
+
+            async with self._spawn_lock:
+                if session_id in self._starting:
+                    raise RuntimeError(f"daemon session {session_id} is already starting")
+                if (
+                    len(handles) != len(self._daemons)
+                    or any(self._daemons.get(key) is not handle for key, handle in handles)
+                    or tuple(self._starting.values()) != starting
+                ):
+                    continue
                 collision = any(
-                    reserved_identity == identity_name
-                    and os.path.realpath(reserved_folder) == folder
-                    for reserved_identity, reserved_folder in reservations
+                    reserved_identity == identity_name and reserved_folder == folder
+                    for (reserved_identity, _), reserved_folder in zip(
+                        reservations, reserved_folders
+                    )
                 )
                 if not collision:
                     self._starting[session_id] = (identity_name, folder)
