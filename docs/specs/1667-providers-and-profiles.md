@@ -162,8 +162,10 @@ draft PR, its own issue, tests red first.
 
 1. **Core** (`kollabor_ai.jobs`, migration, engine `/loadouts` and `/jobs`, readers of the three
    old keys, fallback plugin per job). Python only. Lands first; everything else needs it.
-2. **Web Providers** (Settings area, Add Provider dialog, Profiles table; Loadouts, Model and
-   Setup areas removed from the menu). Frontend only.
+2. **Web Providers and ACP profile API** (Settings area, Add Provider dialog, Profiles table;
+   Loadouts, Model and Setup areas removed from the menu). The engine `/profiles` routes accept
+   ACP commands and environment values on create/update, and return command arguments with
+   credential and private-path values masked and environment variable names only.
 3. **Terminal** (`/providers`, `/profiles`, `/setup` as Add Provider, labels, `/loadout` and
    `/ld` removed). `kollabor/panels`, `kollabor/commands`, `plugins/altview`.
 4. **Launch per member** (team and agent launch, web and terminal, hub).
