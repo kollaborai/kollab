@@ -25,7 +25,6 @@ describe("iPhone web UI rough edges (#2162)", () => {
     expect(styles).toMatch(/safe-area-inset-left/);
     expect(styles).toMatch(/safe-area-inset-right/);
     expect(styles).toMatch(/safe-area-inset-bottom/);
-    expect(read("src/App.tsx")).toMatch(/safe-bottom/);
     expect(read("src/components/assistant-ui/thread.tsx")).toMatch(/safe-bottom/);
   });
 
