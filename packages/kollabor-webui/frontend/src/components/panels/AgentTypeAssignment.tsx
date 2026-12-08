@@ -53,6 +53,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
   const [saveOpen, setSaveOpen] = useState(false);
   const [sectionReset, setSectionReset] = useState(0);
   const [toast, setToast] = useTimedToast<{ message: string; undo: () => Promise<void> }>();
+  const undoInProgress = useRef(false);
+  const [undoing, setUndoing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -315,6 +317,16 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
     } catch (reason) { setError(messageOf(reason)); }
     finally { setLoading(false); }
   };
+  const runUndo = async () => {
+    if (!toast || undoInProgress.current) return;
+    undoInProgress.current = true;
+    setUndoing(true);
+    try { await toast.undo(); }
+    finally {
+      undoInProgress.current = false;
+      setUndoing(false);
+    }
+  };
 
   if (loading) return <div className="flex flex-1 items-center justify-center"><MetaballLoader size={16} aria-hidden="true" /></div>;
   const count = viewedSlug ? types.find((item) => item.slug === viewedSlug)?.agents ?? 0 : 0;
@@ -341,7 +353,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
           </>} />
         </section> : null}
       </div>
-      {toast ? <div role="status" className="bg-popover sticky bottom-1 flex items-center justify-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg"><span>{toast.message}</span><Button type="button" size="xs" variant="ghost" onClick={() => void toast.undo()}>Undo</Button></div> : null}
+      {toast ? <div role="status" className="bg-popover sticky bottom-1 flex items-center justify-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg"><span>{toast.message}</span><Button type="button" size="xs" variant="ghost" disabled={undoing} onClick={() => void runUndo()}>Undo</Button></div> : null}
       <Dialog open={saveOpen} onOpenChange={setSaveOpen}><DialogContent className="rounded-xl sm:max-w-[min(34rem,calc(100vw-2rem))]"><DialogHeader><DialogTitle>Save Agent Type Changes</DialogTitle><DialogDescription>Choose how these changes should be applied.</DialogDescription></DialogHeader><div className="grid gap-2">
         <button type="button" onClick={applyDraftToCopy} disabled={saving} className="rounded-xl bg-white/[0.035] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"><span className="block text-sm font-medium">Create a New Agent Type</span><span className="text-muted-foreground mt-1 block text-xs">Only {agentName} changes. {viewedType?.name} stays as it is.</span></button>
         <button type="button" onClick={applyDraftToAll} disabled={saving} className="rounded-xl bg-white/[0.035] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"><span className="block text-sm font-medium">Apply To All {count} Agents</span><span className="text-muted-foreground mt-1 block text-xs">Updates the {viewedType?.name} type and all assigned agents.</span></button>
