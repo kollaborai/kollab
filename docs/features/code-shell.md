@@ -11,6 +11,7 @@ The daemon of the session serves all three. A session opened from another comput
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
 Terminal output is pushed over the attached daemon stream, so an idle terminal makes no polling RPCs. Engine terminal links
 are owned by the app lifecycle and end promptly when their request, session, or app closes.
+Direct terminal WebSocket connections complete their handshake before the socket's auth message is checked.
 
 Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
 continued with **Load more**.
