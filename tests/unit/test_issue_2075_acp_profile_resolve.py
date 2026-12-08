@@ -1,6 +1,7 @@
 """Absolute ACP commands should not need a login-shell lookup."""
 
 import sys
+from pathlib import Path
 
 from kollabor.llm.acp_bridge import ACPProfile
 
@@ -20,8 +21,16 @@ def test_absolute_executable_skips_login_shell_resolution(monkeypatch, tmp_path)
         login_shell_lookups.append(True)
         return ""
 
+    original_read_text = Path.read_text
+
+    def reject_full_executable_read(path, *args, **kwargs):
+        if path == Path(sys.executable):
+            raise AssertionError("resolution must inspect only the executable shebang")
+        return original_read_text(path, *args, **kwargs)
+
     monkeypatch.setattr(ACPProfile, "_cache_path", cache_path)
     monkeypatch.setattr(ACPProfile, "_login_shell_path", login_shell_path)
+    monkeypatch.setattr(Path, "read_text", reject_full_executable_read)
 
     command, _environment, cwd = profile.resolve(persist_cache=False)
 
