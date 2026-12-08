@@ -335,16 +335,19 @@
         "reload and recreate browser profile",
         "history error with cached messages",
         "failed turn after an accepted message",
+        "engine failure reason appears once in the failed reply",
         "send the daemon did not accept"
       ],
       "status": "partial",
       "suites": [
         "remote-chat-lifecycle",
-        "failed-turn-label"
+        "failed-turn-label",
+        "failed-turn-error"
       ],
       "coverage": [
         "tests/remote-chat-lifecycle-browser-acceptance.mjs",
-        "tests/acceptance/failed-turn-label-2043.browser.mjs"
+        "tests/acceptance/failed-turn-label-2043.browser.mjs",
+        "tests/acceptance/failed-turn-error-2040.browser.mjs"
       ],
       "limitation": "The suite uses isolated synthetic services; live remote persistence and real service reconnect are not covered."
     },
