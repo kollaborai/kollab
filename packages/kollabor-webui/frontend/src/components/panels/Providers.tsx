@@ -250,7 +250,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
           <section className="bg-muted/50 flex max-w-2xl flex-col items-start gap-3 rounded-xl p-6">
             <h2 className="text-sm font-semibold">No Providers Yet</h2>
             <p className="text-muted-foreground text-sm">Add an agent app you already use, or connect Kollab straight to a model API.</p>
-            <Button type="button" onClick={openAddProvider}>Add Provider</Button>
+            <Button type="button" className="pointer-coarse:min-h-11" onClick={openAddProvider}>Add Provider</Button>
           </section>
         </div>
         <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reload} />
@@ -296,8 +296,8 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
                 </div>
                 <div>
                   <h3 className="mb-1 text-xs font-semibold">Environment Variables</h3>
-                  {selected.env_keys?.length ? <div className="bg-input/30 flex flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">
-                    {selected.env_keys.map((key) => <span key={key} className="font-mono">{key}<span className="text-muted-foreground px-2">=</span><span className="text-muted-foreground">{bullets}</span></span>)}
+                  {selected.env_keys?.length ? <div className="bg-input/30 flex min-w-0 max-w-full flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">
+                    {selected.env_keys.map((key) => <span key={key} className="flex min-w-0 max-w-full flex-wrap font-mono"><span className="min-w-0 max-w-full break-all">{key}</span><span className="text-muted-foreground px-2">=</span><span className="text-muted-foreground">{bullets}</span></span>)}
                   </div> : <p className="text-muted-foreground bg-input/30 rounded-lg px-3 py-2 text-sm">None</p>}
                   <Button type="button" size="sm" variant="secondary" className="mt-2 pointer-coarse:min-h-11" onClick={() => { setEditingProvider(selected); setProviderInitialStep("connect"); setProviderDialogOpen(true); }}>Add Variable</Button>
                 </div>
@@ -308,12 +308,12 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
                 <div><h3 className="mb-2 text-xs font-semibold">API Format</h3><div role="group" aria-label="API Format" className="flex gap-4">{(["OpenAI Format", "Anthropic Format"] as const).map((format) => { const active = (selected.provider?.toLowerCase().includes("anthropic") ? "Anthropic Format" : "OpenAI Format") === format; return <div key={format} aria-current={active ? "true" : undefined} className={`flex items-center gap-1 border-b-2 px-2 pb-2 text-sm ${active ? "border-highlight font-semibold" : "border-transparent text-muted-foreground"}`}>{format}</div>; })}</div></div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div><h3 className="mb-1 text-xs font-semibold">Base URL</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.base_url || "Not Set"}</p></div>
-                  <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-input/30 text-muted-foreground rounded-lg px-3 py-2 text-sm">{bullets}</p></div>
+                  <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-input/30 text-muted-foreground rounded-lg px-3 py-2 text-sm">{selected.api_key_set ? bullets : "Not set (optional)"}</p></div>
                 </div>
               </>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-input/30 text-muted-foreground rounded-lg px-3 py-2 text-sm">{bullets}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-input/30 text-muted-foreground rounded-lg px-3 py-2 text-sm">{selected.api_key_set ? bullets : "Not set"}</p></div>
                 <div><h3 className="mb-1 text-xs font-semibold">Server Address</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{serverAddress(selected)}</p></div>
               </div>
             )}
@@ -395,9 +395,9 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
         <DialogContent className="max-h-[calc(100dvh-2*var(--safe-top))] w-full max-w-2xl overflow-y-auto">
           <DialogHeader><DialogTitle>{editingName ? "Edit Profile" : "New Profile"}</DialogTitle></DialogHeader>
             <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" className="pointer-coarse:min-h-11" value={draft.name} disabled={!!editingName} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
-            <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value, model: "" })}><SelectTrigger aria-label="Provider" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}</SelectContent></Select></label>
-            <label className="grid gap-1.5 text-sm font-medium">Model<Select value={draft.model} onValueChange={(value) => setDraft({ ...draft, model: value })}><SelectTrigger aria-label="Model" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose a model" /></SelectTrigger><SelectContent>{draftModels.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}</SelectContent></Select></label>
-            <label className="grid gap-1.5 text-sm font-medium">Effort<Select value={draft.effort || "none"} onValueChange={(value) => setDraft({ ...draft, effort: value === "none" ? "" : value })}><SelectTrigger aria-label="Effort" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">None</SelectItem>{["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <SelectItem key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</SelectItem>)}</SelectContent></Select></label>
+            <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value, model: "" })}><SelectTrigger aria-label="Provider" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem className="pointer-coarse:min-h-11" key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}</SelectContent></Select></label>
+            <label className="grid gap-1.5 text-sm font-medium">Model<Select value={draft.model} onValueChange={(value) => setDraft({ ...draft, model: value })}><SelectTrigger aria-label="Model" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose a model" /></SelectTrigger><SelectContent>{draftModels.map((model) => <SelectItem className="pointer-coarse:min-h-11" key={model} value={model}>{model}</SelectItem>)}</SelectContent></Select></label>
+            <label className="grid gap-1.5 text-sm font-medium">Effort<Select value={draft.effort || "none"} onValueChange={(value) => setDraft({ ...draft, effort: value === "none" ? "" : value })}><SelectTrigger aria-label="Effort" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem className="pointer-coarse:min-h-11" value="none">None</SelectItem>{["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <SelectItem className="pointer-coarse:min-h-11" key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</SelectItem>)}</SelectContent></Select></label>
             {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
             <div className="flex flex-wrap justify-between gap-2">
               {editingName ? <Button type="button" variant="destructive" disabled={saving} onClick={() => setConfirmation({ kind: "profile", name: editingName })}>Delete</Button> : <span />}

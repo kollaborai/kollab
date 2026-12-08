@@ -75,6 +75,19 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
     return "connection_failed", "The ACP adapter failed to start or complete its connection test."
 
 
+def _acp_install_command(command: list[str]) -> Optional[str]:
+    """Return an install command only for bundled adapters with known installs."""
+    from kollabor.llm.acp_bridge import ACPProfile
+
+    executable = command[0] if command else ""
+    for adapter in ACPProfile.BUILTIN_PROFILES.values():
+        configured = adapter.get("command", ())
+        install = adapter.get("install")
+        if configured and configured[0] == executable and install:
+            return str(install)
+    return None
+
+
 def _choices_fingerprint_key() -> bytes:
     """Load or create the private, stable key used to redact ACP launch inputs."""
     from kollabor_config.private_fs import ensure_private_dir
@@ -514,6 +527,8 @@ _Workspace = Annotated[str, Query(description="Folder whose Default job applies;
 @router.get("")
 async def list_profiles(workspace: _Workspace = ""):
     """List all available profiles."""
+    from ..server import _profile_has_configured_api_credentials
+
     requested_workspace = workspace.strip()
     workspace = folder_or_400(requested_workspace)
     if requested_workspace:
@@ -540,6 +555,7 @@ async def list_profiles(workspace: _Workspace = ""):
                         and bool(getattr(pm, "is_auto_detected", False))
                     )
                 ),
+                "api_key_set": _profile_has_configured_api_credentials(profile),
                 "last_completed_turn": (
                     dict(profile.last_completed_turn)
                     if isinstance(getattr(profile, "last_completed_turn", None), dict)
@@ -561,13 +577,44 @@ async def list_profiles(workspace: _Workspace = ""):
 
 @router.post("/check")
 async def check_provider(body: CreateProfileRequest):
-    """Check an unsaved direct provider and return model ids when available."""
+    """Check an unsaved provider and return model ids when available."""
     provider = (body.provider or "").strip().lower()
-    if provider == "acp" or provider == "openai_responses":
+    if provider == "openai_responses":
         raise HTTPException(
             status_code=422,
-            detail="This provider must be connected through its sign-in or harness flow",
+            detail="This provider must be connected through its sign-in flow",
         )
+    if provider == "acp":
+        command = list(body.command or [])
+        if not command or not command[0].strip():
+            return {"success": False, "message": "Enter an ACP command.", "models": []}
+        from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+
+        profile = ACPProfile.from_dict(body.name or "ACP check", {
+            "command": command,
+            "env": body.env,
+        })
+        runner = ACPRunner(
+            profile,
+            remember_options=False,
+            operation_timeout=_ACP_TEST_STARTUP_TIMEOUT_SECONDS,
+            startup_timeout=_ACP_TEST_STARTUP_TIMEOUT_SECONDS,
+            persist_profile_resolution=False,
+        )
+        runner.stderr_callback = lambda _chunk: None
+        try:
+            await asyncio.wait_for(runner.start(), timeout=2 * _ACP_TEST_STARTUP_TIMEOUT_SECONDS + 0.25)
+        except Exception as exc:  # noqa: BLE001 - convert adapter failures to safe UI data
+            error, message = _acp_test_error(exc)
+            result = {"success": False, "error": error, "message": message, "models": []}
+            if error == "adapter_not_found":
+                install = _acp_install_command(command)
+                if install:
+                    result["install_command"] = install
+            return result
+        finally:
+            await _close_acp_test_runner(runner)
+        return {"success": True, "message": "ACP adapter connected.", "models": []}
     if provider == "anthropic":
         base_url = body.base_url.strip() or "https://api.anthropic.com/v1"
         headers = {"anthropic-version": "2023-06-01"}

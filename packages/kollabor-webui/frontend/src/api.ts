@@ -288,6 +288,8 @@ export type Profile = {
   name: string;
   /** Engine default or auto-detected profile; hidden from the added Providers list. */
   is_builtin?: boolean;
+  /** True when the engine has credentials configured; never contains the key. */
+  api_key_set?: boolean;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -1962,7 +1964,7 @@ export class EngineApi {
   }
 
   checkProvider(body: ProfileWrite) {
-    return this.json<{ success: boolean; message: string; models: string[] }>("/profiles/check", {
+    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string }>("/profiles/check", {
       method: "POST",
       body: JSON.stringify(body),
     });

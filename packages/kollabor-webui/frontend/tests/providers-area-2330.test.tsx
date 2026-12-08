@@ -14,7 +14,7 @@ vi.mock("@/components/ui/hover-help", () => ({
 
 const profiles = [
   { name: "Codex", provider: "acp", model: "", acp_adapter: "codex-acp", env_keys: ["CODEX_HOME"] },
-  { name: "Anthropic API", provider: "anthropic", model: "claude-sonnet-5-5" },
+  { name: "Anthropic API", provider: "anthropic", model: "claude-sonnet-5-5", api_key_set: true },
   { name: "Local Models", provider: "openai-compatible", model: "qwen3-32b", base_url: "http://localhost:1234/v1" },
 ];
 const loadouts = [

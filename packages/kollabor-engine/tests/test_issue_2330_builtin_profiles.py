@@ -128,7 +128,12 @@ async def test_profiles_report_credential_presence_without_returning_the_key(mon
 async def test_missing_builtin_acp_adapter_returns_its_install_command(monkeypatch):
     import kollabor_engine.routes.profiles as routes
 
-    monkeypatch.setattr("shutil.which", lambda _command: None)
+    from kollabor.llm.acp_bridge import ACPError, ACPRunner
+
+    async def missing_adapter(_runner):
+        raise ACPError("ACP adapter executable not found: codex-acp")
+
+    monkeypatch.setattr(ACPRunner, "start", missing_adapter)
     result = await routes.check_provider(routes.CreateProfileRequest(
         name="Codex",
         provider="acp",

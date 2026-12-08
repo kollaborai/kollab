@@ -41,6 +41,11 @@ const DEFAULTS: Record<string, string> = {
   openai: "OpenAI API", openai_responses: "ChatGPT", openrouter: "OpenRouter", gemini: "Gemini API",
   azure: "Azure OpenAI", custom: "Local Models",
 };
+const HARNESS_CHOICES: Array<ProviderChoice | (typeof NOT_BUILT)[number]> = [
+  ...CHOICES.filter((item) => item.kind === "harness" && item.id !== "acp"),
+  ...NOT_BUILT,
+  ...CHOICES.filter((item) => item.kind === "harness" && item.id === "acp"),
+];
 const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function AddProviderDialog({
@@ -73,10 +78,14 @@ export function AddProviderDialog({
   const [oauthContext, setOauthContext] = useState<Record<string, unknown>>({});
   const [modelCount, setModelCount] = useState<number | null>(null);
   const [checkedConnection, setCheckedConnection] = useState(false);
+  const [commandError, setCommandError] = useState("");
+  const [installCommand, setInstallCommand] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const connectionResultRef = useRef<HTMLParagraphElement | null>(null);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
+  const modelInputRef = useRef<HTMLInputElement | null>(null);
   const choice = CHOICES.find((item) => item.id === choiceId) ?? CHOICES[3];
   const editing = Boolean(profile);
   const duplicate = useMemo(() => profiles.some((item) =>
@@ -110,6 +119,8 @@ export function AddProviderDialog({
     setOauthContext({});
     setModelCount(null);
     setCheckedConnection(false);
+    setCommandError("");
+    setInstallCommand("");
     setError("");
     setStatus("");
   }, [open, profile, initialStep]);
@@ -130,6 +141,13 @@ export function AddProviderDialog({
   useEffect(() => {
     if (status || error) connectionResultRef.current?.scrollIntoView({ block: "nearest" });
   }, [status, error, modelCount]);
+
+  useEffect(() => {
+    if (modelCount === 0 && (choice.kind === "key" || choice.kind === "custom")) {
+      modelInputRef.current?.scrollIntoView({ block: "nearest" });
+      modelInputRef.current?.focus();
+    }
+  }, [choice.kind, discoveredModels.length, modelCount]);
 
   const close = (next: boolean) => {
     if (!next && flowId) {
@@ -162,7 +180,7 @@ export function AddProviderDialog({
     if (!validateName()) { setStep("name"); return null; }
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
     if (choice.kind === "key" && !editing && !apiKey.trim()) { setError("Enter an API key."); return null; }
-    const executable = command.trim() || choice.adapter || "";
+    const executable = command.trim();
     if (choice.kind === "harness" && !executable) { setError("Enter an ACP command."); return null; }
     setBusy(true); setError("");
     try {
@@ -237,10 +255,17 @@ export function AddProviderDialog({
     finally { setBusy(false); }
   };
   const checkConnection = async () => {
+    const executable = command.trim();
+    if (choice.kind === "harness" && !executable) {
+      setCommandError("Enter an ACP command.");
+      commandInputRef.current?.focus();
+      return;
+    }
     try {
       setCheckedConnection(false);
+      setCommandError("");
+      setInstallCommand("");
       setBusy(true); setError(""); setStatus("");
-      const executable = command.trim() || choice.adapter || "";
       const commandParts = [executable, ...args.trim().split(/\s+/).filter(Boolean)];
       const environmentValues = Object.fromEntries(environmentRows.flatMap(({ name: key, value }) =>
         key.trim() && value ? [[key.trim(), value]] : [],
@@ -253,13 +278,14 @@ export function AddProviderDialog({
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
       };
       const result = await api.checkProvider(checkBody);
+      setInstallCommand(result.install_command ?? "");
       const models = result.models ?? [];
       setDiscoveredModels(models);
-      setModelCount(models.length);
+      setModelCount(choice.kind === "harness" ? null : models.length);
       setCheckedConnection(result.success);
       setStatus(result.success ? result.message : "");
       if (!result.success) setError(result.message || "Connection failed.");
-      else if (!model.trim() && models[0]) setModel(models[0]);
+      else if (choice.kind !== "harness" && !model.trim() && models[0]) setModel(models[0]);
     } catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   };
@@ -278,14 +304,14 @@ export function AddProviderDialog({
       </DialogHeader>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
         {step === "provider" ? <div className="space-y-5">
-          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind === "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { setChoiceId(item.id); setCommand(item.adapter ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}{NOT_BUILT.map((item) => <button type="button" key={item.label} disabled className="cursor-not-allowed rounded-lg bg-muted/50 p-3 text-left opacity-60"><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span></button>)}</div></section>
+          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => "id" in item ? <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { setChoiceId(item.id); setCommand(item.adapter ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button> : <button type="button" key={item.label} disabled className="cursor-not-allowed rounded-lg bg-muted/50 p-3 text-left opacity-60"><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span></button>)}</div></section>
           <section><h3 className="text-sm font-semibold">Direct Connections</h3><p className="text-muted-foreground mt-1 text-xs">Kollab runs the model itself on its own engine, with its own tools, hooks and agents.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => setChoiceId(item.id)} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div><div aria-disabled="true" className="bg-muted/50 mt-2 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2"><span className="text-sm text-muted-foreground">More API providers: Groq, DeepSeek, Mistral, xAI, Together...</span><span className="shrink-0 text-xs text-muted-foreground">Not built yet</span></div></section>
         </div> : null}
         {step === "name" ? <div className="w-full space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{choice.label}</span><span className="text-muted-foreground">{choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><div className="w-full space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">Id</Label><Input id="provider-id" aria-label="Id" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}
         {step === "connect" ? <div className="w-full space-y-4">
           <div><h3 className="font-semibold">{name || choice.label}</h3><p className="text-xs text-muted-foreground">{choice.connectionDescription}</p></div>
           {choice.kind === "harness" ? <>
-            <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input id="provider-command" aria-label="Command" className="pointer-coarse:min-h-11" value={command || choice.adapter || ""} onChange={(event) => setCommand(event.target.value)} /></div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" className="pointer-coarse:min-h-11" value={args} onChange={(event) => setArgs(event.target.value)} placeholder="None" /></div></div>
+            <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input ref={commandInputRef} id="provider-command" aria-label="Command" aria-invalid={Boolean(commandError)} className="pointer-coarse:min-h-11" value={command} onChange={(event) => { setCommand(event.target.value); setCommandError(""); }} />{commandError ? <p role="alert" className="text-sm text-destructive">{commandError}</p> : null}</div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" className="pointer-coarse:min-h-11" value={args} onChange={(event) => setArgs(event.target.value)} placeholder="None" /></div></div>
             <div className="w-full space-y-2"><Label>Environment Variables</Label>{environmentRows.map((row, index) => <div key={`${row.name}-${index}`} className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"><Input aria-label={`Environment name ${index + 1}`} className="pointer-coarse:min-h-11" value={row.name} placeholder="Name" readOnly={row.saved} onChange={(event) => setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, name: event.target.value } : item))} /><Input aria-label={`Environment value ${index + 1}`} className="pointer-coarse:min-h-11" type="password" autoComplete="new-password" value={row.value} placeholder={row.saved ? "••••••••" : "Value"} onChange={(event) => { setEnvironmentChanged(true); setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, value: event.target.value } : item)); }} /><Button type="button" variant="ghost" size="sm" aria-label={`Remove environment variable ${index + 1}`} onClick={() => { setEnvironmentChanged(true); if (row.saved) setEnvironmentRemoved((removed) => [...removed, row.name]); setEnvironmentRows((rows) => rows.filter((_, rowIndex) => rowIndex !== index)); }}>Remove</Button></div>)}<Button type="button" variant="secondary" size="sm" onClick={() => { setEnvironmentChanged(true); setEnvironmentRows((rows) => [...rows, { name: "", value: "" }]); }}>Add Variable</Button><p className="text-xs text-muted-foreground">Leave blank to keep the saved values. Values stay on this computer and are never shown again after saving.</p></div>
           </> : choice.kind === "signin" ? <div className="rounded-lg bg-muted/50 p-4"><p className="mb-3 text-sm">Sign in with the ChatGPT account whose plan you want Kollab to use. A browser tab opens; come back here when it says you are done.</p><Button className="pointer-coarse:min-h-11" onClick={() => void startSignIn()} disabled={busy || Boolean(flowId)}>{flowId ? "Waiting for Sign-In" : "Sign In With ChatGPT"}</Button>{oauthContext.user_code ? <p className="mt-2 font-mono text-sm">{String(oauthContext.user_code)}</p> : null}{status ? <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p> : null}{typeof oauthContext.verification_url === "string" ? <a className="block text-sm underline" href={oauthContext.verification_url} target="_blank" rel="noreferrer">Open Sign-In Page</a> : null}</div> : <>
           {choice.kind === "custom" ? <div className="w-full space-y-1"><Label>API Format</Label><div role="group" aria-label="API Format" className="flex gap-4">{(["openai", "anthropic"] as const).map((format) => <button type="button" aria-pressed={apiFormat === format} key={format} onClick={() => setApiFormat(format)} className={`min-h-11 px-2 text-sm pointer-coarse:min-w-11 ${apiFormat === format ? "border-b-2 border-highlight" : "text-muted-foreground"}`}>{format === "openai" ? "OpenAI Format" : "Anthropic Format"}</button>)}</div><p className="text-xs text-muted-foreground">{apiFormat === "openai" ? "OpenAI Format covers LM Studio, Ollama, vLLM and most local servers." : "Anthropic Format works with Anthropic-compatible APIs."}</p></div> : null}
@@ -295,7 +321,8 @@ export function AddProviderDialog({
           {modelCount !== null && !error ? <p ref={connectionResultRef} role="status" className="flex items-center gap-1 text-sm text-highlight"><TickCircleFilled aria-hidden="true" className="size-4" />Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
           {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
           {error ? <p ref={connectionResultRef} role="alert" className="text-sm text-destructive">{error}</p> : null}
-          {(choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 ? <div className="w-full space-y-1"><Label htmlFor="provider-model">Model</Label><Input id="provider-model" aria-label="Model" className="pointer-coarse:min-h-11" value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model name" />{checkedConnection ? <p className="text-muted-foreground text-xs">No models found. Enter a model name to continue.</p> : null}</div> : null}
+          {installCommand ? <div aria-label="Install Command" className="space-y-2 rounded-lg bg-muted/50 p-3"><h3 className="text-sm font-semibold">Install Command</h3><p className="text-xs text-muted-foreground">Shown when the command is not found on this computer.</p><div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div></div> : null}
+          {(choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 ? <div className="w-full space-y-1"><Label htmlFor="provider-model">Model</Label><Input ref={modelInputRef} id="provider-model" aria-label="Model" className="pointer-coarse:min-h-11" value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model name" />{checkedConnection ? <p className="text-muted-foreground text-xs">No models found. Enter a model name to continue.</p> : null}</div> : null}
           {discoveredModels.length ? <div className="space-y-2" aria-label="Discovered Models">
             <div className="flex items-center gap-3"><Input aria-label="Search models" className="pointer-coarse:min-h-11" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models" /><div className="flex shrink-0 gap-3"><Button type="button" size="sm" variant="ghost" disabled>All On</Button><Button type="button" size="sm" variant="ghost" disabled>All Off</Button></div></div>
             <div data-model-catalog className="max-h-64 overflow-y-auto rounded-lg bg-background/60 px-3 max-sm:max-h-none max-sm:overflow-visible">{discoveredModels.filter((item) => item.toLocaleLowerCase().includes(modelSearch.trim().toLocaleLowerCase())).map((item) => <div key={item} data-model-row className="flex min-h-8 items-center justify-between gap-3 border-b last:border-b-0"><span className="truncate font-mono text-sm">{item}</span><Switch aria-label={`Model visibility unavailable ${item}`} checked disabled onCheckedChange={() => {}} /></div>)}</div>
@@ -307,7 +334,7 @@ export function AddProviderDialog({
       <DialogFooter className="shrink-0 flex-col-reverse items-stretch justify-between gap-2 border-t bg-muted/30 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
         <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
-          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in")} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
+          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>
   </Dialog>;
