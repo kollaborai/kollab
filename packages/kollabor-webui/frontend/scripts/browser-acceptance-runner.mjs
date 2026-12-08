@@ -11,6 +11,7 @@ export const browserSuites = Object.freeze([
   { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
   { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
   { name: "prompts-overlay", script: "tests/acceptance/prompts-overlay-2360.browser.mjs" },
+  { name: "trajectory-records", script: "tests/trajectory-view-2054-browser-acceptance.mjs" },
   { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
   { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
   { name: "plugins", script: "tests/acceptance/plugins.browser.mjs" },

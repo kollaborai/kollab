@@ -20,7 +20,7 @@ def _setup(tmp_path, shared, target_provider="openai", same_profile=False):
     path = tmp_path / "config.json"
     original = b'{"active_profile":"primary","profiles":{"backup":{"model":"saved"}}}\n'
     path.write_bytes(original)
-    config = _Config({"plugins.model_fallback.loadout": "recovery"})
+    config = _Config({"kollabor.llm.jobs": {"default": {"fallback": "recovery"}}})
     # Use the actual manager's accessors without startup discovery or user state.
     profiles = object.__new__(ProfileManager)
     profiles._profiles = {

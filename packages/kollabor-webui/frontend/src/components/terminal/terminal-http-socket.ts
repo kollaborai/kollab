@@ -20,10 +20,11 @@ const OPEN = 1;
 const CLOSING = 2;
 const CLOSED = 3;
 
-async function readJson<T>(path: string, method: string, sessionId: string, body?: unknown): Promise<T> {
+async function readJson<T>(path: string, method: string, sessionId: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await codeFetch(path, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(signal ? { signal } : {}),
   }, { sessionId, root: "" });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: { message?: unknown }; detail?: unknown } | null;
@@ -46,6 +47,7 @@ export class TerminalHttpSocket implements TerminalSocket {
   private flushPromise: Promise<void> | null = null;
   private closed = false;
   private failed = false;
+  private pollController: AbortController | null = null;
 
   constructor(private readonly sessionId: string) {
     void this.start();
@@ -64,8 +66,9 @@ export class TerminalHttpSocket implements TerminalSocket {
   }
 
   close(code = 1000): void {
-    if (this.closed) return;
+    if (this.closed || this.readyState >= CLOSING) return;
     this.readyState = CLOSING;
+    this.pollController?.abort();
     void this.finish(code);
   }
 
@@ -82,8 +85,8 @@ export class TerminalHttpSocket implements TerminalSocket {
       }
       this.readyState = OPEN;
       this.onopen?.(new Event("open"));
-      void this.flush();
-      void this.poll();
+      await this.flush();
+      if (!this.closed && !this.failed && this.readyState < CLOSING) void this.poll();
     } catch {
       this.fail();
     }
@@ -108,16 +111,19 @@ export class TerminalHttpSocket implements TerminalSocket {
   }
 
   private async poll(): Promise<void> {
-    while (!this.closed && !this.failed && this.link) {
+    const controller = new AbortController();
+    this.pollController = controller;
+    while (!this.closed && !this.failed && this.readyState < CLOSING && this.link) {
       try {
-        const response = await readJson<PollResponse>(`/terminal/links/${encodeURIComponent(this.link)}/poll`, "POST", this.sessionId, { ack: this.ack });
+        const response = await readJson<PollResponse>(`/terminal/links/${encodeURIComponent(this.link)}/poll`, "POST", this.sessionId, { ack: this.ack }, controller.signal);
         if (typeof response.ack === "number" && Number.isSafeInteger(response.ack)) this.ack = response.ack;
         this.deliver(response);
       } catch {
-        if (!this.closed) this.fail();
+        if (!this.closed && !controller.signal.aborted) this.fail();
         return;
       }
     }
+    if (this.pollController === controller) this.pollController = null;
   }
 
   /** Hands the answer's messages to the hook. `closed` is the bridge saying what a WebSocket says by closing. */
@@ -149,6 +155,7 @@ export class TerminalHttpSocket implements TerminalSocket {
   private fail(): void {
     if (this.failed || this.closed) return;
     this.failed = true;
+    this.pollController?.abort();
     this.readyState = CLOSING;
     this.onerror?.(new Event("error"));
     this.closed = true;
@@ -173,5 +180,6 @@ export function createTerminalSocket(url: string, sessionId: string): TerminalSo
   const direct = /^wss?:\/\//i.test(url) && !new URL(url).pathname.startsWith("/engine/");
   const tunneled = typeof window !== "undefined" &&
     (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ === true;
-  return direct || tunneled ? new WebSocket(url) : new TerminalHttpSocket(sessionId);
+  const socketConstructor = typeof window !== "undefined" ? window.WebSocket : WebSocket;
+  return direct || tunneled ? new socketConstructor(url) : new TerminalHttpSocket(sessionId);
 }
