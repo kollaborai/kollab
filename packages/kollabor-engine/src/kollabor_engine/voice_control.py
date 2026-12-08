@@ -978,7 +978,9 @@ class VoiceControl:
                     raw = raw or reply  # no token events: the whole reply arrives here
                     async for item in say(final=True):
                         yield item
-                    await self._final_response(binding, generation, turn_id, reply, said)
+                    await self._final_response(
+                        binding, generation, turn_id, partial_id, revision + 1, reply, said
+                    )
                     raw, consumed, revision, partial_id = "", 0, 0, str(uuid4())
                 elif kind == "tool_start":
                     # A reply's display message comes before its tools: none is
@@ -1017,7 +1019,13 @@ class VoiceControl:
                         yield {"text": line, "stop": True} if stop else {"text": line}
                     if event.get("end_turn") is True:
                         await self._final_response(
-                            binding, generation, turn_id, line, said
+                            binding,
+                            generation,
+                            turn_id,
+                            partial_id,
+                            revision + 1,
+                            line,
+                            said,
                         )
                         completed = True
                         yield {"done": True, "turn_id": turn_id}
@@ -1058,7 +1066,15 @@ class VoiceControl:
                     if raw:  # its shown reply had no turn id (an ACP agent's): say the rest now
                         async for item in say(final=True):
                             yield item
-                        await self._final_response(binding, generation, turn_id, raw, said)
+                        await self._final_response(
+                            binding,
+                            generation,
+                            turn_id,
+                            partial_id,
+                            revision + 1,
+                            raw,
+                            said,
+                        )
                     completed = True
                     yield {"done": True, "turn_id": turn_id}
                     return
@@ -1147,6 +1163,8 @@ class VoiceControl:
         binding: VoiceSessionBinding,
         generation: int,
         turn_id: str,
+        transcript_id: str,
+        revision: int,
         raw: str,
         said: list[str],
     ) -> None:
@@ -1157,12 +1175,12 @@ class VoiceControl:
         if not display.strip() or display.strip() == ".":
             return  # voice rules: a lone period is a silent reply
         snap = VoiceTranscriptSnapshot(
-            transcript_id=str(uuid4()),
+            transcript_id=transcript_id,
             voice_session_id=binding.voice_session_id,
             turn_id=turn_id,
             generation=generation,
             speaker="assistant",
-            revision=1,
+            revision=revision,
             final=True,
             display_text=display,
             spoken_text=spoken,
@@ -1175,7 +1193,7 @@ class VoiceControl:
             generation,
             turn_id,
             snap.transcript_id,
-            1,
+            revision,
             True,
             display,
             decision.transcript.spoken_text,

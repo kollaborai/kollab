@@ -113,6 +113,30 @@ test("cursor reset clears incomplete transcript chunks", () => {
   assert.deepEqual(s.lines, []);
 });
 
+test("changing voice sessions discards incomplete transcript chunks", () => {
+  let s = reduceVoiceEvent(initialRoomState, ev("voice.transcript", {
+    turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+    final: true, chunk_index: 0, chunk_count: 2, display_text_chunk: "stale ",
+  }));
+  const nextSession = {
+    ...ev("voice.transcript", {
+      turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+      final: true, chunk_index: 0, chunk_count: 2, display_text_chunk: "fresh ",
+    }),
+    voice_session_id: "v2",
+  } as never;
+  s = reduceVoiceEvent(s, nextSession);
+  const nextChunk = {
+    ...ev("voice.transcript", {
+      turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
+      final: true, chunk_index: 1, chunk_count: 2, display_text_chunk: "text",
+    }),
+    voice_session_id: "v2",
+  } as never;
+  s = reduceVoiceEvent(s, nextChunk);
+  assert.deepEqual(s.lines.map((line) => line.text), ["fresh text"]);
+});
+
 test("a speech error shows on the status and leaves the reply's text", () => {
   let s = reduceVoiceEvent(
     initialRoomState,
