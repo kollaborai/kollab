@@ -106,6 +106,8 @@ ruleset='{
       "do_not_enforce_on_create": false,
       "required_status_checks": [
         {"context": "ci/tests", "integration_id": 15368},
+        {"context": "ci/agent-shell-sandbox-linux", "integration_id": 15368},
+        {"context": "ci/agent-shell-sandbox-macos", "integration_id": 15368},
         {"context": "ci/standards-check", "integration_id": 15368},
         {"context": "ci/security-scan", "integration_id": 15368}
       ]
@@ -171,4 +173,4 @@ fi
 # Automatic arming is disabled. Leave the separate auto-merge setting untouched.
 gh api "repos/$repo" --method PATCH -F allow_merge_commit=true >/dev/null
 
-echo "Ruleset applied. One code-owner approval and required checks: ci/tests, ci/standards-check, ci/security-scan"
+echo "Ruleset applied. One code-owner approval and required checks: ci/tests, ci/agent-shell-sandbox-linux, ci/agent-shell-sandbox-macos, ci/standards-check, ci/security-scan"

@@ -233,8 +233,14 @@ checks green, and all review conversations resolved. After the bootstrap above,
 the `main` ruleset requires one approving code-owner review, dismisses stale
 approvals on push, does not require approval from someone other than the last
 pusher, and enforces strict current-base status, resolved threads, and only the
-`merge` method. Its required checks are `ci/tests`, `ci/standards-check`, and
-`ci/security-scan`. The
+`merge` method. Its required checks are `ci/tests`, both
+`ci/agent-shell-sandbox-linux` and `ci/agent-shell-sandbox-macos`,
+`ci/standards-check`, and `ci/security-scan`. Reviewers must verify every
+changed platform with a successful run. If that platform cannot be run, the
+review cannot pass until a
+maintainer or human reviewer supplies that platform's runtime evidence; a
+platform left unverified cannot receive a PASS.
+The
 `kollaborai` owner readback showed an empty bypass list and
 `current_user_can_bypass=never`. Repository auto-merge is off. Run
 `.github/scripts/setup-branch-protection.sh --check` with an identity that has
@@ -334,8 +340,9 @@ git commit -m "feat(webui): copy a profile and pin its reasoning effort"
 
 ## CI gates
 
-Required checks: `ci/tests`, `ci/standards-check`, `ci/security-scan`. Merge
-also requires the branch to be up to date with `main` and all PR
+Required checks: `ci/tests`, `ci/agent-shell-sandbox-linux`,
+`ci/agent-shell-sandbox-macos`, `ci/standards-check`, and `ci/security-scan`.
+Merge also requires the branch to be up to date with `main` and all PR
 conversations resolved.
 
 Desktop Mac/Linux builds (the `binaries` and `desktop` workflows) run only on

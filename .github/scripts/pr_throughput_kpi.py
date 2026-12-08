@@ -46,7 +46,13 @@ DEFAULT_WINDOWS = (1, 8, 24)
 DEFAULT_STALE_DAYS = 5
 DEFAULT_MAX_PAGES = 10
 # Must match the required status checks of the main branch ruleset.
-REQUIRED_CHECKS = ("ci/tests", "ci/standards-check", "ci/security-scan")
+REQUIRED_CHECKS = (
+    "ci/tests",
+    "ci/agent-shell-sandbox-linux",
+    "ci/agent-shell-sandbox-macos",
+    "ci/standards-check",
+    "ci/security-scan",
+)
 PER_PAGE = 100
 # Bound detail-list pagination too; hitting the cap is an error, never a partial KPI.
 PAGINATION_MAX_PAGES = 50

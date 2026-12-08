@@ -227,6 +227,9 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform ${{ matrix.platform }} --source dist/bin/kollab-${{ matrix.binary_platform }}
 
+      - name: Run agent shell commands through the staged macOS runtime
+        run: python scripts/desktop_agent_shell_smoke.py "$KOLLAB_APP_RUNTIME"
+
       - name: Build unsigned desktop app
         if: env.APPLE_SIGNING_MODE == 'unsigned'
         working-directory: desktop
@@ -384,7 +387,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
             libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf \
-            xvfb xauth dbus-x11 xdotool
+            xvfb xauth dbus-x11 xdotool bubblewrap zsh
 
       - name: Install uv (desktop_release.py stages the runtime with uvx)
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -400,6 +403,9 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform linux-x86_64 --source dist/bin/kollab-linux-x86_64
+
+      - name: Run agent shell commands through the staged Linux runtime
+        run: python scripts/desktop_agent_shell_smoke.py dist/bin/kollab-linux-x86_64
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:

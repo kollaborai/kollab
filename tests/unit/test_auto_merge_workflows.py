@@ -347,6 +347,8 @@ def test_branch_protection_setup_does_not_change_auto_merge_setting(tmp_path, ex
     assert checks["parameters"]["strict_required_status_checks_policy"] is True
     assert checks["parameters"]["required_status_checks"] == [
         {"context": "ci/tests", "integration_id": 15368},
+        {"context": "ci/agent-shell-sandbox-linux", "integration_id": 15368},
+        {"context": "ci/agent-shell-sandbox-macos", "integration_id": 15368},
         {"context": "ci/standards-check", "integration_id": 15368},
         {"context": "ci/security-scan", "integration_id": 15368},
     ]

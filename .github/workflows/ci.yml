@@ -99,6 +99,8 @@ jobs:
           shard_count = int(sys.argv[2])
           for path in sys.stdin.buffer:
               path = path.rstrip(b"\n")
+              if path == b"tests/unit/test_issue_1037_agent_shell_os_sandbox.py":
+                  continue
               if path in SLOW_FILES:
                   continue
               digest = hashlib.sha256(b"kollab-ci-tests:" + path).digest()
@@ -154,6 +156,58 @@ jobs:
             -m "not quarantine" \
             --deselect=tests/unit/test_hub_email_bridge.py::test_disconnect_ends_a_poll_blocked_in_idle \
             --deselect=tests/unit/test_relay_build_allowlist.py::test_packaged_relay_imports_and_help_from_allowlist_alone || [ "$?" -eq 5 ]
+
+  # agent_shell_sandbox: retain separate required checks for Linux and macOS.
+  agent_shell_sandbox_linux:
+    name: ci/agent-shell-sandbox-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install sandbox and shell dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap zsh
+          bwrap --unshare-user --ro-bind / / true
+
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install workspace
+        run: uv sync --all-packages --extra dev
+
+      - name: Run sandbox tests under bash, zsh, and sh
+        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine"
+
+  agent_shell_sandbox_macos:
+    name: ci/agent-shell-sandbox-macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: zsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install workspace
+        run: uv sync --all-packages --extra dev
+
+      - name: Run Seatbelt sandbox tests under zsh, bash, and sh
+        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine"
 
   # The network-membership revocation tests run minutes each (one is ~140s on
   # a runner); hashed into shards they made whichever shard drew them the
