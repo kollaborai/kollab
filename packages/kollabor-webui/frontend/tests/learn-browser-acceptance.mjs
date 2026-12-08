@@ -683,8 +683,8 @@ async function main() {
     await manageProfiles.click();
     const providersArea = shell.page.getByRole("tabpanel", { name: "Providers", exact: true });
     await providersArea.waitFor({ state: "visible" });
-    await providersArea.getByRole("heading", { name: "Profiles", exact: true }).waitFor({ state: "visible" });
-    await providersArea.getByText("default", { exact: true }).waitFor({ state: "visible" });
+    await providersArea.locator("h2").filter({ hasText: "Profiles" }).waitFor({ state: "visible" });
+    await providersArea.getByTestId("profile-job-row").getByText("default", { exact: true }).waitFor({ state: "visible" });
 
     await shell.page.getByRole("button", { name: "Agents", exact: true }).first().click();
     const agentLibrary = shell.page.getByRole("dialog", { name: "Agents", exact: true });
