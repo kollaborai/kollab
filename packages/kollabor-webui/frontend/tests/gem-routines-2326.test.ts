@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MODE_OF, ROUTINES, ROUTINE_MODES, pickRoutine, routineSpan } from "../src/components/gems/gem-routines";
+import { MODE_OF, ROUTINES, ROUTINE_MODES, pickRoutine, rotate, routineSpan } from "../src/components/gems/gem-routines";
 
 /** A seeded stand-in for Math.random, so the counts below are the same every run. */
 function seeded(seed: number) {
@@ -99,5 +99,80 @@ describe("the laptop's typing hands (#2326)", () => {
     expect(count(drawKeyHands, { keyHands: false })).toBe(0);
     // Two laptops (Super Mode): only the faced one gets hands.
     expect(count(drawKeyHands, { dual: 1 })).toBe(2);
+  });
+});
+
+describe("the engine's routine clock (#2326)", () => {
+  const fresh = () => ({ mode: null as null | "busy" | "done", index: 0, since: 0, until: 0 });
+  const rolls = (...r: number[]) => () => r.shift() ?? 0;
+
+  it("keeps a routine for its whole span, then moves on to another", () => {
+    const rt = fresh();
+    expect(rotate(rt, "busy", 0, 0, { random: rolls(0.2, 0) })).toBe(true);
+    const first = rt.index;
+    expect(rt.until).toBeGreaterThan(0);
+    expect(rotate(rt, "busy", rt.until - 0.01, 0, { random: rolls(0.7, 0) })).toBe(false);
+    expect(rt.index).toBe(first);
+    expect(rotate(rt, "busy", rt.until, 0, { random: rolls(0.7, 0) })).toBe(true);
+    expect(rt.index).not.toBe(first);
+  });
+
+  it("holds Super Mode for its full loop even on the shortest rotation roll", () => {
+    const superIndex = ROUTINES.busy.findIndex((r) => r.id === "super-mode");
+    let roll = 0;
+    while (pickRoutine("busy", -1, () => roll) !== superIndex) roll += 0.001;
+    const rt = fresh();
+    rotate(rt, "busy", 0, 0, { random: rolls(roll, 0) });
+    expect(rt.index).toBe(superIndex);
+    expect(rotate(rt, "busy", 9.9, 0, { random: rolls(0.5, 0) })).toBe(false);
+    expect(rt.index).toBe(superIndex);
+  });
+
+  it("plays one routine per celebration: done waits for the next celebration, not a clock", () => {
+    const rt = fresh();
+    expect(rotate(rt, "done", 0, 0, { random: rolls(0.3) })).toBe(true);
+    const first = rt.index;
+    expect(rotate(rt, "done", 1e6, 0, { random: rolls(0.9) })).toBe(false);
+    expect(rt.index).toBe(first);
+    expect(rotate(rt, "done", 1e6, 1e6, { random: rolls(0.9) })).toBe(true);
+  });
+
+  it("drops a routine that draws hands as soon as the gem's hands are full", () => {
+    const withHands = ROUTINES.busy.findIndex((r) => r.hands);
+    const rt = { mode: "busy" as const, index: withHands, since: 0, until: 100 };
+    expect(rotate(rt, "busy", 1, 0, { handsFull: true, random: rolls(0.5, 0) })).toBe(true);
+    expect(ROUTINES.busy[rt.index].hands).toBeFalsy();
+  });
+});
+
+describe("hands taken by a tool (#2326)", () => {
+  it("counts a tool still leaving, so a new routine adds no hands on top of it", async () => {
+    const { handsTaken } = await import("../src/components/gems/gem-props");
+    expect(handsTaken({ activity: "messaging", prev: "idle" }, 5)).toBe(true);
+    expect(handsTaken({ activity: "typing", prev: "messaging" }, 0.1)).toBe(true);
+    expect(handsTaken({ activity: "typing", prev: "messaging" }, 0.5)).toBe(false);
+    expect(handsTaken({ activity: "typing", prev: "idle" }, 0.1)).toBe(false);
+  });
+});
+
+describe("Super Mode's second laptop (#2326)", () => {
+  it("slides in beside the laptop already there, which stays solid", async () => {
+    const { drawProps } = await import("../src/components/gems/gem-props");
+    const alphas: number[] = [];
+    const ctx = new Proxy({ globalAlpha: 1 } as Record<string | symbol, unknown>, {
+      get: (s, k) => (k in s ? s[k] : () => ({ addColorStop() {} })),
+      set: (s, k, v) => {
+        if (k === "globalAlpha") alphas.push(v as number);
+        s[k] = v;
+        return true;
+      },
+    });
+    const peak = (dual: number) => {
+      alphas.length = 0;
+      drawProps({ ctx, t: 5, since: 2, seed: 1, box: { x: 0, y: 0, s: 120 }, rgb: [120, 80, 200], desk: 1, deskSide: 1, dual, activity: "typing", still: false } as never);
+      return Math.max(...alphas);
+    };
+    expect(peak(0.019)).toBeCloseTo(1);
+    expect(peak(0.021)).toBeCloseTo(1);
   });
 });
