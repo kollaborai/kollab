@@ -132,6 +132,21 @@ def _explicit_frontend_dir() -> Path | None:
     return _validate_frontend_dir(Path(selected))
 
 
+def _assistant_static_dir() -> Path | None:
+    """Return the selected app, or the normal source/installed build."""
+
+    selected = _explicit_frontend_dir()
+    if selected is not None:
+        return selected
+
+    # An editable checkout can also contain an older packaged bundle. Its
+    # freshly built source output is the implementation being developed.
+    for directory in (SOURCE_ASSISTANT_STATIC_DIR, ASSISTANT_STATIC_DIR):
+        if (directory / "index.html").is_file():
+            return directory
+    return None
+
+
 def _safe_asset(root: Path, asset_path: str) -> Path | None:
     """The file ``asset_path`` names below ``root``, or None.
 
