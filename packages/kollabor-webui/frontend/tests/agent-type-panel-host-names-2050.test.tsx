@@ -107,6 +107,6 @@ describe("Agent Type names in Settings (#2050)", () => {
 
     const applyToAll = [...document.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.trim().startsWith("Apply To All 1 Agent"));
-    expect(applyToAll?.textContent?.trim()).toBe("Apply To All 1 Agent");
+    expect(applyToAll?.querySelector("span")?.textContent?.trim()).toBe("Apply To All 1 Agent");
   });
 });
