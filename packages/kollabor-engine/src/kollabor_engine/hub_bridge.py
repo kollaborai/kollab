@@ -488,7 +488,10 @@ class HubBridge:
         import uuid
 
         # The recipient wakes for a message to its identity: find its record as query_socket does (#556).
-        agent_data = self.get_agent(target_agent_id) or self._fresh_agent(target_agent_id)
+        agent_data = await asyncio.to_thread(
+            lambda: self.get_agent(target_agent_id)
+            or self._fresh_agent(target_agent_id)
+        )
         target_identity = agent_data.get("identity", target_agent_id) if agent_data else target_agent_id
 
         resp = await self.query_socket(
