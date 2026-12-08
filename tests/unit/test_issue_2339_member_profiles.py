@@ -1,8 +1,10 @@
 """CLI and OrgLauncher per-member Profile selection (#2339)."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
+import kollabor_ai
 
 from kollabor import cli
 from plugins.hub import rosters
@@ -79,3 +81,42 @@ def test_org_cli_rejects_unknown_member_and_profile(home, monkeypatch, capsys):
             )
         assert result.value.code == 2
         assert expected in capsys.readouterr().err
+
+
+def test_org_cli_accepts_loadout_name(home, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_apply_hub_project_scope_from_config", lambda: None)
+    monkeypatch.setattr(rosters, "get_config_directory", lambda: home / ".kollab")
+
+    class Profiles:
+        active_profile_name = "active"
+
+        def __init__(self, local_folder=None):
+            pass
+
+        def get_profile(self, name):
+            return object() if name == "provider" else None
+
+    class Loadouts:
+        def __init__(self, profile_manager, config=None):
+            pass
+
+        def get(self, name):
+            return SimpleNamespace(provider_profile="provider") if name == "Opus Max" else None
+
+    monkeypatch.setattr(kollabor_ai, "ProfileManager", Profiles)
+    monkeypatch.setattr(kollabor_ai.loadout_manager, "LoadoutManager", Loadouts)
+    forwarded = []
+
+    def launch_org(self, name, **kwargs):
+        forwarded.append((name, kwargs))
+        return SimpleNamespace(started=["campaign-lead"], failed=[], notes=lambda *_: [])
+
+    monkeypatch.setattr(OrgLauncher, "launch_org", launch_org)
+    asyncio.run(
+        cli._handle_cli_hub(
+            ["org", "marketing", "--member-profile", "campaign-lead=Opus Max"]
+        )
+    )
+
+    assert forwarded[0][1]["member_profiles"] == {"campaign-lead": "Opus Max"}
+    assert "launched 1 agent" in capsys.readouterr().out
