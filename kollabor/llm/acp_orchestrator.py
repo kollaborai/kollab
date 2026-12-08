@@ -44,7 +44,7 @@ from .agent_hud import AgentHudEntry, build_hub_note, format_agent_hud
 logger = logging.getLogger(__name__)
 
 _UNEXECUTED_HUB_TASK_TAG = re.compile(
-    r'<task_(checkpoint|complete)\s+id="([^"]+)">(.*?)</task_\1\s*>',
+    r"<task_(checkpoint|complete)\s+id=([\"'])(.*?)\2>(.*?)</task_\1\s*>",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -54,8 +54,8 @@ def _explain_unexecuted_hub_task_tags(text: str) -> str:
 
     def explain(match: re.Match[str]) -> str:
         tool = f"task_{match.group(1).lower()}"
-        task_id = match.group(2)
-        payload = match.group(3).strip()
+        task_id = match.group(3)
+        payload = match.group(4).strip()
         return (
             f"[Hub {tool} markup for task {task_id} was not executed. "
             f"Use the kollab-hub {tool} tool instead; provided content: {payload}]"
