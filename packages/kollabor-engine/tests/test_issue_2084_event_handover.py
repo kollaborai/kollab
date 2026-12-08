@@ -13,13 +13,13 @@ async def test_cancelled_event_wait_preserves_popped_event_in_fifo_order(event_t
     queue = asyncio.Queue()
     event = {"type": event_type, "request_id": "active"}
     following = {"type": "token", "text": "next"}
-    queue.put_nowait(following)
     controller = type("Controller", (), {})()
     controller.cancelled_event = asyncio.Event()
 
     waiting = asyncio.create_task(messages._assistant_next_event(queue, controller))
     await asyncio.sleep(0)
     queue.put_nowait(event)
+    queue.put_nowait(following)
     asyncio.get_running_loop().call_soon(waiting.cancel)
 
     with pytest.raises(asyncio.CancelledError):
