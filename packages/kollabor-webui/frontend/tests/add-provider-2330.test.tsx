@@ -64,11 +64,6 @@ async function fill(label: string, value: string) {
     target.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
-async function chooseModel(model: string) {
-  await click("Model");
-  await click(model);
-}
-
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
@@ -141,7 +136,7 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "Anthropic Two");
     await click("Next");
     await fill("API Key", "secret-key");
-    await fill("Model", "claude-sonnet-5-5");
+    await click("Check Connection");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith({
       name: "Anthropic Two", provider: "anthropic", model: "claude-sonnet-5-5", api_key: "secret-key",
@@ -158,7 +153,7 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.textContent).not.toContain("KOLLAB_ANTHROPIC_API_KEY");
     await fill("Server Address", "https://gateway.example/v1");
     await fill("API Key", "test-anthropic-key");
-    await fill("Model", "claude-sonnet-5-5");
+    await click("Check Connection");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
       name: "Anthropic Local", provider: "anthropic", model: "claude-sonnet-5-5", base_url: "https://gateway.example/v1",
@@ -167,7 +162,7 @@ describe("Add Provider dialog (#2330)", () => {
   });
 
   it("marks a successful connection with the filled status icon", async () => {
-    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
+    api.checkProvider.mockResolvedValue({ success: true, message: "Endpoint is reachable.", models: ["qwen3-32b", "llama-3.3"] });
     await renderDialog();
     await click("Custom Endpoint");
     await click("Next");
@@ -187,7 +182,8 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "New Provider");
     await click("Next");
     await fill("API Key", "test-key");
-    await fill("Model", "gpt-test");
+    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["gpt-test"] });
+    await click("Check Connection");
     await click("Add Provider");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
@@ -230,7 +226,8 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Anthropic Format");
     await fill("Base URL", "http://localhost:1234/v1");
     await fill("API Key", "local-secret");
-    await fill("Model", "qwen3-32b");
+    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b"] });
+    await click("Check Connection");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith({
       name: "Local Models", provider: "anthropic",
@@ -245,14 +242,15 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "Local OpenAI Models");
     await click("Next");
     await fill("Base URL", "http://localhost:8000/v1");
-    await fill("Model", "qwen3-32b");
+    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b"] });
+    await click("Check Connection");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith({
       name: "Local OpenAI Models", provider: "custom", model: "qwen3-32b", base_url: "http://localhost:8000/v1",
     });
   });
 
-  it("checks an unsaved custom endpoint, lets the user select a found model, and saves it", async () => {
+  it("checks an unsaved custom endpoint, chooses the first found model, and saves it", async () => {
     api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
     await renderDialog();
     await click("Custom Endpoint");
@@ -266,7 +264,6 @@ describe("Add Provider dialog (#2330)", () => {
     }));
     expect(api.createProfile).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Connected · 2 models found");
-    await chooseModel("qwen3-32b");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "qwen3-32b" }));
   });
@@ -318,7 +315,7 @@ describe("Add Provider dialog (#2330)", () => {
     const connect = host.querySelector('[data-slot="dialog-content"]')!;
     const labels = [...connect.querySelectorAll("label")].map((label) => label.textContent?.trim());
     expect(labels.indexOf("API Format")).toBeLessThan(labels.indexOf("Base URL"));
-    expect(labels.indexOf("Base URL")).toBeLessThan(labels.indexOf("API Key"));
+    expect(labels.indexOf("Base URL")).toBeLessThan(labels.indexOf("API Key (Optional)"));
   });
 
   it("gives editable fields coarse-pointer height and anchors footer actions to opposite edges", async () => {
@@ -350,7 +347,7 @@ describe("Add Provider dialog (#2330)", () => {
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "my-local-model" }));
   });
 
-  it("uses the shared Select for discovered models and keeps the dialog geometry stable", async () => {
+  it("shows the discovered catalog in the dialog without a model selector", async () => {
     api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
     await renderDialog();
     const dialog = host.querySelector('[data-slot="dialog-content"]');
@@ -358,11 +355,11 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Custom Endpoint");
     await click("Next");
     await click("Next");
-    const nameHeight = dialog?.className;
     await fill("Base URL", "http://localhost:1234/v1");
     await click("Check Connection");
-    expect(host.querySelector('[data-slot="select-trigger"]')).toBeTruthy();
-    expect(dialog?.className).toBe(nameHeight);
+    expect(host.querySelector('[data-model-catalog]')).toBeTruthy();
+    expect(host.querySelector('[aria-label="Model"]')).toBeNull();
+    expect(host.querySelector('[data-slot="dialog-content"]')?.className).toContain("h-[640px]");
   });
 
   it("shows the approved disabled harness and API-provider placeholders", async () => {
@@ -490,7 +487,7 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "New Provider");
     await click("Next");
     await fill("API Key", "secret-key");
-    await fill("Model", "claude-sonnet-5-5");
+    await click("Check Connection");
     await click("Add Provider");
     expect(api.createLoadout).toHaveBeenCalledWith(expect.objectContaining({
       name: "claude-sonnet-5-5", provider_profile: "New Provider", model: "claude-sonnet-5-5",
@@ -541,7 +538,6 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "Anthropic Two");
     await click("Next");
     await fill("API Key", "secret-key");
-    await fill("Model", "claude-sonnet-5-5");
     await click("Check Connection");
     expect(api.checkProvider).toHaveBeenCalledOnce();
     expect(api.createProfile).not.toHaveBeenCalled();

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight2Filled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi, JobName, Jobs, Loadout, LoadoutUpdate, LoadoutWrite, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,6 +21,17 @@ const JOBS: { id: JobName; label: string }[] = [
   { id: "utility", label: "Utility" },
 ];
 const bullets = "••••••••";
+const DEFAULT_SERVER_ADDRESSES: Record<string, string> = {
+  anthropic: "https://api.anthropic.com",
+  openai: "https://api.openai.com/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  gemini: "https://generativelanguage.googleapis.com",
+};
+const serverAddress = (profile: Profile) => {
+  if (profile.base_url) return profile.base_url;
+  const address = DEFAULT_SERVER_ADDRESSES[profile.provider?.toLowerCase() ?? ""];
+  return address ? `Default (${address.replace(/^https:\/\//, "")})` : "Not Set";
+};
 const messageOf = (reason: unknown) => {
   if (!(reason instanceof Error)) return String(reason);
   const detail = (reason as Error & { body?: { detail?: unknown } }).body?.detail;
@@ -74,7 +86,12 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<Profile | null>(null);
   const [providerInitialStep, setProviderInitialStep] = useState<"provider" | "name" | "connect">("provider");
+  const feedbackRef = useRef<HTMLParagraphElement | null>(null);
   const openAddProvider = () => { setEditingProvider(null); setProviderInitialStep("provider"); setProviderDialogOpen(true); onAddProvider?.(); };
+
+  useEffect(() => {
+    if (error || notice) feedbackRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error, notice]);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -243,8 +260,8 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
-      {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
-      {notice ? <p role="status" className="text-sm">{notice}</p> : null}
+      {error ? <p ref={feedbackRef} role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
+      {notice ? <p ref={feedbackRef} role="status" className="text-sm">{notice}</p> : null}
       <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <div className={`min-w-0 flex-col gap-3 ${mobileDetailOpen ? "hidden md:flex" : "flex"}`}>
           <div className="flex items-center justify-between gap-2">
@@ -256,7 +273,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
         </div>
         {selected ? (
           <section className={`bg-muted/50 min-w-0 flex-col overflow-hidden rounded-xl p-4 sm:p-5 max-md:h-[calc(100dvh-3.5rem)] max-md:min-h-0 max-md:rounded-none max-md:bg-background max-md:p-0 ${mobileDetailOpen ? "flex" : "hidden md:flex"}`} aria-label={`${selected.name} Provider Details`}>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto max-md:px-4 max-md:pt-2 max-md:pb-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto max-md:pt-2 max-md:pb-4">
             <div className="-mt-2 md:hidden"><Button type="button" size="sm" variant="ghost" className="min-h-11 px-1" onClick={() => setMobileDetailOpen(false)}>‹ Providers</Button></div>
             <div className="flex items-start justify-between gap-3 md:flex-col md:items-stretch">
               <div className="min-w-0 flex-1">
@@ -274,14 +291,14 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             {isHarness(selected) ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-background/60 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.[0] || selected.acp_adapter || selected.provider}</p></div>
-                <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-background/60 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.slice(1).join(" ") || "—"}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.[0] || selected.acp_adapter || selected.provider}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.command?.slice(1).join(" ") || "—"}</p></div>
                 </div>
                 <div>
                   <h3 className="mb-1 text-xs font-semibold">Environment Variables</h3>
-                  {selected.env_keys?.length ? <div className="bg-background/60 flex flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">
+                  {selected.env_keys?.length ? <div className="bg-input/30 flex flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">
                     {selected.env_keys.map((key) => <span key={key} className="font-mono">{key}<span className="text-muted-foreground px-2">=</span><span className="text-muted-foreground">{bullets}</span></span>)}
-                  </div> : <p className="text-muted-foreground bg-background/60 rounded-lg px-3 py-2 text-sm">None</p>}
+                  </div> : <p className="text-muted-foreground bg-input/30 rounded-lg px-3 py-2 text-sm">None</p>}
                   <Button type="button" size="sm" variant="secondary" className="mt-2 pointer-coarse:min-h-11" onClick={() => { setEditingProvider(selected); setProviderInitialStep("connect"); setProviderDialogOpen(true); }}>Add Variable</Button>
                 </div>
                 <div><h3 className="text-xs font-semibold">Models</h3><p className="text-muted-foreground mt-1 text-sm">The harness lists its own models: {countModels(selected, choices)} found when Kollab last asked it.</p></div>
@@ -290,14 +307,14 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
               <>
                 <div><h3 className="mb-2 text-xs font-semibold">API Format</h3><div role="group" aria-label="API Format" className="flex gap-4">{(["OpenAI Format", "Anthropic Format"] as const).map((format) => { const active = (selected.provider?.toLowerCase().includes("anthropic") ? "Anthropic Format" : "OpenAI Format") === format; return <div key={format} aria-current={active ? "true" : undefined} className={`flex items-center gap-1 border-b-2 px-2 pb-2 text-sm ${active ? "border-highlight font-semibold" : "border-transparent text-muted-foreground"}`}>{format}</div>; })}</div></div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div><h3 className="mb-1 text-xs font-semibold">Base URL</h3><p className="bg-background/60 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.base_url || "Not Set"}</p></div>
-                  <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-background/60 text-muted-foreground rounded-lg px-3 py-2 text-sm">{bullets}</p></div>
+                  <div><h3 className="mb-1 text-xs font-semibold">Base URL</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.base_url || "Not Set"}</p></div>
+                  <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-input/30 text-muted-foreground rounded-lg px-3 py-2 text-sm">{bullets}</p></div>
                 </div>
               </>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><h3 className="mb-1 text-xs font-semibold">Kind</h3><p className="bg-background/60 rounded-lg px-3 py-2 text-sm">{providerLabel(selected)}</p></div>
-                <div><h3 className="mb-1 text-xs font-semibold">Model</h3><p className="bg-background/60 rounded-lg px-3 py-2 font-mono text-sm">{selected.model || "Uses provider model"}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">API Key</h3><p className="bg-input/30 text-muted-foreground rounded-lg px-3 py-2 text-sm">{bullets}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">Server Address</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{serverAddress(selected)}</p></div>
               </div>
             )}
             {!isHarness(selected) ? (() => {
@@ -307,16 +324,17 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
               ].filter(Boolean))];
               const visibleModels = models.filter((model) => model.toLocaleLowerCase().includes(modelSearch.trim().toLocaleLowerCase()));
               return <div className="space-y-2" aria-label="Models">
-                <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => void checkConnection()}>Refresh</Button></div>
-                <Input aria-label="Search models" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder={`Search ${models.length} models`} />
-                {models.length ? <div className="rounded-lg bg-background/60 px-3">{visibleModels.map((model) => <div key={model} data-model-row className="flex min-h-11 items-center justify-between gap-3 border-b last:border-b-0">
-                  <span className="truncate font-mono text-sm">{model}</span><input type="checkbox" aria-label={`Model visibility unavailable ${model}`} disabled readOnly className="size-5 shrink-0" />
+                <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
+                <div className="flex items-center gap-3"><Input aria-label="Search models" className="pointer-coarse:min-h-11" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder={`Search ${models.length} models`} /><div className="flex shrink-0 gap-3"><Button type="button" size="sm" variant="ghost" disabled>All On</Button><Button type="button" size="sm" variant="ghost" disabled>All Off</Button></div></div>
+                {models.length ? <div data-model-catalog className="max-h-64 overflow-y-auto rounded-lg bg-input/30 px-3 max-sm:max-h-none max-sm:overflow-visible">{visibleModels.map((model) => <div key={model} data-model-row className="flex min-h-11 items-center justify-between gap-3 border-b last:border-b-0">
+                  <span className="truncate font-mono text-sm">{model}</span><Switch aria-label={`Model visibility unavailable ${model}`} checked disabled onCheckedChange={() => {}} />
                 </div>)}</div> : <p className="text-muted-foreground text-sm">No known models yet.</p>}
+                {models.length > 0 && visibleModels.length === 0 ? <p className="text-muted-foreground text-sm">No models match this search.</p> : null}
                 <p className="text-muted-foreground text-xs">Choosing which models show: Not built yet.</p>
               </div>;
             })() : null}
             </div>
-            <div className="flex shrink-0 flex-col gap-1 border-t bg-background/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
+            <div className="flex shrink-0 flex-col gap-1 border-t bg-background/95 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
               <Button type="button" aria-label="Phone Check Connection" className="min-h-11 w-full" variant="secondary" onClick={() => void checkConnection()}>Check Connection</Button>
               <Button type="button" aria-label="Remove Provider" className="min-h-11 self-center" variant="ghost" disabled={saving} onClick={() => setConfirmation({ kind: "provider", name: selected.name })}>Remove Provider</Button>
             </div>
@@ -326,7 +344,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
 
       <section className={`flex min-w-0 flex-col gap-3 ${mobileDetailOpen ? "max-md:hidden" : ""}`} aria-label="Profiles">
         <div className="flex items-start justify-between gap-3">
-          <div><h2 className="text-sm font-semibold"><HoverHelp text="Default is for standard chats. Voice powers spoken conversations. Utility is intended for short background tasks."><span>Profiles</span></HoverHelp></h2><p className="text-muted-foreground mt-1 text-xs">Tap or click a job cell to set Use, then Fallback, then off.</p></div>
+          <div><h2 className="text-sm font-semibold"><HoverHelp className="[&>button]:pointer-coarse:min-h-11 [&>button]:pointer-coarse:min-w-11 [&>button]:inline-flex [&>button]:items-center [&>button]:justify-center" text="Default is for standard chats. Voice powers spoken conversations. Utility is intended for short background tasks."><span>Profiles</span></HoverHelp></h2><p className="text-muted-foreground mt-1 text-xs">Tap or click a job cell to set Use, then Fallback, then off.</p></div>
           <Button type="button" size="sm" variant="secondary" aria-label="New Profile" onClick={openNew}>＋ New Profile</Button>
         </div>
         {loadouts.length ? (
@@ -376,7 +394,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
       {draft ? <Dialog open onOpenChange={(open) => { if (!open) { setDraft(null); setError(""); } }}>
         <DialogContent className="max-h-[calc(100dvh-2*var(--safe-top))] w-full max-w-2xl overflow-y-auto">
           <DialogHeader><DialogTitle>{editingName ? "Edit Profile" : "New Profile"}</DialogTitle></DialogHeader>
-            <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" value={draft.name} disabled={!!editingName} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+            <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" className="pointer-coarse:min-h-11" value={draft.name} disabled={!!editingName} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
             <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value, model: "" })}><SelectTrigger aria-label="Provider" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}</SelectContent></Select></label>
             <label className="grid gap-1.5 text-sm font-medium">Model<Select value={draft.model} onValueChange={(value) => setDraft({ ...draft, model: value })}><SelectTrigger aria-label="Model" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose a model" /></SelectTrigger><SelectContent>{draftModels.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}</SelectContent></Select></label>
             <label className="grid gap-1.5 text-sm font-medium">Effort<Select value={draft.effort || "none"} onValueChange={(value) => setDraft({ ...draft, effort: value === "none" ? "" : value })}><SelectTrigger aria-label="Effort" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">None</SelectItem>{["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <SelectItem key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</SelectItem>)}</SelectContent></Select></label>

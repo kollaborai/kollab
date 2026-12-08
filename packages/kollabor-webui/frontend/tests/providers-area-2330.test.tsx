@@ -9,7 +9,7 @@ import { Providers } from "@/components/panels/Providers";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 vi.mock("@/components/ui/hover-help", () => ({
-  HoverHelp: ({ children, text }: { children: ReactNode; text: string }) => <span data-hover-help={text}>{children}<button type="button" aria-label="What is this?" /></span>,
+  HoverHelp: ({ children, text, className }: { children: ReactNode; text: string; className?: string }) => <span data-hover-help={text} className={className}>{children}<button type="button" aria-label="What is this?" /></span>,
 }));
 
 const profiles = [
@@ -156,7 +156,7 @@ describe("Settings Providers area (#2330)", () => {
     expect(details.textContent).toContain("API Key");
     expect(details.textContent).toContain("••••••••");
     expect(details.textContent).toContain("Server Address");
-    expect(details.textContent).toContain("https://api.anthropic.com");
+    expect(details.textContent).toContain("Default (api.anthropic.com)");
     expect(details.querySelector('[aria-label="Models"]')).toBeTruthy();
     expect(details.textContent.indexOf("Server Address")).toBeLessThan(details.textContent.indexOf("Models"));
   });
@@ -185,9 +185,10 @@ describe("Settings Providers area (#2330)", () => {
     expect(details?.textContent).toContain("Choosing which models show: Not built yet.");
     expect(details?.querySelectorAll('[role="switch"]')).toHaveLength(3);
     expect([...details?.querySelectorAll<HTMLElement>('[role="switch"]') ?? []].every((item) => item.getAttribute("aria-checked") === "true" && item.hasAttribute("data-disabled"))).toBe(true);
+    expect([...details?.querySelectorAll<HTMLButtonElement>("button") ?? []].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => item.disabled)).toBe(true);
     expect(button("Refresh Catalog")).toBeTruthy();
     expect(details?.querySelector('[data-model-catalog]')?.className).toContain("overflow-y-auto");
-    expect(details?.querySelector('[data-model-catalog]')?.className).toContain("max-md:overflow-visible");
+    expect(details?.querySelector('[data-model-catalog]')?.className).toContain("max-sm:overflow-visible");
   });
 
   it("refreshes the selected provider model catalog after Check Connection", async () => {
@@ -213,6 +214,9 @@ describe("Settings Providers area (#2330)", () => {
     expect(details?.textContent).toContain("Models 3");
     expect(details?.textContent).toContain("llama-4-scout");
     expect(details?.textContent).not.toContain("nomic-embed-text");
+    await change("Search models", "no-such-model");
+    expect(details?.textContent).toContain("No models match this search.");
+    expect(details?.querySelectorAll("[data-model-row]")).toHaveLength(0);
   });
 
   it("uses destructive AlertDialogs for both removal flows", async () => {
@@ -249,9 +253,9 @@ describe("Settings Providers area (#2330)", () => {
     await click("New Profile");
     expect(input("Profile Name").className).toContain("pointer-coarse:min-h-11");
     await click("Cancel");
-    const help = host.querySelector<HTMLButtonElement>('[aria-label="What is this?"]');
-    expect(help?.className).toContain("pointer-coarse:min-h-11");
-    expect(help?.className).toContain("pointer-coarse:min-w-11");
+    const help = host.querySelector<HTMLElement>("[data-hover-help]");
+    expect(help?.className).toContain("[&>button]:pointer-coarse:min-h-11");
+    expect(help?.className).toContain("[&>button]:pointer-coarse:min-w-11");
   });
 
   it("keeps engine built-in and auto-detected profiles out of the added Providers list", async () => {
