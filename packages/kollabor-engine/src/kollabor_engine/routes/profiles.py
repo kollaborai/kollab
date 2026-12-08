@@ -300,6 +300,7 @@ _ACP_PRIVATE_PATH_FLAGS = frozenset(
     }
 )
 _ACP_MASKED_FLAGS = _ACP_SECRET_FLAGS | _ACP_PRIVATE_PATH_FLAGS
+_ACP_SECRET_FLAG_TERMS = ("token", "key", "password", "secret")
 _ACP_KEY_PREFIXES = (
     "sk-",
     "aiza",
@@ -314,6 +315,12 @@ _ACP_KEY_PREFIXES = (
     "xoxa-",
     "xoxr-",
 )
+
+
+def _is_masked_acp_flag(flag: str) -> bool:
+    return flag in _ACP_MASKED_FLAGS or any(
+        term in flag for term in _ACP_SECRET_FLAG_TERMS
+    )
 
 
 def _redacted_acp_command(command: Any) -> list[str]:
@@ -332,7 +339,7 @@ def _redacted_acp_command(command: Any) -> list[str]:
 
         flag, separator, _value = argument.partition("=")
         normalized_flag = flag.removeprefix("--").lower().replace("_", "-")
-        if argument.startswith("--") and normalized_flag in _ACP_MASKED_FLAGS:
+        if argument.startswith("--") and _is_masked_acp_flag(normalized_flag):
             if separator:
                 redacted.append(f"{flag}={_REDACTED_ACP_ARGUMENT}")
             else:
@@ -360,7 +367,7 @@ def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str
     for index, argument in enumerate(previous):
         flag, separator, value = argument.partition("=")
         normalized_flag = flag.removeprefix("--").lower().replace("_", "-")
-        if not argument.startswith("--") or normalized_flag not in _ACP_MASKED_FLAGS:
+        if not argument.startswith("--") or not _is_masked_acp_flag(normalized_flag):
             continue
         if separator:
             _redacted_flag, _redacted_separator, redacted_value = previous_redacted[index].partition("=")
@@ -379,7 +386,7 @@ def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str
     for index, argument in enumerate(restored):
         flag, separator, value = argument.partition("=")
         normalized_flag = flag.removeprefix("--").lower().replace("_", "-")
-        if not argument.startswith("--") or normalized_flag not in _ACP_MASKED_FLAGS:
+        if not argument.startswith("--") or not _is_masked_acp_flag(normalized_flag):
             continue
         hidden_values = values_by_flag.get(normalized_flag, [])
         if separator and value == _REDACTED_ACP_ARGUMENT:
