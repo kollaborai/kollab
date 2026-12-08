@@ -355,15 +355,29 @@ export function useRemote<T>(k: PluginApi | null, path: string | null | undefine
   useEffect(() => (k && path && refreshOn ? k.events.on(refreshOn, refresh) : undefined), [k, path, refreshOn, refresh]);
   useEffect(() => {
     if (!k || !path || !everyMs || everyMs <= 0) return;
-    const timer = setInterval(() => {
-      if (!document.hidden && !inFlight.current) refresh();
-    }, Math.max(1_000, everyMs));
-    const onVisibilityChange = () => {
-      if (!document.hidden && !inFlight.current) refresh();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const startPolling = () => {
+      if (timer || document.hidden) return;
+      timer = setInterval(() => {
+        if (!inFlight.current) refresh();
+      }, Math.max(1_000, everyMs));
     };
+    const stopPolling = () => {
+      if (timer) clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopPolling();
+        return;
+      }
+      startPolling();
+      if (!inFlight.current) refresh();
+    };
+    startPolling();
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      clearInterval(timer);
+      stopPolling();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [k, path, everyMs, refresh]);
