@@ -10,9 +10,11 @@ export const browserSuites = Object.freeze([
   { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
   { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
   { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
+  { name: "trajectory-records", script: "tests/trajectory-view-2054-browser-acceptance.mjs" },
   { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
   { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
   { name: "plugins", script: "tests/acceptance/plugins.browser.mjs" },
+  { name: "tagged-text-2010", script: "tests/acceptance/issue-2010-tagged-text-performance.browser.mjs" },
   { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },
   { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs", requiresXvfb: true },
   { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
@@ -27,6 +29,7 @@ export const browserSuites = Object.freeze([
   { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
   { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
   { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
+  { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

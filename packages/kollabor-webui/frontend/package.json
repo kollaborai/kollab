@@ -1,6 +1,6 @@
 {
   "name": "kollabor-webui-frontend",
-  "version": "0.26.4",
+  "version": "0.27.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -31,6 +31,7 @@
     "test:e2e:chat-send-retry": "node tests/acceptance/chat-send-retry.browser.mjs",
     "test:e2e:composer-clear": "node tests/acceptance/composer-clear-1617.browser.mjs",
     "test:e2e:composer-touch-slot": "node tests/acceptance/composer-touch-slot-1908.browser.mjs",
+    "test:e2e:failed-turn-label": "node tests/acceptance/failed-turn-label-2043.browser.mjs",
     "test:e2e:chat-stream-failure": "node tests/acceptance/chat-stream-failure.browser.mjs",
     "test:e2e:live-pending-input": "node tests/acceptance/live-pending-input.browser.mjs",
     "test:e2e:turn-settle": "node tests/acceptance/turn-settle.browser.mjs",
@@ -73,21 +74,21 @@
     "three": "^0.187.0",
     "tw-shimmer": "^0.4.14",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.0",
     "zustand": "^5.0.14"
   },
   "devDependencies": {
     "@babel/parser": "^8.1.3",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^26.6.7",
-    "@types/react": "^19.3.1",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "jsdom": "^31.0.1",
     "playwright-core": "^1.65.1",
     "tailwindcss": "^4.3.3",
     "tw-animate-css": "^1.4.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "dompurify": "3.4.17",

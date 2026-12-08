@@ -161,7 +161,7 @@ class TestAttachFlagPlumbing(unittest.TestCase):
         from kollabor import application
 
         source = inspect.getsource(application.TerminalLLMChat.__init__)
-        start = source.index("# Apply a persisted loadout default")
+        start = source.index("# Apply the Default job Profile")
         end = source.index("# Log auto-detection result", start)
         block = source[start:end]
         for field in ("temperature", "max_tokens"):
