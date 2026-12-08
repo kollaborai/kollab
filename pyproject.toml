@@ -93,7 +93,7 @@ dependencies = [
     # Pinned ACP compatibility baseline; transport remains narrow and tested.
     "agent-client-protocol==1.0.0",
     "redis>=6.4,<9",
-    "mcp>=1.0,<2",
+    "mcp>=2.3.0,<3",
 ]
 
 [project.optional-dependencies]
