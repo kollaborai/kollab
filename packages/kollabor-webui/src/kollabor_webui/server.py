@@ -63,9 +63,15 @@ NO_STORE_HEADERS = {
 
 
 class _StaticGZipMiddleware(GZipMiddleware):
-    """Avoid recompressing static formats that are already compressed."""
+    """Compress WebUI responses without changing proxied engine headers."""
 
     async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] == "http" and (
+            path == "/engine" or path.startswith("/engine/")
+        ):
+            await self.app(scope, receive, send)
+            return
         if scope["type"] == "http" and scope.get("path", "").lower().endswith(
             (".gz", ".webp")
         ):
