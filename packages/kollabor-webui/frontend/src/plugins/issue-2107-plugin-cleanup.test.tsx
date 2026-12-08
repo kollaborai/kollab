@@ -30,17 +30,18 @@ afterEach(() => {
 });
 
 describe("issue 2107 plugin cleanup", () => {
-  it("stop clears a pending load timeout and aborts its module graph fetch", async () => {
+  it("stop clears the load timeout and aborts a pending module graph fetch", async () => {
     vi.useFakeTimers();
-    const fetchStarted = deferred<void>();
+    const graphFetchStarted = deferred<void>();
     const pendingFetch = new Promise<string>(() => {});
-    let fetchSignal: AbortSignal | undefined;
+    const fetchCalls: Array<{ url: string; signal?: AbortSignal }> = [];
     const deps: LoaderDeps = {
       list: async () => ({ plugins: [entry] }),
       importModule: async () => ({ default: () => {} }),
-      fetchText: async (_url, options) => {
-        fetchSignal = options?.signal;
-        fetchStarted.resolve();
+      fetchText: async (url, options) => {
+        fetchCalls.push({ url, signal: options?.signal });
+        if (fetchCalls.length === 1) return 'import "./chunk.js";';
+        graphFetchStarted.resolve();
         return pendingFetch;
       },
       api: {
@@ -51,11 +52,14 @@ describe("issue 2107 plugin cleanup", () => {
     };
     const loader = createPluginLoader(createPluginRegistry(), deps);
     await loader.refresh();
-    await fetchStarted.promise;
+    await graphFetchStarted.promise;
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[1].url).toBe("/plugins/hello/web/chunk.js?v=abc");
+    expect(fetchCalls[1].signal).toBe(fetchCalls[0].signal);
     expect(vi.getTimerCount()).toBe(1);
     loader.stop();
     expect(vi.getTimerCount()).toBe(0);
-    expect(fetchSignal?.aborted).toBe(true);
+    expect(fetchCalls[1].signal?.aborted).toBe(true);
   });
 
   it("periodic useApi polling pauses while hidden, avoids overlap, and aborts on unmount", async () => {
@@ -94,10 +98,13 @@ describe("issue 2107 plugin cleanup", () => {
     expect(calls.every((signal) => signal.aborted)).toBe(true);
   });
 
-  it("keeps App's plugin host effect mount-only", async () => {
+  it("keeps App's plugin host mount-only while reading the latest callbacks", async () => {
     // @ts-expect-error This frontend tsconfig intentionally omits Node ambient types.
     const { readFile } = await import("node:fs/promises");
     const source = await readFile(new URL("../App.tsx", import.meta.url), "utf8");
     expect(source).toMatch(/setPluginHost\([\s\S]*?\),\s*\[\],/);
+    expect(source).toMatch(/pluginHostActions\.current = \{ returnToChat, selectSession \};/);
+    expect(source).toMatch(/openView: \(key\) => \{\s*pluginHostActions\.current\.returnToChat\(\);/);
+    expect(source).toMatch(/openSession: \(sessionId\) => \{\s*pluginHostActions\.current\.returnToChat\(\);\s*void pluginHostActions\.current\.selectSession\(sessionId\);/);
   });
 });
