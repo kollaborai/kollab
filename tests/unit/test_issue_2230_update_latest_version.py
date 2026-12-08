@@ -7,6 +7,7 @@ import pytest
 
 import kollabor.application as application_module
 import kollabor.updates as updates
+import kollabor.updates.auto_update as auto_update
 from kollabor.application import TerminalLLMChat
 from kollabor.updates.version_check_service import ReleaseInfo
 
@@ -108,3 +109,21 @@ def test_prelaunch_auto_update_passes_known_release(monkeypatch):
     cli._update_before_launch()
 
     assert received == ["9.9.9"]
+
+
+def test_binary_no_change_does_not_claim_up_to_date_when_known_release_is_newer(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(auto_update, "running_binary", lambda: tmp_path / "kollab")
+    monkeypatch.setattr(auto_update, "_installed_version", lambda: "0.24.0")
+    monkeypatch.setattr(auto_update, "platform_name", lambda: "test-platform")
+    monkeypatch.setattr(
+        auto_update, "_release_to_install", lambda: {"tag_name": "v0.24.0", "assets": []}
+    )
+
+    result = auto_update.run_auto_update(latest_version="0.26.4")
+
+    assert "already up to date" not in result.message.lower(), result.message
+    assert result.success is False
+    assert "v0.26.4 is available" in result.message
+    assert "v0.24.0 remains installed" in result.message
