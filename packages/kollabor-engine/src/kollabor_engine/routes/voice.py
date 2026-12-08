@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import aclosing
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -195,21 +196,20 @@ async def voice_session_events(
         return error_response(exc)
 
     async def generator():
-        # Opened inside the generator, so it pairs with the finally even when the
-        # response is never streamed (a client that left before the first byte).
-        await control.listener_opened(voice_session_id)
-        try:
-            async for envelope in stream:
-                yield {
-                    "id": encode_cursor(
-                        envelope["voice_session_id"],
-                        envelope["generation"],
-                        envelope["sequence"],
-                    ),
-                    "data": json.dumps(envelope, ensure_ascii=False),
-                }
-        finally:
-            await control.listener_closed(voice_session_id)
+        async with aclosing(stream):
+            try:
+                await control.listener_opened(voice_session_id)
+                async for envelope in stream:
+                    yield {
+                        "id": encode_cursor(
+                            envelope["voice_session_id"],
+                            envelope["generation"],
+                            envelope["sequence"],
+                        ),
+                        "data": json.dumps(envelope, ensure_ascii=False),
+                    }
+            finally:
+                await control.listener_closed(voice_session_id)
 
     return EventSourceResponse(generator())
 
