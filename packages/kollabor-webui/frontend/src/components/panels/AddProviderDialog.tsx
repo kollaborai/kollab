@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { isDefaultAnthropicBaseUrl } from "./provider-url";
 
 type Step = "provider" | "name" | "connect";
 type ProviderKind = "claude-code" | "codex" | "acp" | "anthropic" | "openai" | "openai_responses" | "openrouter" | "gemini" | "azure" | "custom";
@@ -94,7 +95,7 @@ export function AddProviderDialog({
 
   useEffect(() => {
     if (!open) return;
-    const customAnthropic = profile?.provider === "anthropic" && !!profile.base_url && !profile.base_url.toLowerCase().includes("api.anthropic.com");
+    const customAnthropic = profile?.provider === "anthropic" && !!profile.base_url && !isDefaultAnthropicBaseUrl(profile.base_url);
     const match = profile && (customAnthropic
       ? CHOICES.find((item) => item.id === "custom")
       : profile.provider === "acp"
