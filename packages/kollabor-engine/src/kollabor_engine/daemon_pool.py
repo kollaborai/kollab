@@ -1202,7 +1202,7 @@ class DaemonPool:
         *,
         owned: bool = False,
         webui_owned: bool = False,
-    ) -> DaemonHandle:
+    ) -> tuple[DaemonHandle, bool]:
         """Attach to an existing daemon, optionally reowning a saved WebUI PID.
 
         Ordinary discovery defaults to unowned/detach-only. A validated
@@ -1232,7 +1232,7 @@ class DaemonPool:
                     existing.process_started_at = expected_start
                     existing.owned = True
                     existing.webui_owned = webui_owned
-                return existing
+                return existing, True
 
             handle = DaemonHandle(session_id, str(found.get("identity") or ""), None)
             handle.owned = owned
@@ -1259,7 +1259,7 @@ class DaemonPool:
                     logger.warning("failed daemon attach cleanup (%s)", type(cleanup_error).__name__)
                 raise
             self._daemons[session_id] = handle
-            return handle
+            return handle, False
 
     async def _live_handle(self, session_id: str) -> Optional[DaemonHandle]:
         """The session's handle if its daemon is alive; a dead one is closed."""

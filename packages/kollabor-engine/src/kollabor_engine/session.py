@@ -287,6 +287,8 @@ class EngineSession:
         self._active_turns: set[tuple[str, str]] = set()
         self._unidentified_active_turns = 0
         self._active_turn_task: Optional[asyncio.Task] = None
+        self._cancel_tasks: set[asyncio.Task] = set()
+        self._turn_completion_tasks: set[asyncio.Task] = set()
         self._event_task: Optional[asyncio.Task] = None
         self._facts_task: Optional[asyncio.Task] = None
         self._workspace_refresh_after = 0.0
@@ -673,12 +675,12 @@ class EngineSession:
             ):
                 session.conversation_id = conversation_id
         try:
-            session.daemon = await get_daemon_pool().adopt(
+            session.daemon, reused = await get_daemon_pool().adopt(
                 session_id, found, owned=owned, webui_owned=webui_owned
             )
             # An existing pool-owned handle belongs to its original session;
             # this attached view only owns its own subscriptions/tasks.
-            session._borrowed_daemon = session.daemon.launcher is not None
+            session._borrowed_daemon = reused
             # Read in the background so opening a busy agent stays prompt.
             session._facts_task = asyncio.create_task(
                 session._read_agent_facts(), name=f"session-facts-{session_id}"
@@ -772,6 +774,8 @@ class EngineSession:
             self._event_task,
             self._history_refresh_task,
             self._active_turn_task,
+            *self._cancel_tasks,
+            *self._turn_completion_tasks,
         )
         for task in tasks:
             if task is None:
@@ -785,6 +789,8 @@ class EngineSession:
         self._event_task = None
         self._history_refresh_task = None
         self._active_turn_task = None
+        self._cancel_tasks.clear()
+        self._turn_completion_tasks.clear()
         if not self._borrowed_daemon:
             pool = get_daemon_pool()
             if stop_daemon:
@@ -1002,7 +1008,11 @@ class EngineSession:
                     "thinking": getattr(message, "thinking", None),
                 }
             )
-        since = getattr(snapshot, "since", None)
+        since = (
+            snapshot.get("since")
+            if isinstance(snapshot, dict)
+            else getattr(snapshot, "since", None)
+        )
         if since is not None and since > len(held):
             # A tail past what is held cannot be joined; the next refresh
             # sends no anchor and gets all of it.
@@ -1013,7 +1023,7 @@ class EngineSession:
             self._history_anchor = ""
             self._history_refresh_failed = True
             return self.history
-        raw_history = (held[:since] if since else []) + received
+        raw_history = (held[:since] if since is not None else []) + received
         uid_changed = bool(previous_uid and current_uid and previous_uid != current_uid)
         display_history = raw_history
         native_session_id = (
@@ -1045,7 +1055,11 @@ class EngineSession:
         # between them: a caller that gives up mid-refresh records the mirror
         # its window holds, so the announcement it is owed is never lost (#927).
         self._raw_history = raw_history
-        self._history_anchor = getattr(snapshot, "anchor", "") or ""
+        self._history_anchor = (
+            snapshot.get("anchor", "")
+            if isinstance(snapshot, dict)
+            else getattr(snapshot, "anchor", "")
+        ) or ""
         self._history_conversation_uid = current_uid if isinstance(current_uid, str) and current_uid else None
         self._history_authoritative = True
         self._history_refresh_failed = False
@@ -1116,15 +1130,21 @@ class EngineSession:
                 conversation_id = self._disk_seed_id(conversations_dir)
                 if conversation_id:
                     seeded = await read_history_from_disk_async(
-                        conversations_dir, conversation_id, limit
+                        conversations_dir, conversation_id
                     )
-                    # The daemon may have answered while the disk was read.
-                    if seeded and not self.history:
-                        self.history = seeded
-                        self._history_anchor = (
-                            ""  # seed is not anchor-safe: refetch whole
-                        )
-                        self._history_seeded = True
+                    # The daemon may have authoritatively answered while the
+                    # disk was read. Serialize this write with refresh_history.
+                    async with self._history_lock:
+                        if (
+                            seeded
+                            and not self.history
+                            and not self._history_authoritative
+                        ):
+                            self.history = seeded
+                            self._history_anchor = (
+                                ""  # seed is not anchor-safe: refetch whole
+                            )
+                            self._history_seeded = True
         history = self.history[-limit:] if limit else self.history
         # An empty mirror the daemon never confirmed is unknown, not an empty
         # chat: an agent on another computer has no disk here to seed from, so
@@ -1209,6 +1229,47 @@ class EngineSession:
         self._history_refresh_task = asyncio.get_running_loop().create_task(
             _run(), name=f"session-history-{self.session_id}"
         )
+
+    def _schedule_turn_completion_refresh(
+        self, turn_error: str, turn_error_fields: Dict[str, Any]
+    ) -> None:
+        """Refresh after turn completion without blocking daemon event reads."""
+        self._schedule_refresh(notify=True)
+
+        async def update_turn_error() -> None:
+            refresh = self._history_refresh_task
+            if refresh is not None:
+                await refresh
+            self.last_turn_error = (
+                {
+                    "message": turn_error,
+                    "history_length": len(self.history),
+                    **turn_error_fields,
+                }
+                if turn_error
+                else None
+            )
+
+        task = asyncio.create_task(
+            update_turn_error(), name=f"session-turn-complete-{self.session_id}"
+        )
+        self._turn_completion_tasks.add(task)
+
+        def finished(done: asyncio.Task) -> None:
+            self._turn_completion_tasks.discard(done)
+            try:
+                error = done.exception()
+            except asyncio.CancelledError:
+                return
+            if error is not None:
+                logger.warning(
+                    "session %s turn completion refresh failed: %s",
+                    self.session_id,
+                    error,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+
+        task.add_done_callback(finished)
 
     def _emit_event(self, event: Dict[str, Any]) -> None:
         """Fan an engine-generated event out to this session's subscribers."""
@@ -1388,9 +1449,12 @@ class EngineSession:
         """
         if self.daemon is None:
             return
+        state = self.daemon.state
+        if state is None:
+            return
         if voice_turn_id is None:
-            self._active_turn_task = asyncio.create_task(
-                self.state.cancel_current_request(), name=f"cancel-{self.session_id}"
+            self._track_cancel_task(
+                state.cancel_current_request(), name=f"cancel-{self.session_id}"
             )
             # A cancelled tool call may never report a result or a turn end: tell
             # the open windows so a gem does not keep acting out the dead call.
@@ -1400,7 +1464,7 @@ class EngineSession:
             return
 
         async def cancel_voice_turn() -> None:
-            result = await self.state.cancel_current_request(voice_turn_id=voice_turn_id)
+            result = await state.cancel_current_request(voice_turn_id=voice_turn_id)
             # Marked only for a stop that happened: a refused or queued cancel
             # leaves the running typed turn's tools unmarked.
             if result.get("cancelled") and not result.get("queued"):
@@ -1408,9 +1472,30 @@ class EngineSession:
                     self.daemon.mark_cancelled()
                 self._emit_event({"type": "turn_cancelled"})
 
-        self._active_turn_task = asyncio.create_task(
+        self._track_cancel_task(
             cancel_voice_turn(), name=f"cancel-{self.session_id}"
         )
+
+    def _track_cancel_task(self, coroutine: Awaitable[Any], *, name: str) -> None:
+        """Keep fire-and-forget cancellation work observable and owned."""
+        task = asyncio.create_task(coroutine, name=name)
+        self._cancel_tasks.add(task)
+
+        def finished(done: asyncio.Task) -> None:
+            self._cancel_tasks.discard(done)
+            try:
+                error = done.exception()
+            except asyncio.CancelledError:
+                return
+            if error is not None:
+                logger.warning(
+                    "session %s cancel request failed: %s",
+                    self.session_id,
+                    error,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+
+        task.add_done_callback(finished)
 
     async def cancel_owned_turn(self, request_id: str) -> Dict[str, Any]:
         """Cancel only this admitted owner, without a current-turn fallback."""
@@ -1550,19 +1635,12 @@ class EngineSession:
                     usage_turn = (str(event.get("request_id") or ""), str(event.get("turn_id") or ""))
                     if self._acp_usage_display_turn in (None, usage_turn):
                         self.acp_turn_usage = dict(event.get("turn_usage") or {})
-                    # This awaited completion refresh may be queued behind an
-                    # older, non-notifying user_message refresh. Announce the
-                    # digest it finds so pages that fetched the warm mirror
-                    # once at turn_complete can replace their transient reply.
-                    await self.refresh_history(notify=True)
-                    self.last_turn_error = (
-                        {
-                            "message": turn_error,
-                            "history_length": len(self.history),
-                            **turn_error_fields,
-                        }
-                        if turn_error
-                        else None
+                    # Keep consuming daemon events while history catches up.
+                    # A disconnect can be queued behind this completion, and
+                    # must clear stale permission prompts without waiting for
+                    # a slow history RPC.
+                    self._schedule_turn_completion_refresh(
+                        turn_error, turn_error_fields
                     )
                     turn_error = ""
                     turn_error_fields = {}
@@ -1640,6 +1718,7 @@ class EngineSession:
                             self.acp_waiting = False
 
                 elif etype == "daemon_closed":
+                    self._pending_permissions.clear()
                     break
         except asyncio.CancelledError:
             raise
