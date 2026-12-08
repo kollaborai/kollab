@@ -307,15 +307,41 @@ async def create_and_activate_profile(
             raise RuntimeError("could not reload configuration after adding provider")
 
         if not get_jobs(config)["default"].use:
-            first_profile = model
-            if not first_profile:
-                from kollabor_ai.loadout_manager import LoadoutManager
+            from kollabor_ai.loadout_manager import LoadoutManager
 
-                choices = LoadoutManager(profile_manager, config=config).list_loadouts()
-                first_profile = next(
-                    (entry.name for entry in choices if entry.provider_profile == name),
-                    name,
-                )
+            loadouts = LoadoutManager(profile_manager, config=config)
+            choices = loadouts.list_loadouts()
+            first_profile = next(
+                (
+                    entry.name
+                    for entry in choices
+                    if entry.provider_profile == name
+                    and (not model or entry.model == model)
+                ),
+                model,
+            )
+            selected = loadouts.get(first_profile) if first_profile else None
+            if selected is None or selected.provider_profile != name:
+                selected_model = model
+                if not selected_model and provider.provider == "acp":
+                    profile = profile_manager.get_profile(name)
+                    command = tuple(getattr(profile, "command", ()) or ())
+                    selected_model = command[0] if command else ""
+                if not selected_model:
+                    raise RuntimeError(
+                        f"Could not find a Profile for provider '{name}'"
+                    )
+
+                base_name = f"{name} / {selected_model}"
+                first_profile = base_name
+                suffix = 2
+                while loadouts.get(first_profile) is not None:
+                    first_profile = f"{base_name} ({suffix})"
+                    suffix += 1
+                if not loadouts.create(first_profile, name, selected_model):
+                    raise RuntimeError(
+                        f"Could not create a Profile for provider '{name}'"
+                    )
             set_job(config, "default", use=first_profile, level="global")
 
     activated = False
