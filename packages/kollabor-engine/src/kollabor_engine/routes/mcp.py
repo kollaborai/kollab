@@ -24,7 +24,8 @@ from kollabor_config.file_lock import lock, unlock
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/mcp", tags=["mcp"])
-_config_mutation_lock = asyncio.Lock()
+_config_mutation_lock: asyncio.Lock | None = None
+_config_mutation_lock_loop: asyncio.AbstractEventLoop | None = None
 
 # Global MCP config paths
 GLOBAL_MCP_DIR = get_config_directory() / "mcp"
@@ -153,6 +154,38 @@ def _save_mcp_config(config: Dict[str, Any]) -> None:
             lock_fd.close()
 
 
+async def _save_mcp_config_off_thread(config: Dict[str, Any]) -> None:
+    save_task = asyncio.create_task(asyncio.to_thread(_save_mcp_config, config))
+    try:
+        await asyncio.shield(save_task)
+    except asyncio.CancelledError:
+        while not save_task.done():
+            try:
+                await asyncio.shield(save_task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        try:
+            save_task.result()
+        except Exception:
+            logger.exception("MCP config save failed while request was cancelled")
+        raise
+
+
+def _mutation_lock_for_current_loop() -> asyncio.Lock:
+    global _config_mutation_lock, _config_mutation_lock_loop
+
+    loop = asyncio.get_running_loop()
+    if _config_mutation_lock_loop is not loop:
+        if _config_mutation_lock is not None and _config_mutation_lock.locked():
+            raise RuntimeError("MCP config mutation is active on another event loop")
+        _config_mutation_lock = asyncio.Lock()
+        _config_mutation_lock_loop = loop
+    assert _config_mutation_lock is not None
+    return _config_mutation_lock
+
+
 @router.get("/servers")
 async def list_servers() -> Dict[str, Any]:
     """List all configured MCP servers from global config.
@@ -185,7 +218,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     # Validate command for safety
     _validate_command(body.command)
 
-    async with _config_mutation_lock:
+    async with _mutation_lock_for_current_loop():
         config = await asyncio.to_thread(_load_mcp_config)
         servers = config.get("servers", {})
 
@@ -214,7 +247,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
         }
 
         config["servers"] = servers
-        await asyncio.to_thread(_save_mcp_config, config)
+        await _save_mcp_config_off_thread(config)
 
     return {
         "ok": True,
@@ -240,7 +273,7 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
     Raises:
         HTTPException 404: If server not found.
     """
-    async with _config_mutation_lock:
+    async with _mutation_lock_for_current_loop():
         config = await asyncio.to_thread(_load_mcp_config)
         servers = config.get("servers", {})
 
@@ -255,7 +288,7 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
 
         del servers[server_name]
         config["servers"] = servers
-        await asyncio.to_thread(_save_mcp_config, config)
+        await _save_mcp_config_off_thread(config)
 
     return {
         "ok": True,
@@ -285,7 +318,7 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     # Validate command for safety
     _validate_command(body.command)
 
-    async with _config_mutation_lock:
+    async with _mutation_lock_for_current_loop():
         config = await asyncio.to_thread(_load_mcp_config)
         servers = config.get("servers", {})
 
@@ -309,6 +342,6 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
         }
 
         config["servers"] = servers
-        await asyncio.to_thread(_save_mcp_config, config)
+        await _save_mcp_config_off_thread(config)
 
     return {"ok": True, "name": server_name, "config": servers[server_name]}
