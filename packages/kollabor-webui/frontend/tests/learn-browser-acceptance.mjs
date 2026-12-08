@@ -194,6 +194,10 @@ export function makeFixtures(options = {}) {
         discovery: { review: { status, more } },
       });
     }
+    if (endpoint === "/loadouts") {
+      const loadouts = [{ name: "default", provider_profile: "default", model: "claude-test", effort: "" }];
+      return json(route, { loadouts, count: loadouts.length });
+    }
     if (endpoint === "/rosters") {
       return json(route, { workspace: "/learn-demo", default: "test", rosters: [], problems: [] });
     }
