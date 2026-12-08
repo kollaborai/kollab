@@ -64,9 +64,14 @@ async function fill(label: string, value: string) {
     target.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+async function chooseModel(model: string) {
+  await click("Model");
+  await click(model);
+}
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -230,7 +235,7 @@ describe("Add Provider dialog (#2330)", () => {
     }));
     expect(api.createProfile).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Connected · 2 models found");
-    await fill("Model", "qwen3-32b");
+    await chooseModel("qwen3-32b");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "qwen3-32b" }));
   });
@@ -245,7 +250,7 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Base URL", "http://127.0.0.1:9/v1");
     await click("Check Connection");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connection refused");
-    expect(host.textContent).toContain("No models found");
+    expect(host.textContent).not.toContain("No models found. Enter a model name to continue.");
     await fill("Model", "my-local-model");
     expect(host.textContent).not.toContain("No models found. Enter a model name to continue.");
     await click("Add Provider");
@@ -265,6 +270,64 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Check Connection");
     expect(host.querySelector('[data-slot="select-trigger"]')).toBeTruthy();
     expect(dialog?.className).toBe(nameHeight);
+  });
+
+  it("shows the approved disabled harness and API-provider placeholders", async () => {
+    await renderDialog();
+    for (const label of ["OpenCode", "Antigravity CLI", "More API providers: Groq, DeepSeek, Mistral, xAI, Together..."]) {
+      expect(host.textContent).toContain(label);
+    }
+    for (const title of ["OpenCode", "Antigravity CLI"]) {
+      const tile = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes(title));
+      expect(tile?.disabled).toBe(true);
+    }
+    expect(host.textContent).toContain("Not built yet");
+  });
+
+  it("shows connection discovery guidance only after a successful empty result", async () => {
+    api.checkProvider.mockResolvedValue({ success: false, message: "Connection refused", models: [] });
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Offline Endpoint");
+    await click("Next");
+    await fill("Base URL", "http://127.0.0.1:9/v1");
+    await click("Check Connection");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connection refused");
+    expect(host.textContent).not.toContain("No models found. Enter a model name to continue.");
+  });
+
+  it("renders environment variables as named masked rows and preserves saved values in edit mode", async () => {
+    await renderDialog();
+    await click("Codex");
+    await click("Next");
+    await fill("Name", "Runner");
+    await click("Next");
+    expect(host.querySelector('[aria-label="Environment Variables"]')).toBeNull();
+    expect(host.textContent).toContain("Add Variable");
+
+    await renderDialog({ profile: { name: "Runner", provider: "acp", command: ["runner"], env_keys: ["TOKEN"] }, initialStep: "connect" });
+    const token = [...host.querySelectorAll<HTMLInputElement>("input")].find((item) => item.value === "TOKEN");
+    expect(token).toBeTruthy();
+    expect(host.textContent).toContain("Leave blank to keep the saved values");
+    await click("Remove environment variable 1");
+    await click("Save Provider");
+    expect(api.updateProfile).toHaveBeenCalledWith("Runner", expect.objectContaining({ env_remove: ["TOKEN"] }));
+  });
+
+  it("uses provider-specific connection copy and full-width fields on the Name step", async () => {
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    expect(host.querySelector('[aria-label="Id"]')?.className).toMatch(/font-mono/);
+    expect(host.querySelector('[aria-label="Id"]')?.className).toMatch(/text-muted-foreground/);
+    expect(host.textContent).toContain("Custom Endpoint · OpenAI or Anthropic format");
+    await fill("Name", "Local Models");
+    await click("Next");
+    expect(host.textContent).toContain("Custom Endpoint");
+    expect(host.textContent).toContain("Any server that speaks the OpenAI or Anthropic API.");
+    const formats = [...host.querySelectorAll('[aria-label="API Format"] > *')];
+    expect(formats.map((item) => item.className.match(/text-sm|text-base/)?.[0])).toEqual(["text-sm", "text-sm"]);
   });
 
   function buttonExists(label: string) {

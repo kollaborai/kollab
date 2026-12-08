@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,10 @@ import type { EngineApi } from "@/api";
 import { APP_SETTINGS_TABS, SETTINGS_TABS } from "@/components/panels/panel-model";
 import { Providers } from "@/components/panels/Providers";
 import { TooltipProvider } from "@/components/ui/tooltip";
+
+vi.mock("@/components/ui/hover-help", () => ({
+  HoverHelp: ({ children, text }: { children: ReactNode; text: string }) => <span data-hover-help={text}>{children}<button type="button" aria-label="What is this?" /></span>,
+}));
 
 const profiles = [
   { name: "Codex", provider: "acp", model: "", acp_adapter: "codex-acp", env_keys: ["CODEX_HOME"] },
@@ -67,9 +71,22 @@ async function change(label: string, value: string) {
     element.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+async function chooseModelOption(value: string) {
+  const trigger = document.querySelector<HTMLButtonElement>('[data-slot="select-trigger"][aria-label="Model"]');
+  if (!trigger) throw new Error("Missing Model select");
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  });
+  await act(async () => {});
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.trim() === value);
+  if (!option) throw new Error(`Missing Model option: ${value}`);
+  await act(async () => option.click());
+}
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   currentJobs = structuredClone(emptyJobs);
   api = {
@@ -143,7 +160,8 @@ describe("Settings Providers area (#2330)", () => {
     await click("Local Models");
     await click("Remove");
     expect(document.body.querySelector('[data-slot="alert-dialog-content"]')).toBeTruthy();
-    expect(document.body.textContent).toContain("Remove Provider Local Models?");
+    expect(document.body.textContent).toContain("Remove Local Models?");
+    expect(document.body.textContent).toContain("Local Medium");
   });
 
   it("shows skeleton rows during initial loading and help beside Profiles", async () => {
@@ -211,16 +229,78 @@ describe("Settings Providers area (#2330)", () => {
     await render();
     await click("New Profile");
     await change("Profile Name", "New Local");
-    await change("Model", "qwen3-coder-30b");
+    await chooseModelOption("claude-sonnet-5-5");
     await click("Save Profile");
     expect(api.createLoadout).toHaveBeenCalledWith(expect.objectContaining({
-      name: "New Local", provider_profile: "Anthropic API", model: "qwen3-coder-30b",
+      name: "New Local", provider_profile: "Anthropic API", model: "claude-sonnet-5-5",
     }));
   });
 
   it("never renders the internal loadout term", async () => {
     await render();
     expect(host.textContent?.toLowerCase()).not.toContain("loadout");
-    expect(host.textContent).not.toContain("Utility job: Not built yet");
+    expect(host.textContent).toContain("Utility job: Not built yet. Today session names use random word pairs.");
+  });
+
+  it("keeps the Utility job visible with its accurate implementation footnote", async () => {
+    await render();
+    expect(host.textContent).toContain("Utility");
+    expect(host.textContent).toContain("Utility job: Not built yet. Today session names use random word pairs.");
+  });
+
+  it("keeps Profiles on the provider list and shows models on provider details", async () => {
+    await render();
+    await click("Local Models");
+    const details = host.querySelector('[aria-label="Local Models Provider Details"]');
+    expect(details?.querySelector('[aria-label="Profiles"]') ?? null).toBeNull();
+    expect(details?.textContent).toContain("Models");
+    expect(details?.textContent).toContain("Check Connection to list models.");
+    const profilesHeading = [...host.querySelectorAll("h2")].find((item) => item.textContent?.includes("Profiles"));
+    expect(profilesHeading?.querySelector('[aria-label="What is this?"]')).toBeTruthy();
+    expect(profilesHeading?.querySelector("[data-hover-help]")?.getAttribute("data-hover-help")).toContain("Default is for standard chats.");
+  });
+
+  it("lists Profiles affected by provider removal and uses concise destructive copy", async () => {
+    await render();
+    await click("Local Models");
+    await click("Remove");
+    expect(document.body.textContent).toContain("Remove Local Models?");
+    expect(document.body.textContent).toContain("Local Medium");
+  });
+
+  it("uses selects for model and effort, and omits unset effort from Profile rows", async () => {
+    api.listLoadouts.mockResolvedValue({ loadouts: [...loadouts, {
+      name: "No Effort", provider_profile: "Local Models", model: "qwen3-32b", effort: "",
+    }], count: 3 });
+    await render();
+    expect(host.textContent).not.toContain(" · None");
+    await click("New Profile");
+    expect(document.body.querySelector('[data-slot="select-trigger"][aria-label="Model"]')).toBeTruthy();
+    expect(document.body.querySelector('[data-slot="select-trigger"][aria-label="Effort"]')).toBeTruthy();
+    expect(document.body.textContent).toContain("Choose a model");
+  });
+
+  it("uses one dialog width for New Profile, Edit Profile, and Remove", async () => {
+    await render();
+    await click("New Profile");
+    const newWidth = document.body.querySelector('[data-slot="dialog-content"]')?.className;
+    await click("Cancel");
+    const edits = [...host.querySelectorAll<HTMLButtonElement>("button")].filter((item) => item.textContent?.trim() === "Edit");
+    await act(async () => edits.at(-1)?.click());
+    const editWidth = document.body.querySelector('[data-slot="dialog-content"]')?.className;
+    await click("Delete");
+    const removeWidth = document.body.querySelector('[data-slot="alert-dialog-content"]')?.className;
+    expect(newWidth).toContain("max-w-2xl");
+    expect(editWidth).toContain("max-w-2xl");
+    expect(removeWidth).toContain("max-w-2xl");
+  });
+
+  it("keeps the phone detail focused on one provider with bottom actions", async () => {
+    await render();
+    await click("Local Models");
+    const details = host.querySelector('[aria-label="Local Models Provider Details"]');
+    expect(details?.firstElementChild?.textContent).toContain("‹ Providers");
+    expect(details?.querySelector('[aria-label="Remove Provider"]')?.tagName).toBe("BUTTON");
+    expect(details?.querySelector('[aria-label="Phone Check Connection"]')?.parentElement?.className).toContain("sticky");
   });
 });
