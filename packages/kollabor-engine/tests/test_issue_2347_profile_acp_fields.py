@@ -169,6 +169,42 @@ async def test_command_is_acp_only_and_must_not_be_empty(api):
 
 
 @pytest.mark.asyncio
+async def test_check_provider_refuses_non_http_urls_before_request(api, monkeypatch):
+    import kollabor_engine.routes.profiles as profile_routes
+
+    client, _manager = api
+    requested = []
+
+    class UnexpectedClient:
+        def __init__(self, *args, **kwargs):
+            requested.append((args, kwargs))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, *_args, **_kwargs):
+            requested.append((_args, _kwargs))
+            raise AssertionError("invalid URL reached the network client")
+
+    monkeypatch.setattr(profile_routes.httpx, "AsyncClient", UnexpectedClient)
+    for url in ("file:///etc/passwd", "ftp://x", "http://"):
+        response = await client.post(
+            "/profiles/check",
+            json={"name": "invalid", "provider": "custom", "base_url": url},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "success": False,
+            "message": "Enter an http or https address.",
+            "models": [],
+        }
+    assert requested == []
+
+
+@pytest.mark.asyncio
 async def test_copying_an_acp_profile_keeps_its_command_and_environment(api):
     client, manager = api
 
