@@ -209,6 +209,7 @@ export function AddProviderDialog({
         }
       }
       await onSaved();
+      close(false);
       return saved;
     } catch (reason) { setError(errorText(reason)); return null; }
     finally { setBusy(false); }
