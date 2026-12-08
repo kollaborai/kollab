@@ -28,27 +28,43 @@ from kollabor_engine.voice_livekit import LiveKitRuntime, mint_livekit_jwt
 
 FAKE_SERVER = """\
 #!{py}
-import socket, sys, time
-port = int(sys.argv[sys.argv.index("--port") + 1])
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", port)); s.listen(5)
-while True: time.sleep(1)
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+ def do_POST(self):
+  self.rfile.read(int(self.headers["Content-Length"]))
+  body=json.dumps({{"rooms": []}}).encode()
+  self.send_response(200)
+  self.send_header("Content-Length", str(len(body)))
+  self.end_headers()
+  self.wfile.write(body)
+ def log_message(self, *_): pass
+HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()
 """
 
 # Enforce the local-media boundary while binding real API and UDP sockets.
 TWO_PORT_SERVER = """\
 #!{py}
-import json, socket, sys, time
+import json, socket, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 rtc = json.loads(sys.argv[sys.argv.index("--config-body") + 1])["rtc"]
 assert rtc["tcp_port"] == 0 and rtc["allow_tcp_fallback"] is False
 assert rtc["enable_loopback_candidate"] is True
 assert rtc["ips"]["includes"] == ["127.0.0.1/32"]
 assert rtc["use_external_ip"] is False and rtc["node_ip"] == "127.0.0.1"
 assert sys.argv[sys.argv.index("--bind") + 1] == "127.0.0.1"
-http = socket.socket(); http.bind(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1]))); http.listen(5)
 ice = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 ice.bind(("127.0.0.1", int(rtc["udp_port"])))
-while True: time.sleep(1)
+class H(BaseHTTPRequestHandler):
+ def do_POST(self):
+  self.rfile.read(int(self.headers["Content-Length"]))
+  body=json.dumps({{"rooms": []}}).encode()
+  self.send_response(200)
+  self.send_header("Content-Length", str(len(body)))
+  self.end_headers()
+  self.wfile.write(body)
+ def log_message(self, *_): pass
+HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()
 """
 
 # RoomService.ListParticipants over the rooms in $FAKE_ROOM_PEOPLE ({room: [identity]}),
@@ -83,7 +99,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Rooms).se
 
 FAKE_WORKER = """\
 import json, os, signal, sys, time
-cfg = json.loads(os.environ["KOLLAB_VOICE_WORKER_CONFIG"])
+cfg = json.loads(sys.stdin.buffer.read())
 log = os.environ["FAKE_WORKER_LOG"]
 with open(log + ".cfg", "w") as f: json.dump(cfg, f)
 def stop(*_):
@@ -729,13 +745,21 @@ def test_server_dies_with_engine_even_when_engine_is_killed(tmp_path):
 # Like livekit-server, it outlives a SIGTERM: it drains its rooms first.
 DRAINING_SERVER = """\
 #!{py}
-import os, signal, socket, sys, time
+import os, signal, socket, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 open({pidfile!r}, "w").write(str(os.getpid()))
 port = int(sys.argv[sys.argv.index("--port") + 1])
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", port)); s.listen(5)
-while True: time.sleep(1)
+class H(BaseHTTPRequestHandler):
+ def do_POST(self):
+  self.rfile.read(int(self.headers["Content-Length"]))
+  body=b'{{"rooms":[]}}'
+  self.send_response(200)
+  self.send_header("Content-Length", str(len(body)))
+  self.end_headers()
+  self.wfile.write(body)
+ def log_message(self, *_): pass
+HTTPServer(("127.0.0.1", port), H).serve_forever()
 """
 
 

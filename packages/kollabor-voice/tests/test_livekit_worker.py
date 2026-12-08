@@ -1230,12 +1230,9 @@ def test_a_clip_plays_its_voice_after_a_breath_not_its_lead_in():
     assert pcm.size < lw.LEAD_KEEP + 11 * 960  # LiveKit may pad the last frame
 
 
-def test_config_loads_from_env_and_the_poster_never_raises():
+def test_config_loads_from_json_and_the_poster_never_raises():
     raw = {k: getattr(CONFIG, k) for k in lw.WorkerConfig.__dataclass_fields__}
-    assert (
-        lw.WorkerConfig.from_env({"KOLLAB_VOICE_WORKER_CONFIG": json.dumps(raw)})
-        == CONFIG
-    )
+    assert lw.WorkerConfig.from_json(json.dumps(raw)) == CONFIG
     unreachable = lw.WorkerConfig("ws://x", "j", "r", "s", 1, "http://127.0.0.1:9", "t")
     assert run(lw.EnginePoster(unreachable).post("events", {})) is False
 
