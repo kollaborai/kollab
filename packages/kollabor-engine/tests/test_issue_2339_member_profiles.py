@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from kollabor_engine import server
 from kollabor_engine.server import create_app  # type: ignore[import-not-found]
 from test_rosters_routes import FakeHub, teams_routes
-from kollabor_engine import server
 
 import kollabor_ai
 

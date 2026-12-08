@@ -4,8 +4,8 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-import kollabor_ai
 
+import kollabor_ai
 from kollabor import cli
 from plugins.hub import rosters
 from plugins.hub.org_launcher import OrgLauncher
