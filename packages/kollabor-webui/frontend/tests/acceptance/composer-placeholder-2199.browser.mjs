@@ -25,7 +25,7 @@ const SIZES = [
 const outputDir = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), "kollab-composer-placeholder-2199"));
 fs.mkdirSync(outputDir, { recursive: true });
 
-const { server, baseUrl } = await openVite({ optimizeDeps: { noDiscovery: true, include: [] } });
+const { server, baseUrl } = await openVite();
 let browser;
 try {
   browser = await launchAcceptanceBrowser();
