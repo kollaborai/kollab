@@ -20,7 +20,9 @@ import anyio
 import httpx
 from fastapi import FastAPI, Request  # type: ignore[import-not-found]
 from fastapi.openapi.utils import get_openapi  # type: ignore[import-not-found]
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse  # type: ignore[import-not-found]
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse  # type: ignore[import-not-found]
+from starlette.background import BackgroundTask
+from starlette.middleware.gzip import GZipMiddleware
 
 from .network_security import (
     allowed_hostnames,
@@ -51,12 +53,31 @@ _HOP_BY_HOP = {
 logger = logging.getLogger(__name__)
 # The build writes exactly this tag (vite.config.ts, kollabPluginRuntime); no other inline script is allowed.
 _IMPORT_MAP = re.compile(rb'<script type="importmap">(.*?)</script>', re.S)
+_HASHED_ASSET = re.compile(r"-[A-Za-z0-9_-]{8,}(?:\.[^./]+)$")
 NO_STORE_HEADERS = {
     "Cache-Control": "no-store",
     "Pragma": "no-cache",
     "Expires": "0",
     "X-Content-Type-Options": "nosniff",
 }
+
+
+class _StaticGZipMiddleware(GZipMiddleware):
+    """Compress WebUI responses without changing proxied engine headers."""
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] == "http" and (
+            path == "/engine" or path.startswith("/engine/")
+        ):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and scope.get("path", "").lower().endswith(
+            (".gz", ".webp")
+        ):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 
 
 class _UpdateConfig:
@@ -159,7 +180,16 @@ def create_app(
 ) -> FastAPI:
     # Refuse an invalid explicit selection before allocating clients or serving
     # any page; it must never become permission to use an older bundle.
-    _explicit_frontend_dir()
+    assistant_dir = _explicit_frontend_dir()
+    if assistant_dir is None:
+        assistant_dir = next(
+            (
+                directory
+                for directory in (SOURCE_ASSISTANT_STATIC_DIR, ASSISTANT_STATIC_DIR)
+                if (directory / "index.html").is_file()
+            ),
+            None,
+        )
     bind_hosts = validate_bind_hosts(bind_hosts or configured_bind_hosts())
     trusted_hosts = allowed_hostnames(bind_hosts)
     interface_networks = interface_networks_for_hosts(bind_hosts)
@@ -209,7 +239,13 @@ def create_app(
     app.state.update_check_config = _UpdateConfig(update_settings)
     app.state.update_service = None
     app.state.update_service_lock = asyncio.Lock()
-
+    app.add_middleware(
+        _StaticGZipMiddleware,
+        minimum_size=500,
+        exclude_content_types=("text/event-stream", "application/gzip", "image/webp"),
+    )
+    page_cache: dict[Path, tuple[int, int, str | None]] = {}
+    page_cache_lock = asyncio.Lock()
 
     @app.middleware("http")
     async def private_webui_boundary(request: Request, call_next):
@@ -463,28 +499,48 @@ def create_app(
             LEGACY_STATIC_DIR / "app.js", media_type="application/javascript"
         )
 
-    def page(directory: Path) -> FileResponse:
+    async def page(directory: Path) -> Response:
         # Always revalidated: a cached entry page keeps loading the previous
         # build's hashed assets after a rebuild. The assets themselves can cache.
         index = directory / "index.html"
+        if (
+            directory.is_symlink()
+            or index.is_symlink()
+            or _safe_asset(directory, "index.html") is None
+        ):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
         headers = {"Cache-Control": "no-cache"}
         # The import map that gives web plugins the app's React is the page's one inline
         # script; the policy allows exactly that text by its hash (#1028).
-        try:
-            found = _IMPORT_MAP.search(index.read_bytes())
-        except OSError:
-            found = None
-        if found:
-            digest = base64.b64encode(hashlib.sha256(found.group(1)).digest()).decode()
+        async with page_cache_lock:
+            try:
+                stat = await anyio.to_thread.run_sync(index.stat)
+                cached = page_cache.get(index)
+                if cached is None or cached[:2] != (stat.st_mtime_ns, stat.st_size):
+                    def import_map_hash() -> str | None:
+                        found = _IMPORT_MAP.search(index.read_bytes())
+                        if not found:
+                            return None
+                        return base64.b64encode(
+                            hashlib.sha256(found.group(1)).digest()
+                        ).decode()
+
+                    digest = await anyio.to_thread.run_sync(import_map_hash)
+                    page_cache[index] = (stat.st_mtime_ns, stat.st_size, digest)
+                else:
+                    digest = cached[2]
+            except OSError:
+                digest = None
+        if digest:
             headers["Content-Security-Policy"] = f"script-src 'self' 'sha256-{digest}'"
         return FileResponse(index, media_type="text/html", headers=headers)
 
     @app.get("/")
     async def index():
-        return page(_assistant_static_dir() or LEGACY_STATIC_DIR)
+        return await page(assistant_dir or LEGACY_STATIC_DIR)
 
     @app.get("/plugins/{plugin_id}/web/{asset_path:path}")
-    async def plugin_asset(plugin_id: str, asset_path: str):
+    async def plugin_asset(plugin_id: str, asset_path: str, request: Request):
         from kollabor_plugins.packages import _ID, _read_registry, files_sha256_with_asset_snapshot
 
         missing = JSONResponse({"detail": "Not found"}, status_code=404)
@@ -500,58 +556,83 @@ def create_app(
             return missing
         home = Path.home() / ".kollab"
         try:
-            registry = _read_registry(home / "plugins.json")
-            if is_dev:
-                folder = registry["dev"].get(base_id)
-                if not isinstance(folder, str):
-                    return missing
-                root = Path(folder).resolve()
-            else:
-                record = registry["plugins"].get(base_id)
-                if not isinstance(record, dict) or not record.get("enabled") or base_id in registry["dev"]:
-                    return missing
-                installed_root = (home / "plugins").resolve()
-                plugin_root = installed_root / base_id
-                if plugin_root.is_symlink():
-                    return missing
-                root = plugin_root.resolve()
-                if root.parent != installed_root:
-                    return missing
-                approved_hash = record.get("files_sha256")
-                if not isinstance(approved_hash, str) or not approved_hash:
-                    return missing
-            web = root / "web"
-            dist = web / "dist"
-            if web.is_symlink() or dist.is_symlink() or not dist.resolve().is_relative_to(root):
-                return missing
-            asset = _safe_asset(dist, asset_path)
-            if asset is not None:
+            def resolve_asset():
+                registry = _read_registry(home / "plugins.json")
+                if is_dev:
+                    folder = registry["dev"].get(base_id)
+                    if not isinstance(folder, str):
+                        return None
+                    root = Path(folder).resolve()
+                    approved = None
+                else:
+                    record = registry["plugins"].get(base_id)
+                    if not isinstance(record, dict) or not record.get("enabled") or base_id in registry["dev"]:
+                        return None
+                    installed_root = (home / "plugins").resolve()
+                    plugin_root = installed_root / base_id
+                    if plugin_root.is_symlink():
+                        return None
+                    root = plugin_root.resolve()
+                    if root.parent != installed_root:
+                        return None
+                    approved = record.get("files_sha256")
+                    if not isinstance(approved, str) or not approved:
+                        return None
+                web = root / "web"
+                dist = web / "dist"
+                if web.is_symlink() or dist.is_symlink() or not dist.resolve().is_relative_to(root):
+                    return None
+                asset = _safe_asset(dist, asset_path)
+                if asset is None:
+                    return None
                 relative = asset.relative_to(dist.resolve())
                 if any(part.startswith(".") for part in relative.parts) or asset.suffix not in extensions:
+                    return None
+                return root, asset, approved
+
+            resolved = await anyio.to_thread.run_sync(resolve_asset)
+            if resolved is None:
+                return missing
+            root, asset, approved_hash = resolved
+            if not is_dev:
+                # Hash and snapshot the package in one worker-thread traversal.
+                last_modified = await anyio.to_thread.run_sync(lambda: asset.stat().st_mtime)
+                digest, contents = await anyio.to_thread.run_sync(
+                    files_sha256_with_asset_snapshot, root, asset
+                )
+                if digest != approved_hash:
+                    contents.close()
                     return missing
-                if not is_dev:
-                    # Hash the package and capture the served bytes in one traversal, off the event loop.
-                    last_modified = asset.stat().st_mtime
-                    digest, contents = await anyio.to_thread.run_sync(
-                        files_sha256_with_asset_snapshot, root, asset
+                etag = f'"{approved_hash}"'
+                if any(
+                    candidate.strip() in {"*", etag, f"W/{etag}"}
+                    for candidate in request.headers.get("if-none-match", "").split(",")
+                ):
+                    contents.close()
+                    return Response(
+                        status_code=304,
+                        content=b"",
+                        headers={"ETag": etag, "Last-Modified": formatdate(last_modified, usegmt=True)},
                     )
-                    if digest != approved_hash:
+                media_type = mimetypes.guess_type(asset.name)[0] or "application/octet-stream"
+
+                def body():
+                    try:
+                        while chunk := contents.read(64 * 1024):
+                            yield chunk
+                    finally:
                         contents.close()
-                        return missing
-                    media_type = mimetypes.guess_type(asset.name)[0] or "application/octet-stream"
 
-                    def body():
-                        try:
-                            while chunk := contents.read(64 * 1024):
-                                yield chunk
-                        finally:
-                            contents.close()
-
+                try:
                     return StreamingResponse(
                         body(),
                         media_type=media_type,
-                        headers={"ETag": f'"{approved_hash}"', "Last-Modified": formatdate(last_modified, usegmt=True)},
+                        background=BackgroundTask(contents.close),
+                        headers={"ETag": etag, "Last-Modified": formatdate(last_modified, usegmt=True)},
                     )
+                except Exception:
+                    contents.close()
+                    raise
         except (OSError, ValueError, RuntimeError):
             return missing
         return FileResponse(asset) if asset is not None else missing
@@ -566,16 +647,18 @@ def create_app(
         legacy index remains the fallback for Python-only/old installations.
         """
 
-        assistant_dir = _assistant_static_dir()
         if assistant_dir is not None:
             asset = _safe_asset(assistant_dir, asset_path)
             if asset is not None:
-                return FileResponse(asset)
-            return page(assistant_dir)
+                headers = {}
+                if asset_path.startswith("assets/") and _HASHED_ASSET.search(asset.name):
+                    headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                return FileResponse(asset, headers=headers)
+            return await page(assistant_dir)
 
         asset = _safe_asset(LEGACY_STATIC_DIR, asset_path)
         if asset is not None:
             return FileResponse(asset)
-        return page(LEGACY_STATIC_DIR)
+        return await page(LEGACY_STATIC_DIR)
 
     return app
