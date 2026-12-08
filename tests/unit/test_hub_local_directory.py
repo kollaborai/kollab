@@ -233,8 +233,8 @@ def test_existing_relay_workspace_identity_used_without_key_read(directory):
 @pytest.mark.parametrize(
     "updates",
     [
-        {"last_heartbeat": time.time() - 301},
-        {"last_heartbeat": time.time() + 301},
+        "stale-heartbeat",
+        "future-heartbeat",
         {"last_heartbeat": float("inf")},
         {"last_heartbeat": float("nan")},
         {"last_heartbeat": "today"},
@@ -251,9 +251,12 @@ def test_existing_relay_workspace_identity_used_without_key_read(directory):
         {"socket_path": "/outside.sock"},
     ],
 )
-@pytest.mark.quarantine
 def test_unsafe_dead_stale_records_are_omitted_without_deleting(directory, updates):
     view, publish = directory
+    if updates == "stale-heartbeat":
+        updates = {"last_heartbeat": time.time() - 301}
+    elif updates == "future-heartbeat":
+        updates = {"last_heartbeat": time.time() + 301}
     path, _, _ = publish(**updates)
     assert view.agents() == []
     assert path.exists()
