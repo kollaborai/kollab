@@ -1,0 +1,165 @@
+"""Presence I/O, roster writes, and duplicate adoption stay safe (#2086)."""
+
+import asyncio
+import json
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from kollabor_engine import server
+from kollabor_engine.hub_bridge import HubBridge
+from kollabor_engine.routes import sessions as sessions_route
+from kollabor_engine.session import EngineSession
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_reuses_presence_discovery_off_the_event_loop(monkeypatch):
+    calls = []
+    main_thread = threading.current_thread()
+
+    def discover(self, use_cache=False):
+        calls.append(threading.current_thread())
+        return []
+
+    monkeypatch.setattr(HubBridge, "discover_sessions", discover)
+    result = await sessions_route.list_sessions()
+
+    assert result["sessions"] == []
+    assert len(calls) == 1
+    assert calls[0] is not main_thread
+
+
+@pytest.mark.asyncio
+async def test_open_named_session_discovers_off_the_event_loop(monkeypatch):
+    calls = []
+    main_thread = threading.current_thread()
+
+    def discover(self, use_cache=False):
+        calls.append(threading.current_thread())
+        return []
+
+    monkeypatch.setattr(HubBridge, "discover_sessions", discover)
+    result = await server.open_named_session(
+        SimpleNamespace(path_params={"session_id": "unknown-session"})
+    )
+
+    assert result is None
+    assert calls == [calls[0]]
+    assert calls[0] is not main_thread
+
+
+def test_network_roster_write_uses_atomic_replacement(monkeypatch, tmp_path):
+    path = tmp_path / "engine-network.json"
+    monkeypatch.setattr(sessions_route, "_network_cache_path", lambda: path)
+    direct_writes = []
+    original_write_text = Path.write_text
+
+    def observe_write_text(target, *args, **kwargs):
+        if target == path:
+            direct_writes.append(target)
+        return original_write_text(target, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", observe_write_text)
+    sessions_route._network_view(
+        {
+            "device": "box",
+            "remote": [],
+            "networks": [
+                {
+                    "network": "mesh",
+                    "device": "box",
+                    "trust": "open",
+                    "folder": str(tmp_path),
+                    "remote": [
+                        {"handle": "agent@box", "name": "agent", "device": "box"}
+                    ],
+                }
+            ],
+        },
+        now=1000,
+    )
+
+    assert direct_writes == []
+    assert json.loads(path.read_text())["networks"]["mesh"]["agents"]
+
+
+@pytest.mark.asyncio
+async def test_adopt_shuts_down_duplicate_when_create_session_wins(monkeypatch):
+    session_id = "issue-2086-race"
+    registry = server.get_session_registry()
+    prior = registry.pop(session_id, None)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    shutdown_calls = []
+    loser = SimpleNamespace(session_id=session_id)
+    winner = SimpleNamespace(session_id=session_id)
+
+    async def adopt(*_args, **_kwargs):
+        started.set()
+        await release.wait()
+        return loser
+
+    async def shutdown(*, stop_daemon=True):
+        shutdown_calls.append(stop_daemon)
+
+    loser.shutdown = shutdown
+    monkeypatch.setattr(EngineSession, "adopt", staticmethod(adopt))
+    try:
+        opening = asyncio.create_task(server._adopt({"session_id": session_id}))
+        await started.wait()
+        registry[session_id] = winner
+        release.set()
+
+        result = await opening
+
+        assert result is winner
+        assert shutdown_calls == [False]
+    finally:
+        registry.pop(session_id, None)
+        if prior is not None:
+            registry[session_id] = prior
+
+
+@pytest.mark.asyncio
+async def test_cancelled_open_waiter_consumes_later_adopt_failure(monkeypatch):
+    session_id = "issue-2086-failing-adopt"
+    started = asyncio.Event()
+    release = asyncio.Event()
+    monkeypatch.setattr(
+        HubBridge,
+        "discover_sessions",
+        lambda self, use_cache=False: [{"session_id": session_id}],
+    )
+
+    async def fail_adopt(*_args, **_kwargs):
+        started.set()
+        await release.wait()
+        raise RuntimeError("adopt failed")
+
+    async def cancelled_shield(_opening):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(EngineSession, "adopt", staticmethod(fail_adopt))
+    monkeypatch.setattr(server.asyncio, "shield", cancelled_shield)
+    waiter = asyncio.create_task(
+        server.open_named_session(SimpleNamespace(path_params={"session_id": session_id}))
+    )
+    try:
+        await started.wait()
+        opening = server._adopting[session_id]
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert opening.done()
+        assert opening._log_traceback is False
+    finally:
+        release.set()
+        server._adopting.pop(session_id, None)
+        task = server._adopting.get(session_id)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
