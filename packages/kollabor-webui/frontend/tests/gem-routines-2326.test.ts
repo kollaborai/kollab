@@ -43,6 +43,10 @@ describe("gem routine shuffle", () => {
     expect(routineSpan("busy", () => 0, 0)).toBe(6);
   });
 
+  it("holds a celebration for good: done's span is Infinity, never NaN", () => {
+    for (const roll of [0, 0.5, 0.99]) expect(routineSpan("done", () => roll)).toBe(Infinity);
+  });
+
   it("gives errors a mode of their own", () => {
     expect(MODE_OF.error).toBe("error");
     expect(ROUTINES.error[0].id).toBe("classic");
