@@ -207,3 +207,27 @@ def test_terminal_panels_never_render_the_retired_term(panel_name):
     asyncio.run(view.render_frame(0.1))
     rendered = renderer.text()
     assert "loadout" not in rendered.lower()
+
+
+def test_profiles_panel_says_the_utility_job_is_not_built_yet():
+    from plugins.altview.profiles_altview import ProfilesAltView
+
+    class Renderer:
+        def __init__(self):
+            self.writes = []
+
+        def get_terminal_size(self):
+            return (120, 35)
+
+        def clear_screen(self):
+            self.writes = []
+
+        def write_at(self, x, y, text, attr=""):
+            self.writes.append(text)
+
+    view = ProfilesAltView()
+    renderer = Renderer()
+    asyncio.run(view.on_enter(renderer))
+    asyncio.run(view.render_frame(0.1))
+    rendered = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", "\n".join(renderer.writes))
+    assert "Utility job: Not built yet. Nothing uses it today." in rendered
