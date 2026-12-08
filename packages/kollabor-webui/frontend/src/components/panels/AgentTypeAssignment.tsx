@@ -270,10 +270,15 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
         }
         setTypes((current) => current.map((item) => item.slug === saved.slug ? { ...item, name: saved.name, description: saved.description, version: saved.version } : item));
         setToast({ message: `Applied To All ${types.find((item) => item.slug === saved.slug)?.agents ?? 0} ${(types.find((item) => item.slug === saved.slug)?.agents ?? 0) === 1 ? "Agent" : "Agents"}`, undo: async () => {
+          const revisionAtStart = draftRevision.current;
           try {
             const restored = await api.restoreAgentTypeVersion(saved.slug, previousVersion, { base_version: saved.version });
             setViewedType(restored);
-            setDraft(asDraft(restored));
+            if (draftRevision.current === revisionAtStart) {
+              draftRevision.current += 1;
+              setDraft(asDraft(restored));
+              setSectionReset((current) => current + 1);
+            }
             setTypes((current) => current.map((item) => item.slug === restored.slug
               ? { ...item, name: restored.name, description: restored.description, version: restored.version }
               : item));
