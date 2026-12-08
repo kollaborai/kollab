@@ -86,3 +86,22 @@ async def test_schedule_creation_offloads_disk_backed_helpers(monkeypatch):
             )
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_schedule_creation_offloads_cache_signature_stat(monkeypatch):
+    async def save(_rows):
+        return "test"
+
+    monkeypatch.setattr(hub, "_mutable_schedule_rows", lambda: [])
+    monkeypatch.setattr(hub, "_save_schedule_rows", save)
+    await _assert_off_loop(
+        monkeypatch,
+        "_remember_schedule_rows",
+        None,
+        lambda: hub.create_schedule(
+            hub.ScheduleFields(
+                agents=["agent"], prompt="check schedule cache I/O", interval_seconds=30
+            )
+        ),
+    )
