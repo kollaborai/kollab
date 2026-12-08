@@ -685,6 +685,8 @@ async function main() {
     await providersArea.waitFor({ state: "visible" });
     await providersArea.locator("h2").filter({ hasText: "Profiles" }).waitFor({ state: "visible" });
     await providersArea.getByTestId("profile-job-row").getByText("default", { exact: true }).waitFor({ state: "visible" });
+    await shell.page.keyboard.press("Escape");
+    await providersArea.waitFor({ state: "hidden" });
 
     await shell.page.getByRole("button", { name: "Agents", exact: true }).first().click();
     const agentLibrary = shell.page.getByRole("dialog", { name: "Agents", exact: true });
