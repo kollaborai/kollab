@@ -128,7 +128,7 @@ class ProvidersAltView(AltView):
                     left + 2, detail_top, width, "Kind: Direct connection", theme
                 )
                 detail_top += 1
-                endpoint = profile.get_endpoint() or "Provider default"
+                endpoint = profile.get_display_endpoint() or "Provider default"
                 self._line(left + 2, detail_top, width, f"Base URL: {endpoint}", theme)
                 detail_top += 1
                 self._line(

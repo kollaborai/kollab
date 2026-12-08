@@ -139,7 +139,7 @@ class ProvidersPanel:
             models = loadouts.models_for_profile(profile) if loadouts else []
             detail = {
                 "kind": "Harness" if provider.lower() == "acp" else "Direct connection",
-                "base_url": profile.get_endpoint() or "",
+                "base_url": profile.get_display_endpoint() or "",
                 "command": (
                     " ".join(profile.command) if provider.lower() == "acp" else ""
                 ),
