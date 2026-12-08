@@ -120,6 +120,19 @@ describe("Add Provider dialog (#2330)", () => {
     });
   });
 
+  it("closes after a provider saves successfully", async () => {
+    const onOpenChange = vi.fn();
+    await renderDialog({ onOpenChange });
+    await click("OpenAI API");
+    await click("Next");
+    await fill("Name", "New Provider");
+    await click("Next");
+    await fill("API Key", "test-key");
+    await fill("Model", "gpt-test");
+    await click("Add Provider");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("saves a harness using ACP and its selected adapter", async () => {
     await renderDialog();
     await click("Codex");
