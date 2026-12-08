@@ -22,7 +22,9 @@ def _checkout_ref() -> str:
 
 
 def test_dod_checks_out_the_commit_the_workflow_came_from() -> None:
-    assert _checkout_ref() == "${{ github.sha }}"
+    assert _checkout_ref() == (
+        "${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || github.sha }}"
+    )
 
 
 def test_dod_never_checks_out_the_recorded_base_or_pr_code() -> None:
