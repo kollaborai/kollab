@@ -134,7 +134,7 @@ async def test_member_profile_loadout_starts_provider_then_applies_loadout(team_
     )
 
     assert response.status_code == 200
-    member_call = next(call for call in hub.calls if call.identity.endswith("/member"))
+    member_call = next(call for call in hub.calls if call.identity == "member")
     assert member_call.profile == "provider"
     assert ("s-2", "Opus Max") in active_profiles
 
