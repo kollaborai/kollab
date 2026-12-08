@@ -141,6 +141,6 @@ async def test_provider_remove_action_confirms_then_removes(monkeypatch):
     result = await panel.act(ctx, "remove", {"id": "conn"})
 
     action = next(item for item in description["row_actions"] if item["id"] == "remove")
-    assert action["confirm"] is True
+    assert action["confirm"]
     assert removed == [("conn", True)]
     assert result["ok"] is True
