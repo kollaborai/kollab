@@ -315,7 +315,11 @@ export async function runBrowserSuites({
       seconds: (Date.now() - started) / 1000,
       artifacts: suiteArtifacts,
     };
-    await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+    try {
+      await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+    } finally {
+      await cleanupWorkerHome(home);
+    }
     console.log(`${result.ok ? "PASS" : "FAIL"} ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
     if (!result.ok) {
       console.error(output.toString("utf8").slice(-8000));
@@ -335,7 +339,6 @@ export async function runBrowserSuites({
       child.stderr.destroy();
       child.unref();
     }
-    await cleanupWorkerHome(home);
     return result;
   };
 
