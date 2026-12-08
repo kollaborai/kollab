@@ -184,7 +184,7 @@ class ProvidersPanel:
             profile_manager = _profile_manager(ctx)
             if profile_manager is None or profile_manager.get_profile(name) is None:
                 return error_result("Provider not found.")
-            affected = remove_provider(
+            remove_provider(
                 _config(ctx),
                 profile_manager,
                 name,
