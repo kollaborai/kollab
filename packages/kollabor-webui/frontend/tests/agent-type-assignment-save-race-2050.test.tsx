@@ -17,7 +17,7 @@ it("preserves a newer draft typed while save is pending", async () => {
     await act(async () => root.render(<AgentTypeAssignment api={api as unknown as EngineApi} agent="coder" workspace="/work" />));
     await change("Queued Name");
     await act(async () => button("Save Agent Type")?.click());
-    if (!button("Apply To All 1 Agents")) throw new Error(`No apply button: ${document.body.textContent}`); await act(async () => button("Apply To All 1 Agents")?.click()); if (!api.updateAgentType.mock.calls.length) throw new Error(`Save was not started: ${document.body.textContent}`);
+    if (!button("Apply To All 1 Agent")) throw new Error(`No apply button: ${document.body.textContent}`); await act(async () => button("Apply To All 1 Agent")?.click()); if (!api.updateAgentType.mock.calls.length) throw new Error(`Save was not started: ${document.body.textContent}`);
     await change("Typed During Save");
     await act(async () => { resolveSave({ ...type, name: "Queued Name", version: 2 }); });
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Type Name"]')?.value).toBe("Typed During Save");

@@ -18,7 +18,7 @@ it("preserves edits made while Undo is restoring the server version", async () =
     await act(async () => root.render(<AgentTypeAssignment api={api as unknown as EngineApi} agent="coder" workspace="/work" />));
     await change("Saved");
     await act(async () => button("Save Agent Type")?.click());
-    await act(async () => button("Apply To All 1 Agents")?.click());
+    await act(async () => button("Apply To All 1 Agent")?.click());
     await act(async () => button("Undo")?.click());
     await change("Typed During Undo");
     await act(async () => { resolveRestore({ ...type, version: 3 }); });

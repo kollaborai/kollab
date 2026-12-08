@@ -39,7 +39,7 @@ it("shows restored values after undoing an apply-to-all save (#2050)", async () 
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await click("Save Agent Type");
-    await click("Apply To All 1 Agents");
+    await click("Apply To All 1 Agent");
     await click("Undo");
 
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Type Name"]')?.value).toBe("Reviewer");

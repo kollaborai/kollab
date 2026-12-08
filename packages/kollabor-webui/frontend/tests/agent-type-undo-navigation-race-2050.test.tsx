@@ -25,7 +25,7 @@ it("keeps the newly selected type when a pending undo resolves", async () => {
   try {
     await act(async () => root.render(<AgentTypeAssignment api={api as unknown as EngineApi} agent="coder" workspace="/work" />));
     await act(async () => { button("Save Agent Type")?.click(); });
-    await act(async () => { button("Apply To All 1 Agents")?.click(); });
+    await act(async () => { button("Apply To All 1 Agent")?.click(); });
     await act(async () => { button("Undo")?.click(); });
     await act(async () => { button("Two")?.click(); });
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Type Name"]')?.value).toBe("Two");

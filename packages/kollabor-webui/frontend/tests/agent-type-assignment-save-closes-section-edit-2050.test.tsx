@@ -34,7 +34,7 @@ it("closes an open section editor after an Agent Settings type save (#2050)", as
     await act(async () => {});
     await click("Edit Role");
     await click("Save Agent Type");
-    await click("Apply To All 1 Agents");
+    await click("Apply To All 1 Agent");
     expect(api.updateAgentType).toHaveBeenCalledTimes(1);
     expect(host.querySelector('textarea[aria-label="Edit Role"]')).toBeNull();
   } finally {

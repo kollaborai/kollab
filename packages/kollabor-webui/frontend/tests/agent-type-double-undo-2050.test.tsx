@@ -19,7 +19,7 @@ it("submits only one restore when Undo is clicked repeatedly while pending", asy
     await act(async () => root.render(<AgentTypeAssignment api={api as unknown as EngineApi} agent="coder" workspace="/work" />));
     await change("Saved");
     await act(async () => button("Save Agent Type")?.click());
-    await act(async () => button("Apply To All 1 Agents")?.click());
+    await act(async () => button("Apply To All 1 Agent")?.click());
     await act(async () => { button("Undo")?.click(); button("Undo")?.click(); });
     expect(api.restoreAgentTypeVersion).toHaveBeenCalledTimes(1);
     await act(async () => { resolveRestore({ ...type, version: 3 }); });
