@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,13 +18,14 @@ async function bundle(mode) {
   const files = readdirSync(scratch, { withFileTypes: true });
   const css = files.find((entry) => entry.isFile() && entry.name.endsWith(".css"));
   return {
-    js: readFileSync(path.join(scratch, "out.js")),
+    js: readFileSync(path.join(scratch, mode === "phone-app" ? "phone-app.js" : "out.js")),
     css: css ? readFileSync(path.join(scratch, css.name)) : Buffer.from(""),
-    assets: files.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+    assets: files.filter((entry) => !entry.isFile() || (entry.name !== (mode === "phone-app" ? "phone-app.js" : "out.js") && entry.name !== css?.name)).map((entry) => entry.name),
   };
 }
 
 function compressedAssetSize(directory) {
+  if (!statSync(directory).isDirectory()) return gzipSync(readFileSync(directory), { level: 9 }).byteLength;
   return readdirSync(directory, { withFileTypes: true }).reduce((total, entry) => {
     const file = path.join(directory, entry.name);
     return total + (entry.isDirectory()
