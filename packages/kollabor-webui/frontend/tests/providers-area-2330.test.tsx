@@ -133,6 +133,20 @@ describe("Settings Providers area (#2330)", () => {
     expect(onAddProvider).toHaveBeenCalledOnce();
   });
 
+  it("keeps engine built-in and auto-detected profiles out of the added Providers list", async () => {
+    api.listProfiles.mockResolvedValueOnce({ profiles: [
+      { name: "default", provider: "auto", is_builtin: true },
+      { name: "claude-code", provider: "acp", is_builtin: true },
+      { name: "codex-cli", provider: "acp", is_builtin: true },
+      { name: "openrouter-auto", provider: "openrouter", is_builtin: true },
+    ], providers: [] });
+    await render();
+    expect(host.textContent).toContain("No Providers Yet");
+    expect(host.textContent).not.toContain("claude-code");
+    expect(host.textContent).not.toContain("codex-cli");
+    expect(host.textContent).not.toContain("openrouter-auto");
+  });
+
   it("steps a job cell through Use, Fallback and off, re-reading after each write", async () => {
     await render();
     await click("Sonnet High Default off");
@@ -166,5 +180,6 @@ describe("Settings Providers area (#2330)", () => {
   it("never renders the internal loadout term", async () => {
     await render();
     expect(host.textContent?.toLowerCase()).not.toContain("loadout");
+    expect(host.textContent).not.toContain("Utility job: Not built yet");
   });
 });

@@ -50,11 +50,15 @@ async function click(label: string) {
   await act(async () => target.click());
 }
 async function fill(label: string, value: string) {
-  const target = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  const target = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${label}"]`);
   if (!target) throw new Error(`Missing input: ${label}`);
   await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    setter?.call(target, value);
+    if (target instanceof HTMLInputElement) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(target, value);
+    } else {
+      target.value = value;
+    }
     target.dispatchEvent(new Event("input", { bubbles: true }));
     target.dispatchEvent(new Event("change", { bubbles: true }));
   });
@@ -73,6 +77,7 @@ beforeEach(() => {
     createProfile: vi.fn().mockResolvedValue({ name: "New Provider", provider: "anthropic" }),
     updateProfile: vi.fn().mockResolvedValue({ name: "Anthropic", provider: "anthropic" }),
     testProfile: vi.fn().mockResolvedValue({ success: true, message: "Connected" }),
+    checkProvider: vi.fn().mockResolvedValue({ success: true, message: "Connected", models: ["claude-sonnet-5-5"] }),
     createLoadout: vi.fn().mockResolvedValue({ name: "claude-sonnet-5-5" }),
     listLoadouts: vi.fn().mockResolvedValue({ loadouts: [], count: 0 }),
     getJobs: vi.fn().mockResolvedValue(structuredClone(emptyJobs)),
@@ -108,9 +113,10 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "Anthropic Two");
     await click("Next");
     await fill("API Key", "secret-key");
+    await fill("Model", "claude-sonnet-5-5");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith({
-      name: "Anthropic Two", provider: "anthropic", api_key: "secret-key",
+      name: "Anthropic Two", provider: "anthropic", model: "claude-sonnet-5-5", api_key: "secret-key",
     });
   });
 
@@ -150,10 +156,11 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Anthropic Format");
     await fill("Base URL", "http://localhost:1234/v1");
     await fill("API Key", "local-secret");
+    await fill("Model", "qwen3-32b");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith({
       name: "Local Models", provider: "anthropic",
-      base_url: "http://localhost:1234/v1", api_key: "local-secret",
+      model: "qwen3-32b", base_url: "http://localhost:1234/v1", api_key: "local-secret",
     });
   });
 
@@ -164,10 +171,46 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "Local OpenAI Models");
     await click("Next");
     await fill("Base URL", "http://localhost:8000/v1");
+    await fill("Model", "qwen3-32b");
     await click("Add Provider");
     expect(api.createProfile).toHaveBeenCalledWith({
-      name: "Local OpenAI Models", provider: "custom", base_url: "http://localhost:8000/v1",
+      name: "Local OpenAI Models", provider: "custom", model: "qwen3-32b", base_url: "http://localhost:8000/v1",
     });
+  });
+
+  it("checks an unsaved custom endpoint, lets the user select a found model, and saves it", async () => {
+    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Local Models");
+    await click("Next");
+    await fill("Base URL", "http://localhost:1234/v1");
+    await click("Check Connection");
+    expect(api.checkProvider).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Local Models", provider: "custom", base_url: "http://localhost:1234/v1",
+    }));
+    expect(api.createProfile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Connected · 2 models found");
+    await fill("Model", "qwen3-32b");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "qwen3-32b" }));
+  });
+
+  it("shows the real connection error and permits typing a model when discovery is empty", async () => {
+    api.checkProvider.mockResolvedValue({ success: false, message: "Connection refused", models: [] });
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await fill("Name", "Offline Endpoint");
+    await click("Next");
+    await fill("Base URL", "http://127.0.0.1:9/v1");
+    await click("Check Connection");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connection refused");
+    expect(host.textContent).toContain("No models found");
+    await fill("Model", "my-local-model");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "my-local-model" }));
   });
 
   it("shows the returned ACP command and arguments in provider details", async () => {
@@ -208,11 +251,30 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "New Provider");
     await click("Next");
     await fill("API Key", "secret-key");
+    await fill("Model", "claude-sonnet-5-5");
     await click("Add Provider");
     expect(api.createLoadout).toHaveBeenCalledWith(expect.objectContaining({
       name: "claude-sonnet-5-5", provider_profile: "New Provider", model: "claude-sonnet-5-5",
     }));
     expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "claude-sonnet-5-5" } });
+  });
+
+  it("creates the first Profile from a harness default model", async () => {
+    api.createLoadout.mockResolvedValue({ name: "gpt-5" });
+    api.listModelChoices.mockResolvedValue({ choices: [
+      { profile: "Codex Work", provider: "acp", model: "gpt-5", effort: "" },
+    ] });
+    api.checkProvider.mockResolvedValue({ success: true, message: "Harness connected", models: ["gpt-5"] });
+    await renderDialog({ profiles: [] });
+    await click("Codex");
+    await click("Next");
+    await fill("Name", "Codex Work");
+    await click("Next");
+    await click("Add Provider");
+    expect(api.createLoadout).toHaveBeenCalledWith(expect.objectContaining({
+      name: "gpt-5", provider_profile: "Codex Work", model: "gpt-5",
+    }));
+    expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "gpt-5" } });
   });
 
   it("edits an existing provider through updateProfile", async () => {
@@ -240,10 +302,11 @@ describe("Add Provider dialog (#2330)", () => {
     await fill("Name", "Anthropic Two");
     await click("Next");
     await fill("API Key", "secret-key");
+    await fill("Model", "claude-sonnet-5-5");
     await click("Check Connection");
-    expect(api.createProfile).toHaveBeenCalledOnce();
-    expect(api.testProfile).toHaveBeenCalledWith("Anthropic Two");
-    expect(host.textContent).toContain("Connected · 1 model found");
+    expect(api.checkProvider).toHaveBeenCalledOnce();
+    expect(api.createProfile).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Connected");
   });
 
   it("opens Add Provider from Providers and retires the old Settings areas", async () => {
