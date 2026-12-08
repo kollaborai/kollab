@@ -148,6 +148,37 @@ describe("Add Provider dialog (#2330)", () => {
     });
   });
 
+  it("supports the Anthropic server address and environment key without exposing the key", async () => {
+    await renderDialog();
+    await click("Anthropic API");
+    await click("Next");
+    await fill("Name", "Anthropic Local");
+    await click("Next");
+    expect(document.querySelector('[aria-label="Server Address"]')).toBeTruthy();
+    expect(document.querySelector('[aria-label="Read key from KOLLAB_ANTHROPIC_API_KEY"]')).toBeTruthy();
+    await fill("Server Address", "https://gateway.example/v1");
+    await click("Read the key from KOLLAB_ANTHROPIC_API_KEY instead");
+    await fill("Model", "claude-sonnet-5-5");
+    await click("Add Provider");
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Anthropic Local", provider: "anthropic", model: "claude-sonnet-5-5", base_url: "https://gateway.example/v1",
+    }));
+    expect(api.createProfile.mock.calls[0][0]).not.toHaveProperty("api_key");
+  });
+
+  it("keeps the approved model visibility controls explicitly unbuilt", async () => {
+    api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
+    await renderDialog();
+    await click("Custom Endpoint");
+    await click("Next");
+    await click("Next");
+    await fill("Base URL", "http://localhost:1234/v1");
+    await click("Check Connection");
+    expect(host.textContent).toContain("Choosing which models show: Not built yet.");
+    expect(host.querySelectorAll('[aria-label^="Model visibility"]').length).toBe(2);
+    expect([...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every((item) => item.disabled)).toBe(true);
+  });
+
   it("closes after a provider saves successfully", async () => {
     const onOpenChange = vi.fn();
     await renderDialog({ onOpenChange });

@@ -95,6 +95,9 @@ beforeEach(() => {
       { profile: "Anthropic API", provider: "anthropic", model: "claude-sonnet-5-5", effort: "" },
       { profile: "Anthropic API", provider: "anthropic", model: "claude-opus-5-5", effort: "" },
       { profile: "Codex", provider: "acp", model: "gpt-5", effort: "" },
+      { profile: "Local Models", provider: "openai-compatible", model: "qwen3-32b", effort: "" },
+      { profile: "Local Models", provider: "openai-compatible", model: "llama-4-scout", effort: "" },
+      { profile: "Local Models", provider: "openai-compatible", model: "nomic-embed-text", effort: "" },
     ] }),
     testProfile: vi.fn().mockResolvedValue({ success: true, message: "Connected" }),
     deleteProfile: vi.fn().mockResolvedValue({ deleted: true }),
@@ -153,6 +156,27 @@ describe("Settings Providers area (#2330)", () => {
     expect(button("Edit")).toBeTruthy();
     expect(document.querySelector('[aria-label="Phone Check Connection"]')?.className).toContain("w-full");
     expect(host.querySelector('[aria-label="Remove Provider"]')?.tagName).toBe("BUTTON");
+  });
+
+  it("shows saved provider models with search and disabled visibility controls", async () => {
+    await render();
+    await click("Local Models");
+    const details = host.querySelector('[aria-label="Local Models Provider Details"]');
+    expect(details?.textContent).toContain("Models 3");
+    expect(details?.textContent).not.toContain("Check Connection to list models.");
+    expect(details?.querySelector('[aria-label="Search models"]')).toBeTruthy();
+    const modelRows = details?.querySelectorAll('[data-model-row]') ?? [];
+    expect(modelRows.length).toBe(3);
+    expect(details?.textContent).toContain("Choosing which models show: Not built yet.");
+    expect([...details?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []].every((item) => item.disabled)).toBe(true);
+  });
+
+  it("refreshes the selected provider model catalog after Check Connection", async () => {
+    await render();
+    await click("Local Models");
+    await click("Phone Check Connection");
+    expect(api.testProfile).toHaveBeenCalledWith("Local Models");
+    expect(api.listModelChoices).toHaveBeenLastCalledWith("", true);
   });
 
   it("uses destructive AlertDialogs for both removal flows", async () => {
@@ -216,6 +240,15 @@ describe("Settings Providers area (#2330)", () => {
     expect(host.textContent).toContain("Tap or click a job cell to set Use, then Fallback, then off.");
     expect(host.textContent).not.toContain("Tap a Profile to set Use");
     expect(button("Sonnet High Default Use")?.querySelector("svg")).toBeTruthy();
+  });
+
+  it("keeps profile job columns aligned and phone job cells at least 44px wide", async () => {
+    await render();
+    const header = host.querySelector('[data-testid="profile-job-header"]');
+    const row = host.querySelector('[data-testid="profile-job-row"]');
+    expect(header?.getAttribute("class")).toContain("grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px]");
+    expect(row?.getAttribute("class")).toContain("grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px]");
+    expect(button("Sonnet High Default off")?.className).toContain("pointer-coarse:min-w-11");
   });
 
   it("shows the server error when a job update is refused", async () => {
