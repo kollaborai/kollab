@@ -40,6 +40,7 @@ import { SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { agentName } from "@/utils/session-display";
 import { SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
@@ -936,7 +937,7 @@ export function PanelHost({
     <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={<DialogDescription className="truncate text-xs">For {displayName || session.identity || "Agent"}</DialogDescription>}>
+      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}</DialogDescription>}>
       {shownAgentTab === "tools" && hasToolTarget ? (
         <div role="tabpanel" aria-label="Tools" className="flex min-h-0 flex-1 flex-col">
           <AgentTools api={api} agent={session.agent!} workspace={session.workspace!} displayName={displayName || session.identity || "Agent"} />
@@ -947,7 +948,7 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
-          <AgentTypeAssignment api={api} agent={session.agent!} agentName={displayName || session.identity || "Agent"} workspace={session.workspace!} />
+          <AgentTypeAssignment api={api} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
