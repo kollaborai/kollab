@@ -18,7 +18,7 @@
  * it falls back to the library text. Libraries live in ~/.kollab/prompt-libraries
  * ("defaults" edits reach every role) and each role's picks in ~/.kollab/prompt-roles.
  */
-import { EngineApi } from "./api";
+import { engineApi, type EngineApi } from "./api";
 
 /** The agent tier a bundle resolves from (local overrides global overrides bundled). */
 export type PromptSource = "bundled" | "global" | "local";
@@ -108,7 +108,7 @@ export type PromptsTransport = {
 export class PromptsApi {
   private readonly transport: PromptsTransport;
 
-  constructor(transport: PromptsTransport = new EngineApi()) {
+  constructor(transport: PromptsTransport = engineApi) {
     this.transport = transport;
   }
 
