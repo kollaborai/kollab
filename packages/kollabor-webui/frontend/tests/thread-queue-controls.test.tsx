@@ -180,6 +180,15 @@ const byLabel = (container: HTMLElement, label: string) =>
   container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
 describe("composer send, queue, Stop and Send Now on the chat store", () => {
+  it("flushes control clicks without waiting for a timer", async () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+    await click(document.createElement("button"));
+
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    setTimeoutSpy.mockRestore();
+  });
+
   it("renders and answers the actual system/prompt row shape in the thread", async () => {
     const promptData = {
       tool_id: "daemon-shell-1",
