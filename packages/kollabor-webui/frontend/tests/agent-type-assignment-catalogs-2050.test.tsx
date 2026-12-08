@@ -27,7 +27,7 @@ it("loads available catalogs when creating a blank Agent Type (#2050)", async ()
   };
   try {
     await act(async () => root.render(<AgentTypeAssignment api={api as unknown as EngineApi} agent="coder" workspace="/work" />));
-    await click("Create Agent Type");
+    await click("New Agent Type");
     expect(api.listTools).toHaveBeenCalledTimes(1);
     expect(api.listSkills).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain("openai");
