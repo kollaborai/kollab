@@ -188,7 +188,7 @@ async def test_list_sessions_lists_each_agent_once(monkeypatch, registry):
         lambda self, use_cache=False: [_row("own-agent-id", pid=111), _row("terminal-id", pid=222)],
     )
 
-    async def no_network(_registry):
+    async def no_network(_registry, **_kwargs):
         return {"device": "", "remote": []}
 
     monkeypatch.setattr(sessions_route, "_network_snapshot", no_network)
@@ -214,7 +214,7 @@ async def test_a_daemon_this_engine_is_starting_is_not_listed_as_another_agent(m
         ],
     )
 
-    async def no_network(_registry):
+    async def no_network(_registry, **_kwargs):
         return {"device": "", "remote": []}
 
     monkeypatch.setattr(sessions_route, "_network_snapshot", no_network)
@@ -266,7 +266,7 @@ async def test_an_open_agent_keeps_the_name_of_its_current_conversation(monkeypa
         lambda self, use_cache=False: [_row("a1b2c3", pid=4242, name="2610090000-quiet-heron")],
     )
 
-    async def no_network(_registry):
+    async def no_network(_registry, **_kwargs):
         return {"device": "", "remote": []}
 
     monkeypatch.setattr(sessions_route, "_network_snapshot", no_network)
