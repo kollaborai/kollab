@@ -99,6 +99,26 @@ test("a load that is running is joined, not repeated", async () => {
   assert.equal(calls.length, 1);
 });
 
+test("the first profile list arriving during the boot load does not discard its answer", async () => {
+  vi.useFakeTimers();
+  let answer!: (value: Answer) => void;
+  const { api, calls } = fakeApi({ choices: [row("p", "a")], discovery: { p: ready } });
+  (api.listModelChoices as ReturnType<typeof vi.fn>).mockImplementationOnce(
+    () => new Promise<Answer>((resolve) => (answer = resolve)),
+  );
+
+  const loading = loadModelChoices(api, { profiles: [] });
+  const updated = loadModelChoices(api, {
+    profiles: [{ name: "p", provider: "acp", choices_fingerprint: "initial" }],
+  });
+  answer({ choices: [row("p", "a")], discovery: { p: ready } });
+  await vi.advanceTimersByTimeAsync(0);
+
+  assert.deepEqual(getModelChoices(api).choices, [row("p", "a")]);
+  assert.equal(calls.length, 1);
+  await Promise.all([loading, updated]);
+});
+
 test("opening again asks again, and the list already held stays up meanwhile", async () => {
   const { api } = fakeApi({ choices: [row("p", "a")], discovery: { p: ready } });
   await loadModelChoices(api);
