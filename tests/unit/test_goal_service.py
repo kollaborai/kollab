@@ -185,6 +185,7 @@ class ServiceTests(unittest.TestCase):
         self.store.update_fields(
             self.rec.goal_id,
             self.rec.record_version,
+            auto_turn_limit=40,
             turn_count=40,
             continuation_seq=40,
         )
@@ -198,7 +199,8 @@ class ServiceTests(unittest.TestCase):
 
     def test_auto_time_limit_stops(self):
         self.store.update_fields(
-            self.rec.goal_id, self.rec.record_version, time_used_seconds=7200.0
+            self.rec.goal_id, self.rec.record_version, time_used_seconds=7200.0,
+            auto_time_limit_s=7200,
         )
         nxt = self.service.maybe_continue(
             self.rec.goal_id, outcome_ok(self.rec.goal_id), ctx()
@@ -414,7 +416,7 @@ class ServiceTests(unittest.TestCase):
         note = self.service.render_goal_context(self.store.get(self.rec.goal_id))
         self.assertIn("[goal context]", note)
         self.assertIn("make the tests pass", note)
-        self.assertIn("turn 0/40", note)
+        self.assertIn("turn 0 |", note)
         self.assertIn("goal_report", note)
         self.assertIn("not progress", note)
 
@@ -437,6 +439,7 @@ class ServiceTests(unittest.TestCase):
             self.rec.goal_id,
             self.store.get(self.rec.goal_id).record_version,
             turn_count=38,
+            auto_turn_limit=40,
         )
         note = self.service.render_goal_context(self.store.get(self.rec.goal_id))
         self.assertIn("recent evidence refs", note)

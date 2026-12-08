@@ -1015,6 +1015,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [dismissedVersionNotices, setDismissedVersionNotices] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
+    if (__KOLLAB_STORE_BUILD__) return;
     let active = true;
     void api.checkForUpdate().then((result) => {
       if (active) setUpdateInfo(result);
@@ -1590,7 +1591,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => startPluginRuntime(api), []);
+  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
   useEffect(
     () =>
       setPluginHost({
@@ -1812,7 +1813,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {updateStatus || desktopUpdateProgress ? (
+          {!__KOLLAB_STORE_BUILD__ && (updateStatus || desktopUpdateProgress) ? (
             <NoticeBar
               urgent={desktopUpdateProgress?.stage === "failed"}
               detail={
