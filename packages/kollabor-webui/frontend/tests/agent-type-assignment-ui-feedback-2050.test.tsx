@@ -7,6 +7,14 @@ import type { EngineApi } from "@/api";
 import { AgentTypes } from "@/components/panels/AgentTypes";
 import { AgentTypeAssignment } from "@/components/panels/AgentTypeAssignment";
 
+if (!globalThis.ResizeObserver) {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
+
 const section = {
   id: "review-style",
   title: "Review Style",
