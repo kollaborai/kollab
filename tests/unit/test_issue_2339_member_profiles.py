@@ -1,10 +1,11 @@
 """CLI and OrgLauncher per-member Profile selection (#2339)."""
 
 import asyncio
+
 import pytest
 
 from kollabor import cli
-from plugins.hub import org_launcher, rosters
+from plugins.hub import rosters
 from plugins.hub.org_launcher import OrgLauncher
 
 
