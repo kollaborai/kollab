@@ -11413,15 +11413,11 @@ class HubPlugin(BasePlugin):
                             f" ({task.snooze_remaining_str()} left)"
                         )
                     task_lines.append("")
-                task_lines.append(
-                    "when done, use:"
-                    ' <task_complete id="TASK_ID">result</task_complete>'
+                checkpoint, complete = task_report_calls(
+                    task.id, runs_on_acp(self._identity)
                 )
-                task_lines.append(
-                    "to checkpoint progress:"
-                    ' <task_checkpoint id="TASK_ID">'
-                    "progress note</task_checkpoint>"
-                )
+                task_lines.append(f"when done, use {complete}")
+                task_lines.append(f"to checkpoint progress, use {checkpoint}")
                 task_lines.append(
                     "to request QA:"
                     ' <task_qa id="TASK_ID">'
