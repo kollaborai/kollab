@@ -179,9 +179,12 @@ export async function runBrowserSuites({
         seconds: (Date.now() - started) / 1000,
         artifacts: suiteArtifacts,
       };
-      await writeFile(path.join(suiteArtifacts, "output.log"), "");
-      console.log(`SKIP ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
-      await cleanupWorkerHome(home);
+      try {
+        await writeFile(path.join(suiteArtifacts, "output.log"), "");
+        console.log(`SKIP ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
+      } finally {
+        await cleanupWorkerHome(home);
+      }
       return result;
     }
     let child;
