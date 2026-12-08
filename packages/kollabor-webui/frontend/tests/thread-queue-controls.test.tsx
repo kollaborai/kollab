@@ -172,7 +172,6 @@ async function click(element: Element | null | undefined) {
   expect(element, "the control to click is on screen").toBeTruthy();
   await act(async () => {
     (element as HTMLElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -248,14 +247,12 @@ describe("composer send, queue, Stop and Send Now on the chat store", () => {
     const { live } = fakeStore([imageRow], {}, false);
     const container = mount(live, spies(), undefined, mediaApi);
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => {
+      expect(request).toHaveBeenCalledWith("/media/opaque-image-ref");
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(
+        "blob:authenticated-chat-image",
+      );
     });
-
-    expect(request).toHaveBeenCalledWith("/media/opaque-image-ref");
-    expect(container.querySelector("img")?.getAttribute("src")).toBe(
-      "blob:authenticated-chat-image",
-    );
     expect(container.querySelector("img")?.getAttribute("src")).not.toBe(
       "/media/opaque-image-ref",
     );
