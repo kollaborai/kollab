@@ -1,6 +1,6 @@
 """The scripted ACP startup must not create unanswered Hub requests."""
-import asyncio
 import ast
+import asyncio
 import importlib.util
 import io
 import json
