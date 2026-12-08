@@ -416,7 +416,7 @@ describe("Settings Providers area (#2330)", () => {
 
   it("shows a dash instead of None when a harness has no arguments", async () => {
     api.listProfiles.mockResolvedValueOnce({ profiles: [
-      { name: "Bare Harness", provider: "acp", command: ["runner"] },
+      { name: "Bare Harness", provider: "acp", acp_command: ["runner"] },
     ], providers: [] });
     await render();
     await click("Bare Harness");

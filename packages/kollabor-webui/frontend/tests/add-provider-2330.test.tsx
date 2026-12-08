@@ -432,7 +432,7 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[aria-label="Environment Variables"]')).toBeNull();
     expect(host.textContent).toContain("Add Variable");
 
-    await renderDialog({ profile: { name: "Runner", provider: "acp", command: ["runner"], env_keys: ["TOKEN"] }, initialStep: "connect" });
+    await renderDialog({ profile: { name: "Runner", provider: "acp", acp_command: ["runner"], env_keys: ["TOKEN"] }, initialStep: "connect" });
     const token = [...host.querySelectorAll<HTMLInputElement>("input")].find((item) => item.value === "TOKEN");
     expect(token).toBeTruthy();
     expect(host.textContent).toContain("Leave blank to keep the saved values");
@@ -444,7 +444,7 @@ describe("Add Provider dialog (#2330)", () => {
   it("keeps saved environment names fully readable and selectable above their phone controls", async () => {
     await renderDialog({
       profile: {
-        name: "Runner", provider: "acp", command: ["runner"],
+        name: "Runner", provider: "acp", acp_command: ["runner"],
         env_keys: ["CAPTURE_LONG_ALPHA_TOKEN", "CAPTURE_LONG_BETA_TOKEN"],
       },
       initialStep: "connect",
@@ -508,7 +508,7 @@ describe("Add Provider dialog (#2330)", () => {
 
   it("shows the returned ACP command and arguments in provider details", async () => {
     api.listProfiles.mockResolvedValue({ profiles: [
-      { name: "Codex Work", provider: "acp", command: ["codex-acp", "--profile", "work", "--token", "••••••••"] },
+      { name: "Codex Work", provider: "acp", acp_command: ["codex-acp", "--profile", "work", "--token", "••••••••"] },
     ], providers: [] });
     await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
     await act(async () => {});
@@ -522,7 +522,7 @@ describe("Add Provider dialog (#2330)", () => {
 
   it("edits a local ACP command with its returned argument list", async () => {
     api.listProfiles.mockResolvedValue({ profiles: [
-      { name: "Runner", provider: "acp", command: ["runner", "--mode", "stable", "--token", "••••••••"], acp_adapter: "runner" },
+      { name: "Runner", provider: "acp", acp_command: ["runner", "--mode", "stable", "--token", "••••••••"], acp_adapter: "runner" },
     ], providers: [] });
     await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
     await act(async () => {});
