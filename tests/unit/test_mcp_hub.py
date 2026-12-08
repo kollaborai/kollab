@@ -50,6 +50,7 @@ async def test_mcp_sdk_live_parent_binding_revoke(tmp_path):
                     listed = await session.list_tools()
                     assert {tool.name for tool in listed.tools} == {
                         "hub_status", "hub_agents", "hub_msg", "hub_ask", "hub_spawn",
+                        "task_checkpoint", "task_complete",
                     }
                     result = await session.call_tool("hub_status", {})
                     assert "parent-agent" in result.content[0].text
