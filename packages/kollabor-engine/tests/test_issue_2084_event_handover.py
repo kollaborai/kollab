@@ -59,3 +59,14 @@ async def test_session_shutdown_cancels_handover_expiry_handles_and_clears_ledge
 
     assert all(handle.cancelled for handle in handles)
     assert getattr(session, messages._ASSISTANT_HANDOVER_LEDGER_ATTR) == {}
+
+
+def test_handover_update_stores_the_fresh_snapshot_without_copying():
+    session = type("Session", (), {})()
+    record = {"request_ids": ["active"], "messages": []}
+    entry = {"claim_id": "claim"}
+    setattr(session, messages._ASSISTANT_HANDOVER_LEDGER_ATTR, {"token": entry})
+
+    messages._assistant_update_handover(session, "token", "claim", record)
+
+    assert entry["record"] is record
