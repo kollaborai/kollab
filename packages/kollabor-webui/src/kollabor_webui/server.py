@@ -455,10 +455,16 @@ def create_app(
             LEGACY_STATIC_DIR / "app.js", media_type="application/javascript"
         )
 
-    async def page(directory: Path) -> FileResponse:
+    async def page(directory: Path) -> Response:
         # Always revalidated: a cached entry page keeps loading the previous
         # build's hashed assets after a rebuild. The assets themselves can cache.
         index = directory / "index.html"
+        if (
+            directory.is_symlink()
+            or index.is_symlink()
+            or _safe_asset(directory, "index.html") is None
+        ):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
         headers = {"Cache-Control": "no-cache"}
         # The import map that gives web plugins the app's React is the page's one inline
         # script; the policy allows exactly that text by its hash (#1028).
