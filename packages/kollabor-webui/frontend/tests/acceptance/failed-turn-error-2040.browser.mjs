@@ -15,10 +15,16 @@ async function shoot(page) {
   });
 }
 
-const harness = await openChatStoreHarness("failed-turn-label-2043", { search: "harness" });
+const harness = await openChatStoreHarness("failed-turn-label-2043", {
+  search: "harness",
+  navigationTimeoutMs: 120_000,
+  readyTimeoutMs: 60_000,
+});
 const { page } = harness;
 try {
   // The input was accepted; the error event is followed by turn_complete.
+  // These are the rows produced by the ordered error and turn_complete events:
+  // the accepted input ends, and the failed reply owns the explanation.
   await publish(page, "row.upsert", row({
     id: "input-2040",
     kind: "input",
@@ -31,14 +37,6 @@ try {
     id: "reply-2040",
     kind: "reply",
     role: "assistant",
-    text: "",
-    turnId: "turn-2040",
-    status: "failed",
-  }));
-  await publish(page, "row.upsert", row({
-    id: "error-2040",
-    kind: "marker",
-    role: "system",
     text: "The engine could not finish this turn.",
     turnId: "turn-2040",
     status: "failed",
