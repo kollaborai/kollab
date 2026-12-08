@@ -87,7 +87,16 @@ const pool = {
     { name: "lapis", display_name: "Lapis", avatar: { kind: "gem" }, color: [38, 84, 180], caste: "specialist", available: true, active: false, pool: true },
     { name: "peridot", display_name: "Peridot", avatar: { kind: "gem" }, color: [70, 160, 80], caste: "specialist", available: true, active: false, pool: true },
   ],
-  live: [],
+  live: [
+    {
+      name: "sapphire",
+      agent_id: "demo-sapphire",
+      state: "idle",
+      current_task: "",
+      solo: false,
+      project: "/demo",
+    },
+  ],
   available: ["sapphire", "lapis", "peridot"],
   active: [],
 };
