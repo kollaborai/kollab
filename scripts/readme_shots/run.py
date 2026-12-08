@@ -16,7 +16,8 @@ import time
 from pathlib import Path
 
 FORBIDDEN_PORTS = {7433, 7434, 8080, 5173, 3113, 3333, 5291, 7461, 8091}
-STORY = "The checkout test in acme-shop is failing. Fix it and have a second agent review the diff."
+DEMO_WORKSPACE = "shop"
+STORY = f"The checkout test in {DEMO_WORKSPACE} is failing. Fix it and have a second agent review the diff."
 DEMO_FILES = {
     "shop/cart.py": '''"""A tiny shopping cart."""
 
@@ -135,7 +136,10 @@ def wait_http(url: str, process: subprocess.Popen, timeout: float = 60) -> None:
     raise TimeoutError(f"service did not become ready: {url}")
 
 
-def script_story(port: int, llm_port: int, engine_port: int, engine_token: str) -> None:
+def script_story(
+    port: int, llm_port: int, engine_port: int, engine_token: str,
+    repo_root: Path, repo: Path, cli_env: dict[str, str],
+) -> None:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -193,8 +197,12 @@ def script_story(port: int, llm_port: int, engine_port: int, engine_token: str) 
             raise TimeoutError(
                 "agents did not all come online and settle before the story prompt"
             )
-        page.locator("textarea").first.fill(STORY)
-        page.keyboard.press("Enter")
+        # A targeted operator message starts the same real story without
+        # broadcasting the prompt into every participant's captured thread.
+        subprocess.run(
+            [sys.executable, str(repo_root / "main.py"), "--hub", "msg", "koordinator", STORY],
+            cwd=repo, env=cli_env, capture_output=True, text=True, timeout=30, check=True,
+        )
         status_url = f"http://127.0.0.1:{llm_port}/status"
         import urllib.request
         deadline = time.monotonic() + 240
@@ -257,7 +265,7 @@ def dismiss_welcome(page) -> None:
 
 
 def prepare_repo(root: Path, home: Path, pythonpath: str) -> Path:
-    repo = root / "acme-shop"
+    repo = root / DEMO_WORKSPACE
     (repo / "shop").mkdir(parents=True)
     (repo / "tests").mkdir()
     (repo / "shop/__init__.py").write_text("", encoding="utf-8")
@@ -453,7 +461,7 @@ def main() -> int:
         roster = json.loads((repo_root / "bundles/rosters/gems.json").read_text(encoding="utf-8"))
         identities = [persona["name"] for persona in roster["personas"]]
         identities.extend(("koordinator", "lapis", "claude", "codex"))
-        workspace_key = str(project / "acme-shop")
+        workspace_key = str(project / DEMO_WORKSPACE)
         appearance = {
             "season": "none",
             "born": {key: {"hat": "none"} for name in identities
@@ -510,7 +518,7 @@ def main() -> int:
             print(f"agent ready {identity}", flush=True)
 
         engine_token = (home / ".kollab/engine.token").read_text(encoding="utf-8").strip()
-        script_story(ui_port, llm_port, engine_port, engine_token)
+        script_story(ui_port, llm_port, engine_port, engine_token, repo_root, repo, cli_env)
         print("stage scripted story completed", flush=True)
         capture(out, ui_port)
         print("stage five PNG captures saved", flush=True)
