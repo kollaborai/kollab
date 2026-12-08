@@ -1104,9 +1104,7 @@ def test_workflow_runs_the_base_copy_and_no_pr_code() -> None:
     )
     steps = workflow["jobs"]["dod"]["steps"]
     checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
-    assert checkout["with"]["ref"] == (
-        "${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}"
-    )
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
     run = steps[-1]
     assert "PR_NUMBER" in run["env"]
     assert "EVENT_HEAD_SHA" in run["env"]
