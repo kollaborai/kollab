@@ -205,6 +205,13 @@ credential setup or agent-network enrollment. Removing the phone withdraws its a
 The connection service must support PhoneLink; the UI checks this before offering
 an invitation.
 
+If the installed phone app keeps reconnecting, first check that Kollab is running
+on the computer. To link again after removal, create a fresh invitation on the
+computer and use **Scan QR Code** in the phone app's reconnect message. Compare
+the pairing code and fingerprint before approving on the computer. The reconnect
+button is supplied by the installed phone app and is not available in an ordinary
+browser.
+
 ## Maintaining lessons and media
 
 Edit each topic's JSON in `frontend/src/learn/topics` within the Web UI package;
