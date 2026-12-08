@@ -53,7 +53,8 @@ async def test_unhealthy_worker_stop_runs_outside_the_health_route(monkeypatch):
     await asyncio.gather(*runtime._stop_tasks.values())
 
 
-def test_healthy_uptime_resets_only_consecutive_failures():
+@pytest.mark.asyncio
+async def test_healthy_uptime_resets_only_consecutive_failures(monkeypatch):
     runtime = RelayRuntime(_config())
     worker = runtime.workers[0]
     worker.total_restarts = 9
@@ -62,9 +63,13 @@ def test_healthy_uptime_resets_only_consecutive_failures():
 
     runtime._record_worker_health(worker, 10)
     runtime._record_worker_health(worker, 70)
+    worker.process = SimpleNamespace(returncode=1)
+    monkeypatch.setattr(relay_runtime.time, "monotonic", lambda: 100)
+    await runtime._worker_exited(worker)
 
-    assert worker.consecutive_failures == 0
-    assert runtime.snapshot()["worker_restarts"] == 9
+    assert worker.consecutive_failures == 1
+    assert worker.retry_at == 102
+    assert runtime.snapshot()["worker_restarts"] == 10
 
 
 @pytest.mark.asyncio
