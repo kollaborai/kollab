@@ -291,7 +291,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
             setTypes((current) => current.map((item) => item.slug === restored.slug
               ? { ...item, name: restored.name, description: restored.description, version: restored.version }
               : item));
-            if (assignedType?.slug === restored.slug) setAssignedType(restored);
+            setAssignedType((current) => current?.slug === restored.slug ? restored : current);
             setToast(null);
           } catch (reason) {
             if (isConflict(reason)) setConflict(true);
