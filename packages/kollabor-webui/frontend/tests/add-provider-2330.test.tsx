@@ -318,6 +318,38 @@ describe("Add Provider dialog (#2330)", () => {
     expect(labels.indexOf("Base URL")).toBeLessThan(labels.indexOf("API Key (Optional)"));
   });
 
+  it("orders direct API credentials before the server address and keeps custom URL first", async () => {
+    await renderDialog();
+    await click("Anthropic API");
+    await click("Next");
+    await click("Next");
+    let labels = [...host.querySelectorAll('[data-slot="dialog-content"] label')]
+      .map((label) => label.textContent?.trim());
+    expect(labels.indexOf("API Key")).toBeLessThan(labels.indexOf("Server Address"));
+
+    await click("Back");
+    await click("Back");
+    await click("Custom Endpoint");
+    await click("Next");
+    await click("Next");
+    labels = [...host.querySelectorAll('[data-slot="dialog-content"] label')]
+      .map((label) => label.textContent?.trim());
+    expect(labels.indexOf("Base URL")).toBeLessThan(labels.indexOf("API Key (Optional)"));
+  });
+
+  it("uses the approved dialog width and step heights with 520px field reading widths", async () => {
+    await renderDialog();
+    const dialog = host.querySelector('[data-slot="dialog-content"]')!;
+    expect(dialog.className).toContain("w-[min(760px,calc(100vw-2rem))]");
+    expect(dialog.className).toContain("h-[640px]");
+    await click("Custom Endpoint");
+    await click("Next");
+    expect(host.querySelector('[aria-label="Name"]')?.parentElement?.className).toContain("max-w-[520px]");
+    await click("Next");
+    expect(dialog.className).toContain("h-[760px]");
+    expect(host.querySelector('[aria-label="Base URL"]')?.parentElement?.className).toContain("max-w-[520px]");
+  });
+
   it("gives editable fields coarse-pointer height and anchors footer actions to opposite edges", async () => {
     await renderDialog();
     await click("Custom Endpoint");
@@ -407,6 +439,31 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Remove environment variable 1");
     await click("Save Provider");
     expect(api.updateProfile).toHaveBeenCalledWith("Runner", expect.objectContaining({ env_remove: ["TOKEN"] }));
+  });
+
+  it("keeps saved environment names fully readable and selectable above their phone controls", async () => {
+    await renderDialog({
+      profile: {
+        name: "Runner", provider: "acp", command: ["runner"],
+        env_keys: ["CAPTURE_LONG_ALPHA_TOKEN", "CAPTURE_LONG_BETA_TOKEN"],
+      },
+      initialStep: "connect",
+    });
+    for (const name of ["CAPTURE_LONG_ALPHA_TOKEN", "CAPTURE_LONG_BETA_TOKEN"]) {
+      const visibleName = [...host.querySelectorAll<HTMLElement>("[data-environment-name]")]
+        .find((item) => item.textContent === name);
+      expect(visibleName).toBeTruthy();
+      expect(visibleName?.className).toMatch(/select-text/);
+      expect(visibleName?.className).toMatch(/break-all/);
+    }
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-environment-row]")];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.querySelector("[data-environment-name]")).toBeTruthy();
+      expect(row.querySelector('[aria-label^="Environment value "]')).toBeTruthy();
+      expect(row.querySelector('[aria-label^="Remove environment variable "]')).toBeTruthy();
+      expect(row.className).toContain("grid-cols-1");
+    }
   });
 
   it("uses provider-specific connection copy and full-width fields on the Name step", async () => {
@@ -594,6 +651,12 @@ describe("Add Provider dialog (#2330)", () => {
     expect(model).toBeTruthy();
     expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
     expect(document.activeElement).toBe(model);
+    const recovery = host.querySelector<HTMLElement>("[data-recovery-group]");
+    expect(recovery).toBeTruthy();
+    expect(recovery?.contains(model)).toBe(true);
+    expect(recovery?.textContent).toContain(message);
+    expect(recovery?.textContent).toContain("Enter a model name to continue");
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     const add = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === "Add Provider");
     expect(add?.disabled).toBe(true);
     await fill("Model", "manual-model");
@@ -610,6 +673,10 @@ describe("Add Provider dialog (#2330)", () => {
     await click("Next");
     await click("Next");
     await click("Check Connection");
+    const recovery = host.querySelector<HTMLElement>("[data-recovery-group]");
+    expect(recovery?.querySelector('[role="alert"]')?.textContent).toContain("Command not found");
+    expect(recovery?.querySelector('[aria-label="Install Command"]')).toBeTruthy();
+    expect(recovery?.querySelector("button")?.textContent).toContain("Copy");
     expect(host.textContent).toContain("Install Command");
     expect(host.textContent).toContain("Shown when the command is not found on this computer.");
     expect(host.textContent).toContain(installCommand);
