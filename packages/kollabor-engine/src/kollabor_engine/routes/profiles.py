@@ -161,6 +161,9 @@ EffortField = Annotated[Optional[str], AfterValidator(_normalize_effort)]
 # Request/Response Models
 class CreateProfileRequest(BaseModel):
     name: str = Field(min_length=1, description="Profile name")
+    profile_name: Optional[str] = Field(
+        default=None, description="Saved profile used for credentials during a check"
+    )
     provider: Optional[str] = Field(
         default=None, min_length=1, description="Provider type (one of GET /profiles providers)"
     )
@@ -646,6 +649,26 @@ async def list_profiles(workspace: _Workspace = ""):
 async def check_provider(body: CreateProfileRequest):
     """Check an unsaved provider and return model ids when available."""
     provider = (body.provider or "").strip().lower()
+    api_key = body.api_key
+    if not api_key and body.profile_name:
+        saved_profile = _get_profile_manager().get_profile(body.profile_name)
+        requested_base_url = body.base_url.strip()
+        saved_base_url = str(getattr(saved_profile, "base_url", "") or "").strip()
+        default_base_url = {
+            "anthropic": "https://api.anthropic.com/v1",
+            "openai": "https://api.openai.com/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
+            "gemini": "https://generativelanguage.googleapis.com",
+        }.get(provider, "")
+        if (
+            saved_profile is not None
+            and str(getattr(saved_profile, "provider", "")).lower() == provider
+            and (
+                requested_base_url == saved_base_url
+                or (not saved_base_url and requested_base_url == default_base_url)
+            )
+        ):
+            api_key = str(getattr(saved_profile, "api_key", "") or "")
     if provider == "openai_responses":
         raise HTTPException(
             status_code=422,
@@ -685,8 +708,8 @@ async def check_provider(body: CreateProfileRequest):
     if provider == "anthropic":
         base_url = body.base_url.strip() or "https://api.anthropic.com/v1"
         headers = {"anthropic-version": "2023-06-01"}
-        if body.api_key:
-            headers["x-api-key"] = body.api_key
+        if api_key:
+            headers["x-api-key"] = api_key
         model_path = "/models"
     elif provider == "gemini":
         base_url = body.base_url.strip() or "https://generativelanguage.googleapis.com"
@@ -698,14 +721,14 @@ async def check_provider(body: CreateProfileRequest):
             "openrouter": "https://openrouter.ai/api/v1",
         }.get(provider, "")
         if provider == "azure_openai":
-            headers = {"api-key": body.api_key} if body.api_key else {}
+            headers = {"api-key": api_key} if api_key else {}
             model_path = "/openai/models?api-version=2024-02-15-preview"
         else:
-            headers = {"Authorization": f"Bearer {body.api_key}"} if body.api_key else {}
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
             model_path = "/models"
     else:
         base_url = body.base_url.strip()
-        headers = {"Authorization": f"Bearer {body.api_key}"} if body.api_key else {}
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         model_path = "/models"
     if not base_url:
         return {"success": False, "message": "Enter a base URL to check this provider.", "models": []}
@@ -722,8 +745,8 @@ async def check_provider(body: CreateProfileRequest):
     endpoint = base_url.rstrip("/")
     if not endpoint.endswith("/models"):
         endpoint += model_path
-    if provider == "gemini" and body.api_key:
-        endpoint += f"?key={body.api_key}"
+    if provider == "gemini" and api_key:
+        endpoint += f"?key={api_key}"
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             response = await client.get(endpoint, headers=headers)

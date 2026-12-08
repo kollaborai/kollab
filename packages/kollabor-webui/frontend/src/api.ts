@@ -340,6 +340,8 @@ export type DefaultLoadout = {
 
 export type ProfileWrite = {
   name: string;
+  /** Saved profile to use for credentials during an edit connection check. */
+  profile_name?: string;
   provider?: string;
   model?: string;
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */

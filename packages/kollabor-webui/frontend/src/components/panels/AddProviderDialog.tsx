@@ -274,6 +274,7 @@ export function AddProviderDialog({
       ));
       const checkBody: ProfileWrite = {
         name: name.trim(),
+        ...(profile ? { profile_name: profile.name } : {}),
         provider: choice.kind === "custom" ? (apiFormat === "anthropic" ? "anthropic" : "custom") : choice.provider,
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
         ...(choice.kind === "custom" || choice.id === "anthropic" || choice.id === "azure" ? { base_url: baseUrl.trim() } : {}),
