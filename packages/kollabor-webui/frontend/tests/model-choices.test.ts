@@ -36,7 +36,6 @@ function fakeApi(...answers: (Answer | Error)[]) {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 test("the first load fills the store and tells the pickers listening", async () => {

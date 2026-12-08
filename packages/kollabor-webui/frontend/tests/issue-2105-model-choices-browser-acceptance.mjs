@@ -39,6 +39,17 @@ async function main() {
         if (request.method() === "GET" && endpoint === "/profiles") {
           await new Promise((resolve) => setTimeout(resolve, 700));
         }
+        if (request.method() === "GET" && endpoint === "/profiles/choices") {
+          fixtures.requests.push({ method: "GET", endpoint, body: null });
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              choices: [{ profile: "default", provider: "openai_responses", model: "boot-catalog-model", effort: "max" }],
+              discovery: {},
+            }),
+          });
+        }
         return fixtures.respond(route);
       },
     };
@@ -56,7 +67,7 @@ async function main() {
 
     const controls = view.page.getByRole("complementary", { name: "Session Controls", exact: true });
     await controls.getByRole("button", { name: "Model", exact: true }).click();
-    await view.page.getByRole("option", { name: "gpt-6-luna", exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    await view.page.getByRole("option", { name: "boot-catalog-model", exact: true }).waitFor({ state: "visible", timeout: 5000 });
     await view.page.screenshot({ path: path.join(outputDir, screenshotName), animations: "disabled" });
     assert.deepEqual(view.pageErrors, []);
     assert.deepEqual(view.externalRequests, []);
