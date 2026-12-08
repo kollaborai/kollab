@@ -2366,17 +2366,20 @@ async def _handle_cli_hub(hub_args: list) -> None:
 
     def _pick_relay_agent(agents: Optional[List[dict]] = None) -> Optional[dict]:
         """One online local agent to ask about the network: prefer the
-        coordinator, else the first with a socket (docs/specs/
+        reachable coordinator, else the first reachable agent. If reachability
+        was not probed or no socket is reachable, retain the socket fallback
+        (docs/specs/
         agent-network-simple-flow.md, CLI bullet)."""
         candidates = [
             a
             for a in (agents if agents is not None else _get_live_agents())
             if a.get("socket_path")
         ]
-        for a in candidates:
+        reachable = [a for a in candidates if a.get("_socket_reachable")]
+        for a in reachable or candidates:
             if a.get("is_coordinator"):
                 return a
-        return candidates[0] if candidates else None
+        return (reachable or candidates or [None])[0]
 
     def _pid_alive(pid: int) -> bool:
         from plugins.hub.presence import pid_alive

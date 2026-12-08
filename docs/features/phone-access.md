@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-10-21
+modified: 2026-12-08
 status: active
 ---
 # PhoneLink
@@ -27,6 +27,11 @@ The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its
 capability endpoint before offering a QR code.
+
+The native phone app checks the status endpoint for a fresh online invite. A
+saved directory opens the bundled loader directly, so its signature-verified
+cached app can start without a network connection. The status response allows
+cross-origin reads and is never cached.
 
 ## PhoneLink contract
 
@@ -71,6 +76,12 @@ capability endpoint before offering a QR code.
   listener, arbitrary destination proxy, or phone-management API is exposed.
   Chat streaming, explicit Stop, history, and normal tool approvals retain
   their existing engine behavior. Dropping a stream does not cancel agent work.
+- Terminal tabs use the encrypted phone session to open the engine's terminal
+  WebSocket route directly. Terminal input and output stay on the computer, and
+  the loopback bearer token is injected there rather than sent to the phone.
+  Multiple tabs have independent streams; waiting for terminal output does not
+  occupy the ordinary app request lane. The HTTP fallback remains available for
+  LAN proxy and older peers, with poll cancellation on close.
 - Saved phone identities reconnect after an engine restart, even without a
   running terminal agent. A changed relay session triggers a new encrypted
   handshake with the same approved identity; packet keys from the previous
@@ -255,3 +266,6 @@ port-forward. A request must come from a configured private subnet and use the
 matching Host/Origin. The engine requires bearer authentication and accepts
 engine routes only through its loopback WebUI connection. `/api/config` provides
 the token only to allowed clients and every success/error response is `no-store`.
+The WebUI applies local-only engine route checks before consuming uploads, streams
+proxy request and response bodies, preserves repeated response headers, and bounds
+the engine version probe so a stalled engine does not hold up startup configuration.
