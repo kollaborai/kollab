@@ -47,6 +47,11 @@ source rebuilds, including in editable installs. An invalid selection stops star
 An explicit `--frontend-dist` takes precedence over the environment input.
 Keep these outputs outside the shared checkout's `frontend/dist`.
 
+The WebUI validates an explicitly selected frontend at startup. Hashed files in
+`/assets/` use immutable caching and are gzip-compressed when the client accepts
+it; entry pages are revalidated, and event streams and precompressed assets are
+not gzip-compressed. Installed plugin assets support conditional ETag requests.
+
 The release Binaries workflow compiles one `frontend-dist` artifact for all
 native binaries and the `connection-service` source archive. Desktop stages
 those same native binaries. PyPI publication downloads that frontend artifact

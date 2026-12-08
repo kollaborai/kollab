@@ -1,0 +1,1 @@
+- The sidebar logo now keeps its flat mark visible without a broken canvas when glass rendering cannot start or loses its context (#2305).
