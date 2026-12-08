@@ -3086,12 +3086,17 @@ async def _handle_cli_hub(hub_args: list) -> None:
                 sys.exit(2)
         if member_profiles:
             from kollabor_ai import ProfileManager
+            from kollabor_ai.loadout_manager import LoadoutManager
 
             profile_manager = (
                 ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
             )
+            loadout_manager = LoadoutManager(profile_manager)
             for profile_name in member_profiles.values():
-                if profile_name and not profile_manager.get_profile(profile_name):
+                if profile_name and not (
+                    profile_manager.get_profile(profile_name)
+                    or loadout_manager.get(profile_name)
+                ):
                     print(f"Profile '{profile_name}' not found", file=sys.stderr)
                     sys.exit(2)
 

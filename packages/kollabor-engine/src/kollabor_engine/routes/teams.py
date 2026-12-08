@@ -7,8 +7,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, Request  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
+from kollabor_ai.loadout_manager import LoadoutManager
+
 from ..folders import agents_in_folder
 from ..hub_bridge import HubBridge
+from .loadouts import _get_config
 from .rosters import folder_of, load, persona_dict
 from .sessions import CreateSessionRequest, create_session
 
@@ -99,11 +102,10 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
     # Validate each effective Profile before starting anyone, using the same
     # folder-scoped lookup as POST /sessions.
     selected_profiles: Dict[str, Optional[str]] = {}
-    profile_manager = None
-    if member_profiles:
-        from kollabor_ai import ProfileManager
-
-        profile_manager = ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
+    selected_loadouts: Dict[str, Optional[str]] = {}
+    from kollabor_ai import ProfileManager
+    profile_manager = ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
+    loadout_manager = LoadoutManager(profile_manager, config=_get_config())
     for member in team.members:
         member_name = member.persona.name
         if member_name in member_profiles:
@@ -111,12 +113,19 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         else:
             selected_profile = body.profile or member.profile or member.persona.profile
         selected_profiles[member_name] = selected_profile or None
-        if profile_manager:
-            profile_to_check = selected_profile or profile_manager.active_profile_name
-            if profile_to_check and not profile_manager.get_profile(profile_to_check):
+        profile_to_check = selected_profile or profile_manager.active_profile_name
+        loadout = None
+        if profile_to_check and not profile_manager.get_profile(profile_to_check):
+            loadout = loadout_manager.get(profile_to_check)
+            if loadout is None:
                 raise HTTPException(
                     status_code=400, detail=f"Profile '{profile_to_check}' not found"
                 )
+        if loadout is not None:
+            selected_profiles[member_name] = loadout.provider_profile
+            selected_loadouts[member_name] = loadout.name
+        else:
+            selected_loadouts[member_name] = None
 
     result: Dict[str, Any] = {
         "team": team.name,
@@ -157,6 +166,26 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
             continue
         result["started"].append(persona.name)
         result["sessions"].append(session)
+        loadout_name = selected_loadouts[persona.name]
+        if loadout_name:
+            try:
+                from ..server import get_session_registry
+
+                session_id = session.get("session_id") if isinstance(session, dict) else None
+                engine_session = get_session_registry().get(session_id)
+                if engine_session is None:
+                    raise RuntimeError("session is not registered")
+                await engine_session.state.set_active_profile(loadout_name)
+            except Exception as exc:
+                logger.warning(
+                    "team Profile %s was not applied for %s: %s",
+                    loadout_name,
+                    persona.name,
+                    exc,
+                )
+                notes.append(
+                    f"Profile '{loadout_name}' not applied for {persona.name}: {exc}"
+                )
         if body.mission and persona.name == team.lead:
             try:
                 from ..server import get_session_registry
