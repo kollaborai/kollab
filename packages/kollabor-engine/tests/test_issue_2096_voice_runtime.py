@@ -1,8 +1,10 @@
 import asyncio
+import base64
 import json
 import socket
 import sys
 from types import SimpleNamespace
+import urllib.error
 
 import pytest
 from kollabor_engine import voice_livekit
@@ -29,6 +31,39 @@ async def test_phone_bridge_counts_as_a_user_in_the_room(monkeypatch):
     )
     runtime = LiveKitRuntime(engine_url=lambda: "", engine_token=lambda: "")
     assert await runtime._user_in_room("room") is True
+
+
+@pytest.mark.asyncio
+async def test_server_health_uses_room_list_permission(monkeypatch):
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self):
+            return b'{"rooms":[]}'
+
+    class Twirp:
+        def open(self, request, **_kwargs):
+            payload = request.headers["Authorization"].split(".")[1]
+            claims = json.loads(
+                base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+            )
+            if not claims["video"].get("roomList"):
+                raise urllib.error.HTTPError(
+                    request.full_url, 403, "roomList permission required", {}, None
+                )
+            return Response()
+
+    monkeypatch.setattr(voice_livekit, "_NO_PROXY", Twirp())
+    runtime = LiveKitRuntime(engine_url=lambda: "", engine_token=lambda: "")
+    runtime.port = 1234
+    runtime._server = SimpleNamespace(returncode=None)
+    assert await runtime._server_healthy() is True
 
 
 @pytest.mark.asyncio
