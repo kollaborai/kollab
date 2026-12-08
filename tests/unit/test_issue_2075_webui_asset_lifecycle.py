@@ -1,9 +1,13 @@
 """Regression coverage for WebUI compression and plugin snapshot cleanup."""
 
 import json
+import ipaddress
 
+from fastapi import FastAPI
+from fastapi.responses import Response
 from fastapi.responses import StreamingResponse as StarletteStreamingResponse
 from fastapi.testclient import TestClient
+from httpx import ASGITransport
 from kollabor_webui import server
 
 from kollabor_plugins import packages
@@ -36,6 +40,42 @@ def test_gzip_skips_event_stream_and_precompressed_assets(monkeypatch, tmp_path)
     assert "content-encoding" not in events_response.headers
     assert "content-encoding" not in gzip_asset.headers
     assert "content-encoding" not in webp_asset.headers
+
+
+def test_gzip_does_not_change_engine_proxy_vary_headers(monkeypatch):
+    upstream = FastAPI()
+
+    @upstream.get("/headers")
+    async def headers():
+        response = Response(content=b"ok")
+        response.raw_headers.extend(
+            [(b"vary", b"Accept"), (b"vary", b"Origin")]
+        )
+        return response
+
+    monkeypatch.setattr(
+        server,
+        "interface_networks_for_hosts",
+        lambda _hosts: (ipaddress.ip_network("127.0.0.0/8"),),
+    )
+    app = server.create_app(
+        "http://engine",
+        transport=ASGITransport(app=upstream),
+        bind_hosts=["127.0.0.1"],
+    )
+    with TestClient(
+        app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 12345)
+    ) as client:
+        response = client.get(
+            "/engine/headers",
+            headers={
+                "Origin": "http://127.0.0.1:8080",
+                "Accept-Encoding": "gzip",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.headers.get_list("vary") == ["Accept", "Origin"]
 
 
 def test_installed_plugin_snapshot_has_response_and_error_cleanup(tmp_path, monkeypatch):
