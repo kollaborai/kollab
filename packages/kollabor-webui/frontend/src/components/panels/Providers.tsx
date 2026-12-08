@@ -63,6 +63,9 @@ const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
   return "off";
 };
 
+/** A list missing from an engine answer reads as empty; rendering it undefined blanks the whole app. */
+const listOf = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+
 export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvider?: () => void }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [choices, setChoices] = useState<ModelChoice[]>([]);
@@ -102,12 +105,12 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
       ]);
       const addedProfiles = profileResult.profiles.filter((profile) => !profile.is_builtin);
       setProfiles(addedProfiles);
-      setLoadouts(loadoutResult.loadouts);
-      setJobs(jobResult);
+      setLoadouts(listOf(loadoutResult?.loadouts));
+      if (jobResult && typeof jobResult === "object") setJobs(jobResult);
       setSelectedName((current) => addedProfiles.some((profile) => profile.name === current)
         ? current : addedProfiles[0]?.name ?? "");
       try {
-        setChoices((await api.listModelChoices()).choices);
+        setChoices(listOf((await api.listModelChoices())?.choices));
       } catch {
         setChoices([]);
       }
@@ -216,7 +219,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
       const result = await api.testProfile(selected.name);
       if (result.success) {
         setNotice(result.message || "Connection checked.");
-        setChoices((await api.listModelChoices("", true)).choices);
+        setChoices(listOf((await api.listModelChoices("", true))?.choices));
       }
       else setError(result.error || result.message || "Connection check failed.");
     } catch (reason) {
