@@ -177,8 +177,13 @@ export function AddProviderDialog({
         await api.createProfile(body);
       }
       setStatus("Provider saved");
-      const [choices] = await Promise.all([api.listModelChoices("", true)]);
-      const models = choices.choices.filter((item) => item.profile === saved);
+      let models: Array<{ model: string }> = [];
+      try {
+        const choices = await api.listModelChoices("", true);
+        models = choices.choices.filter((item) => item.profile === saved);
+      } catch {
+        setStatus("Provider saved. Model discovery is unavailable; using the selected model.");
+      }
       setModelCount(models.length || discoveredModels.length);
       if (!profile && profiles.length === 0) {
         const firstModel = models.find((item) => item.model === String(body.model ?? ""))
