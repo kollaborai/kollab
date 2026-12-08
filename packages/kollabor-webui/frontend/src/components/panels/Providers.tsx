@@ -347,7 +347,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             </div>
           </div>
         ) : <p className="text-muted-foreground py-2 text-sm">No Profiles Yet.</p>}
-        <p className="text-muted-foreground text-xs">Utility job: Not built yet. Today session names use random word pairs.</p>
+        <p className="text-muted-foreground text-xs">Utility job: Not built yet. Nothing uses it today.</p>
       </section>
 
       {draft ? <Dialog open onOpenChange={(open) => { if (!open) { setDraft(null); setError(""); } }}>
