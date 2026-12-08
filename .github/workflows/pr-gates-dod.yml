@@ -48,11 +48,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+          EVENT_NAME: ${{ github.event_name }}
           EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python scripts/pr_gates_dod.py \
             --config .github/pr-gates.toml \
             --repo "${{ github.repository }}" \
             --pr "$PR_NUMBER" \
+            --event-name "$EVENT_NAME" \
             --head-sha "$EVENT_HEAD_SHA" \
             --post
