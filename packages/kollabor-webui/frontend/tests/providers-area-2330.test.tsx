@@ -115,6 +115,22 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 describe("Settings Providers area (#2330)", () => {
+  it("does not classify deceptive Anthropic hostnames as the Anthropic API", async () => {
+    api.listProfiles.mockResolvedValue({ profiles: [
+      { name: "Suffix Host", provider: "anthropic", model: "claude-test", base_url: "https://api.anthropic.com.evil.test/v1" },
+      { name: "Path Match", provider: "anthropic", model: "claude-test", base_url: "https://evil.test/api.anthropic.com" },
+    ], providers: [] });
+    await render();
+    for (const name of ["Suffix Host", "Path Match"]) {
+      await click(name);
+      expect(host.textContent).toContain("Custom Endpoint");
+      await click("Edit");
+      expect(host.textContent).toContain("API Format");
+      await click("Cancel");
+      await click("‹ Providers");
+    }
+  });
+
   it("adds Providers immediately after Agent Types in Settings", () => {
     expect(SETTINGS_TABS.findIndex(({ id }) => id === "providers")).toBe(SETTINGS_TABS.findIndex(({ id }) => id === "agent-types") + 1);
     expect(SETTINGS_TABS.find(({ id }) => id === "providers")?.label).toBe("Providers");
