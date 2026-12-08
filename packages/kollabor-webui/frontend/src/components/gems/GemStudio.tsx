@@ -21,6 +21,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
 import { GemAvatar } from "./GemAvatar";
+import { GEM_PAD } from "./gem-engine";
 import {
   EVERYDAY_FACES,
   EVERYDAY_HATS,
@@ -300,7 +301,8 @@ function StudioBody({
                 label={name}
               />
             ) : null}
-            <div className="text-center">
+            {/* A routine's props (a yo-yo, a laptop) reach past the gem by its canvas overhang; the name starts below it. gap-4 gives 1rem of it. */}
+            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{titleCase(current?.caste || "")}</p>
             </div>

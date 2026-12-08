@@ -152,8 +152,9 @@ export function glyph(f: FaceFrame, text: string, x: number, y: number, size: nu
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
-  ctx.lineWidth = Math.max(1, s * 0.012);
-  ctx.strokeStyle = "rgba(20,24,40,0.55)";
+  // A firm dark edge so pale chalk still reads on a white page.
+  ctx.lineWidth = Math.max(1.5, s * 0.022);
+  ctx.strokeStyle = "rgba(20,24,40,0.8)";
   ctx.strokeText(text, x, y);
   ctx.fillStyle = fill;
   ctx.fillText(text, x, y);
