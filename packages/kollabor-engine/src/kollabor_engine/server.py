@@ -113,6 +113,54 @@ async def _open_remote(handle: str) -> Optional[EngineSession]:
     return await _adopt(found) if found else None
 
 
+async def _discover_and_adopt_named_session(
+    request: HTTPConnection, session_id: str
+) -> Optional[EngineSession]:
+    discovered = await asyncio.to_thread(
+        HubBridge().discover_sessions, use_cache=False
+    )
+    found = next(
+        (
+            row
+            for row in discovered
+            # This engine's own daemon, still starting, is not another agent.
+            if row["session_id"] == session_id and not get_daemon_pool().owns(row)
+        ),
+        None,
+    )
+    if found is not None and found.get("halted"):
+        # A halt waiter runs no turn: nothing to attach, the web shows its line.
+        raise HTTPException(
+            status_code=409, detail=_webui_halted_detail(found["halted"])
+        )
+    if found is not None:
+        try:
+            store = getattr(request.app.state, "handover_store", None)
+        except (AttributeError, KeyError):
+            store = None
+        persistent = None
+        if store is not None:
+            persistent = next(
+                (
+                    row
+                    for row in store.reown_rows([found])
+                    if row.get("session_id") == session_id
+                ),
+                None,
+            )
+        if persistent is not None:
+            return await _adopt(
+                persistent,
+                owned=True,
+                webui_owned=True,
+                handover_store=store,
+            )
+        return await _adopt(found)
+    if "@" in session_id:
+        return await _open_remote(session_id)
+    return None
+
+
 async def open_named_session(
     request: HTTPConnection, *, session_id: Optional[str] = None
 ) -> Optional[EngineSession]:
@@ -136,57 +184,15 @@ async def open_named_session(
         return existing
     opening = _adopting.get(session_id)
     if opening is None:
-        discovered = await asyncio.to_thread(
-            HubBridge().discover_sessions, use_cache=False
+        opening = asyncio.ensure_future(
+            _discover_and_adopt_named_session(request, session_id)
         )
-        found = next(
-            (
-                row
-                for row in discovered
-                # This engine's own daemon, still starting, is not another agent.
-                if row["session_id"] == session_id and not get_daemon_pool().owns(row)
-            ),
-            None,
-        )
-        if found is not None and found.get("halted"):
-            # A halt waiter runs no turn: nothing to attach, the web shows its line.
-            raise HTTPException(
-                status_code=409, detail=_webui_halted_detail(found["halted"])
-            )
-        if found is not None:
-            try:
-                store = getattr(request.app.state, "handover_store", None)
-            except (AttributeError, KeyError):
-                store = None
-            persistent = None
-            if store is not None:
-                persistent = next(
-                    (
-                        row
-                        for row in store.reown_rows([found])
-                        if row.get("session_id") == session_id
-                    ),
-                    None,
-                )
-            if persistent is not None:
-                opening = asyncio.ensure_future(
-                    _adopt(
-                        persistent,
-                        owned=True,
-                        webui_owned=True,
-                        handover_store=store,
-                    )
-                )
-            else:
-                opening = asyncio.ensure_future(_adopt(found))
-        elif "@" in session_id:
-            opening = asyncio.ensure_future(_open_remote(session_id))
-        else:
-            return
         _adopting[session_id] = opening
         opening.add_done_callback(lambda task: _finish_opening(session_id, task))
     try:
         return await asyncio.shield(opening)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.warning("could not open session %s: %s", session_id, e)
         raise HTTPException(status_code=503, detail=f"could not open this agent: {e}")
