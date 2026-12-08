@@ -58,6 +58,18 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
   const [saveOpen, setSaveOpen] = useState(false);
   const [sectionReset, setSectionReset] = useState(0);
   const [toast, setToast] = useTimedToast<{ message: string; undo: () => Promise<void> }>();
+  const toastRevision = useRef(0);
+  const showToast = (value: { message: string; undo: () => Promise<void> }) => {
+    toastRevision.current += 1;
+    setToast(value);
+    return toastRevision.current;
+  };
+  const clearToast = (revision: number) => {
+    if (toastRevision.current === revision) {
+      toastRevision.current += 1;
+      setToast(null);
+    }
+  };
   const undoInProgress = useRef(false);
   const [undoing, setUndoing] = useState(false);
 
@@ -150,7 +162,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
       } else setAssignedType(null);
       if (undoMessage) {
         const selectedName = types.find((item) => item.slug === slug)?.name ?? viewedType?.name ?? "Agent Type";
-        setToast({ message: undoMessage.replace("{type}", selectedName), undo: async () => { await assign(definition?.type ?? null); setToast(null); } });
+        let ownToastRevision = 0;
+        ownToastRevision = showToast({ message: undoMessage.replace("{type}", selectedName), undo: async () => { await assign(definition?.type ?? null); clearToast(ownToastRevision); } });
       }
     } catch (reason) {
       setError(messageOf(reason));
@@ -218,7 +231,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
         setDefinition((current) => current ? { ...current, type: saved.type ?? created.slug, type_missing: false } : current);
         setAssignedType(created);
         await refreshTypes();
-        setToast({ message: "New Agent Type Created", undo: async () => { await assign(previouslyAssigned); setToast(null); } });
+        let ownToastRevision = 0;
+        ownToastRevision = showToast({ message: "New Agent Type Created", undo: async () => { await assign(previouslyAssigned); clearToast(ownToastRevision); } });
       } catch (reason) {
         setError(`Created ${created.name} (${created.slug}), but it remains unassigned: ${messageOf(reason)}`);
       }
@@ -242,6 +256,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
     }
     if (!viewedType) return;
     const revisionAtStart = draftRevision.current;
+    const previouslyAssigned = definition?.type ?? null;
     setSaving(true);
     setError(null);
     setConflict(false);
@@ -260,7 +275,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
             setDraft(asDraft(created));
             setSectionReset((current) => current + 1);
           }
-          setToast({ message: "New Agent Type Created", undo: async () => { await assign(viewedSlug ?? viewedType.slug); setToast(null); } });
+          let ownToastRevision = 0;
+          ownToastRevision = showToast({ message: "New Agent Type Created", undo: async () => { await assign(previouslyAssigned); clearToast(ownToastRevision); } });
         } catch (reason) {
           setError(`Created ${created.name} (${created.slug}), but it remains unassigned: ${messageOf(reason)}`);
           setTypes((current) => [...current.filter((item) => item.slug !== created.slug), { ...created, agents: 0 }]);
@@ -276,7 +292,8 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
           setSectionReset((current) => current + 1);
         }
         setTypes((current) => current.map((item) => item.slug === saved.slug ? { ...item, name: saved.name, description: saved.description, version: saved.version } : item));
-        setToast({ message: `Applied To All ${types.find((item) => item.slug === saved.slug)?.agents ?? 0} ${(types.find((item) => item.slug === saved.slug)?.agents ?? 0) === 1 ? "Agent" : "Agents"}`, undo: async () => {
+        let ownToastRevision = 0;
+        ownToastRevision = showToast({ message: `Applied To All ${types.find((item) => item.slug === saved.slug)?.agents ?? 0} ${(types.find((item) => item.slug === saved.slug)?.agents ?? 0) === 1 ? "Agent" : "Agents"}`, undo: async () => {
           const revisionAtStart = draftRevision.current;
           try {
             const restored = await api.restoreAgentTypeVersion(saved.slug, previousVersion, { base_version: saved.version });
@@ -292,7 +309,7 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
               ? { ...item, name: restored.name, description: restored.description, version: restored.version }
               : item));
             setAssignedType((current) => current?.slug === restored.slug ? restored : current);
-            setToast(null);
+            clearToast(ownToastRevision);
           } catch (reason) {
             if (isConflict(reason)) setConflict(true);
             else setError(messageOf(reason));
