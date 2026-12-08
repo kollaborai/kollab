@@ -44,12 +44,20 @@ class Profiles:
 
     def __init__(self):
         self.profile = SimpleNamespace(name="conn", provider="openai")
+        self.remove_calls = []
 
     def get_profile(self, name):
         return self.profile if name == "conn" else None
 
-    def delete_profile(self, name):
+    def remove_profile(self, name):
+        self.remove_calls.append(name)
         return False
+
+    def add_profile(self, profile, save_to_config=False):
+        if self.profile is not None:
+            return False
+        self.profile = profile
+        return True
 
 
 class Loadouts:
