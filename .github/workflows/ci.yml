@@ -355,7 +355,7 @@ jobs:
           - lane: topics
             suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,failed-turn-label
           - lane: notices
-            suites: learn-notices,learn-retries
+            suites: learn-notices,learn-retries,prompts-overlay
 
     steps:
       - uses: actions/checkout@v7
