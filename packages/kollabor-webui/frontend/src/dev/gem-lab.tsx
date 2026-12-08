@@ -115,7 +115,7 @@ function Lab() {
   const styles = EYE_STYLES.filter((e) => group === "All" || e.group === group);
   return (
     <div className={light ? "" : "dark"}>
-      <div className="bg-background text-foreground min-h-svh overflow-x-clip p-6">
+      <div className="bg-background text-foreground min-h-svh overflow-clip p-6">
         <Row label="View">
           <Chip active={view === "styles"} onClick={() => setView("styles")}>Eye Styles</Chip>
           <Chip active={view === "pool"} onClick={() => setView("pool")}>Whole Pool</Chip>
@@ -218,7 +218,7 @@ function Lab() {
                   size={size}
                   routine={0}
                 />
-                <span className="relative mt-3 text-xs font-medium">{o.label}</span>
+                <span className="relative text-xs font-medium" style={{ marginTop: Math.round(size * 0.3) }}>{o.label}</span>
                 <span className="text-muted-foreground relative text-[10px] uppercase tracking-wide">{o.group}</span>
               </div>
             ))}
@@ -227,13 +227,13 @@ function Lab() {
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-x-6 gap-y-10 pt-6" data-mode={mode}>
             <div className="flex flex-col items-center gap-1.5 text-center">
               {gem("diamond", face, `${mode}-shuffle`, size, null)}
-              <span className="relative mt-3 text-xs font-medium">Shuffle</span>
+              <span className="relative text-xs font-medium" style={{ marginTop: Math.round(size * 0.3) }}>Shuffle</span>
               <span className="text-muted-foreground relative text-[11px] leading-snug">Random pick, a new one every few seconds</span>
             </div>
             {ROUTINES[mode].map((r, i) => (
               <div key={`${mode}-${r.id}`} className="flex flex-col items-center gap-1.5 text-center" data-routine={r.id}>
                 {gem(ROUTINE_GEMS[i % ROUTINE_GEMS.length], face, `${mode}-${r.id}`, size, i)}
-                <span className="relative mt-3 text-xs font-medium">{i}. {r.label}</span>
+                <span className="relative text-xs font-medium" style={{ marginTop: Math.round(size * 0.3) }}>{i}. {r.label}</span>
                 <span className="text-muted-foreground relative text-[11px] leading-snug">{r.idea}</span>
               </div>
             ))}

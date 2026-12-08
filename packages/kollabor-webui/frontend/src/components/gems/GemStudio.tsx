@@ -589,7 +589,7 @@ function StudioBody({
                   ))}
                 </div>
                 <p className="text-muted-foreground mt-2 text-[0.6875rem]">
-                  Auto: Halloween in October, Christmas in December.
+                  Auto: the holiday in season (New Year, Valentine's Day, St. Patrick's Day, Easter, Fourth of July, Halloween, Thanksgiving, Christmas).
                 </p>
               </div>
             )}
