@@ -113,6 +113,14 @@ function applyTranscript(
 
 /** Fold one voice-session SSE event into the room state. */
 export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): VoiceRoomState {
+  const changedSession = s.voiceSessionId !== null && s.voiceSessionId !== e.voice_session_id;
+  if (s.voiceSessionId === null || changedSession) {
+    s = {
+      ...s,
+      voiceSessionId: e.voice_session_id,
+      ...(changedSession ? { lines: [], pendingTranscripts: {} } : {}),
+    };
+  }
   const cursor = { generation: e.generation, sequence: e.sequence };
   const p = e.payload ?? {};
   switch (e.event) {
@@ -141,12 +149,11 @@ export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): Voic
       };
     }
     case "voice.transcript": {
-      const changedSession = s.voiceSessionId !== null && s.voiceSessionId !== e.voice_session_id;
       const folded = applyTranscript(
-        changedSession ? [] : s.lines,
+        s.lines,
         e.turn_id,
         e.voice_session_id,
-        changedSession ? {} : s.pendingTranscripts,
+        s.pendingTranscripts,
         p,
       );
       return {

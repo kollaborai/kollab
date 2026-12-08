@@ -118,6 +118,11 @@ test("changing voice sessions discards incomplete transcript chunks", () => {
     turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
     final: true, chunk_index: 0, chunk_count: 2, display_text_chunk: "stale ",
   }));
+  s = reduceVoiceEvent(s, {
+    ...ev("voice.state", { state: "listening" }),
+    voice_session_id: "v2",
+  } as never);
+  assert.deepEqual(s.pendingTranscripts, {});
   const nextSession = {
     ...ev("voice.transcript", {
       turn_id: "shared-turn", transcript_id: "reply-a", speaker: "assistant", revision: 1,
