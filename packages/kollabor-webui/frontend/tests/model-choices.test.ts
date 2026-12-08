@@ -139,7 +139,7 @@ test("a load that is running is joined, not repeated", async () => {
 test("the first profile list arriving during the boot load does not discard its answer", async () => {
   vi.useFakeTimers();
   let answer!: (value: Answer) => void;
-  const { api, calls } = fakeApi({ choices: [row("p", "a")], discovery: { p: ready } });
+  const { api } = fakeApi({ choices: [row("p", "a")], discovery: { p: ready } });
   (api.listModelChoices as ReturnType<typeof vi.fn>).mockImplementationOnce(
     () => new Promise<Answer>((resolve) => (answer = resolve)),
   );
@@ -152,7 +152,7 @@ test("the first profile list arriving during the boot load does not discard its 
   await vi.advanceTimersByTimeAsync(0);
 
   assert.deepEqual(getModelChoices(api).choices, [row("p", "a")]);
-  assert.equal(calls.length, 1);
+  assert.equal((api.listModelChoices as ReturnType<typeof vi.fn>).mock.calls.length, 1);
   await Promise.all([loading, updated]);
 });
 
