@@ -39,3 +39,31 @@ async def test_query_socket_by_identity_keeps_presence_scan_off_event_loop(monke
     await bridge.query_socket_by_identity("lapis", "ping")
 
     assert callback_ran.is_set(), "query_socket_by_identity blocked event-loop callbacks"
+
+@pytest.mark.asyncio
+async def test_query_socket_keeps_socket_stat_off_event_loop(monkeypatch):
+    from pathlib import Path
+
+    loop = asyncio.get_running_loop()
+    callback_ran = asyncio.Event()
+    bridge = HubBridge()
+    monkeypatch.setattr(
+        bridge,
+        "_fresh_agent",
+        lambda _agent_id: {
+            "agent_id": "agent-1",
+            "pid": 1,
+            "socket_path": "/missing.sock",
+        },
+    )
+
+    def slow_exists(path):
+        if str(path) == "/missing.sock":
+            loop.call_soon_threadsafe(callback_ran.set)
+            threading.Event().wait(0.08)
+        return False
+
+    monkeypatch.setattr(Path, "exists", slow_exists)
+    await bridge.query_socket("agent-1", "ping")
+
+    assert callback_ran.is_set(), "query_socket blocked event-loop callbacks during socket stat"
