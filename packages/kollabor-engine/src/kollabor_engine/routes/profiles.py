@@ -293,6 +293,7 @@ _ACP_PRIVATE_PATH_FLAGS = frozenset(
     {
         "config",
         "config-dir",
+        "config-file",
         "cwd",
         "directory",
         "home",
