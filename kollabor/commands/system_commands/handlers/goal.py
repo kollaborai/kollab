@@ -47,6 +47,21 @@ class GoalCommandHandler(BaseCommandHandler):
     def _daemon_id(self) -> str:
         return f"{socket.gethostname()}:{os.getpid()}"
 
+    def _goal_profile_name(self) -> Optional[str]:
+        """Return the active profile identity without persisting profile data."""
+        try:
+            profile_manager = self.event_bus.get_service("profile_manager")
+            profile = (
+                profile_manager.get_active_profile()
+                if profile_manager is not None
+                else None
+            )
+            return getattr(profile, "name", None) or getattr(
+                profile_manager, "active_profile_name", None
+            )
+        except Exception:
+            return None
+
     @property
     def service(self):
         """GoalService via the event bus registry, or a local fallback."""
@@ -379,6 +394,7 @@ class GoalCommandHandler(BaseCommandHandler):
                 auto_turn_limit=turn_limit,
                 auto_time_limit_s=time_limit,
                 attachment_request_id=request_id,
+                goal_profile_name=self._goal_profile_name(),
             )
         except GoalAttachmentRequestCommitted as exc:
             return self._committed_request_result(exc.goal_id, remainder)

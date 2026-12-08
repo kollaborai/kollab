@@ -227,6 +227,7 @@ class GoalService:
         scope_snapshot: Optional[Dict[str, Any]] = None,
         auto_turn_limit: int = 0,
         auto_time_limit_s: int = 0,
+        goal_profile_name: Optional[str] = None,
     ) -> GoalRecord:
         if not objective or not objective.strip():
             raise GoalError("objective is empty")
@@ -248,6 +249,7 @@ class GoalService:
                 scope_snapshot=scope_snapshot,
                 auto_turn_limit=auto_turn_limit,
                 auto_time_limit_s=auto_time_limit_s,
+                goal_profile_name=goal_profile_name,
             )
         except GoalAttachmentRequestNotFound as exc:
             raise GoalError("attachment request not found in this conversation") from exc

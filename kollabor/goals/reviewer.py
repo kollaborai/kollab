@@ -34,14 +34,16 @@ def load_reviewer_prompt(config):
     )
 
 
-def resolve_reviewer_profile(config, profile_manager):
-    name = config.get("goals.reviewer_profile", "")
+def resolve_reviewer_profile(config, profile_manager, goal_profile_name=None):
+    name = config.get("goals.reviewer_profile", "") or goal_profile_name
     if name:
         profile = profile_manager.get_profile(name) if profile_manager else None
         if profile is None:
             logger.warning("Reviewer profile %r not found", name)
             return None
         return profile.to_dict()
+    # Existing persisted goals without a saved profile identity keep the
+    # current fallback; newly created goals always carry their selected name.
     profile = profile_manager.get_active_profile() if profile_manager else None
     return profile.to_dict() if profile else None
 

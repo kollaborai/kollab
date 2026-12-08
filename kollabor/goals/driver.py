@@ -422,7 +422,11 @@ class GoalTurnDriver:
         if not config.get("goals.reviewer_enabled", True):
             return self.service.apply_pending_completion(goal_id)
         try:
-            profile = resolve_reviewer_profile(config, getattr(self.coord, "profile_manager", None))
+            profile = resolve_reviewer_profile(
+                config,
+                getattr(self.coord, "profile_manager", None),
+                getattr(record, "goal_profile_name", None),
+            )
             prompt = load_reviewer_prompt(config)
             history = getattr(self.coord, "conversation_history", []) or []
             transcript = json.dumps(history, default=str, ensure_ascii=False)
