@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from kollabor_engine import media_store
-from kollabor_engine.routes import artifacts, media, mcp, plugins, prompts
+from kollabor_engine.routes import artifacts, mcp, media, plugins, prompts
 
 
 async def _assert_canary_runs_during(operation):
