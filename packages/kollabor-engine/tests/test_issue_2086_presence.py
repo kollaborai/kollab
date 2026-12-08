@@ -28,6 +28,7 @@ async def test_list_sessions_reuses_presence_discovery_off_the_event_loop(
     monkeypatch, registry
 ):
     calls = []
+    presence_calls = []
     main_thread = threading.current_thread()
 
     def discover(self, use_cache=False):
@@ -35,11 +36,17 @@ async def test_list_sessions_reuses_presence_discovery_off_the_event_loop(
         return []
 
     monkeypatch.setattr(HubBridge, "discover_sessions", discover)
+    monkeypatch.setattr(
+        "plugins.hub.presence.live_agents_on_machine",
+        lambda: presence_calls.append(threading.current_thread()) or [],
+    )
     result = await sessions_route.list_sessions()
 
     assert result["sessions"] == []
     assert len(calls) == 1
     assert calls[0] is not main_thread
+    assert len(presence_calls) == 1
+    assert presence_calls[0] is not main_thread
 
 
 @pytest.mark.asyncio
@@ -157,21 +164,22 @@ async def test_cancelled_open_waiter_consumes_later_adopt_failure(monkeypatch):
     waiter = asyncio.create_task(
         server.open_named_session(SimpleNamespace(path_params={"session_id": session_id}))
     )
+    opening = None
     try:
         await started.wait()
         opening = server._adopting[session_id]
+        finished = asyncio.Event()
+        opening.add_done_callback(lambda _task: finished.set())
         with pytest.raises(asyncio.CancelledError):
             await waiter
         release.set()
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await finished.wait()
 
         assert opening.done()
         assert opening._log_traceback is False
     finally:
         release.set()
         server._adopting.pop(session_id, None)
-        task = server._adopting.get(session_id)
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        if opening is not None and not opening.done():
+            opening.cancel()
+            await asyncio.gather(opening, return_exceptions=True)
