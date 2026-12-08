@@ -414,7 +414,7 @@ function RuntimeShell({
       {/* Below the shared sidebar breakpoint the sidebar and the session panel are sheets. */}
       <ShellHeader className="bg-background flex min-h-12 shrink-0 items-center gap-2 px-3 py-1.5 lg:hidden">
         <SidebarTrigger className="-ml-1 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
+        <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
           {sessionLabel}
         </span>
         <Button

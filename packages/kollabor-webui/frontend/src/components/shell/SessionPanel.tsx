@@ -548,7 +548,7 @@ export function SessionPanel({
     <div className="flex min-w-0 flex-col gap-3 text-xs">
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold" title={sessionLabel}>{sessionLabel}</h2>
+          <h2 className="break-words text-sm font-semibold">{sessionLabel}</h2>
           <TooltipProvider>
             <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
               {formatSessionName(session.name, session.session_id)}
