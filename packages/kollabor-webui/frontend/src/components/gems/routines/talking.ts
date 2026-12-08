@@ -1,11 +1,5 @@
 import type { FaceFrame } from "../gem-face";
-import { TAU, bump, enter, glyph, hand, hash01, smooth, tint, type Routine } from "./kit";
-
-/** A soft edge every drawn prop shares, so it reads on a dark page and a light one. */
-function edge(f: FaceFrame) {
-  f.ctx.strokeStyle = "rgba(0,0,0,0.4)";
-  f.ctx.lineWidth = Math.max(0.8, f.box.s * 0.007);
-}
+import { TAU, bump, edge, enter, glyph, hand, hash01, smooth, tint, type Routine } from "./kit";
 
 /** Notes rising from (x, y) toward the upper left, `rate` a second. */
 function notes(f: FaceFrame, u: number, x: number, y: number, rate: number, dir = -1) {
@@ -262,7 +256,8 @@ export const TALKING_ROUTINES: readonly Routine[] = [
         ctx.lineTo(x - w * 0.12, y + h / 2 - 1);
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = tint(f, -0.1);
+        // Squiggles a good step darker than the gem, so they read inside a white bubble even on a pale gem.
+        ctx.strokeStyle = tint(f, -0.45);
         ctx.lineWidth = Math.max(1, s * 0.012);
         ctx.lineCap = "round";
         ctx.beginPath();

@@ -161,16 +161,20 @@ export function glyph(f: FaceFrame, text: string, x: number, y: number, size: nu
   ctx.restore();
 }
 
-/** A round speech or thought bubble at (x, y) of radius r (in box units), white with a soft edge, and an optional tail toward (tx, ty). */
+/** The firm dark edge every drawn prop shares, so a pale prop (a white bubble, a grey phone) still reads on a white page. */
+export function edge(f: FaceFrame) {
+  f.ctx.strokeStyle = "rgba(40,44,60,0.75)";
+  f.ctx.lineWidth = Math.max(1, f.box.s * 0.012);
+}
+
+/** A round speech or thought bubble at (x, y) of radius r (in box units), white with the shared firm edge, and an optional tail toward (tx, ty). */
 export function bubble(f: FaceFrame, x: number, y: number, r: number, alpha = 1, tail?: [number, number]) {
   const { ctx } = f;
   const s = f.box.s;
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.fillStyle = "rgba(255,255,255,0.95)";
-  // A firm edge, so a white bubble still reads on a white page.
-  ctx.strokeStyle = "rgba(40,44,60,0.75)";
-  ctx.lineWidth = Math.max(1, s * 0.012);
+  edge(f);
   ctx.beginPath();
   ctx.arc(x, y, r * s, 0, TAU);
   if (tail) {
