@@ -336,14 +336,16 @@ class ConfigService:
                     if not safe_set(existing, key_path, value):
                         raise ValueError("Invalid config path")
                 write_text_atomic(save_path, json.dumps(existing, indent=2, ensure_ascii=False))
-                if not self.config_loader._record_file_snapshot(save_path):
-                    self._config_error = self.config_loader.config_load_error
-                    return False
+                snapshot_ok = self.config_loader._record_file_snapshot(save_path)
                 for key_path, value in changes.items():
                     safe_set(self.config_manager.config, key_path, value)
                 self._note_own_write(save_path)
             self._config_error = self.config_loader.config_load_error
             logger.info("Saved %d config key(s) to %s", len(changes), save_path)
+            if not snapshot_ok:
+                logger.warning(
+                    "Config was saved, but its post-write snapshot could not be read"
+                )
             return True
         except Exception as e:
             self._config_error = self.config_loader.config_load_error or (
