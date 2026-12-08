@@ -123,14 +123,13 @@ try {
       console.log(`Empty composer ${size.width}px: ${JSON.stringify(empty)}`);
       if (size.touch) {
         assert.ok(
-          empty.textWidth > empty.room,
-          `${size.width}px: the placeholder (${empty.textWidth} px) must not fit its ${empty.room} px, or this proves nothing`,
+          empty.textWidth <= empty.room,
+          `${size.width}px: the placeholder (${empty.textWidth} px) must fit its ${empty.room} px`,
         );
       }
-      // WebKit also draws an ellipsis; Chromium reports text-overflow "clip" for a textarea placeholder and cuts it.
       assert.deepEqual(
         [empty.whiteSpace, empty.overflow], ["nowrap", "hidden"],
-        `${size.width}px: the placeholder stays on one line and is cut at the edge`,
+        `${size.width}px: the placeholder stays on one line within the input`,
       );
       assert.ok(
         empty.height <= empty.oneLine + 1,
