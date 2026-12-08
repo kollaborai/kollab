@@ -19,6 +19,9 @@ Every message (user, assistant, system, tool calls) is saved as structured JSONL
 The path is encoded from your working directory. For example, `/Users/dev/myproject` becomes `Users_dev_myproject`.
 
 Each conversation gets a unique session ID and timestamped filename.
+When Kollab lists saved conversations, it skips malformed JSON lines and valid
+JSON values that are not objects, preserving metadata from the other readable
+records in the file.
 
 ## Storage Structure
 

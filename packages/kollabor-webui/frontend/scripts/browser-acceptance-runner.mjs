@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -99,6 +99,12 @@ async function prepareWorkerWorkspace({ suite, artifacts }) {
   return { suiteArtifacts, home };
 }
 
+async function cleanupWorkerHome(home) {
+  if (process.env.KOLLAB_BROWSER_KEEP_TEMP !== "1") {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
 // Per-suite limit. The monolithic learn suite took 231 to 381 s on CI runners before it was split into
 // parallel suites (#1022); 900 s still clears twice the slowest run any suite has shown.
 export const DEFAULT_SUITE_TIMEOUT_MS = 900_000;
@@ -173,8 +179,12 @@ export async function runBrowserSuites({
         seconds: (Date.now() - started) / 1000,
         artifacts: suiteArtifacts,
       };
-      await writeFile(path.join(suiteArtifacts, "output.log"), "");
-      console.log(`SKIP ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
+      try {
+        await writeFile(path.join(suiteArtifacts, "output.log"), "");
+        console.log(`SKIP ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
+      } finally {
+        await cleanupWorkerHome(home);
+      }
       return result;
     }
     let child;
@@ -186,6 +196,7 @@ export async function runBrowserSuites({
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
+      await cleanupWorkerHome(home);
       return {
         name: suite.name, status: "failed", ok: false, code: null, signal: null,
         timedOut: false, cleanup: "not-started", error: error.message,
@@ -307,7 +318,11 @@ export async function runBrowserSuites({
       seconds: (Date.now() - started) / 1000,
       artifacts: suiteArtifacts,
     };
-    await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+    try {
+      await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+    } finally {
+      await cleanupWorkerHome(home);
+    }
     console.log(`${result.ok ? "PASS" : "FAIL"} ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
     if (!result.ok) {
       console.error(output.toString("utf8").slice(-8000));
