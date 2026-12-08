@@ -39,6 +39,14 @@ test("the workflow inventory maps every parallel browser suite and names live li
   assert.ok(inventory.limitations.some((item) => /third-party accounts/i.test(item)));
 });
 
+test("the Records browser proof appears in the workflow inventory", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  assert.ok(
+    inventory.workflows.some((workflow) => workflow.suites?.includes("trajectory-records")),
+    "Records pagination and refresh must appear in the workflow inventory",
+  );
+});
+
 test("every static control candidate has an explicit inventory disposition", async () => {
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
   const audit = inventory.staticControlCandidates;
