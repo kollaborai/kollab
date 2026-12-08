@@ -140,7 +140,6 @@ def load_model_suggestions(provider_value: str) -> List[str]:
     return names
 
 
-
 # -- shared by the terminal wizard and the panel -------------------------------
 
 
@@ -152,7 +151,11 @@ def valid_base_url(url: str) -> bool:
         return False
     if parsed.scheme == "https":
         return bool(parsed.hostname)
-    return parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")
+    return parsed.scheme == "http" and parsed.hostname in (
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    )
 
 
 def redact_error(text: str, *secrets: str) -> str:
@@ -192,19 +195,27 @@ async def test_connection(
         try:
             response = await asyncio.wait_for(
                 client.call(
-                    messages=[{"role": "user", "content": "Reply with the single word: OK"}]
+                    messages=[
+                        {"role": "user", "content": "Reply with the single word: OK"}
+                    ]
                 ),
                 timeout=timeout,
             )
             text = (response.get_text_content() or "").strip()
-            return True, f"connected — model replied: {text[:40] if text else '(empty response)'}"
+            return (
+                True,
+                f"connected — model replied: {text[:40] if text else '(empty response)'}",
+            )
         finally:
             try:
                 await client.shutdown()
             except Exception:  # noqa: BLE001 - shutdown is best-effort
                 pass
     except asyncio.TimeoutError:
-        return False, f"timed out after {timeout:.0f}s — check the server address / network"
+        return (
+            False,
+            f"timed out after {timeout:.0f}s — check the server address / network",
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 - reported as the test result
@@ -235,6 +246,9 @@ async def create_and_activate_profile(
     api_key: str,
     state_service: Any = None,
     llm_service: Any = None,
+    name: str | None = None,
+    command: tuple[str, ...] = (),
+    env: dict[str, str] | None = None,
 ) -> str:
     """Create a user profile for ``provider`` and make it active; returns its name.
 
@@ -248,26 +262,68 @@ async def create_and_activate_profile(
     """
     if not profile_manager:
         raise RuntimeError("profile manager unavailable")
-    name = provider.key
+    name = (name or provider.key).strip()
+    if not name or not name.isprintable():
+        raise ValueError("Provider name must be printable and non-empty")
     if profile_manager.get_profile(name) is not None:
         name = unique_profile_name(profile_manager, provider.key)
-    created = profile_manager.create_profile(
-        name=name,
-        base_url=base_url or "",
-        model=model,
-        api_key=api_key or None,
-        provider=provider.provider,
-        supports_tools=True,
-        description=f"Created via /setup ({provider.label.strip()})",
-        save_to_config=True,
-    )
+    if provider.provider == "acp":
+        from kollabor_ai.profile_manager import LLMProfile
+
+        profile = LLMProfile(
+            name=name,
+            provider="acp",
+            command=tuple(command),
+            env=dict(env or {}),
+            model="",
+            description=f"Created via Add Provider ({provider.label.strip()})",
+        )
+        created = profile_manager.add_profile(profile, save_to_config=True)
+    else:
+        created = profile_manager.create_profile(
+            name=name,
+            base_url=base_url or "",
+            model=model,
+            api_key=api_key or None,
+            provider=provider.provider,
+            supports_tools=True,
+            description=f"Created via Add Provider ({provider.label.strip()})",
+            save_to_config=True,
+        )
     if not created:
         raise RuntimeError(f"could not create profile '{name}'")
+
+    # The first saved model pick becomes the shared Default job. Later
+    # connections leave a person's existing job choices intact.
+    config = getattr(profile_manager, "config", None)
+    if config is not None:
+        from kollabor_ai.jobs import get_jobs, set_job
+
+        # ProfileManager persists profiles through its own config writer. Bring
+        # ConfigService's file snapshot up to date before its locked jobs write,
+        # or the subsequent write can refuse the changed file as stale.
+        reload_config = getattr(config, "reload", None)
+        if callable(reload_config) and not reload_config():
+            raise RuntimeError("could not reload configuration after adding provider")
+
+        if not get_jobs(config)["default"].use:
+            first_profile = model
+            if not first_profile:
+                from kollabor_ai.loadout_manager import LoadoutManager
+
+                choices = LoadoutManager(profile_manager, config=config).list_loadouts()
+                first_profile = next(
+                    (entry.name for entry in choices if entry.provider_profile == name),
+                    name,
+                )
+            set_job(config, "default", use=first_profile, level="global")
 
     activated = False
     if state_service is not None and hasattr(state_service, "set_active_profile"):
         try:
-            await state_service.set_active_profile(name, persist=True, reload_profile=True)
+            await state_service.set_active_profile(
+                name, persist=True, reload_profile=True
+            )
             activated = True
             # Keep this process's manager aligned without writing config twice.
             try:
@@ -280,7 +336,9 @@ async def create_and_activate_profile(
                 exc.previous_profile_restored,
             )
             if exc.previous_profile_restored:
-                message = f"Could not activate '{name}': the previous profile remains active."
+                message = (
+                    f"Could not activate '{name}': the previous profile remains active."
+                )
             else:
                 message = f"Could not activate '{name}': the previous profile could not be restored."
             raise RuntimeError(message) from None
@@ -307,7 +365,9 @@ async def create_and_activate_profile(
                     )
                 )
             except asyncio.TimeoutError as exc:
-                logger.warning("setup: switch_profile timed out; active profile unchanged")
+                logger.warning(
+                    "setup: switch_profile timed out; active profile unchanged"
+                )
                 raise RuntimeError(
                     f"Could not activate '{name}': switch timed out after 20 seconds."
                 ) from exc
@@ -320,8 +380,12 @@ async def create_and_activate_profile(
                     f"Could not activate '{name}': the previous profile remains active."
                 ) from exc
             if not activated:
-                logger.warning("setup: switch_profile returned false; active profile unchanged")
-                raise RuntimeError(f"Could not activate '{name}': LLM profile switch rejected it.")
+                logger.warning(
+                    "setup: switch_profile returned false; active profile unchanged"
+                )
+                raise RuntimeError(
+                    f"Could not activate '{name}': LLM profile switch rejected it."
+                )
     return name
 
 
@@ -350,7 +414,9 @@ def _values(payload: dict) -> tuple[ProviderChoice, str, str, str]:
     """Validated (provider, api_key, base_url, model) or PanelError with errors."""
     errors: dict[str, str] = {}
     # a wizard action sends {"values": {path: value}, "step": id}
-    values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
+    values = (
+        payload.get("values") if isinstance(payload.get("values"), dict) else payload
+    )
     choice = _pick(values.get("provider"))
     if choice is None:
         errors["provider"] = "Choose a provider from the list."
@@ -377,7 +443,9 @@ def _values(payload: dict) -> tuple[ProviderChoice, str, str, str]:
         if choice.base_url_required and not base_url:
             errors.setdefault("base_url", "A server address is required.")
         elif base_url and not valid_base_url(base_url):
-            errors.setdefault("base_url", "Use an https:// URL (http only for localhost).")
+            errors.setdefault(
+                "base_url", "Use an https:// URL (http only for localhost)."
+            )
         if not model:
             errors.setdefault("model", "Enter a model name.")
     if errors:
@@ -418,7 +486,9 @@ class SetupPanel:
             elif "denied" in lowered:
                 flow["status"] = "denied"
                 flow["message"] = redact_error(text)
-            elif any(word in lowered for word in ("network", "connection")) or isinstance(exc, asyncio.TimeoutError):
+            elif any(
+                word in lowered for word in ("network", "connection")
+            ) or isinstance(exc, asyncio.TimeoutError):
                 flow["status"] = "network_error"
                 flow["message"] = f"Network error: {redact_error(text)}"
             else:
@@ -481,7 +551,10 @@ class SetupPanel:
                     self._oauth_flows.pop(old_id, None)
         if len(self._oauth_flows) >= 16:
             await client.close()
-            return {"ok": False, "message": "Too many sign-in attempts are active. Cancel one and try again."}
+            return {
+                "ok": False,
+                "message": "Too many sign-in attempts are active. Cancel one and try again.",
+            }
 
         flow_id = uuid.uuid4().hex
         flow = {
@@ -509,7 +582,11 @@ class SetupPanel:
             "interval": max(1, device.interval),
             "expires_in": DEVICE_CODE_TIMEOUT,
             "status": "waiting",
-            "poll": {"action": "oauth_poll", "payload": {"flow_id": flow_id}, "every_s": max(1, device.interval)},
+            "poll": {
+                "action": "oauth_poll",
+                "payload": {"flow_id": flow_id},
+                "every_s": max(1, device.interval),
+            },
             "panel": await self.describe(ctx, {"flow_id": flow_id}),
         }
 
@@ -522,7 +599,11 @@ class SetupPanel:
         pending = status in ("waiting", "network_error")
         result = {
             "ok": status in ("waiting", "signed_in"),
-            "status": "waiting" if status == "waiting" else ("signed_in" if status == "signed_in" else "failed"),
+            "status": (
+                "waiting"
+                if status == "waiting"
+                else ("signed_in" if status == "signed_in" else "failed")
+            ),
             "message": flow.get("message", "Waiting for sign-in…"),
             "panel": await self.describe(ctx, {"flow_id": flow_id}),
         }
@@ -557,11 +638,16 @@ class SetupPanel:
                 "title": "Provider",
                 "fields": [
                     make_field(
-                        "provider", "dropdown", "Provider",
-                        value=_label(choices[0]), options=[_label(p) for p in choices],
+                        "provider",
+                        "dropdown",
+                        "Provider",
+                        value=_label(choices[0]),
+                        options=[_label(p) for p in choices],
                     ),
                     make_field(
-                        "oauth_note", "label", "Azure / Advanced",
+                        "oauth_note",
+                        "label",
+                        "Azure / Advanced",
                         value="Azure and advanced setups are configured in config.json.",
                     ),
                 ],
@@ -571,7 +657,10 @@ class SetupPanel:
                 "title": "API Key",
                 "fields": [
                     make_field(
-                        "api_key", "text_input", "API Key", secret=True,
+                        "api_key",
+                        "text_input",
+                        "API Key",
+                        secret=True,
                         help="Stored in your provider profile. Not needed for local servers.",
                     )
                 ],
@@ -581,7 +670,9 @@ class SetupPanel:
                 "title": "Server",
                 "fields": [
                     make_field(
-                        "base_url", "text_input", "Server Address",
+                        "base_url",
+                        "text_input",
+                        "Server Address",
                         placeholder="Leave empty for the provider default",
                     )
                 ],
@@ -600,11 +691,15 @@ class SetupPanel:
                 "title": "Model",
                 "fields": [
                     make_field(
-                        "model", "text_input", "Model",
+                        "model",
+                        "text_input",
+                        "Model",
                         placeholder="Leave empty for the suggested model",
                     ),
                     make_field(
-                        "oauth_model", "dropdown", "Model",
+                        "oauth_model",
+                        "dropdown",
+                        "Model",
                         value=oauth_models[0] if oauth_models else "gpt-5.6-luna",
                         options=oauth_models,
                     ),
@@ -615,7 +710,9 @@ class SetupPanel:
                 "title": "Review",
                 "fields": [
                     make_field(
-                        "oauth_review_note", "label", "ChatGPT",
+                        "oauth_review_note",
+                        "label",
+                        "ChatGPT",
                         value="Your ChatGPT sign-in and selected model will be saved and activated.",
                     )
                 ],
@@ -668,8 +765,12 @@ class SetupPanel:
         choice, api_key, base_url, model = _values(payload)
         if action == "test":
             if choice.oauth:
-                return error_result("Test Connection is unavailable before ChatGPT sign-in.")
-            ok, message = await test_connection(choice.provider, model, api_key, base_url)
+                return error_result(
+                    "Test Connection is unavailable before ChatGPT sign-in."
+                )
+            ok, message = await test_connection(
+                choice.provider, model, api_key, base_url
+            )
             return ok_result(message) if ok else error_result(message)
         if choice.oauth:
             flow_id = str(payload.get("oauth_flow_id") or "")
