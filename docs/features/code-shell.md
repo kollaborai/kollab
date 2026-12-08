@@ -22,7 +22,8 @@ The Gallery sits under Terminal in the session panel and shows for every chat, w
 
 - **Sent images** lists every image sent to the agent, newest first, as a grid. Click one for a full-size
   view; the viewer steps through them oldest first (the order they were sent) with the arrow keys, and
-  Escape or a click outside closes it.
+  Escape or a click outside closes it. If the list cannot be loaded, the Gallery shows the request error
+  and a Retry action; artifact loading remains independent.
 - **Artifacts** lists the tool outputs too long to keep in the conversation (each session's
   `tool_outputs/` folder under the project data directory). Click one to read its text; a Download button
   saves it.

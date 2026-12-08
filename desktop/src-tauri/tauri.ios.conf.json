@@ -1,5 +1,6 @@
 {
   "build": {
+    "beforeBuildCommand": "npm --prefix ../../packages/kollabor-webui/frontend run build:store",
     "frontendDist": "../mobile"
   }
 }
