@@ -800,7 +800,7 @@ function CoatPicker({
       <ColorRow label={`${title} Color`} value={color ?? "gem"} gem={gem} natural onPick={onColor} />
       {style ? (
         <div className="flex flex-col gap-2">
-          <div className="flex h-6 items-center justify-between">
+          <div className="flex min-h-6 items-center justify-between pointer-coarse:min-h-11">
             <p className="text-muted-foreground text-[0.6875rem] font-medium">{title} Details</p>
             {knobs ? (
               <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[0.6875rem]" onClick={() => onKnobs(undefined)}>
