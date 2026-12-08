@@ -68,6 +68,51 @@ async def test_open_named_session_discovers_off_the_event_loop(monkeypatch):
     assert calls[0] is not main_thread
 
 
+@pytest.mark.asyncio
+async def test_concurrent_named_opens_share_one_discovery_and_adoption(
+    monkeypatch, registry
+):
+    session_id = "issue-2086-concurrent-open"
+    release_discovery = asyncio.Event()
+    discovery_calls = []
+    adopted_sessions = []
+    shutdown_calls = []
+
+    def discover(self, use_cache=False):
+        discovery_calls.append(threading.current_thread())
+        return [{"session_id": session_id}]
+
+    async def controlled_to_thread(function, *args, **kwargs):
+        if len(discovery_calls) == 0:
+            asyncio.get_running_loop().call_soon(release_discovery.set)
+            await release_discovery.wait()
+        return function(*args, **kwargs)
+
+    async def adopt(*_args, **_kwargs):
+        async def shutdown(*, stop_daemon=True):
+            shutdown_calls.append(stop_daemon)
+
+        session = SimpleNamespace(session_id=session_id, shutdown=shutdown)
+        adopted_sessions.append(session)
+        return session
+
+    monkeypatch.setattr(HubBridge, "discover_sessions", discover)
+    monkeypatch.setattr(server.asyncio, "to_thread", controlled_to_thread)
+    monkeypatch.setattr(EngineSession, "adopt", staticmethod(adopt))
+
+    requests = [
+        SimpleNamespace(path_params={"session_id": session_id}) for _ in range(2)
+    ]
+    results = await asyncio.gather(
+        *(server.open_named_session(request) for request in requests)
+    )
+
+    assert results[0] is results[1]
+    assert len(adopted_sessions) == 1
+    assert len(discovery_calls) == 1
+    assert shutdown_calls == []
+
+
 def test_network_roster_write_uses_atomic_replacement(monkeypatch, tmp_path):
     path = tmp_path / "engine-network.json"
     monkeypatch.setattr(sessions_route, "_network_cache_path", lambda: path)
