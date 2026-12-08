@@ -831,6 +831,12 @@ class DaemonHandle:
 
     async def _is_alive(self) -> bool:
         """Check process liveness without blocking the engine event loop."""
+        if not self.pid or (self.process_started_at is None and os.name != "nt"):
+            # With no PID this is a local transport-state check. On POSIX, the
+            # remaining fallback is the non-waiting os.kill(pid, 0) probe. Keep
+            # those cheap checks inline; dispatching them through the executor
+            # delays reconnects after short daemon sessions.
+            return self.alive
         return await asyncio.to_thread(lambda: self.alive)
 
     async def close(self, timeout: float = 10.0, *, stop_process: bool = True) -> None:
