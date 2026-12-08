@@ -1234,7 +1234,15 @@ class EngineSession:
         self, turn_error: str, turn_error_fields: Dict[str, Any]
     ) -> None:
         """Refresh after turn completion without blocking daemon event reads."""
-        self._schedule_refresh(notify=True)
+        try:
+            self._schedule_refresh(notify=True)
+        except Exception as error:
+            logger.warning(
+                "session %s could not schedule turn-completion history refresh: %s",
+                self.session_id,
+                error,
+                exc_info=(type(error), error, error.__traceback__),
+            )
 
         async def update_turn_error() -> None:
             refresh = self._history_refresh_task
