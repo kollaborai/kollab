@@ -404,7 +404,8 @@ class GoalStore:
     # ------------------------------------------------------------------
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     def _upgrade_submission_retention(self) -> None:
         """Add the settle stamp to a table saved without one, then drop expired identities."""
