@@ -56,7 +56,7 @@ async function main() {
 
     const controls = view.page.getByRole("complementary", { name: "Session Controls", exact: true });
     await controls.getByRole("button", { name: "Model", exact: true }).click();
-    await view.page.getByText("gpt-6-luna", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    await view.page.getByRole("option", { name: "gpt-6-luna", exact: true }).waitFor({ state: "visible", timeout: 5000 });
     await view.page.screenshot({ path: path.join(outputDir, screenshotName), animations: "disabled" });
     assert.deepEqual(view.pageErrors, []);
     assert.deepEqual(view.externalRequests, []);
