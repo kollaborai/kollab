@@ -340,7 +340,6 @@ function LibraryBody({
       team={activeTeam}
       folder={launchFolder}
       onFolderChange={setLaunchFolder}
-      profile={profile}
       profiles={profiles}
       preference={currentPreference}
       onPreferenceChange={updatePreference}

@@ -1,6 +1,7 @@
 """Team routes: list the teams and launch one into a folder (docs/specs/rosters-and-teams.md)."""
 
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request  # type: ignore[import-not-found]
@@ -21,6 +22,8 @@ class LaunchTeamRequest(BaseModel):
     # One profile for every member. Without it, each member's own; a member with none
     # starts on what POST /sessions picks when it is given no profile.
     profile: Optional[str] = None
+    # A member-specific selection; an empty value explicitly requests its saved Profile.
+    member_profiles: Optional[Dict[str, str]] = None
     members: Optional[List[str]] = None
     exclude: Optional[List[str]] = None
     lead: Optional[str] = None
@@ -85,6 +88,36 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
     except LibraryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    members_by_name = {member.persona.name: member for member in team.members}
+    member_profiles = body.member_profiles or {}
+    for member_name in member_profiles:
+        if member_name not in members_by_name:
+            raise HTTPException(
+                status_code=400, detail=f"member '{member_name}' is not selected"
+            )
+
+    # Validate each effective Profile before starting anyone, using the same
+    # folder-scoped lookup as POST /sessions.
+    selected_profiles: Dict[str, Optional[str]] = {}
+    profile_manager = None
+    if member_profiles:
+        from kollabor_ai import ProfileManager
+
+        profile_manager = ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
+    for member in team.members:
+        member_name = member.persona.name
+        if member_name in member_profiles:
+            selected_profile = member_profiles[member_name] or member.profile or member.persona.profile
+        else:
+            selected_profile = body.profile or member.profile or member.persona.profile
+        selected_profiles[member_name] = selected_profile or None
+        if profile_manager:
+            profile_to_check = selected_profile or profile_manager.active_profile_name
+            if profile_to_check and not profile_manager.get_profile(profile_to_check):
+                raise HTTPException(
+                    status_code=400, detail=f"Profile '{profile_to_check}' not found"
+                )
+
     result: Dict[str, Any] = {
         "team": team.name,
         "workspace": folder,
@@ -109,7 +142,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         try:
             session = await create_session(
                 CreateSessionRequest(
-                    profile=body.profile or member.profile or None,
+                    profile=selected_profiles[persona.name],
                     agent=member.agent or None,
                     identity=ref,
                     launch_brief=team_member_prompt(team, member),
