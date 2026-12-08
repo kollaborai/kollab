@@ -24,6 +24,7 @@ from kollabor_config.file_lock import lock, unlock
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/mcp", tags=["mcp"])
+_config_mutation_lock = asyncio.Lock()
 
 # Global MCP config paths
 GLOBAL_MCP_DIR = get_config_directory() / "mcp"
@@ -184,35 +185,36 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     # Validate command for safety
     _validate_command(body.command)
 
-    config = await asyncio.to_thread(_load_mcp_config)
-    servers = config.get("servers", {})
+    async with _config_mutation_lock:
+        config = await asyncio.to_thread(_load_mcp_config)
+        servers = config.get("servers", {})
 
-    if body.name in servers:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error": "ServerAlreadyExists",
-                "message": f"MCP server '{body.name}' already exists",
-                "suggestion": "Use PUT /mcp/servers/{name} to update",
-            },
-        )
+        if body.name in servers:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error": "ServerAlreadyExists",
+                    "message": f"MCP server '{body.name}' already exists",
+                    "suggestion": "Use PUT /mcp/servers/{name} to update",
+                },
+            )
 
-    # Validate type
-    if body.type != "stdio":
-        raise HTTPException(
-            status_code=400, detail="Only 'stdio' type is currently supported"
-        )
+        # Validate type
+        if body.type != "stdio":
+            raise HTTPException(
+                status_code=400, detail="Only 'stdio' type is currently supported"
+            )
 
-    servers[body.name] = {
-        "type": body.type,
-        "command": body.command,
-        "enabled": body.enabled,
-        "description": body.description,
-        "env": body.env,
-    }
+        servers[body.name] = {
+            "type": body.type,
+            "command": body.command,
+            "enabled": body.enabled,
+            "description": body.description,
+            "env": body.env,
+        }
 
-    config["servers"] = servers
-    await asyncio.to_thread(_save_mcp_config, config)
+        config["servers"] = servers
+        await asyncio.to_thread(_save_mcp_config, config)
 
     return {
         "ok": True,
@@ -238,21 +240,22 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
     Raises:
         HTTPException 404: If server not found.
     """
-    config = await asyncio.to_thread(_load_mcp_config)
-    servers = config.get("servers", {})
+    async with _config_mutation_lock:
+        config = await asyncio.to_thread(_load_mcp_config)
+        servers = config.get("servers", {})
 
-    if server_name not in servers:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "error": "ServerNotFound",
-                "message": f"MCP server '{server_name}' not found",
-            },
-        )
+        if server_name not in servers:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "ServerNotFound",
+                    "message": f"MCP server '{server_name}' not found",
+                },
+            )
 
-    del servers[server_name]
-    config["servers"] = servers
-    await asyncio.to_thread(_save_mcp_config, config)
+        del servers[server_name]
+        config["servers"] = servers
+        await asyncio.to_thread(_save_mcp_config, config)
 
     return {
         "ok": True,
@@ -282,29 +285,30 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     # Validate command for safety
     _validate_command(body.command)
 
-    config = await asyncio.to_thread(_load_mcp_config)
-    servers = config.get("servers", {})
+    async with _config_mutation_lock:
+        config = await asyncio.to_thread(_load_mcp_config)
+        servers = config.get("servers", {})
 
-    if server_name not in servers:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "error": "ServerNotFound",
-                "message": f"MCP server '{server_name}' not found",
-            },
-        )
+        if server_name not in servers:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "ServerNotFound",
+                    "message": f"MCP server '{server_name}' not found",
+                },
+            )
 
-    # Merge with existing config, update provided fields
-    servers[server_name]
-    servers[server_name] = {
-        "type": body.type,
-        "command": body.command,
-        "enabled": body.enabled,
-        "description": body.description,
-        "env": body.env,
-    }
+        # Merge with existing config, update provided fields
+        servers[server_name]
+        servers[server_name] = {
+            "type": body.type,
+            "command": body.command,
+            "enabled": body.enabled,
+            "description": body.description,
+            "env": body.env,
+        }
 
-    config["servers"] = servers
-    await asyncio.to_thread(_save_mcp_config, config)
+        config["servers"] = servers
+        await asyncio.to_thread(_save_mcp_config, config)
 
     return {"ok": True, "name": server_name, "config": servers[server_name]}
