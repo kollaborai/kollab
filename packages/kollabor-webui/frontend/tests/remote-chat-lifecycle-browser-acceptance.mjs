@@ -3,7 +3,7 @@
 // stream (#1451). Uses the real App and a synthetic engine API; it never
 // contacts a real relay.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
@@ -302,7 +302,10 @@ async function main() {
       try {
         await server.close();
       } finally {
-        if (profileDir) await rm(profileDir, { recursive: true, force: true });
+        if (profileDir) {
+          await rm(profileDir, { recursive: true, force: true });
+          await assert.rejects(access(profileDir), { code: "ENOENT" }, "Chromium profile must be removed");
+        }
       }
     }
   }
