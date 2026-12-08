@@ -54,6 +54,24 @@ async def test_read_artifact_does_not_block_event_loop(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_list_artifacts_does_not_block_event_loop(tmp_path, monkeypatch):
+    output = tmp_path / "result.output"
+    output.write_text("result")
+    original_glob = Path.glob
+
+    def slow_glob(self, pattern):
+        if self == tmp_path:
+            time.sleep(0.08)
+        return original_glob(self, pattern)
+
+    monkeypatch.setattr(artifacts, "_artifact_roots", lambda _: (tmp_path,))
+    monkeypatch.setattr(Path, "glob", slow_glob)
+
+    result = await _assert_canary_runs_during(artifacts.list_artifacts("session"))
+    assert result["artifacts"][0]["ref"] == "result.output"
+
+
+@pytest.mark.asyncio
 async def test_get_media_does_not_block_event_loop(monkeypatch, tmp_path):
     ref = "20261208-123456-abcd"
     media_path = tmp_path / "media" / "session" / f"{ref}.png"
@@ -72,6 +90,22 @@ async def test_get_media_does_not_block_event_loop(monkeypatch, tmp_path):
     )
     assert response.body == b"image"
     assert response.media_type == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_list_media_does_not_block_event_loop(monkeypatch, tmp_path):
+    def slow_list_for(*_args):
+        time.sleep(0.08)
+        return [{"ref": "image", "ts": 1}]
+
+    monkeypatch.setattr(media, "session_scopes", lambda *_: [(tmp_path, "session")])
+    monkeypatch.setattr(media_store, "list_for", slow_list_for)
+    monkeypatch.setattr(
+        "kollabor_engine.server.get_session_registry", lambda: {"session": None}
+    )
+
+    result = await _assert_canary_runs_during(media.list_media("session"))
+    assert result["media"] == [{"ref": "image", "ts": 1}]
 
 
 @pytest.mark.asyncio
