@@ -260,7 +260,7 @@ export const THINKING_ROUTINES: readonly Routine[] = [
       const p = loop(c, 3);
       const a = smooth(p / 0.3) * (1 - smooth((p - 1.6) / 0.5));
       const [x, y] = at(f, 0.92, 0.04 - 0.06 * smooth(p / 2));
-      glyph(f, "hmm", x, y, 0.085, a * enter(c.u, 0.4));
+      glyph(f, "hmm", x, y, 0.13, a * enter(c.u, 0.4));
     },
   },
   {

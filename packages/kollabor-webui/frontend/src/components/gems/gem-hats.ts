@@ -307,7 +307,7 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
     case "starsstripes":
     case "pilgrim":
     case "newyearhat": {
-      const cloth = hex(hat === "leprechaun" ? "#177342" : hat === "starsstripes" ? "#f3ede5" : hat === "pilgrim" ? "#29262a" : "#343050");
+      const cloth = hex(hat === "leprechaun" ? "#177342" : hat === "starsstripes" ? "#f3ede5" : hat === "pilgrim" ? "#29262a" : "#4a4485");
       brim(ctx, cloth, 0, 0, 0.21*k, 0.045*k, 0.012*k);
       ctx.beginPath(); ctx.moveTo(-0.125*k, 0); ctx.lineTo(-0.12*k, -0.27*k); ctx.lineTo(0.12*k, -0.27*k); ctx.lineTo(0.125*k, 0); ctx.closePath();
       ctx.fillStyle = sideFill(ctx, cloth, -0.125*k, 0.125*k, 0.5); ctx.fill(); edge(ctx, cloth, k);
@@ -1053,8 +1053,8 @@ function drawHatBody(f: FaceFrame, hat: Exclude<HatStyle, "none" | "headphones">
       ctx.closePath();
       ctx.fillStyle = sideFill(ctx, felt, -0.15 * k, 0.15 * k);
       ctx.fill();
-      ctx.strokeStyle = "rgba(170,140,230,0.5)";
-      ctx.lineWidth = Math.max(0.6, 0.009 * k);
+      ctx.strokeStyle = "rgba(190,165,245,0.8)";
+      ctx.lineWidth = Math.max(0.8, 0.014 * k);
       ctx.stroke();
       ctx.strokeStyle = "rgba(0,0,0,0.35)";
       ctx.beginPath();

@@ -591,7 +591,7 @@ function StudioBody({
                   ))}
                 </div>
                 <p className="text-muted-foreground mt-2 text-[0.6875rem]">
-                  Auto: the holiday in season (New Year, Valentine's Day, St. Patrick's Day, Easter, Fourth of July, Halloween, Thanksgiving, Christmas).
+                  Auto: the holiday in season ({SEASONS.filter((s) => s.id !== "none").map((s) => s.label).join(", ")}).
                 </p>
               </div>
             )}

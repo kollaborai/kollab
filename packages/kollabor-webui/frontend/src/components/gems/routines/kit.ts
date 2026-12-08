@@ -168,8 +168,9 @@ export function bubble(f: FaceFrame, x: number, y: number, r: number, alpha = 1,
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.fillStyle = "rgba(255,255,255,0.95)";
-  ctx.strokeStyle = "rgba(40,44,60,0.4)";
-  ctx.lineWidth = Math.max(0.8, s * 0.008);
+  // A firm edge, so a white bubble still reads on a white page.
+  ctx.strokeStyle = "rgba(40,44,60,0.75)";
+  ctx.lineWidth = Math.max(1, s * 0.012);
   ctx.beginPath();
   ctx.arc(x, y, r * s, 0, TAU);
   if (tail) {

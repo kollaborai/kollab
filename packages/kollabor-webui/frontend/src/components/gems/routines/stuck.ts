@@ -323,7 +323,7 @@ export const STUCK_ROUTINES: readonly Routine[] = [
       const wave = bump(loop(c, 4.2), 3, 4.1) * Math.sin(c.t * 16);
       const x = -s * (0.3 + 0.05 * wave);
       const y = s * (0.28 - 0.56 * up);
-      hand(f, x, y, -1.4 + 0.5 * wave);
+      hand(f, x, y, -1.4 + 0.5 * wave, 1.5);
     },
   },
   {

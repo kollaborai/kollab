@@ -18,8 +18,9 @@ function cloud(f: FaceFrame, x: number, y: number, w: number, h: number, alpha: 
       ctx.arc(x + dx * w, y + dy * h, rr, 0, TAU);
     }
   };
-  ctx.fillStyle = "rgba(40,44,60,0.4)";
-  each(Math.max(0.8, s * 0.008));
+  // A firm edge, so the white cloud still reads on a white page.
+  ctx.fillStyle = "rgba(40,44,60,0.75)";
+  each(Math.max(1, s * 0.012));
   ctx.fill();
   ctx.fillStyle = "rgba(255,255,255,0.96)";
   each(0);
@@ -457,7 +458,7 @@ export const DREAMING_ROUTINES: readonly Routine[] = [
       ctx.save();
       ctx.globalAlpha *= k;
       // Ropes up to where it hangs, off the top corners.
-      ctx.strokeStyle = "rgba(190,160,120,0.9)";
+      ctx.strokeStyle = "rgba(130,96,56,0.95)";
       ctx.lineWidth = Math.max(0.8, s * 0.008);
       ctx.beginPath();
       ctx.moveTo(lx, ey);
@@ -467,7 +468,7 @@ export const DREAMING_ROUTINES: readonly Routine[] = [
       ctx.stroke();
       // The sling, in front of the gem's lower half.
       ctx.fillStyle = "#e9dcc0";
-      ctx.strokeStyle = "rgba(90,60,20,0.5)";
+      ctx.strokeStyle = "rgba(90,60,20,0.85)";
       ctx.beginPath();
       ctx.moveTo(lx, ey);
       ctx.quadraticCurveTo(low, box.y + 1.22 * s, rx, ey);
