@@ -6,7 +6,7 @@
 //   CHROME_PATH=/path/to/chromium  optional; without it Playwright's registry install is used
 //
 // Artifacts: issue-2107-plugin-polling.png (poll counts across visibility changes) and result.json.
-// Uses the real useRemote hook in a local Vite fixture and stages browser visibility changes.
+// Uses the real useRemote hook in a local Vite fixture and stages document visibility events.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -50,7 +50,7 @@ try {
 
   await stageVisibility(page, "hidden");
   const hiddenState = await page.evaluate(() => document.hidden && document.visibilityState === "hidden");
-  assert.equal(hiddenState, true, "Chromium must stage a real hidden page visibility state");
+  assert.equal(hiddenState, true, "the fixture must stage the document as hidden");
   await page.clock.runFor(3_000);
   const callsAfterHidden = await page.evaluate(() => window.__issue2107PollCalls.length);
   assert.equal(callsAfterHidden, callsBeforeHidden, "useRemote must not poll during the hidden interval");
