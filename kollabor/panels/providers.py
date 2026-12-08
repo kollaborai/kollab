@@ -167,7 +167,11 @@ class ProvidersPanel:
             "rows": rows,
             "row_actions": [
                 {"id": "edit", "label": "Edit"},
-                {"id": "remove", "label": "Remove"},
+                {
+                    "id": "remove",
+                    "label": "Remove",
+                    "confirm": "Remove this provider and its Profiles?",
+                },
             ],
             "toolbar_actions": [{"id": "add", "label": "Add Provider"}],
         }
@@ -175,24 +179,18 @@ class ProvidersPanel:
     async def act(
         self, ctx: Any, action: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
-        name = str(payload.get("name") or "")
+        name = str(payload.get("name") or payload.get("id") or "")
         if action == "remove":
+            profile_manager = _profile_manager(ctx)
+            if profile_manager is None or profile_manager.get_profile(name) is None:
+                return error_result("Provider not found.")
             affected = remove_provider(
                 _config(ctx),
-                _profile_manager(ctx),
+                profile_manager,
                 name,
-                confirm=bool(payload.get("confirm")),
+                confirm=True,
             )
-            if not payload.get("confirm"):
-                if not affected:
-                    profile = _profile_manager(ctx).get_profile(name)
-                    if profile is None:
-                        return error_result("Provider not found.")
-                return error_result(
-                    "Confirm removal of this provider and its Profiles: "
-                    + (", ".join(affected) if affected else "none")
-                )
-            if not _profile_manager(ctx).get_profile(name):
+            if profile_manager.get_profile(name) is None:
                 return ok_result(
                     "Provider and dependent Profiles removed.",
                     panel=await self.describe(ctx, {}),

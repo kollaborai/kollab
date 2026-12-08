@@ -111,7 +111,7 @@ class ProfilesPanel:
             mark = cycle_job(
                 _config(ctx),
                 action,
-                str(payload.get("name") or ""),
+                str(payload.get("name") or payload.get("id") or ""),
                 _profile_manager(ctx),
             )
         except ValueError as exc:
