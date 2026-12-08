@@ -77,6 +77,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class Rooms(BaseHTTPRequestHandler):
     def do_POST(self):
+        if self.path.endswith("/ListRooms"):
+            body = json.dumps(dict(rooms=[])).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         room = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["room"]
         claims = self.headers["Authorization"].split(".")[1]
         video = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["video"]
