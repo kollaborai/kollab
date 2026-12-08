@@ -182,6 +182,12 @@ supported `<trender>` include. Skills are separate and use their own `SKILL.md`
 directory contract. Reload the agent after changing its startup prompt and verify
 the rendered result.
 
+On a desktop, drag the dividers to adjust the role and section columns; use the
+arrow keys for precise changes, or double-click a divider to restore its default
+width. The widths are remembered in that browser. Choose **Expand** to give the
+editor the page width, then choose **Restore columns** or press Escape to return
+to the column layout. Narrow screens keep the stacked layout.
+
 Example: add a short “verify before reporting” section and include it with
 `<trender type="include" path="sections/verify.md" />`.
 
