@@ -341,7 +341,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # Resolve agent definition if requested
     agent_data = None
     if body.agent:
-        agent_data = _resolve_agent(body.agent, workspace)
+        agent_data = await asyncio.to_thread(_resolve_agent, body.agent, workspace)
         if agent_data is None:
             raise HTTPException(
                 status_code=404, detail=f"Agent '{body.agent}' not found"
@@ -1764,7 +1764,8 @@ async def _rebuild_agent_session_prompt(session, session_id: str) -> Optional[di
 
     from kollabor_ai.prompt_renderer import canonical_provider_id
 
-    agent_data = _resolve_agent(
+    agent_data = await asyncio.to_thread(
+        _resolve_agent,
         session.agent,
         session.workspace,
         provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
