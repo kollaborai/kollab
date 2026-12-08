@@ -499,7 +499,8 @@ async def create_session(body: CreateSessionRequest, request: Request):
     session_id = _reserve_session_id(registry, body.session_id)
     try:
         try:
-            session = EngineSession(
+            session = await asyncio.to_thread(
+                EngineSession,
                 session_id=session_id,
                 profile=profile,
                 approval_mode=body.approval_mode,
