@@ -403,8 +403,18 @@ _Workspace = Annotated[str, Query(description="Folder whose Default job applies;
 @router.get("")
 async def list_profiles(workspace: _Workspace = ""):
     """List all available profiles."""
-    pm = _folder_profile_manager(workspace)
-    workspace = folder_or_400(workspace.strip())
+    requested_workspace = workspace.strip()
+    workspace = folder_or_400(requested_workspace)
+    if requested_workspace:
+        from kollabor_ai.jobs import migrate_legacy_keys
+        from kollabor_config.config_utils import get_global_config_path
+
+        migrate_legacy_keys(
+            _loadout_config(workspace),
+            get_global_config_path(),
+            project_folder=workspace,
+        )
+    pm = _folder_profile_manager(requested_workspace)
     profiles = pm.list_profiles()
     get_unavailable_models = getattr(pm, "get_unavailable_models", lambda _name: [])
 
