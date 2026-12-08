@@ -73,6 +73,22 @@ async def test_healthy_uptime_resets_only_consecutive_failures(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_worker_exit_after_sixty_healthy_seconds_resets_backoff(monkeypatch):
+    runtime = RelayRuntime(_config())
+    worker = runtime.workers[0]
+    worker.ready = True
+    worker.healthy_since = 10
+    worker.consecutive_failures = 4
+    worker.process = SimpleNamespace(returncode=1)
+    monkeypatch.setattr(relay_runtime.time, "monotonic", lambda: 70.1)
+
+    await runtime._worker_exited(worker)
+
+    assert worker.consecutive_failures == 1
+    assert worker.retry_at == 72.1
+
+
+@pytest.mark.asyncio
 async def test_exited_worker_bounds_open_log_task_drain():
     runtime = RelayRuntime(_config())
     worker = runtime.workers[0]
