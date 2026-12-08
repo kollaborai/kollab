@@ -4,6 +4,7 @@ import io
 import json
 
 import pytest
+
 from kollabor_ai.profile_manager import _keyring_get, _keyring_set
 from kollabor_plugins.cli import main
 from kollabor_plugins.context import PluginContext
@@ -44,7 +45,8 @@ def test_a_plugin_secret_never_touches_a_credential_of_the_same_name(tmp_path, m
     monkeypatch.setattr("sys.stdin", io.StringIO("plugin-value\n"))
     assert main(["secret", "demo", "DEMO_TOKEN"]) == 0
     assert _keyring_get("DEMO_TOKEN") == "a-model-key"
-    assert PluginContext("demo", tmp_path, tmp_path, {}, grants=("secret:DEMO_TOKEN",)).secrets.get("DEMO_TOKEN") == "plugin-value"
+    context = PluginContext("demo", tmp_path, tmp_path, {}, grants=("secret:DEMO_TOKEN",))
+    assert context.secrets.get("DEMO_TOKEN") == "plugin-value"
 
 
 def test_a_closed_vault_refuses_the_write(tmp_path, monkeypatch):

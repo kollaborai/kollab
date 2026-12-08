@@ -1151,7 +1151,11 @@ def test_service_actions_restart_and_redacted_log(tmp_path, monkeypatch):
         services, "control_service", lambda plugin, service, action: calls.append((plugin, service, action))
     )
     monkeypatch.setattr(services, "_recorded_process_alive", lambda path: False)
-    monkeypatch.setattr(profile_manager, "_keyring_get", lambda name: "secret-value" if name == secret_key("hello", "EXAMPLE") else None)
+    monkeypatch.setattr(
+        profile_manager,
+        "_keyring_get",
+        lambda name: "secret-value" if name == secret_key("hello", "EXAMPLE") else None,
+    )
     app = create_app()
     with TestClient(app) as client:
         run = home / "plugin-data" / "hello" / "run"

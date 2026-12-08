@@ -81,7 +81,11 @@ async def test_plugin_context_full_contract(tmp_path, monkeypatch):
     data = home / "plugin-data" / "hello"
     events = []
     notices = []
-    monkeypatch.setattr(profile_manager, "_keyring_get", lambda name: "sample" if name == "\x1fplugin:hello:TOKEN" else None)
+    monkeypatch.setattr(
+        profile_manager,
+        "_keyring_get",
+        lambda name: "sample" if name == "\x1fplugin:hello:TOKEN" else None,
+    )
     context = PluginContext(
         "hello", root, data, manifest, grants=["secret:TOKEN"],
         publish=lambda *args: events.append(args), notify=lambda *args: notices.append(args),
