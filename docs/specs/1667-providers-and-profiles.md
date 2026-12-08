@@ -75,7 +75,7 @@ Each lane builds to these; "Not built yet" labels mark the non-goals above.
 | Data (`kollabor_ai`) | `LLMProfile` (connection + model), `Loadout` (preset), three job keys | Same records; UI words Provider and Profile; one `kollabor.llm.jobs` block |
 | Engine routes | `/profiles` (connections) | plus `/loadouts` CRUD and `/jobs` |
 | Web Settings | Loadouts, Model, Setup areas | one Providers area (custom component), Add Provider dialog |
-| Terminal | `/llm`, `/loadout`, `/ld`, `/model`, `/setup` panels | `/providers`, `/profiles` (alias `/llm`), `/setup` opens Add Provider; no "loadout" in any label |
+| Terminal | `/llm`, `/model`, `/setup` panels | `/providers`, `/profiles` (alias `/llm`), `/setup` opens Add Provider; `/loadout` and `/ld` removed; no "loadout" in any label |
 | Launch | one Profile for the whole launch | a Profile per member (web and terminal) |
 | CLI | `--profile` resolves profiles then loadouts | unchanged flag; help text says Profile |
 | Fallback plugin | suggests `plugins.model_fallback.loadout` | suggests the failing job's fallback |

@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-10-21
+modified: 2026-12-08
 status: active
 ---
 # PhoneLink
@@ -27,6 +27,11 @@ The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its
 capability endpoint before offering a QR code.
+
+The native phone app checks the status endpoint for a fresh online invite. A
+saved directory opens the bundled loader directly, so its signature-verified
+cached app can start without a network connection. The status response allows
+cross-origin reads and is never cached.
 
 ## PhoneLink contract
 
@@ -284,3 +289,6 @@ port-forward. A request must come from a configured private subnet and use the
 matching Host/Origin. The engine requires bearer authentication and accepts
 engine routes only through its loopback WebUI connection. `/api/config` provides
 the token only to allowed clients and every success/error response is `no-store`.
+The WebUI applies local-only engine route checks before consuming uploads, streams
+proxy request and response bodies, preserves repeated response headers, and bounds
+the engine version probe so a stalled engine does not hold up startup configuration.

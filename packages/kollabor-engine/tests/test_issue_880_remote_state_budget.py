@@ -27,7 +27,7 @@ async def _adopt(row_extra):
     server = await asyncio.start_unix_server(agent, path=sock)
     pool = daemon_pool.DaemonPool()
     try:
-        handle = await pool.adopt(
+        handle, _ = await pool.adopt(
             "s880",
             {
                 "identity": "koordinator",

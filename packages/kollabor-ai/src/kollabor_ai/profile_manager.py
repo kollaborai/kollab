@@ -968,7 +968,7 @@ class LLMProfile:
                         f"Profile '{self.name}': another key is stored under this "
                         "name; leaving this one in config"
                     )
-                elif _keyring_set(self.name, raw):
+                elif self.name.isprintable() and _keyring_set(self.name, raw):  # not a plugin's slot (#2357)
                     logger.info(
                         f"Profile '{self.name}': auto-migrated API key to OS keyring"
                     )
@@ -1989,7 +1989,8 @@ class ProfileManager:
             user_profiles = {}
 
         for name, data in (user_profiles or {}).items():
-            if not isinstance(name, str) or not name.strip():
+            # Control characters are refused: plugin secrets are stored under names that start with one (#2357).
+            if not isinstance(name, str) or not name.strip() or not name.isprintable():
                 invalid_name = (
                     name if isinstance(name, str) and name.strip() else "<blank-name>"
                 )
@@ -2647,7 +2648,7 @@ class ProfileManager:
                     # Sharing that entry would let a later save of the other
                     # change this config's key, so store it under its own name.
                     key_val = resolved_key
-                    if _keyring_set(secret_name, key_val):
+                    if secret_name.isprintable() and _keyring_set(secret_name, key_val):  # not a plugin's slot (#2357)
                         sentinel = f"{KEYRING_SENTINEL_PREFIX}{secret_name}"
                         profile_dict["api_key"] = sentinel
                         logger.info(
@@ -2956,6 +2957,9 @@ class ProfileManager:
         Returns:
             Created LLMProfile if successful, None if name already exists
         """
+        if not name.isprintable():
+            logger.error("Cannot create a profile whose name contains control characters")
+            return None
         if name in self._profiles:
             logger.warning(f"Profile already exists: {name}")
             return None
@@ -3308,6 +3312,9 @@ class ProfileManager:
         Returns:
             True if updated successfully, False otherwise
         """
+        if new_name and not new_name.isprintable():
+            logger.error("Cannot rename: a profile name cannot contain control characters")
+            return False
         if original_name not in self._profiles:
             logger.error(f"Profile not found: {original_name}")
             return False

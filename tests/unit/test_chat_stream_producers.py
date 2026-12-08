@@ -782,7 +782,7 @@ async def test_input_image_parts_keep_the_clients_row_id_when_the_turn_starts():
 
 
 @pytest.mark.asyncio
-async def test_turn_error_is_a_marker_row_and_fails_its_input():
+async def test_correlated_turn_error_is_a_failed_reply_not_a_marker():
     state = _State()
     stream = ChatStreamService(state)
     stream.attach_display_tap()
@@ -812,15 +812,20 @@ async def test_turn_error_is_a_marker_row_and_fails_its_input():
     events = _events(stream, initial)
 
     assert sequence_problems(events) == []
-    markers = [
-        event["data"]
+    rows = {
+        event["data"]["id"]: event["data"]
         for event in events
-        if event["type"] == "row.upsert" and event["data"]["kind"] == "marker"
-    ]
-    assert len(markers) == 1
-    assert markers[0]["role"] == "system"
-    assert markers[0]["status"] == "failed"
-    assert markers[0]["parts"] == [{"type": "text", "text": "provider failed"}]
+        if event["type"] == "row.upsert"
+    }
+    replies = [row for row in rows.values() if row["kind"] == "reply"]
+    inputs = [row for row in rows.values() if row["kind"] == "input"]
+    markers = [row for row in rows.values() if row["kind"] == "marker"]
+    assert len(replies) == 1
+    assert replies[0]["status"] == "failed"
+    assert replies[0]["parts"] == [{"type": "text", "text": "provider failed"}]
+    assert len(inputs) == 1
+    assert inputs[0]["status"] == "failed"
+    assert markers == []
 
 
 def test_snapshot_and_compaction_read_active_transcript_rows():

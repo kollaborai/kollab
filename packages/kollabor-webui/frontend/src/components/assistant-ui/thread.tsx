@@ -73,6 +73,7 @@ import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
@@ -341,9 +342,9 @@ const ThreadRoot: FC<{
   const userScrollRef = useRef(false);
   const touchStartYRef = useRef<number | null>(null);
 
-  // A voice room's turns arrive from the room, not from this composer's runs,
-  // so the top anchor never moves for them: while the room is live the chat
-  // follows the bottom, from the latest turn when the room starts.
+  // A voice room's turns arrive from the room, not from this composer's runs:
+  // when the room starts the chat jumps to the latest turn, and from there it
+  // follows the bottom like any other reply.
   const voiceLive = useVoiceRoomLive();
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -421,8 +422,6 @@ const ThreadRoot: FC<{
           if (viewport && viewport.scrollTop <= 64) requestLoadOlder(viewport);
         }}
         onScroll={(event) => requestLoadOlder(event.currentTarget)}
-        turnAnchor="top"
-        autoScroll={voiceLive || undefined}
         data-slot="aui_thread-viewport"
         className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll"
       >
@@ -568,6 +567,7 @@ const Composer: FC<{
   const terminalVoice = useVoiceMode();
   const voice = useRoomVoiceMode() ?? terminalVoice;
   const placeholder = useContext(ComposerPlaceholderContext);
+  const isMobile = useIsMobile();
   // Text typed into a chat that is about to be swapped out would be lost, or
   // sent to the chat being left.
   const lock = useContext(ComposerLockContext);
@@ -1500,7 +1500,7 @@ const Composer: FC<{
             >
               {attachmentsEnabled ? <ComposerAddAttachment /> : null}
               <ComposerPrimitive.Input
-                placeholder={lock || placeholder}
+                placeholder={lock || (isMobile ? "Message…" : placeholder)}
                 disabled={Boolean(lock)}
                 className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
                 rows={1}
