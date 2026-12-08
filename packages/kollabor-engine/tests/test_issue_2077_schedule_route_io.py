@@ -1,0 +1,62 @@
+"""Schedule REST routes must keep filesystem work off the engine event loop (#2077)."""
+
+import asyncio
+import threading
+
+import pytest
+from kollabor_engine.routes import hub
+
+
+async def _assert_off_loop(monkeypatch, attribute, result, invoke):
+    loop = asyncio.get_running_loop()
+    loop_thread = threading.get_ident()
+    canary = threading.Event()
+    observed = []
+
+    def slow(*_args, **_kwargs):
+        threading.Event().wait(0.08)
+        observed.append((canary.is_set(), threading.get_ident() != loop_thread))
+        return result
+
+    monkeypatch.setattr(hub, attribute, slow)
+    loop.call_later(0.01, canary.set)
+    await invoke()
+    assert observed and all(responsive and off_loop for responsive, off_loop in observed), (
+        f"{attribute} blocked the event loop: {observed}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_schedule_listing_offloads_schedule_rows_read(monkeypatch, tmp_path):
+    class FakeRunLog:
+        def __init__(self, _path):
+            pass
+
+        def last_run(self, _schedule_id):
+            return None
+
+    monkeypatch.setattr(hub, "_schedules_dir", lambda: tmp_path)
+    monkeypatch.setattr("plugins.hub.schedules.RunLog", FakeRunLog)
+    await _assert_off_loop(
+        monkeypatch,
+        "_load_schedule_rows",
+        [],
+        hub.list_schedules,
+    )
+
+
+@pytest.mark.asyncio
+async def test_schedule_creation_offloads_disk_backed_helpers(monkeypatch):
+    async def save(_rows):
+        return "test"
+
+    monkeypatch.setattr(hub, "_save_schedule_rows", save)
+    monkeypatch.setattr(hub, "_remember_schedule_rows", lambda _rows: None)
+    await _assert_off_loop(
+        monkeypatch,
+        "_mutable_schedule_rows",
+        [],
+        lambda: hub.create_schedule(
+            hub.ScheduleFields(prompt="check schedule I/O", interval_seconds=30)
+        ),
+    )
