@@ -208,8 +208,9 @@ served by the computer ([390](../screenshots/phone-access/phonelink-app-390.png)
   malicious directory could serve a modified loader to a new phone. Use a
   directory you trust for the QR scan; compare the fingerprint on both screens.
   A hash of the loader pinned in the QR would not close this: the directory
-  serves the page that checks it, too. What would close it is the planned
-  mobile app (#369, not built yet), with the loader inside the app.
+  serves the page that checks it, too. The Tauri store app packages its loader
+  inside the app (#2147); browser Home Screen installs still load the loader
+  from the directory.
 - A sealed link's private keys cannot be read out of the browser's storage;
   an unsealed link's seed can, as before (see the PhoneLink contract). A
   script running on the page (an XSS on the directory's origin, for example)
@@ -229,6 +230,28 @@ wrong key, path confinement, last seen), `frontend/tests/phone-app-verify.test.t
 Chromium, real relay service and PhoneLink host on scratch ports and a scratch
 HOME) and `tests/tmux/specs/phonelink_signed_app.json`. A physical phone scan on
 a public directory remains a separate acceptance gate.
+
+## Store app
+
+iOS and Android builds package the PhoneLink loader and phone UI in the Tauri
+app under `frontendDist` (`desktop/mobile`). The store build runs with
+`KOLLAB_STORE_BUILD=1`; Vite removes the signed `/phone-app/*` download path
+from its loader bundle. The phone UI, styles, and Monaco workers are local
+assets, so opening the app never downloads executable UI from the paired
+computer. The computer remains the source of live Kollab data over the existing
+PhoneLink transport.
+
+The store loader shows a connection screen while PhoneLink connects and mounts
+the bundled UI after the connection is ready. If the computer is offline, the
+loader shows one offline screen with retry and relink actions instead of a
+partially initialized session UI. Browser Home Screen installs continue to use
+the signed app files served by the computer as described above.
+Store builds rely on their distribution channel for app updates and do not run
+the in-app update check.
+
+Store builds do not load web plugin parts (#1203), since those are executable
+code served by the computer. Data available through the existing engine API
+continues to work.
 
 ## Make the WebUI reachable on the home network
 

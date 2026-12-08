@@ -10,10 +10,11 @@ export type SettingsTab =
   | "voice"
   | "plugins"
   | "prompts"
-  | "cron";
+  | "cron"
+  | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "agent-types" | "providers" | "phonelink" | "plugins" | "cron"
+  "session" | "agent-types" | "providers" | "phonelink" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
   | "agent-types"
@@ -25,7 +26,8 @@ export type SettingsIconKey =
   | "microphone-2"
   | "component"
   | "document-text"
-  | "calendar";
+  | "calendar"
+  | "flag";
 
 /** A step to run once the tab is ready: `/connect code`, `/connect knocks`. */
 export type PanelIntent = "new_code" | "knocks" | "halt";
@@ -62,6 +64,12 @@ export const SETTINGS_TABS: readonly {
     label: "Schedules",
     scope: "Scheduled prompts on every live agent",
     icon: "calendar",
+  },
+  {
+    id: "goals",
+    label: "Goals",
+    scope: "Limits and the reviewer for new goals",
+    icon: "flag",
   },
 ];
 
