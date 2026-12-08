@@ -43,6 +43,7 @@ PHONE_DIAGNOSTIC_EVENTS = frozenset(
         "freeze",
         "visibility_hidden",
         "visibility_visible",
+        "wake_probe",
         "online",
         "offline",
         "render_failure",

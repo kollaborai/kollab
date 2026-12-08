@@ -15,6 +15,8 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
+  plugin?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
   halted?: string;
   harness?: string;
@@ -167,6 +169,7 @@ export type HistoryPageOptions = {
   before?: string;
   after?: string;
   byteLimit?: number;
+  signal?: AbortSignal;
   /** Tool output over 4 KB pages as a preview ("preview", the default) or whole. */
   toolOutput?: "preview" | "full";
 };
@@ -490,7 +493,7 @@ export type AgentPoolResponse = {
   active?: string[];
   /** Every running agent in that scope, one per process (`agents` has one per name). */
   live?: LiveAgent[];
-  /** kollabor.updates.restart_agents: a chat whose agent is older offers Restart Agent (else it points at /restart). */
+  /** The configured kollabor.updates.restart_agents value; user-requested restart is allowed either way. */
   restart_agents?: boolean;
 };
 
@@ -511,6 +514,27 @@ export type AgentDefinition = {
 };
 
 export type AgentDefinitionScope = "project" | "global";
+
+export type AgentTypeSection = {
+  id: string;
+  title: string;
+  text: string;
+  provider_variants: { provider: string; text: string }[];
+};
+export type AgentType = {
+  slug: string;
+  name: string;
+  description: string;
+  version: number;
+  updated_at: string;
+  section_order: string[];
+  enabled_sections: string[];
+  tools: string[];
+  skills: string[];
+  sections: AgentTypeSection[];
+};
+export type AgentTypeEntry = Pick<AgentType, "slug" | "name" | "description" | "version" | "updated_at"> & { agents: number };
+export type AgentTypeSave = Omit<AgentType, "slug" | "version" | "updated_at"> & { base_version: number };
 
 export type AgentSkill = {
   name: string;
@@ -1459,6 +1483,7 @@ export class EngineApi {
     const suffix = query.size > 0 ? `?${query.toString()}` : "";
     return this.json<HistoryPage>(
       `/sessions/${encodeURIComponent(sessionId)}/history${suffix}`,
+      options.signal ? { signal: options.signal } : undefined,
     );
   }
 
@@ -1573,7 +1598,7 @@ export class EngineApi {
   }
 
   /** Preserve the existing full/limited history consumer contract. */
-  async getHistory(sessionId: string, limit?: number) {
+  async getHistory(sessionId: string, limit?: number, signal?: AbortSignal) {
     const targetCount = limit && Number.isFinite(limit) && limit > 0
       ? Math.floor(limit)
       : Number.POSITIVE_INFINITY;
@@ -1584,6 +1609,7 @@ export class EngineApi {
     const first = await this.getHistoryPage(sessionId, {
       limit: firstLimit,
       toolOutput: "full",
+      signal,
     });
     let page = first;
     let history = [...page.history];
@@ -1605,6 +1631,7 @@ export class EngineApi {
         limit: nextLimit,
         before: page.older_cursor,
         toolOutput: "full",
+        signal,
       });
       history = [...page.history, ...history];
       startIndex = page.start_index;
@@ -1992,6 +2019,32 @@ export class EngineApi {
 
   listTools() {
     return this.json<{ tools: AgentTool[]; count: number }>("/tools");
+  }
+
+  listAgentTypes(workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<{ types: AgentTypeEntry[]; count: number }>(`/agent-types${query}`);
+  }
+
+  createAgentType(body: { name: string; description: string; section_order?: string[]; enabled_sections?: string[]; tools?: string[]; skills?: string[]; sections?: AgentTypeSection[] }) {
+    return this.json<AgentType>("/agent-types", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  getAgentType(slug: string, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}${query}`);
+  }
+
+  updateAgentType(slug: string, body: AgentTypeSave) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}`, { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  listAgentTypeVersions(slug: string) {
+    return this.json<{ versions: { version: number; updated_at: string }[]; count: number }>(`/agent-types/${encodeURIComponent(slug)}/versions`);
+  }
+
+  restoreAgentTypeVersion(slug: string, version: number, body: { base_version: number }) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}/versions/${version}/restore`, { method: "POST", body: JSON.stringify(body) });
   }
 
 

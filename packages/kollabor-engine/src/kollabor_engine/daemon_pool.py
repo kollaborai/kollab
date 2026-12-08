@@ -37,6 +37,7 @@ import re
 import signal
 import subprocess
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -86,6 +87,7 @@ SPAWN_TIMEOUT_SECONDS = 45.0
 # An agent on another device answers over the relay, where its replies wait
 # behind the attach stream's frame budget: give its state calls longer (#880).
 REMOTE_STATE_TIMEOUT_SECONDS = 60.0
+
 
 # Events the daemon publishes for terminal windows only. Most are rendered ANSI
 # rather than structured data: web clients cannot use them, and forwarding them
@@ -283,6 +285,9 @@ class DaemonHandle:
         self._writer: Optional[asyncio.StreamWriter] = None
         self._read_task: Optional[asyncio.Task] = None
         self._subscribers: Set[asyncio.Queue] = set()
+        self._terminal_subscribers: Dict[str, Set[asyncio.Queue]] = {}
+        self._terminal_history: Dict[str, deque[Dict[str, Any]]] = {}
+        self._terminal_history_overflow: Set[str] = set()
 
         self._subscriber_contexts: Dict[asyncio.Queue, SessionReadContext] = {}
         self._closed = False
@@ -403,12 +408,18 @@ class DaemonHandle:
 
                 if message.get("type") in _TERMINAL_ONLY_EVENT_TYPES:
                     continue
+                if message.get("type") in {"terminal_output", "terminal_exit"}:
+                    link = message.get("link")
+                    if isinstance(link, str):
+                        self._fan_out_terminal(link, message)
+                    continue
 
                 if message.get("type") == "error" and message.get("phase") == "startup":
                     self.startup_error = str(message.get("message") or "ACP startup failed")
                 self._fan_out(_normalize_event(message))
         except asyncio.CancelledError:
             self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+            self._fan_out_terminal_all({"type": "daemon_closed", "session_id": self.session_id})
             raise
         except Exception as e:  # any read failure takes the reattach path below
             logger.info("daemon %s stream closed: %s", self.identity, e)
@@ -422,6 +433,7 @@ class DaemonHandle:
                 return
         # Wake every SSE consumer so requests don't hang on a dead daemon.
         self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+        self._fan_out_terminal_all({"type": "daemon_closed", "session_id": self.session_id})
 
     async def _read_line(self) -> bytes:
         """The next line from the daemon; ``b""`` once the stream ends.
@@ -589,6 +601,109 @@ class DaemonHandle:
         if context is not None:
             self._subscriber_contexts[queue] = context
         return queue
+
+    def subscribe_terminal(self, link: str, after_seq: int | None = None) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=1001)
+        self._terminal_subscribers.setdefault(link, set()).add(queue)
+        history = getattr(self, "_terminal_history", {}).get(link, ())
+        overflowed = link in getattr(self, "_terminal_history_overflow", set())
+        first_seq: int | None = None
+        for event in history:
+            if event.get("type") == "terminal_output":
+                for message in event.get("messages", ()):
+                    if message.get("type") == "gap":
+                        first_seq = message.get("nextSeq")
+                        break
+                    if message.get("type") == "output":
+                        first_seq = message.get("seq")
+                        break
+                if first_seq is not None:
+                    break
+            elif event.get("type") == "terminal_exit" and type(event.get("ack")) is int:
+                first_seq = event["ack"]
+                break
+        if (
+            overflowed
+            and type(first_seq) is int
+            and (after_seq is None or after_seq < first_seq)
+            and not any(
+                message.get("type") == "gap"
+                for event in history
+                if event.get("type") == "terminal_output"
+                for message in event.get("messages", ())
+            )
+        ):
+            queue.put_nowait({
+                "type": "terminal_output",
+                "link": link,
+                "ack": first_seq,
+                "messages": [{"type": "gap", "nextSeq": first_seq}],
+            })
+        for event in history:
+            ack = event.get("ack")
+            if (
+                after_seq is None
+                or event.get("type") == "terminal_exit"
+                or not isinstance(ack, int)
+                or ack > after_seq
+            ):
+                queue.put_nowait(event)
+        return queue
+
+    def unsubscribe_terminal(self, link: str, queue: asyncio.Queue) -> None:
+        subscribers = self._terminal_subscribers.get(link)
+        if subscribers is None:
+            return
+        subscribers.discard(queue)
+        if not subscribers:
+            self._terminal_subscribers.pop(link, None)
+
+    def _fan_out_terminal(self, link: str, event: Dict[str, Any]) -> None:
+        history = getattr(self, "_terminal_history", None)
+        if history is None:
+            history = self._terminal_history = {}
+        frames = history.setdefault(link, deque(maxlen=1000))
+        if len(frames) == frames.maxlen:
+            overflowed = getattr(self, "_terminal_history_overflow", None)
+            if overflowed is None:
+                overflowed = self._terminal_history_overflow = set()
+            overflowed.add(link)
+        frames.append(event)
+        for queue in tuple(self._terminal_subscribers.get(link, ())):
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                while not queue.empty():
+                    queue.get_nowait()
+                if event.get("type") in {"terminal_output", "terminal_exit"}:
+                    next_seq = None
+                    for message in event.get("messages", ()):
+                        if message.get("type") == "gap" and type(message.get("nextSeq")) is int:
+                            next_seq = message["nextSeq"]
+                            break
+                        if message.get("type") == "output" and type(message.get("seq")) is int:
+                            next_seq = message["seq"]
+                            break
+                    if next_seq is None and type(event.get("ack")) is int:
+                        next_seq = event["ack"]
+                    if next_seq is not None:
+                        queue.put_nowait({
+                            "type": "terminal_output",
+                            "link": link,
+                            "ack": next_seq,
+                            "messages": [{"type": "gap", "nextSeq": next_seq}],
+                        })
+                queue.put_nowait(event)
+                logger.warning("terminal event queue overflow for slow subscriber on session %s", self.session_id)
+
+    def discard_terminal_history(self, link: str) -> None:
+        getattr(self, "_terminal_history", {}).pop(link, None)
+        getattr(self, "_terminal_history_overflow", set()).discard(link)
+
+    def _fan_out_terminal_all(self, event: Dict[str, Any]) -> None:
+        links = set(self._terminal_subscribers) | set(getattr(self, "_terminal_history", {}))
+        for link in links:
+            self._fan_out_terminal(link, event)
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._subscribers.discard(queue)
@@ -962,6 +1077,8 @@ class DaemonPool:
         profile_env: Optional[Dict[str, str]] = None,
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
+        resume_conversation_id: Optional[str] = None,
+        base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
         """Start a daemon for `session_id` and attach to it.
 
@@ -987,7 +1104,8 @@ class DaemonPool:
             if profile:
                 argv += ["--llm", profile]
 
-            env = dict(os.environ)
+            # base_env replaces the engine's environment (plugin agent runs).
+            env = dict(os.environ if base_env is None else base_env)
             if system_prompt:
                 env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
             # Never inherit another agent's brief from the engine's own env.
@@ -1011,6 +1129,10 @@ class DaemonPool:
                 env.pop("KOLLAB_HUB_SOLO", None)
             # An inline profile (request credentials) exists only in these vars.
             env.update(profile_env or {})
+            if resume_conversation_id:
+                from kollabor.daemon import restart_env
+
+                env = restart_env(resume_conversation_id, environ=env)
             if stop_on_owner_exit:
                 import psutil
 

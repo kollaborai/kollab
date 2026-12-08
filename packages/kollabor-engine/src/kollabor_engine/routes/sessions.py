@@ -32,6 +32,7 @@ from ..history_paging import (
 from ..hub_bridge import HubBridge, network_daemons
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
+from ..plugin_agent_runs import plugin_names_by_pid
 from ..server import get_session_registry, open_named_session
 from ..session import INLINE_PROFILE, EngineSession
 from ..workspace_folder import folder_or_400
@@ -153,8 +154,11 @@ def _reserve_session_id(
 
     A generated name ends in a random token, so two members of one team launch
     should never draw the same; if they do, redraw. A requested ID is the
-    caller's to fix.
+    caller's to fix. An id with "@" names an agent on another computer: one
+    that did not open there is never made a local session (#2311).
     """
+    if requested_id and "@" in requested_id:
+        raise HTTPException(status_code=400, detail=f"{requested_id} is not an agent@computer name")
     with _session_reservation_lock:
         for _ in range(1 if requested_id else 20):
             session_id = requested_id or generate_session_name()
@@ -245,7 +249,12 @@ def _sanitize_system_prompt(prompt: Optional[str]) -> Optional[str]:
     return prompt
 
 
-def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]:
+def _resolve_agent(
+    name: str,
+    workspace: Optional[str] = None,
+    *,
+    provider_id: Optional[str] = None,
+) -> Optional[dict]:
     """Load agent definition by name: local, then global, then bundled (AgentManager's order).
 
     The local tier is ``workspace``'s own ``.kollab/agents``, the folder the
@@ -274,7 +283,9 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
         if not agent_obj:
             return None
 
-        system_prompt = agent_obj.get_full_system_prompt(agent_manager=am)
+        system_prompt = agent_obj.get_full_system_prompt(
+            agent_manager=am, provider_id=provider_id
+        )
 
         # Read mcp_servers from agent.json directly (not parsed by Agent.from_directory)
         mcp_servers: list = []
@@ -298,6 +309,8 @@ def _resolve_agent(name: str, workspace: Optional[str] = None) -> Optional[dict]
             "mcp_servers": mcp_servers,
             "tools": list(getattr(agent_obj, "tools", []) or []),
             "hub": hub,
+            "_agent_object": agent_obj,
+            "_agent_manager": am,
         }
     except Exception as e:
         logger.warning(f"Failed to resolve agent '{name}': {e}")
@@ -464,6 +477,17 @@ async def create_session(body: CreateSessionRequest, request: Request):
             )
         assert profile is not None  # narrowed by raise above
 
+    # Provider variants use the canonical engine provider id from the resolved
+    # profile, never a display label or the profile's user-facing name.
+    if body.agent and agent_data and agent_data.get("_agent_object"):
+        from kollabor_ai.prompt_renderer import canonical_provider_id
+
+        agent_data["system_prompt"] = agent_data["_agent_object"].get_full_system_prompt(
+            agent_manager=agent_data["_agent_manager"],
+            provider_id=canonical_provider_id(getattr(profile, "provider", None)),
+        )
+        safe_system_prompt = agent_data["system_prompt"] or body.system_prompt
+
     # Match the normal CLI's memorable session IDs. Reserve both caller-supplied
     # and generated IDs before constructing or spawning a daemon so concurrent
     # requests cannot replace an owned registry entry.
@@ -539,6 +563,13 @@ async def create_session(body: CreateSessionRequest, request: Request):
         _release_session_id(session_id)
 
 
+def _replacing_agent(session: Any) -> bool:
+    """An old agent's Restart Agent is starting its replacement, or waits for Try Again."""
+    task = getattr(session, "_restart_task", None)
+    in_flight = task is not None and not task.done()
+    return in_flight or getattr(session, "_outdated_restart_pending", False) is True
+
+
 async def _reap_dead_sessions(handover_store: Any = None) -> None:
     """Drop sessions whose daemon is gone.
 
@@ -548,7 +579,9 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
     whose daemon is dead is not a session — stop reporting it as one.
     """
     registry = get_session_registry()
-    for session_id in [sid for sid, s in registry.items() if not s.alive]:
+    for session_id in [
+        sid for sid, s in registry.items() if not s.alive and not _replacing_agent(s)
+    ]:
         session = registry.pop(session_id, None)
         if session is None:
             continue
@@ -910,6 +943,10 @@ async def list_sessions():
     ]
     rows = sessions + discovered
     hidden_agents.stamp_instances(rows, found)
+    plugin_pids = plugin_names_by_pid(Path.home() / ".kollab")
+    for row in rows:
+        if row.get("daemon_pid") in plugin_pids:
+            row["plugin"] = plugin_pids[row["daemon_pid"]]
     order_state = sidebar_order.read_order_state()
     network = merge_view_and_memberships(
         _network_view(await _network_snapshot(registry))
@@ -1390,11 +1427,15 @@ async def get_session_token(session_id: str, request: Request):
 
 
 @router.delete("/{session_id}")
-async def delete_session(session_id: str):
+async def delete_session(session_id: str, request: Request):
     registry = get_session_registry()
-    session = registry.pop(session_id, None)
+    session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    from .code import close_terminal_links_for_session
+
+    await close_terminal_links_for_session(request, session_id)
+    registry.pop(session_id, None)
     # A Delete whose owner-record removal failed already stopped the daemon:
     # retry only the durable part, never stop a stopped agent again.
     if not getattr(session, "deletion_pending", False):
@@ -1589,9 +1630,24 @@ async def restart_agent(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     try:
-        outcome = await session.state.restart_agent()
+        pending_replacement = getattr(session, "_outdated_restart_pending", False)
+        if pending_replacement:
+            outcome = await session.restart_outdated_agent()
+        else:
+            outcome = await session.state.restart_agent()
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if pending_replacement or str(exc) != "this agent is too old to restart itself: quit it and start it again":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            outcome = await session.restart_outdated_agent()
+        except ValueError as restart_error:
+            raise HTTPException(status_code=409, detail=str(restart_error)) from restart_error
+        except Exception as restart_error:
+            logger.exception("session %s could not restart its older agent", session_id)
+            raise HTTPException(
+                status_code=503,
+                detail="The agent could not be restarted by this engine.",
+            ) from restart_error
     return {"ok": True, "session_id": session_id, **outcome}
 
 
@@ -1618,6 +1674,11 @@ async def get_system_prompt(session_id: str):
 async def rebuild_system_prompt(session_id: str):
     """Rebuild system prompt by rendering <trender> tags.
 
+    A session started for an agent is composed again from the agent's current
+    files, as create_session built it: the role prompt rendered, an agent
+    type's current sections inserted raw (#2050). Other sessions re-render the
+    prompt they were created with.
+
     Security note: Only renders prompts that were set at session creation time
     (which have already been sanitized). User-provided trender tags are blocked.
     """
@@ -1625,6 +1686,10 @@ async def rebuild_system_prompt(session_id: str):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    rebuilt = await _rebuild_agent_session_prompt(session, session_id)
+    if rebuilt is not None:
+        return rebuilt
 
     # Get raw prompt - what the session was created with, falling back to
     # whatever the daemon currently has installed.
@@ -1672,6 +1737,29 @@ async def rebuild_system_prompt(session_id: str):
             "warning": f"Rendering failed: {type(e).__name__}",
         }
 
+    return await _install_rebuilt_prompt(session, session_id, rendered)
+
+
+async def _rebuild_agent_session_prompt(session, session_id: str) -> Optional[dict]:
+    """Resolve and install an agent prompt through the engine's composition path."""
+    if not getattr(session, "agent", None):
+        return None
+
+    from kollabor_ai.prompt_renderer import canonical_provider_id
+
+    agent_data = _resolve_agent(
+        session.agent,
+        session.workspace,
+        provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
+    )
+    if agent_data and agent_data.get("system_prompt"):
+        return await _install_rebuilt_prompt(
+            session, session_id, agent_data["system_prompt"]
+        )
+    return None
+
+
+async def _install_rebuilt_prompt(session, session_id: str, rendered: str) -> dict:
     # Install the rendered prompt on the daemon, which owns the conversation
     session.system_prompt = rendered
     try:
