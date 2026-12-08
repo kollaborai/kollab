@@ -270,9 +270,11 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
     if requested_secrets:
         from kollabor_ai.profile_manager import _keyring_get
 
+        from .packages import secret_key
+
         try:
             for name in requested_secrets:
-                value = _keyring_get(name)
+                value = _keyring_get(secret_key(plugin_id, name))
                 if not isinstance(value, str) or not value:
                     raise ValueError(f"Service secret {name} is not available")
                 secret_values[name] = value

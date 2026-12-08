@@ -515,7 +515,7 @@ async def plugin_service_action(request: Request, plugin_id: str, service_name: 
 
 def _redaction_values(context) -> list[str]:
     from kollabor_ai.profile_manager import _keyring_get
-    from kollabor_plugins.packages import _read_registry
+    from kollabor_plugins.packages import _read_registry, secret_key
 
     home = Path.home() / ".kollab"
     registry = _read_registry(home / "plugins.json")
@@ -530,7 +530,7 @@ def _redaction_values(context) -> list[str]:
     for grant in grants:
         if grant.startswith("secret:"):
             try:
-                value = _keyring_get(grant.removeprefix("secret:"))
+                value = _keyring_get(secret_key(context.id, grant.removeprefix("secret:")))
             except Exception as exc:
                 raise ValueError("Cannot safely load log redactions") from exc
             if isinstance(value, str) and value:
