@@ -116,6 +116,10 @@ def _tools() -> list[Tool]:
         tool("hub_spawn", "Start an agent on a named LLM profile or loadout with an initial task. "
              "identity picks a specific roster identity.",
              {"name": text, "task": text, "llm": text, "identity": text}, ["name", "task", "llm"]),
+        tool("task_checkpoint", "Save progress on a Hub task you were given; resets its reminder.",
+             {"task_id": text, "note": text}, ["task_id", "note"]),
+        tool("task_complete", "Finish a Hub task you were given; its result goes to the reviewer.",
+             {"task_id": text, "result": text}, ["task_id", "result"]),
     ]
 
 
