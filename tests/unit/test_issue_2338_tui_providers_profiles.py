@@ -147,6 +147,53 @@ def test_removing_provider_clears_profiles_and_all_job_cells_together():
     assert get_jobs(config)["voice"].fallback == ""
 
 
+def test_rejected_provider_removal_does_not_partially_delete_profiles(monkeypatch):
+    class SaveFailConfig(Config):
+        def save_keys(self, values, save_target=None):
+            return False
+
+    entries = [
+        SimpleNamespace(name=name, implicit=False, provider_profile="conn")
+        for name in ("Alpha", "Beta")
+    ]
+
+    class Manager:
+        def __init__(self, profile_manager, config=None):
+            pass
+
+        def list_loadouts(self):
+            return list(entries)
+
+        def get(self, name):
+            return next((entry for entry in entries if entry.name == name), None)
+
+        def delete(self, name):
+            entries[:] = [entry for entry in entries if entry.name != name]
+            return name != "Beta"
+
+    config = SaveFailConfig(
+        {
+            "kollabor": {
+                "llm": {
+                    "jobs": {"default": {"use": "Alpha"}},
+                    "loadouts": {
+                        "Alpha": {"provider_profile": "conn", "model": "a"},
+                        "Beta": {"provider_profile": "conn", "model": "b"},
+                    },
+                }
+            }
+        }
+    )
+    provider = SimpleNamespace(name="conn", provider="anthropic")
+    profiles = SimpleNamespace(get_profile=lambda name: provider)
+    monkeypatch.setattr(providers_panel, "LoadoutManager", Manager)
+
+    assert providers_panel.remove_provider(
+        config, profiles, "conn", confirm=True
+    ) == []
+    assert [entry.name for entry in entries] == ["Alpha", "Beta"]
+
+
 def test_first_added_provider_creates_default_profile_pick(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
