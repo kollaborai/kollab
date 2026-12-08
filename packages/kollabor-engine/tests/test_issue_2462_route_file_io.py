@@ -55,6 +55,11 @@ async def test_read_artifact_does_not_block_event_loop(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_get_media_does_not_block_event_loop(monkeypatch, tmp_path):
+    ref = "20261208-123456-abcd"
+    media_path = tmp_path / "media" / "session" / f"{ref}.png"
+    media_path.parent.mkdir(parents=True)
+    media_path.touch()
+
     def slow_open_media(*_args, **_kwargs):
         time.sleep(0.08)
         return b"image", "image/png"
@@ -62,7 +67,9 @@ async def test_get_media_does_not_block_event_loop(monkeypatch, tmp_path):
     monkeypatch.setattr(media_store, "open_media", slow_open_media)
     monkeypatch.setattr(media, "_media_dirs", lambda: [tmp_path])
 
-    response = await _assert_canary_runs_during(media.get_media("a" * 32))
+    response = await _assert_canary_runs_during(
+        media.get_media(ref)
+    )
     assert response.body == b"image"
     assert response.media_type == "image/png"
 
