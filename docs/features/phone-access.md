@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-10-21
+modified: 2026-12-08
 status: active
 ---
 # PhoneLink
@@ -27,6 +27,11 @@ The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its
 capability endpoint before offering a QR code.
+
+The native phone app checks the status endpoint for a fresh online invite. A
+saved directory opens the bundled loader directly, so its signature-verified
+cached app can start without a network connection. The status response allows
+cross-origin reads and is never cached.
 
 ## PhoneLink contract
 
@@ -58,9 +63,12 @@ capability endpoint before offering a QR code.
   needed on the phone. Approve only phones you trust with the app's controls.
 - The chat microphone starts a voice session using the phone's microphone and
   speaker. Audio travels inside the encrypted PhoneLink session to a bridge on
-  the computer; the LiveKit server remains on loopback. Stop, disconnect and
-  revocation close the call. A typed `/voice` command controls the computer's
-  microphone instead.
+  the computer; the LiveKit server remains on loopback. Muting stops microphone
+  capture while silence frames keep the call active and assistant playback
+  continues. Stop, disconnect and revocation close the call. Reconnecting a
+  phone only stops calls owned by its previous session, so a call on its
+  replacement session stays active. A typed `/voice` command controls the
+  computer's microphone instead.
 - The existing authenticated, session-bound relay envelopes carry a dedicated
   phone channel. A fresh ephemeral key exchange protects the HTTP content per
   connection; reconnect invalidates the old session and its requests.
@@ -68,12 +76,22 @@ capability endpoint before offering a QR code.
   listener, arbitrary destination proxy, or phone-management API is exposed.
   Chat streaming, explicit Stop, history, and normal tool approvals retain
   their existing engine behavior. Dropping a stream does not cancel agent work.
+- Terminal tabs use the encrypted phone session to open the engine's terminal
+  WebSocket route directly. Terminal input and output stay on the computer, and
+  the loopback bearer token is injected there rather than sent to the phone.
+  Multiple tabs have independent streams; waiting for terminal output does not
+  occupy the ordinary app request lane. The HTTP fallback remains available for
+  LAN proxy and older peers, with poll cancellation on close.
 - Saved phone identities reconnect after an engine restart, even without a
   running terminal agent. A changed relay session triggers a new encrypted
   handshake with the same approved identity; packet keys from the previous
   session are never reused. Revoke immediately
   withdraws that phone's access. No status says connected until the phone has
   completed its authenticated session.
+- Returning to the app or regaining network connectivity wakes a pending
+  reconnect immediately. An open socket gets a short authenticated liveness
+  probe; if the relay is no longer responding, PhoneLink replaces that socket
+  promptly instead of waiting for the normal retry delay.
 - One engine owns PhoneLink for this computer at a time. Another running engine
   directs you to manage phones in the owner instead of accepting changes to
   stale phone state. Closing the owner releases it. Start the next engine, or
@@ -149,6 +167,11 @@ built files) and runs it from a verified copy.
   before running anything. A wrong key, a changed file list or serial, a
   changed file, a malformed list or an older serial than the copy already on
   the phone is refused with a plain message and nothing runs.
+- **Loading.** The signed app starts with chat and its stylesheet. Code,
+  Terminal and other split views load their signed ES modules from the paired
+  computer when opened. The phone checks and caches each module before it runs;
+  Monaco workers are bundled inline so they also work from the verified module
+  URLs.
 - **Fingerprint.** Both screens show the host key's fingerprint
   (`XXXX-XXXX-XXXX-XXXX-XXXX`) beside a 12-character pairing code. Compare both
   before approving.
@@ -233,6 +256,8 @@ startup with an actionable error. The WebUI verifies the Host and same-origin
 API request, then allows only clients in the exact CIDR assigned to a configured
 bind interface. Other addresses, including arbitrary RFC1918 networks, do not
 inherit access.
+IPv6 interface netmasks reported in address-mask or `/prefix` form are resolved
+to the same exact assigned subnet.
 
 The WebUI supports direct private binding only. Uvicorn proxy-header rewriting
 is disabled, and WebUI requests carrying `Forwarded` or `X-Forwarded-*` client
@@ -241,3 +266,6 @@ port-forward. A request must come from a configured private subnet and use the
 matching Host/Origin. The engine requires bearer authentication and accepts
 engine routes only through its loopback WebUI connection. `/api/config` provides
 the token only to allowed clients and every success/error response is `no-store`.
+The WebUI applies local-only engine route checks before consuming uploads, streams
+proxy request and response bodies, preserves repeated response headers, and bounds
+the engine version probe so a stalled engine does not hold up startup configuration.

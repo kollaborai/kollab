@@ -17,7 +17,7 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from typing import Any, Literal
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 
 OWNER_ID = "engine"
 REPLAY_RING = 100
+TERMINAL_SESSION_TTL_S = 60.0
+MAX_TERMINAL_SESSIONS = 128
 CHUNK_BYTES = 1500
 MAX_TRANSCRIPT_BYTES = 16 * 1024
 TURN_IDLE_TIMEOUT_S = 600.0
@@ -405,6 +407,7 @@ class VoiceEventHub:
             queue.put_nowait(None)
 
     def forget(self, voice_session_id: str) -> None:
+        self.close(voice_session_id)
         self._streams.pop(voice_session_id, None)
 
     def attach(
@@ -453,7 +456,12 @@ class VoiceEventHub:
     def detach(
         self, voice_session_id: str, queue: asyncio.Queue[dict[str, Any] | None]
     ) -> None:
-        self._subs.get(voice_session_id, set()).discard(queue)
+        subscribers = self._subs.get(voice_session_id)
+        if subscribers is None:
+            return
+        subscribers.discard(queue)
+        if not subscribers:
+            self._subs.pop(voice_session_id, None)
 
     @staticmethod
     def _snapshot(view: VoiceSessionView, last: int) -> dict[str, Any]:
@@ -477,6 +485,34 @@ class VoiceEventHub:
         }
 
 
+class _ClosableVoiceEventStream:
+    """Async stream whose subscription is detached even if iteration never starts."""
+
+    def __init__(
+        self,
+        stream: AsyncGenerator[dict[str, Any], None],
+        cleanup: Callable[[], None],
+    ) -> None:
+        self._stream = stream
+        self._cleanup = cleanup
+        self._closed = False
+
+    def __aiter__(self) -> _ClosableVoiceEventStream:
+        return self
+
+    async def __anext__(self) -> dict[str, Any]:
+        return await anext(self._stream)
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self._stream.aclose()
+        finally:
+            self._cleanup()
+
+
 # --- control ------------------------------------------------------------------
 
 
@@ -493,22 +529,23 @@ class VoiceControl:
         self.settings = settings
         self.runtime = runtime
         self._registry = registry
+        self.hub = VoiceEventHub()
         self.host = EngineRuntimeHost(
             session_resolver=RegistryTargetResolver(registry, settings),
             runtime=runtime,
             platform_supported=platform_supported,
             join_ticket_signer=runtime,
             livekit_url=runtime.livekit_url,
+            state_change_callback=self._state_changed,
         )
         self.router = EngineSessionRouter(
             runtime_host=self.host, session_lookup=RegistrySessionLookup(registry)
         )
-        self.hub = VoiceEventHub()
         self.policy = SpeechOutputPolicy()
-        self._poll = poll_interval
         self._disclosure: dict[str, tuple[bool, str | None]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
-        self._watching: set[str] = set()
+        self._terminal_at: dict[str, float] = {}
+        self._terminal_eviction_tasks: dict[str, asyncio.Task[None]] = {}
         self._latency: dict[str, dict[str, int]] = {}
         # The engine issues voice capabilities; the daemon runs the turn. A revoke
         # here (stop, session switch, barge-in) is mirrored into the daemon.
@@ -520,6 +557,64 @@ class VoiceControl:
         remote, host = self._disclosure.get(view.voice_session_id, (False, None))
         return view.model_copy(update={"remote_llm": remote, "remote_llm_host": host})
 
+    def _state_changed(self, view: VoiceSessionView) -> None:
+        self.hub.publish(
+            view,
+            "voice.state",
+            {
+                "state": view.state,
+                "detail": view.detail,
+                "retryable": view.retryable,
+            },
+        )
+        if view.state in TERMINAL_STATES:
+            self.hub.close(view.voice_session_id)
+            self._terminal_at.setdefault(view.voice_session_id, time.monotonic())
+            self._schedule_terminal_eviction(view.voice_session_id)
+            if len(self._terminal_at) > MAX_TERMINAL_SESSIONS:
+                oldest = next(iter(self._terminal_at))
+                self._schedule_terminal_eviction(oldest, force=True)
+        else:
+            self._terminal_at.pop(view.voice_session_id, None)
+
+    def _schedule_terminal_eviction(self, voice_session_id: str, *, force: bool = False) -> None:
+        task = self._terminal_eviction_tasks.get(voice_session_id)
+        if task is not None and not task.done():
+            if not force:
+                return
+            task.cancel()
+        terminal_at = self._terminal_at.get(voice_session_id)
+        if terminal_at is None:
+            return
+        delay = 0.0 if force else max(
+            0.0, terminal_at + TERMINAL_SESSION_TTL_S - time.monotonic()
+        )
+        self._terminal_eviction_tasks[voice_session_id] = self._spawn(
+            self._evict_terminal_session(voice_session_id, delay, force=force)
+        )
+
+    async def _evict_terminal_session(
+        self, voice_session_id: str, delay: float, *, force: bool = False
+    ) -> None:
+        task = asyncio.current_task()
+        try:
+            if delay:
+                await asyncio.sleep(delay)
+            removed = await self.host.forget_terminal_session(
+                voice_session_id, force=force
+            )
+            if removed:
+                self.hub.forget(voice_session_id)
+                self._disclosure.pop(voice_session_id, None)
+                self._terminal_at.pop(voice_session_id, None)
+            elif voice_session_id in self._terminal_at and not force:
+                # An event listener may still be draining the terminal frame.
+                # listener_closed schedules the overdue eviction again.
+                return
+        finally:
+            if self._terminal_eviction_tasks.get(voice_session_id) is task:
+                self._terminal_eviction_tasks.pop(voice_session_id, None)
+
     async def create(
         self, control_session_id: str, request: CreateVoiceSessionRequest
     ) -> VoiceSessionView:
@@ -530,9 +625,6 @@ class VoiceControl:
             if self.settings is not None:
                 profile = self.settings.disclosure_profile(profile)
             self._disclosure[view.voice_session_id] = llm_disclosure(profile)
-        if view.voice_session_id not in self._watching:
-            self._watching.add(view.voice_session_id)
-            self._spawn(self._watch(view.voice_session_id))
         return self._decorate(view)
 
     async def join(
@@ -569,6 +661,7 @@ class VoiceControl:
     async def listener_closed(self, voice_session_id: str) -> None:
         """Tell the host an events stream closed (the grace starts at the disconnect)."""
         await self.host.listener_closed(voice_session_id)
+        self._schedule_terminal_eviction(voice_session_id)
 
     async def subscribe(
         self, voice_session_id: str, cursor_value: str | None
@@ -600,7 +693,9 @@ class VoiceControl:
             finally:
                 self.hub.detach(voice_session_id, queue)
 
-        return stream()
+        return _ClosableVoiceEventStream(
+            stream(), lambda: self.hub.detach(voice_session_id, queue)
+        )
 
     # --- worker routes ---
 
@@ -758,10 +853,11 @@ class VoiceControl:
 
     # --- internals ---
 
-    def _spawn(self, coro: Any) -> None:
+    def _spawn(self, coro: Any) -> asyncio.Task[Any]:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     async def _emit(
         self,
@@ -783,33 +879,6 @@ class VoiceControl:
         for item in chunks if chunks is not None else [payload or {}]:
             self.hub.publish(view, event, item, turn_id=turn_id)
         return True
-
-    async def _watch(self, voice_session_id: str) -> None:
-        last: tuple[str, int, str | None] | None = None
-        try:
-            while True:
-                try:
-                    view = await self.status(voice_session_id)
-                except RuntimeHostError:
-                    return
-                key = (view.state, view.generation, view.detail)
-                if key != last:
-                    last = key
-                    self.hub.publish(
-                        view,
-                        "voice.state",
-                        {
-                            "state": view.state,
-                            "detail": view.detail,
-                            "retryable": view.retryable,
-                        },
-                    )
-                if view.state in TERMINAL_STATES:
-                    self.hub.close(voice_session_id)
-                    return
-                await asyncio.sleep(self._poll)
-        finally:
-            self._watching.discard(voice_session_id)
 
     def _mirror_revoke(
         self, voice_session_id: str, generation: int, turn_id: str | None
@@ -978,7 +1047,9 @@ class VoiceControl:
                     raw = raw or reply  # no token events: the whole reply arrives here
                     async for item in say(final=True):
                         yield item
-                    await self._final_response(binding, generation, turn_id, reply, said)
+                    await self._final_response(
+                        binding, generation, turn_id, partial_id, revision + 1, reply, said
+                    )
                     raw, consumed, revision, partial_id = "", 0, 0, str(uuid4())
                 elif kind == "tool_start":
                     # A reply's display message comes before its tools: none is
@@ -1017,7 +1088,13 @@ class VoiceControl:
                         yield {"text": line, "stop": True} if stop else {"text": line}
                     if event.get("end_turn") is True:
                         await self._final_response(
-                            binding, generation, turn_id, line, said
+                            binding,
+                            generation,
+                            turn_id,
+                            partial_id,
+                            revision + 1,
+                            line,
+                            said,
                         )
                         completed = True
                         yield {"done": True, "turn_id": turn_id}
@@ -1058,7 +1135,15 @@ class VoiceControl:
                     if raw:  # its shown reply had no turn id (an ACP agent's): say the rest now
                         async for item in say(final=True):
                             yield item
-                        await self._final_response(binding, generation, turn_id, raw, said)
+                        await self._final_response(
+                            binding,
+                            generation,
+                            turn_id,
+                            partial_id,
+                            revision + 1,
+                            raw,
+                            said,
+                        )
                     completed = True
                     yield {"done": True, "turn_id": turn_id}
                     return
@@ -1147,6 +1232,8 @@ class VoiceControl:
         binding: VoiceSessionBinding,
         generation: int,
         turn_id: str,
+        transcript_id: str,
+        revision: int,
         raw: str,
         said: list[str],
     ) -> None:
@@ -1157,12 +1244,12 @@ class VoiceControl:
         if not display.strip() or display.strip() == ".":
             return  # voice rules: a lone period is a silent reply
         snap = VoiceTranscriptSnapshot(
-            transcript_id=str(uuid4()),
+            transcript_id=transcript_id,
             voice_session_id=binding.voice_session_id,
             turn_id=turn_id,
             generation=generation,
             speaker="assistant",
-            revision=1,
+            revision=revision,
             final=True,
             display_text=display,
             spoken_text=spoken,
@@ -1175,7 +1262,7 @@ class VoiceControl:
             generation,
             turn_id,
             snap.transcript_id,
-            1,
+            revision,
             True,
             display,
             decision.transcript.spoken_text,

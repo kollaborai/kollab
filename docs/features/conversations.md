@@ -68,6 +68,17 @@ In the Web UI, long assistant and user messages are restored in full when the
 chat reloads. Long tool results keep a preview and load the full result when
 expanded.
 
+When a chat opens, its history can appear from the local conversation log while
+the live agent is still catching up. The engine keeps the full seeded history
+even when a request asks for only the newest rows, and a later authoritative
+refresh replaces the seed. If that refresh confirms the conversation is empty,
+a slower disk read cannot restore older messages afterward.
+
+The Web UI keeps a small browser-side copy of settled chat rows so a reopened
+conversation can appear while its live stream reconnects. Live stream data
+remains authoritative, and cached rows are refreshed as the conversation
+changes.
+
 Opening a remote agent can take time while its network becomes available. If
 you select another chat while it is opening, the newer selection stays active;
 a late remote-open result or error does not replace it.

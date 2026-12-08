@@ -26,10 +26,23 @@ afterEach(() => {
 });
 
 function makeApi() {
+  const getHistoryPage = vi.fn().mockResolvedValue({
+    history: [{ role: "user", content: "hi", timestamp: "2026-12-01T00:00:00Z" }],
+    start_index: 0,
+    end_index: 1,
+    has_more_older: false,
+    older_cursor: null,
+    has_more_newer: false,
+    newer_cursor: null,
+  });
   return {
+    getHistoryPage,
     getHistory: vi.fn().mockResolvedValue({ history: [{ role: "user", content: "hi", timestamp: "2026-12-01T00:00:00Z" }] }),
     streamEvents: vi.fn(() => new Promise<void>(() => {})),
-  } as unknown as EngineApi & { getHistory: ReturnType<typeof vi.fn> };
+  } as unknown as EngineApi & {
+    getHistoryPage: typeof getHistoryPage;
+    getHistory: ReturnType<typeof vi.fn>;
+  };
 }
 
 it("loads the history once when it mounts with a refresh signal already set", async () => {
@@ -37,7 +50,9 @@ it("loads the history once when it mounts with a refresh signal already set", as
   await act(async () => {
     root.render(<TrajectoryView api={api} sessionId="s1" refreshSignal={3} />);
   });
-  expect(api.getHistory).toHaveBeenCalledTimes(1);
+  expect(api.getHistoryPage).toHaveBeenCalledTimes(1);
+  expect(api.getHistoryPage).toHaveBeenCalledWith("s1", expect.objectContaining({ limit: 50 }));
+  expect(api.getHistory).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain("Refreshing");
 });
 
@@ -57,7 +72,7 @@ it("reloads once for each later refresh signal", async () => {
   await act(async () => {
     root.render(<TrajectoryView api={api} sessionId="s1" refreshSignal={4} />);
   });
-  expect(api.getHistory).toHaveBeenCalledTimes(2);
+  expect(api.getHistoryPage).toHaveBeenCalledTimes(2);
 });
 
 it("loads the new session once when the session changes", async () => {
@@ -68,6 +83,6 @@ it("loads the new session once when the session changes", async () => {
   await act(async () => {
     root.render(<TrajectoryView api={api} sessionId="s2" refreshSignal={3} />);
   });
-  expect(api.getHistory).toHaveBeenCalledTimes(2);
-  expect(api.getHistory).toHaveBeenLastCalledWith("s2", expect.any(Number));
+  expect(api.getHistoryPage).toHaveBeenCalledTimes(2);
+  expect(api.getHistoryPage).toHaveBeenLastCalledWith("s2", expect.objectContaining({ limit: 50 }));
 });

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
+from kollabor_config.atomic_write import write_text_atomic
 
 from .. import hidden_agents, sidebar_order
 from ..daemon_pool import get_daemon_pool
@@ -32,6 +33,7 @@ from ..history_paging import (
 from ..hub_bridge import HubBridge, network_daemons
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
+from ..plugin_agent_runs import plugin_names_by_pid
 from ..server import get_session_registry, open_named_session
 from ..session import INLINE_PROFILE, EngineSession
 from ..workspace_folder import folder_or_400
@@ -153,8 +155,11 @@ def _reserve_session_id(
 
     A generated name ends in a random token, so two members of one team launch
     should never draw the same; if they do, redraw. A requested ID is the
-    caller's to fix.
+    caller's to fix. An id with "@" names an agent on another computer: one
+    that did not open there is never made a local session (#2311).
     """
+    if requested_id and "@" in requested_id:
+        raise HTTPException(status_code=400, detail=f"{requested_id} is not an agent@computer name")
     with _session_reservation_lock:
         for _ in range(1 if requested_id else 20):
             session_id = requested_id or generate_session_name()
@@ -559,6 +564,13 @@ async def create_session(body: CreateSessionRequest, request: Request):
         _release_session_id(session_id)
 
 
+def _replacing_agent(session: Any) -> bool:
+    """An old agent's Restart Agent is starting its replacement, or waits for Try Again."""
+    task = getattr(session, "_restart_task", None)
+    in_flight = task is not None and not task.done()
+    return in_flight or getattr(session, "_outdated_restart_pending", False) is True
+
+
 async def _reap_dead_sessions(handover_store: Any = None) -> None:
     """Drop sessions whose daemon is gone.
 
@@ -568,7 +580,9 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
     whose daemon is dead is not a session — stop reporting it as one.
     """
     registry = get_session_registry()
-    for session_id in [sid for sid, s in registry.items() if not s.alive]:
+    for session_id in [
+        sid for sid, s in registry.items() if not s.alive and not _replacing_agent(s)
+    ]:
         session = registry.pop(session_id, None)
         if session is None:
             continue
@@ -580,7 +594,10 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
             logger.warning("reaping dead session %s: %s", session_id, e)
 
 
-async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any]:
+async def _network_snapshot(
+    registry: Dict[str, EngineSession],
+    sessions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Every network this computer is on, asked of the agents running here.
 
     Folders can be on different networks, so every live agent on this computer
@@ -610,7 +627,7 @@ async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any
     }
     answers: List[Dict[str, Any]] = []
     try:
-        async with aclosing(network_daemons(skip)) as found:
+        async with aclosing(network_daemons(skip, sessions=sessions)) as found:
             async for row, status in found:
                 # Named for people (relay_commands.network_label: "home-net  via
                 # kollabor.ai"); the memberships on disk know it as "home-net".
@@ -829,7 +846,7 @@ def _network_view(live: Dict[str, Any], now: Optional[float] = None) -> Dict[str
     try:
         if stored != cache:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(stored))
+            write_text_atomic(path, json.dumps(stored))
     except OSError as exc:
         logger.debug("Could not save the network roster: %s", exc)
 
@@ -908,7 +925,7 @@ async def list_sessions():
     """
     await _reap_dead_sessions(_handover_store)
     registry = get_session_registry()
-    found = HubBridge().discover_sessions(use_cache=False)
+    found = await asyncio.to_thread(HubBridge().discover_sessions, use_cache=False)
     # A terminal can switch conversations (/new, /resume): keep the name current.
     names = {row.get("session_id"): row.get("name") for row in found}
     for session in registry.values():
@@ -930,9 +947,14 @@ async def list_sessions():
     ]
     rows = sessions + discovered
     hidden_agents.stamp_instances(rows, found)
+    plugin_pids = plugin_names_by_pid(Path.home() / ".kollab")
+    for row in rows:
+        if row.get("daemon_pid") in plugin_pids:
+            row["plugin"] = plugin_pids[row["daemon_pid"]]
     order_state = sidebar_order.read_order_state()
+    live_network = await _network_snapshot(registry, sessions=found)
     network = merge_view_and_memberships(
-        _network_view(await _network_snapshot(registry))
+        await asyncio.to_thread(_network_view, live_network)
     )
     return {
         "sessions": rows,
@@ -944,7 +966,9 @@ async def list_sessions():
         "order": order_state.order,
         "order_revision": order_state.revision,
         "order_warning": order_state.warning,
-        "network": _mark_local_network_agents(network, registry, pool),
+        "network": await asyncio.to_thread(
+            _mark_local_network_agents, network, registry, pool
+        ),
     }
 
 
@@ -1410,11 +1434,15 @@ async def get_session_token(session_id: str, request: Request):
 
 
 @router.delete("/{session_id}")
-async def delete_session(session_id: str):
+async def delete_session(session_id: str, request: Request):
     registry = get_session_registry()
-    session = registry.pop(session_id, None)
+    session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    from .code import close_terminal_links_for_session
+
+    await close_terminal_links_for_session(request, session_id)
+    registry.pop(session_id, None)
     # A Delete whose owner-record removal failed already stopped the daemon:
     # retry only the durable part, never stop a stopped agent again.
     if not getattr(session, "deletion_pending", False):
@@ -1609,9 +1637,24 @@ async def restart_agent(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     try:
-        outcome = await session.state.restart_agent()
+        pending_replacement = getattr(session, "_outdated_restart_pending", False)
+        if pending_replacement:
+            outcome = await session.restart_outdated_agent()
+        else:
+            outcome = await session.state.restart_agent()
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if pending_replacement or str(exc) != "this agent is too old to restart itself: quit it and start it again":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            outcome = await session.restart_outdated_agent()
+        except ValueError as restart_error:
+            raise HTTPException(status_code=409, detail=str(restart_error)) from restart_error
+        except Exception as restart_error:
+            logger.exception("session %s could not restart its older agent", session_id)
+            raise HTTPException(
+                status_code=503,
+                detail="The agent could not be restarted by this engine.",
+            ) from restart_error
     return {"ok": True, "session_id": session_id, **outcome}
 
 

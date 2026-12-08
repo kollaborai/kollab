@@ -133,6 +133,7 @@ AG-UI (MIT) defines the same ideas (`MESSAGES_SNAPSHOT`, `STATE_SNAPSHOT` and ru
 - If a hub note arrives mid-turn, then it is a `note` row of its own and no user row changes.
 - If two inputs reach the model in one step, then they are still two rows.
 - If the person stops a turn, then the turn and every input that joined it end `cancelled`, and queued inputs stay queued (`webui-daemon-queue.md`).
+- If the engine accepts an input and its turn later fails, then the input remains identified as accepted and the failure reason appears once in the failed reply row.
 - If an ordered input is `/goal`, then the input id and high-entropy reply capability are bound together, the existing command executor runs it once in queue order, and only that capability's owner can poll or cancel its private result.
 - If an ordered `/goal` is retried after a lost admission response, then the same input id, text, attachments and capability return the existing queue state and do not execute the command twice; a different capability for that id is a conflict.
 - If a private goal is queued or running, then shared stream events expose only the input id and neutral lifecycle states. Neither the capability nor the command result appears in shared stream events or shared history.

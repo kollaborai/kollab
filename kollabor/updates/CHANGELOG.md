@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-07
+
+### Added
+- Learn topics now show their matching icons, and session panel hover cards show the context card and working view shortcut (#2140).
+- Agents can share ordered, provider-aware prompt sections through reusable Agent Types (#2050).
+- Agent Types can now be created, edited, and restored from Settings (#1676).
+
+### Changed
+- ACP docs, specs and provider UI tests now call the Google agent app Antigravity CLI and use `agy acp` in its launch example (#2163).
+- The feature spec template now asks for a priority score, user experience including the phone path, every surface touched, configuration, packaging, security, a build plan, a success measure and the docs and site pages to update (#2157).
+- PhoneLink streams app traffic and Terminal output over one encrypted push connection, uses hybrid post-quantum key exchange with current peers, and opens the verified cached app while reconnecting (#2051).
+- Add a boundary-aware verifier and guide for agent-network acceptance evidence (#938)
+
+### Fixed
+- An agent with a restricted tool list can now report a goal's outcome: tool scopes no longer refuse `goal_report`, so such a goal completes instead of repeating that it is done until it hits its turn limit (#2251).
+- When a folder's coordinator agent exits, another agent in that folder takes the coordinator role on its next heartbeat, so join codes from that folder work again without restarting an agent (#2240).
+- The only counting machine on a network can no longer stop counting, which left no machine able to add a device; a network already stuck this way counts that machine again, and one-click join refusals no longer end with two periods (#2238).
+- Use This Computer's Network is offered as soon as the other folder starts its network, not only after it made a join code (#2236).
+- `npm run inventory:workflow` rewrites the web UI control inventory after a `.tsx` change, and the inventory test names it when the list is out of date (#2205).
+- The New Session agent menu shows each agent's saved look for the selected folder (#2165).
+- The tagged-text performance regression check now compares input sizes to avoid load-sensitive timing failures (#2145).
+- One-click folder joins are offered only through a local network owner that can admit the folder (#2135).
+- Rebuilding an agent's system prompt now installs it on the running session daemon (#2133).
+- Running chats pick up an agent's updated skills from the next turn after a definition save (#2110).
+- Terminal output streams over the daemon connection, and engine terminal links are cleaned up with their app and session (#2088).
+- History paging avoids repeated full-history serialization and cursor-key reads no longer double-close descriptors (#2083).
+- Plugin engine requests now share reloads, recheck enabled state after retirement, and consistently guard forwarded local-only routes (#2081).
+- Phone voice calls recover cleanly when a phone reconnects, and audio teardown preserves PCM16 alignment and bridge errors (#2079).
+- WebUI binding resolves IPv6 interface netmasks to the correct private subnet (#2072).
+- Keep relay reads responsive while sending immediate replies, and bound and cancel incoming knock work (#2066).
+- Keep relay health and peer leases current when room updates encounter stalled sockets (#2061).
+- Hub daemons recover when their socket path is replaced, and status marks refusing sockets unreachable (#1796).
+- The web UI can restart older agents in place; outdated-agent notices always offer Restart Agent, regardless of the preference. It gets page-based recovery guidance for engine, network, voice, and Hub errors. Shared network panel handlers select browser copy on the server while terminal sessions retain CLI wording. (#1459)
+- The Web UI setup guide stays dismissed when saved progress has an unknown step (#1327).
+
+### Security
+- Engine authentication rejects empty and non-ASCII tokens and stores generated tokens atomically with owner-only permissions (#2071).
+- Relay admission limits now aggregate IPv6 addresses by `/56`, keep WebSocket knock budgets independent from HTTP enrollment traffic, and derive short-code lookup tags with scrypt (#2064).
+- Cross-worker relay sends now honor the 448 KiB ciphertext limit without taking down a relay worker on an oversized route (#2059).
+
 ## [0.26.4] - 2026-12-05
 
 ### Added
