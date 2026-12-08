@@ -37,7 +37,12 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
   const [definition, setDefinition] = useState<AgentDefinition | null>(null);
   const [assignedType, setAssignedType] = useState<AgentType | null>(null);
   const [viewedType, setViewedType] = useState<AgentType | null>(null);
-  const [viewedSlug, setViewedSlug] = useState<string | null>(null);
+  const [viewedSlug, setViewedSlugState] = useState<string | null>(null);
+  const viewedSlugRef = useRef<string | null>(null);
+  const setViewedSlug = useCallback((slug: string | null) => {
+    viewedSlugRef.current = slug;
+    setViewedSlugState(slug);
+  }, []);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [creating, setCreating] = useState(false);
   const draftRevision = useRef(0);
@@ -275,11 +280,13 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace }
           const revisionAtStart = draftRevision.current;
           try {
             const restored = await api.restoreAgentTypeVersion(saved.slug, previousVersion, { base_version: saved.version });
-            setViewedType(restored);
-            if (draftRevision.current === revisionAtStart) {
-              draftRevision.current += 1;
-              setDraft(asDraft(restored));
-              setSectionReset((current) => current + 1);
+            if (viewedSlugRef.current === restored.slug) {
+              setViewedType(restored);
+              if (draftRevision.current === revisionAtStart) {
+                draftRevision.current += 1;
+                setDraft(asDraft(restored));
+                setSectionReset((current) => current + 1);
+              }
             }
             setTypes((current) => current.map((item) => item.slug === restored.slug
               ? { ...item, name: restored.name, description: restored.description, version: restored.version }
