@@ -57,3 +57,25 @@ async def test_search_conversations_generates_titles_in_one_utility_request():
     provider.call.assert_awaited_once()
     prompt = provider.call.await_args.kwargs["messages"][0]["content"]
     assert all(f"search message {index}" in prompt for index in range(3))
+
+
+@pytest.mark.asyncio
+async def test_malformed_topic_does_not_hide_valid_search_results():
+    plugin = ResumeConversationPlugin()
+    plugin.config = None
+    plugin.llm_service = SimpleNamespace(profile_manager=None)
+    plugin.conversation_logger = SimpleNamespace(
+        search_sessions=lambda _query: [
+            {"session_id": "bad", "topics": [None]},
+            {"session_id": "session_good", "topics": ["good"]},
+        ]
+    )
+
+    result = await plugin._search_conversations("question")
+
+    assert result.success
+    sessions = result.ui_config.modal_config["sections"][0]["sessions"]
+    assert [session["metadata"]["session_id"] for session in sessions] == [
+        "bad",
+        "good",
+    ]
