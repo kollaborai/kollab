@@ -34,24 +34,20 @@ it("aborts a hidden-page poll and resumes one poll when the page becomes visible
   });
 
   const socket = new TerminalHttpSocket("session-hidden");
-  await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith("/poll"))).toHaveLength(1));
+  const polls = () => request.mock.calls.filter(([path]) => String(path).endsWith("/poll"));
+  await vi.waitFor(() => expect(polls()).toHaveLength(1));
   const firstPoll = request.mock.calls.find(([path]) => String(path).endsWith("/poll"));
-
-  const setPollingEnabled = (socket as unknown as { setPollingEnabled?: (enabled: boolean) => void }).setPollingEnabled;
-  expect(setPollingEnabled).toBeTypeOf("function");
-  setPollingEnabled?.call(socket, false);
-  expect(firstPoll?.[1]?.signal?.aborted).toBe(true);
+  expect(firstPoll?.[1]?.signal?.aborted).toBe(false);
 
   hidden = true;
   listeners.get("visibilitychange")?.(new Event("visibilitychange"));
-  expect(firstPoll?.[1]?.signal?.aborted).toBe(true);
-  await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith("/poll"))).toHaveLength(1));
+  await vi.waitFor(() => expect(firstPoll?.[1]?.signal?.aborted).toBe(true));
+  expect(polls()).toHaveLength(1);
 
   hidden = false;
   listeners.get("visibilitychange")?.(new Event("visibilitychange"));
-  await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith("/poll"))).toHaveLength(1));
-  setPollingEnabled?.call(socket, true);
-  await vi.waitFor(() => expect(request.mock.calls.filter(([path]) => String(path).endsWith("/poll"))).toHaveLength(2));
+  await vi.waitFor(() => expect(polls()).toHaveLength(2));
+  expect(polls()[1]?.[1]?.signal?.aborted).toBe(false);
   socket.close();
   await vi.waitFor(() => expect(request.mock.calls.some(([path, init]) => path === "/terminal/links/link-hidden" && init.method === "DELETE")).toBe(true));
 });
