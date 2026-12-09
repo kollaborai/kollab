@@ -3767,11 +3767,9 @@ class LLMService:
 
     async def _answer_voice_aside(self, text: str, origin: dict) -> bool:
         """True when answered or stopped; False: a line was said, queue the words."""
-        from functools import partial
-
         from kollabor_tui.display_tap import publish_semantic, resolve_tap
 
-        from .voice_aside import VoiceAside, quick_model_reply
+        from .voice_aside import VoiceAside
 
         if self._voice_aside is None:
             self._voice_aside = VoiceAside()
@@ -3780,10 +3778,45 @@ class LLMService:
             text,
             str(origin["turn_id"]),
             tap.get_snapshot() if tap is not None else [],
-            partial(quick_model_reply, self.api_service, self.profile_manager),
+            self._ask_voice_model,
             lambda kind, **fields: publish_semantic(self.event_bus, kind, **fields),
             stop=self.cancel_current_request,  # a spoken stop is ESC
         )
+
+    async def _ask_voice_model(self, snapshot: str, text: str) -> Any:
+        """Call the Voice Profile and forward provider failures to fallback advice."""
+        from kollabor_ai.message_content import redact_error_media
+        from kollabor_ai.providers.errors import structured_error_info
+
+        from .voice_aside import quick_model_reply
+
+        try:
+            return await quick_model_reply(
+                self.api_service, self.profile_manager, snapshot, text
+            )
+        except Exception as exc:
+            event_bus = self.event_bus
+            if event_bus is not None:
+                try:
+                    info = structured_error_info(exc)
+                    await event_bus.emit_with_hooks(
+                        EventType.LLM_REQUEST_ERROR,
+                        {
+                            "error_type": type(exc).__name__,
+                            "error_class": info.error_class,
+                            "error_code": info.error_code,
+                            "provider": info.provider,
+                            "retryable": info.retryable,
+                            "context_window_exceeded": False,
+                            "message": redact_error_media(str(exc)),
+                            "streamed": False,
+                            "job": "voice",
+                        },
+                        "llm_service",
+                    )
+                except Exception:
+                    logger.exception("Failed to dispatch Voice request error hooks")
+            raise
 
     async def submit_human_input(
         self,

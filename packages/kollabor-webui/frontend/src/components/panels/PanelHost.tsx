@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   ArrowCircleLeftFilled,
   CalendarFilled,
+  FlagFilled,
   ComponentFilled,
   CpuFilled,
   DocumentTextFilled,
@@ -40,6 +41,7 @@ import { SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { agentName } from "@/utils/session-display";
 import { SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
@@ -52,7 +54,10 @@ import { PluginsSettings } from "@/plugins/settings";
 import { SessionSettings } from "./SessionSettings";
 import type { StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
+import { AgentMcpServers, AgentPlugins } from "./AgentMcpServers";
 import { AgentSkills } from "./AgentSkills";
+import { AgentTypeAssignment } from "./AgentTypeAssignment";
+import { AgentSystemPrompt } from "./AgentSystemPrompt";
 import { AgentTools } from "./AgentTools";
 import { AgentTypes } from "./AgentTypes";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
@@ -61,6 +66,7 @@ import {
   sessionlessPanelName,
   sessionlessTabs,
 } from "./panel-model";
+import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { CronJobsPanel } from "./CronJobsPanel";
 import { WizardSteps, wizardValues } from "./WizardSteps";
@@ -95,6 +101,7 @@ const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }
   component: ComponentFilled,
   "document-text": DocumentTextFilled,
   calendar: CalendarFilled,
+  flag: FlagFilled,
 };
 
 type Message = { ok: boolean; text: string };
@@ -350,6 +357,7 @@ export function PanelHost({
       tab !== "prompts" &&
       tab !== "phonelink" &&
       tab !== "cron" &&
+      tab !== "goals" &&
       tab !== "plugins" &&
       tabs[tab].status === "idle"
     ) {
@@ -595,7 +603,8 @@ export function PanelHost({
     tab === "prompts" ||
     tab === "phonelink" ||
     tab === "plugins" ||
-    tab === "cron"
+    tab === "cron" ||
+    tab === "goals"
       ? null
       : tabs[tab];
   const top = state?.views[state.views.length - 1];
@@ -608,7 +617,8 @@ export function PanelHost({
       tab === "prompts" ||
       tab === "phonelink" ||
       tab === "plugins" ||
-      tab === "cron"
+      tab === "cron" ||
+      tab === "goals"
     ) return;
     if (tab === "network" && top?.panel.panel === "connect-knocks") {
       const mine = epoch.current;
@@ -648,7 +658,8 @@ export function PanelHost({
       tab === "prompts" ||
       tab === "phonelink" ||
       tab === "plugins" ||
-      tab === "cron"
+      tab === "cron" ||
+      tab === "goals"
     ) return;
     setReveal(null);
     patchTab(tab, (current) => ({
@@ -685,7 +696,8 @@ export function PanelHost({
       tab === "prompts" ||
       tab === "phonelink" ||
       tab === "plugins" ||
-      tab === "cron"
+      tab === "cron" ||
+      tab === "goals"
     ) return null;
     if (state.status === "error") {
       return (
@@ -918,21 +930,26 @@ export function PanelHost({
   const scope = <ScopeToggle options={[{ id: "app", label: "App Settings" }, { id: "agent", label: "Agent Settings" }] as const} value={mode} onChange={(next) => onModeChange?.(next)} />;
   const hasSkillTarget = !!session.agent && !!session.workspace;
   const hasToolTarget = !!session.agent && !!session.workspace;
+  const hasAgentTypeTarget = !!session.agent && !!session.workspace;
   const agentAreas = appearance
-    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget))
-    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget));
+    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget) && (area.id !== "system-prompt" || hasAgentTypeTarget))
+    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget) && (area.id !== "system-prompt" || hasAgentTypeTarget));
   const shownAgentTab = agentTab === "appearance" && !appearance
     ? "session"
     : agentTab === "tools" && !hasToolTarget
       ? "session"
     : agentTab === "skills" && !hasSkillTarget
       ? "session"
+      : agentTab === "agent-type" && !hasAgentTypeTarget
+        ? "session"
+      : agentTab === "system-prompt" && !hasAgentTypeTarget
+        ? "session"
       : agentTab;
   const agentContent = (
     <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={<DialogDescription className="truncate text-xs">For {displayName || session.identity || "Agent"}</DialogDescription>}>
+      caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}</DialogDescription>}>
       {shownAgentTab === "tools" && hasToolTarget ? (
         <div role="tabpanel" aria-label="Tools" className="flex min-h-0 flex-1 flex-col">
           <AgentTools api={api} agent={session.agent!} workspace={session.workspace!} displayName={displayName || session.identity || "Agent"} />
@@ -940,6 +957,22 @@ export function PanelHost({
       ) : shownAgentTab === "skills" && hasSkillTarget ? (
         <div role="tabpanel" aria-label="Skills" className="flex min-h-0 flex-1 flex-col">
           <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
+        </div>
+      ) : shownAgentTab === "mcp-servers" ? (
+        <div role="tabpanel" aria-label="MCP Servers" className="flex min-h-0 flex-1 flex-col">
+          <AgentMcpServers api={api} sessionId={sessionId} />
+        </div>
+      ) : shownAgentTab === "plugins" ? (
+        <div role="tabpanel" aria-label="Plugins" className="flex min-h-0 flex-1 flex-col">
+          <AgentPlugins />
+        </div>
+      ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
+        <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
+          <AgentTypeAssignment api={api} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
+        </div>
+      ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
+        <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
+          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
@@ -964,6 +997,8 @@ export function PanelHost({
     </section>
   ) : selectedAppArea === "phonelink" ? (
     open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
+  ) : selectedAppArea === "goals" ? (
+    open ? <GoalsSettings api={api} sessionId={sessionId} profiles={profiles} /> : null
   ) : selectedAppArea === "cron" ? (
     open ? <CronJobsPanel api={api} /> : null
   ) : (

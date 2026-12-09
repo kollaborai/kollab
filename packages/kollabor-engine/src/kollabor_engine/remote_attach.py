@@ -42,7 +42,7 @@ async def open_remote_agent(handle: str, registry: Dict[str, Any]) -> Optional[D
     chats = [
         session
         for session in registry.values()
-        if session.alive
+        if await asyncio.to_thread(lambda session=session: session.alive)
         and not getattr(session, "solo", False)
         and not getattr(session, "device", "")
         and getattr(session.daemon, "socket_path", "")

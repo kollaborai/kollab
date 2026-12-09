@@ -68,6 +68,7 @@ Kollab uses a layered configuration system. Settings are loaded and merged in th
 ```
 
 Default location for user-wide settings. Created automatically on first run.
+Creating a missing config file writes to that requested path, even when the current project already has a local config.
 
 Config files are written whole (a temporary file renamed over the old one, mode
 `0600`), so kollab windows started together never read half a file. A file kollab
@@ -224,7 +225,8 @@ as the new version with the same arguments, so nothing running is interrupted.
 The release comes from the startup check above (cached for
 `check_interval_hours`), so a release found during a session installs in the
 background and runs from the next launch. A failed install leaves the launch on
-the current version and shows why. Only the window you launch installs:
+the current version and reports that the known newer release remains available.
+Only the window you launch installs:
 detached agents and `kollab service` daemons just report the new release.
 
 ### Nightly builds

@@ -101,7 +101,7 @@ class LoadoutListAltView(AltView):
     def __init__(self) -> None:
         metadata = AltViewMetadata(
             plugin_type="loadout-list",
-            description="Browse and switch model loadouts",
+            description="Browse and switch model Profiles",
             version="1.0.0",
             author="Kollabor",
             # internal: needs set_context() from the /loadout handler; a cold
@@ -235,9 +235,11 @@ class LoadoutListAltView(AltView):
             visible = rows
             if q:
                 visible = [
-                    r for r in rows
+                    r
+                    for r in rows
                     if all(
-                        term in " ".join(
+                        term
+                        in " ".join(
                             str(getattr(r, field, ""))
                             for field in ("name", "model", "provider_profile", "effort")
                         ).lower()
@@ -409,10 +411,10 @@ class LoadoutListAltView(AltView):
         """Persist the highlighted loadout as the startup default."""
         item = self._current_item()
         if item is None:
-            self._note = "no loadout selected — choose a model first."
+            self._note = "no Profile selected — choose a model first."
             return
         if self._manager is None or not hasattr(self._manager, "set_default"):
-            self._note = "could not set startup default — loadout manager unavailable."
+            self._note = "could not set the Default job — Profile manager unavailable."
             return
         try:
             ok = bool(self._manager.set_default(item.name))
@@ -457,7 +459,7 @@ class LoadoutListAltView(AltView):
             "any other key or action cancels."
         )
         if loadouts:
-            self._note += " saved loadouts: " + ", ".join(loadouts) + "."
+            self._note += " Profiles to remove: " + ", ".join(loadouts) + "."
 
     def _confirm_delete(self, item: Any) -> None:
         self._delete_provider_armed = False
@@ -502,8 +504,14 @@ class LoadoutListAltView(AltView):
             if callable(switch_profile):
                 try:
                     switched = await switch_profile("default", persist=False)
-                except Exception as exc:  # noqa: BLE001 - provider transitions are user visible
-                    logger.error("loadout: switch away from provider '%s' failed: %s", provider, exc)
+                except (
+                    Exception
+                ) as exc:  # noqa: BLE001 - provider transitions are user visible
+                    logger.error(
+                        "loadout: switch away from provider '%s' failed: %s",
+                        provider,
+                        exc,
+                    )
             if not switched:
                 switch_warning = " active session may need restart to finish switching."
         self._note = (
@@ -518,7 +526,7 @@ class LoadoutListAltView(AltView):
             # Reject a stale row before consulting any local or attached service.
             if getattr(loadout, "session_only", False):
                 self._activate_error = (
-                    "Session-only choices are unavailable; select a saved loadout."
+                    "Session-only choices are unavailable; select a saved Profile."
                 )
                 return
             activated = await asyncio.wait_for(
@@ -543,7 +551,7 @@ class LoadoutListAltView(AltView):
 
     def _render_header(self, width: int, theme: Any) -> None:
         r = self._renderer
-        title = "  Loadouts  "
+        title = "  Profiles  "
         r.write_at(0, 0, solid_fg(str(C["half_bottom"]) * width, theme.primary[0]), "")
         r.write_at(
             0,
@@ -563,7 +571,7 @@ class LoadoutListAltView(AltView):
         elif self.result_activated:
             loadout = self.result_loadout
             label = loadout.name if loadout is not None else ""
-            text = f"  ✓ loadout active: {label} — press any key"
+            text = f"  ✓ Profile active: {label} — press any key"
             fg = theme.success[0]
         elif self._activate_error:
             text = f"  ! {self._activate_error}"
@@ -714,7 +722,7 @@ class LoadoutFormAltView(AltView):
     def __init__(self) -> None:
         metadata = AltViewMetadata(
             plugin_type="loadout-form",
-            description="Create or edit a model loadout",
+            description="Create or edit a model Profile",
             version="1.0.0",
             author="Kollabor",
             # internal: needs set_context() from the /loadout handler; a cold
@@ -947,8 +955,11 @@ class LoadoutFormAltView(AltView):
         self._compaction_widget = TextInputWidget(
             {
                 "label": "Compaction Threshold (K tokens)",
-                "value": str(getattr(base, "compaction_threshold_k", None) or "")
-                if base else "",
+                "value": (
+                    str(getattr(base, "compaction_threshold_k", None) or "")
+                    if base
+                    else ""
+                ),
                 "validation": "integer",
                 "placeholder": "automatic",
             },
@@ -1030,7 +1041,7 @@ class LoadoutFormAltView(AltView):
         if self._stage != "edit":
             return
         if self._manager is None:
-            self._error = "loadout manager unavailable."
+            self._error = "Profile manager unavailable."
             return
         name = self._resolve_save_name()
         if not name:
@@ -1083,7 +1094,9 @@ class LoadoutFormAltView(AltView):
                         self._stage = "edit"
                         return
 
-            compaction_raw = str(self._compaction_widget.get_pending_value() or "").strip()
+            compaction_raw = str(
+                self._compaction_widget.get_pending_value() or ""
+            ).strip()
             compaction_threshold_k = None
             if compaction_raw:
                 try:
@@ -1091,7 +1104,9 @@ class LoadoutFormAltView(AltView):
                 except ValueError:
                     threshold_k = 0
                 if threshold_k < 1:
-                    self._error = "Compaction Threshold must be a whole number of at least 1."
+                    self._error = (
+                        "Compaction Threshold must be a whole number of at least 1."
+                    )
                     self._stage = "edit"
                     return
                 compaction_threshold_k = threshold_k
@@ -1130,7 +1145,7 @@ class LoadoutFormAltView(AltView):
                 )
 
             if not ok:
-                self._error = f"could not save loadout '{name}'."
+                self._error = f"could not save Profile '{name}'."
                 self._stage = "edit"
                 return
 
@@ -1182,7 +1197,7 @@ class LoadoutFormAltView(AltView):
     # -- rendering ------------------------------------------------------
 
     def _render_header(self, width: int, theme: Any) -> None:
-        title = "  Edit Loadout  " if self._mode == "edit" else "  New Loadout  "
+        title = "  Edit Profile  " if self._mode == "edit" else "  New Profile  "
         r = self._renderer
         r.write_at(0, 0, solid_fg(str(C["half_bottom"]) * width, theme.primary[0]), "")
         r.write_at(
@@ -1234,7 +1249,7 @@ class LoadoutFormAltView(AltView):
 
     def _render_done(self, top: int, width: int, theme: Any) -> None:
         self._renderer.write_at(
-            2, top, solid_fg("✓ Loadout Saved", theme.success[0]), ""
+            2, top, solid_fg("✓ Profile Saved", theme.success[0]), ""
         )
         loadout = self.result_loadout
         y = top + 2
@@ -1246,7 +1261,7 @@ class LoadoutFormAltView(AltView):
                 (
                     "active now."
                     if self.result_activated
-                    else f"saved (activate with /llm {loadout.name})."
+                    else f"saved (activate with /profiles {loadout.name})."
                 ),
             ]
             for line in lines:

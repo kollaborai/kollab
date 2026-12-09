@@ -7,6 +7,7 @@ const NOT_PHONELINK = "This is not a PhoneLink link. Copy it from Settings\u00a0
 
 const root = document.getElementById("app");
 const scanner = (command, args) => window.__TAURI_INTERNALS__.invoke("plugin:barcode-scanner|" + command, args);
+const storeBuild = document.documentElement.dataset.storeBuild === "true";
 
 let scanning = false;
 
@@ -107,20 +108,38 @@ async function cancelScan() {
   try { await scanner("cancel"); } catch { /* already stopped */ }
 }
 
-// A directory the phone cannot reach (offline, or a certificate it does not trust) would leave it on the
-// webview's error page, with no way back here, so every link and launch checks it first.
+// A fresh online invite gets a small status check before leaving the link screen. Saved launches skip it:
+// the bundled loader can start the phone's verified cached app while offline.
 async function reachable(directory) {
-  show(node("h1", "Kollab"), node("p", "Connecting to your Kollab computer…"));
+  const controller = new AbortController();
+  let cancelled = false;
+  let timer;
+  show(
+    node("h1", "Kollab"),
+    node("p", "Connecting to your Kollab computer…"),
+    button("Cancel", "link", () => {
+      cancelled = true;
+      controller.abort();
+    })
+  );
   try {
-    // A directory that never answers counts as unreachable after 10 s (Promise.race: older webviews lack
-    // AbortSignal.timeout).
-    await Promise.race([
-      fetch(directory + "status", { mode: "no-cors", cache: "no-store" }),
-      new Promise((_, reject) => setTimeout(reject, 10000)),
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("PhoneLink status request timed out"));
+      }, 10000);
+    });
+    const response = await Promise.race([
+      fetch(directory + "status", { mode: "cors", cache: "no-store", signal: controller.signal }),
+      timeout,
     ]);
-    return true;
+    if (!response.ok) return false;
+    const body = await response.json();
+    return body.protocol === "kollab-phonelink/1" && body.ready === true;
   } catch {
-    return false;
+    return cancelled ? null : false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -130,23 +149,31 @@ const cantReach = (directory) =>
 async function openInvite(text) {
   const invite = parseInvite(text, Date.now() / 1000);
   if (!invite) return pasteScreen(String(text ?? "").trim(), NOT_PHONELINK);
-  if (!(await reachable(invite.directory))) return pasteScreen(String(text).trim(), cantReach(invite.directory));
+  if (navigator.onLine !== false) {
+    const reachableDirectory = await reachable(invite.directory);
+    if (reachableDirectory === null) return pasteScreen(String(text).trim());
+    if (!reachableDirectory) return pasteScreen(String(text).trim(), cantReach(invite.directory));
+  }
   try { localStorage.setItem(DIRECTORY, invite.directory); } catch { /* the link still opens now */ }
+  if (storeBuild) return location.replace("./index.html" + new URL(invite.url).hash);
   location.replace(invite.url);
 }
 
+function startStoreLoader() {
+  root.replaceChildren();
+  const script = document.createElement("script");
+  script.src = "./loader.js";
+  script.onerror = () => linkScreen();
+  document.head.append(script);
+}
+
 async function resume(directory) {
-  if (await reachable(directory)) return location.replace(directory);
-  show(
-    node("h1", "Kollab"),
-    node("p", cantReach(directory)),
-    button("Scan QR Code", "fill", startScan),
-    button("Try Again", "", () => resume(directory))
-  );
+  location.replace(directory);
 }
 
 let saved = null;
 try { saved = localStorage.getItem(DIRECTORY); } catch { /* no saved directory */ }
 const directory = launchDirectory(saved, location.search);
-if (directory) resume(directory);
+if (storeBuild && (directory || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
+else if (directory) resume(directory);
 else linkScreen();

@@ -460,9 +460,9 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                 ) : null}
               </div>
               {group.title === "Installed" && !group.entries.length && snapshot.listed && !inventory.error && !snapshot.off ? (
-                <p className="text-muted-foreground rounded-xl bg-white/[0.035] px-3 py-2.5 text-[13px]">No plugins yet.</p>
+                <p className="text-muted-foreground rounded-xl bg-foreground/[0.035] px-3 py-2.5 text-[13px]">No plugins yet.</p>
               ) : null}
-              <div className="flex flex-col overflow-hidden rounded-xl bg-white/[0.035] p-1">
+              <div className="flex flex-col overflow-hidden rounded-xl bg-foreground/[0.035] p-1">
                 {group.entries.map((entry) => {
                   const key = entryKey(entry);
                   const isSelected = selected !== undefined && entryKey(selected) === key;
@@ -475,8 +475,8 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
                       type="button"
                       variant="ghost"
                       className={cn(
-                        "h-auto min-h-8 w-full min-w-0 justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left font-normal whitespace-normal hover:bg-white/[0.04]",
-                        isSelected && "bg-white/[0.1] hover:bg-white/[0.1]",
+                        "h-auto min-h-8 w-full min-w-0 justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left font-normal whitespace-normal hover:bg-foreground/[0.04]",
+                        isSelected && "bg-foreground/[0.1] hover:bg-foreground/[0.1]",
                       )}
                       aria-label={entry.name}
                       aria-describedby={descriptionId}

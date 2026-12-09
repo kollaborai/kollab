@@ -335,10 +335,72 @@ def _engine_context(plugin_id: str, hub: PluginEventHub):
         _validate_plugin_event(context.manifest, "notice", payload)
         return hub.publish(None, "notice", payload)
 
-    return PluginContext(
+    built = PluginContext(
         plugin_id, root, context.data, context.manifest, grants=granted,
         publish=publish, notify=notify, heartbeat=hub.heartbeat, local_guard=_local_guard,
     )
+    built.agents = type(built.agents)(_AgentRunner(built))
+    return built
+
+
+class _AgentRunner:
+    """ctx.agents inside the engine; the routes below use it too."""
+
+    def __init__(self, context):
+        self.context = context
+
+    async def start(self, request: dict) -> dict:
+        from ..plugin_agent_runs import start_run
+
+        today = datetime.now().astimezone().date().isoformat()
+        used = _ingest_plugin_usage(self.context.data / "run", today)
+        return await start_run(self.context, request, used_today=used)
+
+    def get(self, run_id: str) -> dict:
+        from ..plugin_agent_runs import get_run
+
+        return get_run(self.context, run_id)
+
+    def cancel(self, run_id: str) -> dict:
+        from ..plugin_agent_runs import cancel_run
+
+        return cancel_run(self.context, run_id)
+
+
+def _refusal(exc: Exception) -> HTTPException:
+    from kollabor_plugins.agent_runs import Refused
+
+    if isinstance(exc, Refused):
+        return HTTPException(status_code=exc.status, detail=str(exc))
+    logger.warning("plugin agent run request failed: %s", type(exc).__name__)
+    return HTTPException(status_code=409, detail="Invalid plugin run data")
+
+
+@router.post("/{plugin_id}/agents")
+async def start_plugin_agent(request: Request, plugin_id: str, body: dict):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return await context.agents.run(**body)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
+
+
+@router.get("/{plugin_id}/agents/{run_id}")
+def get_plugin_agent(request: Request, plugin_id: str, run_id: str):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return context.agents.get(run_id)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
+
+
+@router.delete("/{plugin_id}/agents/{run_id}")
+def cancel_plugin_agent(request: Request, plugin_id: str, run_id: str):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return context.agents.cancel(run_id)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
 
 
 
@@ -453,7 +515,7 @@ async def plugin_service_action(request: Request, plugin_id: str, service_name: 
 
 def _redaction_values(context) -> list[str]:
     from kollabor_ai.profile_manager import _keyring_get
-    from kollabor_plugins.packages import _read_registry
+    from kollabor_plugins.packages import _read_registry, secret_key
 
     home = Path.home() / ".kollab"
     registry = _read_registry(home / "plugins.json")
@@ -468,7 +530,7 @@ def _redaction_values(context) -> list[str]:
     for grant in grants:
         if grant.startswith("secret:"):
             try:
-                value = _keyring_get(grant.removeprefix("secret:"))
+                value = _keyring_get(secret_key(context.id, grant.removeprefix("secret:")))
             except Exception as exc:
                 raise ValueError("Cannot safely load log redactions") from exc
             if isinstance(value, str) and value:
@@ -764,6 +826,10 @@ def _daily_usage(run: Path, date: str) -> dict:
 
 
 def _reconcile_finished_runs(run: Path) -> None:
+    from kollabor_config.plugin_runs import spawning
+
+    from ..daemon_pool import _pid_matches_start_time
+
     with locked_file(run / "runs.json.lock", private=True):
         state = _read_usage_json(run / "runs.json", {"runs": []})
     rows = state.get("runs")
@@ -780,7 +846,10 @@ def _reconcile_finished_runs(run: Path) -> None:
             if not isinstance(run_id, str) or not run_id or run_id in seen:
                 raise ValueError("Invalid or duplicate plugin run id")
             seen.add(run_id)
-            if status == "running":
+            # A cancelled run's daemon may still report tokens: count it once it is gone.
+            pid = row.get("pid")
+            alive = pid and _pid_matches_start_time(pid, row.get("started_at"))
+            if status == "running" or spawning(row) or alive:
                 continue
             if status not in {"done", "timeout", "capped", "failed", "cancelled"}:
                 raise ValueError("Invalid plugin run status")

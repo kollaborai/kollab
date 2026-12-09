@@ -146,9 +146,10 @@ async def test_spawn_closes_dead_existing_handle_before_replacement():
     )
     process = SimpleNamespace()
 
-    async def await_socket(handle):
+    async def await_socket(handle, *, deadline):
         assert "sess_stale" not in pool._daemons
         assert stale.close.await_count == 1
+        assert isinstance(deadline, float)
         return "/tmp/kollab-stale.sock"
 
     with (

@@ -88,7 +88,7 @@ export function PickerList({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {panel.notice ? (
-        <p className="rounded-xl bg-white/[0.035] px-3.5 py-2.5 text-sm break-words">
+        <p className="rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-sm break-words">
           {panel.notice}
         </p>
       ) : null}
@@ -96,7 +96,7 @@ export function PickerList({
       <PanelSummary summary={panel.summary} />
 
       {panel.controls?.length ? (
-        <div className="rounded-xl bg-white/[0.035] px-3.5">
+        <div className="rounded-xl bg-foreground/[0.035] px-3.5">
           {panel.controls.map((control) => {
             const deferred = pickerControlNeedsApply(panel.panel, control);
             const field = (
@@ -184,7 +184,7 @@ export function PickerList({
               {groupLabel(group)}
             </h3>
           ) : null}
-          <ul className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-white/[0.035] py-1">
+          <ul className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-foreground/[0.035] py-1">
             {groupRows.map((row) => {
               const armedAction = rowActions.find((action) => armed === `${row.id}:${action.id}`);
               const confirmation = armedAction
@@ -194,7 +194,7 @@ export function PickerList({
               <li
                 key={row.id}
                 data-current={row.current ? "true" : undefined}
-                className="mx-1 flex min-w-0 flex-col gap-1 rounded-lg px-2.5 py-2 data-[current=true]:bg-white/[0.06]"
+                className="mx-1 flex min-w-0 flex-col gap-1 rounded-lg px-2.5 py-2 data-[current=true]:bg-foreground/[0.06]"
               >
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -228,7 +228,7 @@ export function PickerList({
                               size="xs"
                               variant={isArmed ? "destructive" : "ghost"}
                               disabled={busy}
-                              className={cn(!isArmed && "h-6 bg-white/[0.06] px-2 text-foreground/90 hover:bg-white/[0.12]")}
+                              className={cn(!isArmed && "h-6 bg-foreground/[0.06] px-2 text-foreground/90 hover:bg-foreground/[0.12]")}
                               aria-label={`${isArmed ? "Confirm" : label} ${row.label}`}
                               onClick={() => fire(action, row)}
                             >
@@ -274,7 +274,7 @@ export function PickerList({
           <h3 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
             {groupLabel(entry.group)}
           </h3>
-          <div className="flex min-w-0 flex-col gap-2 rounded-xl bg-white/[0.035] px-3.5 py-2.5">
+          <div className="flex min-w-0 flex-col gap-2 rounded-xl bg-foreground/[0.035] px-3.5 py-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <p className="text-muted-foreground min-w-0 flex-1 text-sm break-words">
                 {entry.reason}
@@ -326,7 +326,7 @@ export function PickerList({
       })}
 
       {!groups.length && !emptyGroups.length && (q || emptyText || !panel.notice) ? (
-        <p className="text-muted-foreground rounded-xl bg-white/[0.035] px-3 py-6 text-center text-sm">
+        <p className="text-muted-foreground rounded-xl bg-foreground/[0.035] px-3 py-6 text-center text-sm">
           {q ? "Nothing matches your search." : emptyText || "Nothing to show here yet."}
         </p>
       ) : null}
