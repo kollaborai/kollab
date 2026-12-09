@@ -26,13 +26,17 @@ async def test_disconnect_mcp_server_closes_connection_and_removes_its_tools():
         "memory_read": {"server": "memory"},
         "other_search": {"server": "other"},
     }
+    integration.mcp_servers = {"memory": {"enabled": True}}
+    integration.session_servers = {}
     integration.event_bus = None
     integration._active_connections = set()
     state = LocalStateService(SimpleNamespace(mcp_integration=integration), None)
 
-    await state.disconnect_mcp_server("memory")
+    snapshot = await state.disconnect_mcp_server("memory")
 
     assert connection.closed is True
     assert "memory" not in integration.server_connections
     assert "memory_read" not in integration.tool_registry
     assert "other_search" in integration.tool_registry
+    assert snapshot.servers[0].name == "memory"
+    assert snapshot.servers[0].connected is False
