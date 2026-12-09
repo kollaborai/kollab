@@ -1909,7 +1909,7 @@ async def disconnect_server(session_id: str, server_name: str):
             )
 
         tools_removed = server.tool_count
-        await session.state.disable_mcp_server(server_name)
+        await session.state.disconnect_mcp_server(server_name)
         session.mcp_server_names = [
             name for name in session.mcp_server_names or [] if name != server_name
         ]
