@@ -404,7 +404,9 @@ def _redacted_acp_command(command: Any) -> list[str]:
         index += 1
         if normalized_flag in _ACP_BOOLEAN_FLAGS:
             continue
-        if index < len(arguments) and not arguments[index].startswith("-"):
+        if index < len(arguments) and (
+            not arguments[index].startswith("-") or masked_flag
+        ):
             value = arguments[index]
             lowered = value.lower()
             looks_like_key = any(
