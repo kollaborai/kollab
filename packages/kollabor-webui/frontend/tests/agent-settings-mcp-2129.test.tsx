@@ -197,4 +197,20 @@ describe("Agent Settings MCP Servers and Plugins tabs (#2129)", () => {
     expect(pane("MCP Servers")?.querySelector("button[aria-pressed]")).toBeNull();
     expect(Array.from(pane("MCP Servers")?.querySelectorAll("button") ?? []).some((item) => item.textContent?.includes("alpha"))).toBe(false);
   });
+
+  it("names the tool count on connected rows", async () => {
+    const api = createApi();
+    api.getSessionMcp.mockResolvedValueOnce({
+      servers: {
+        alpha: { status: "connected", tool_count: 3 },
+        beta: { status: "connected", tool_count: 1 },
+        gamma: { status: "connected", tool_count: 0 },
+      },
+    });
+    await render(api);
+    expect(text()).toContain("Connected · 3 Tools");
+    expect(text()).toContain("Connected · 1 Tool");
+    expect(text()).not.toContain("1 Tools");
+    expect(text()).toContain("Connected · 0 Tools");
+  });
 });
