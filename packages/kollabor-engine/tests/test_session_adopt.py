@@ -1079,6 +1079,9 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
             self.enabled[name] = False
             self.connected[name] = False
 
+        async def disconnect_mcp_server(self, name):
+            self.connected[name] = False
+
         async def reload_mcp_servers(self):
             self.reload_calls += 1
             if fail_attach and self.reload_calls == 1:
