@@ -317,8 +317,9 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] || selected.acp_adapter || selected.provider}</p></div>
-                <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.slice(1).join(" ") || "—"}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] === bullets ? bullets : selected.acp_command?.slice(1).join(" ") || "—"}</p></div>
                 </div>
+                <p className="text-xs text-muted-foreground">Command and arguments stay private. Edit to replace the complete command.</p>
                 <div>
                   <h3 className="mb-1 text-xs font-semibold">Environment Variables</h3>
                   {selected.env_keys?.length ? <div className="bg-input/30 flex min-w-0 max-w-full flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">

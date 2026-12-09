@@ -533,6 +533,12 @@ Each provider has unique configuration options. See [providers.md](../providers.
   environment variable names may be shown without their values. State snapshots
   and CLI summaries use the same safe endpoint label. Profile copies still
   preserve all stored runtime settings server-side.
+- The profile API treats ACP commands as write-only. `acp_command` is a single
+  masked marker for a configured command, including its arguments. Saving that
+  marker unchanged preserves the exact stored command; editing requires the
+  complete replacement executable and arguments. The web editor explains this
+  and disables Arguments until Command is replaced. Connection checks with a
+  saved profile reference resolve its command and environment on the engine.
 - When an endpoint contains hidden URL data, editing it displays the safe URL.
   Saving other fields without changing the endpoint preserves its stored value.
   Use the explicit replace control to remove hidden credentials/query/fragment.

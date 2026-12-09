@@ -107,6 +107,26 @@ Engine routes (same auth as `/profiles`):
 - `GET /jobs` -> `{"default": {"use", "fallback"}, "voice": {...}, "utility": {...}}`
 - `PUT /jobs` with any subset; 400 names the field when a Profile does not exist
 
+Web provider management (#2330, #2347) uses the existing `/profiles` routes.
+ACP `command` and `env` are write-only launch inputs. All profile responses
+return `acp_command: ["••••••••"]` when a command is configured, or `[]` otherwise;
+they never serialize any executable, option name, or argument value. The adapter
+label is a fixed known adapter label or "ACP adapter configured". Only environment
+variable names are returned. No argument parser decides which saved input is safe.
+
+An unchanged whole-command marker on update preserves the stored command exactly.
+To change it, supply the complete executable and argument list; partial masked
+edits are refused with 422. Creation requires a real command. Connection checks
+can resolve the marker using `profile_name` only for a saved ACP profile, merging
+saved environment values with explicit overrides without returning either.
+The web editor disables Arguments while the saved command marker is present and
+explains how to replace it. Reading and partially editing saved commands is cut
+from this lane because arbitrary launch syntax cannot identify private values.
+
+Direct-provider checks reuse a resolved saved key only for the same provider kind
+and endpoint. A changed kind or endpoint requires an explicitly supplied key.
+The Profiles table serializes rapid job-cell transitions against the latest state.
+
 Migration, once, at config load: when `kollabor.llm.jobs` is missing, build it from
 `kollabor.llm.default_loadout`, `plugins.model_fallback.loadout` and
 `kollabor.voice.responder_model`, write it, and delete those three keys. The file is backed up
@@ -164,8 +184,8 @@ draft PR, its own issue, tests red first.
    old keys, fallback plugin per job). Python only. Lands first; everything else needs it.
 2. **Web Providers and ACP profile API** (Settings area, Add Provider dialog, Profiles table;
    Loadouts, Model and Setup areas removed from the menu). The engine `/profiles` routes accept
-   ACP commands and environment values on create/update, and return command arguments with
-   credential and private-path values masked and environment variable names only.
+   ACP commands and environment values on create/update, and return only a whole-command
+   marker and environment variable names. Stored launch inputs remain private.
 3. **Terminal** (`/providers`, `/profiles`, `/setup` as Add Provider, labels, `/loadout` and
    `/ld` removed). `kollabor/panels`, `kollabor/commands`, `plugins/altview`.
 4. **Launch per member** (team and agent launch, web and terminal, hub).

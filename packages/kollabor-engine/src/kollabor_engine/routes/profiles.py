@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import hmac
 import logging
-import math
 import os
 import secrets
 import tempfile
@@ -256,7 +255,7 @@ def _folder_profile_manager(raw_workspace: str) -> ProfileManager:
 
 
 def _safe_acp_adapter(command: Any) -> Optional[str]:
-    """Return a known adapter or safe executable label, never raw arguments."""
+    """Return a fixed adapter label, never a saved executable or launch token."""
     if not isinstance(command, (list, tuple)) or not command:
         return None
 
@@ -264,6 +263,10 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
         "@agentclientprotocol/claude-agent-acp": "claude-agent-acp",
         "@agentclientprotocol/codex-acp": "codex-acp",
     }
+    executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1]
+    for label in known_packages.values():
+        if executable == label:
+            return label
     for part in command:
         if not isinstance(part, str):
             continue
@@ -271,232 +274,27 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
             if part == package or part.startswith(f"{package}@"):
                 return label
 
-    executable = command[0]
-    if not isinstance(executable, str) or not executable:
-        return None
-    basename = executable.replace(chr(92), "/").rsplit("/", 1)[-1]
-    safe_characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"
-    sensitive_words = ("token", "secret", "password", "credential", "apikey")
-    if (
-        not basename
-        or not all(character in safe_characters for character in basename)
-        or any(word in basename.lower() for word in sensitive_words)
-    ):
-        return "ACP adapter configured"
-    return basename
+    return "ACP adapter configured"
 
 
 _REDACTED_ACP_ARGUMENT = "••••••••"
-_ACP_SECRET_FLAGS = frozenset(
-    {"token", "api-key", "api-token", "password", "secret", "key"}
-)
-_ACP_PRIVATE_PATH_FLAGS = frozenset(
-    {
-        "config",
-        "config-dir",
-        "config-file",
-        "cwd",
-        "directory",
-        "home",
-        "path",
-        "prefix",
-        "workdir",
-        "workspace",
-    }
-)
-_ACP_MASKED_FLAGS = _ACP_SECRET_FLAGS | _ACP_PRIVATE_PATH_FLAGS
-_ACP_SAFE_VALUE_FLAGS = frozenset(
-    {
-        "approval-policy",
-        "effort",
-        "log-level",
-        "max-budget-usd",
-        "max-turns",
-        "mode",
-        "output-format",
-        "permission-mode",
-        "temperature",
-    }
-)
-_ACP_SAFE_ENUM_VALUES = {
-    "approval-policy": frozenset({"always", "auto", "never", "on-request"}),
-    "effort": frozenset({"low", "medium", "high", "xhigh"}),
-    "log-level": frozenset({"debug", "info", "warning", "error", "critical"}),
-    "mode": frozenset({"ask", "plan", "code", "agent", "auto"}),
-    "output-format": frozenset({"text", "json", "stream-json"}),
-    "permission-mode": frozenset(
-        {"default", "acceptedits", "bypasspermissions", "plan", "dontask"}
-    ),
-}
-_ACP_BOOLEAN_FLAGS = frozenset(
-    {"debug", "help", "no-color", "quiet", "verbose", "version"}
-)
-_ACP_SECRET_FLAG_TERMS = (
-    "token",
-    "key",
-    "password",
-    "secret",
-    "auth",
-    "credential",
-    "bearer",
-    "passwd",
-    "passphrase",
-    "pwd",
-)
-def _is_known_safe_acp_option_value(flag: str, value: str) -> bool:
-    """Expose only constrained enum or numeric values for known ACP options."""
-    normalized = value.strip().lower()
-    enum_values = _ACP_SAFE_ENUM_VALUES.get(flag)
-    if enum_values is not None:
-        return normalized in enum_values
-    if flag not in {"max-budget-usd", "max-turns", "temperature"}:
-        return False
-    if flag == "max-turns":
-        return normalized.isdecimal()
-    try:
-        number = float(normalized)
-    except ValueError:
-        return False
-    if not math.isfinite(number):
-        return False
-    if flag == "temperature":
-        return 0 <= number <= 2
-    return number >= 0
-
-
-def _is_masked_acp_flag(flag: str) -> bool:
-    return flag in _ACP_MASKED_FLAGS or any(
-        term in flag for term in _ACP_SECRET_FLAG_TERMS
-    )
 
 
 def _redacted_acp_command(command: Any) -> list[str]:
-    """Keep known-safe launch options visible and redact unknown argument values."""
-    if not isinstance(command, (list, tuple)):
-        return []
-
-    arguments = [str(argument) for argument in command]
-    if not arguments:
-        return []
-
-    redacted = [arguments[0]]
-    index = 1
-    while index < len(arguments):
-        argument = arguments[index]
-        if not argument.startswith("-"):
-            redacted.append(_REDACTED_ACP_ARGUMENT)
-            index += 1
-            continue
-
-        flag, separator, _value = argument.partition("=")
-        normalized_flag = (
-            flag.removeprefix("--").removeprefix("-").lower().replace("_", "-")
-        )
-        masked_flag = (
-            _is_masked_acp_flag(normalized_flag)
-            or normalized_flag not in _ACP_SAFE_VALUE_FLAGS
-        )
-        if separator:
-            redacted.append(
-                f"{flag}={_REDACTED_ACP_ARGUMENT}"
-                if masked_flag or not _is_known_safe_acp_option_value(normalized_flag, _value)
-                else argument
-            )
-            index += 1
-            continue
-
-        if any(character.isspace() or character == ":" for character in argument):
-            redacted.append(_REDACTED_ACP_ARGUMENT)
-            index += 1
-            continue
-
-        redacted.append(argument)
-        index += 1
-        if normalized_flag in _ACP_BOOLEAN_FLAGS:
-            continue
-        if index < len(arguments) and (
-            not arguments[index].startswith("-")
-            or masked_flag
-            or not _is_known_safe_acp_option_value(normalized_flag, arguments[index])
-        ):
-            value = arguments[index]
-            redacted.append(
-                _REDACTED_ACP_ARGUMENT
-                if masked_flag
-                or not _is_known_safe_acp_option_value(normalized_flag, value)
-                else value
-            )
-            index += 1
-
-    return redacted
+    """Expose only the presence of a command, never any saved launch token."""
+    return [_REDACTED_ACP_ARGUMENT] if isinstance(command, (list, tuple)) and command else []
 
 
 def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str]:
-    """Keep existing hidden values when an editor submits their mask marker."""
-    if not isinstance(existing, (list, tuple)):
-        return command
-    previous = list(existing)
-    previous_redacted = _redacted_acp_command(previous)
-    previous_flagged: set[int] = set()
-    values_by_flag: Dict[str, list[str]] = {}
-    for index, argument in enumerate(previous):
-        flag, separator, value = argument.partition("=")
-        normalized_flag = (
-            flag.removeprefix("--").removeprefix("-").lower().replace("_", "-")
+    """Preserve a whole saved command or accept a complete explicit replacement."""
+    if command == [_REDACTED_ACP_ARGUMENT] and isinstance(existing, (list, tuple)) and existing:
+        return list(existing)
+    if any(_REDACTED_ACP_ARGUMENT in argument for argument in command):
+        raise HTTPException(
+            status_code=422,
+            detail="Replace the command and all arguments, or keep the saved command unchanged.",
         )
-        if not argument.startswith("-"):
-            continue
-        if separator:
-            _redacted_flag, _redacted_separator, redacted_value = (
-                previous_redacted[index].partition("=")
-            )
-            if redacted_value == _REDACTED_ACP_ARGUMENT:
-                previous_flagged.add(index)
-                values_by_flag.setdefault(normalized_flag, []).append(value)
-        elif (
-            index + 1 < len(previous)
-            and previous_redacted[index + 1] == _REDACTED_ACP_ARGUMENT
-        ):
-            previous_flagged.add(index + 1)
-            values_by_flag.setdefault(normalized_flag, []).append(previous[index + 1])
-
-    restored = list(command)
-    current_flagged: set[int] = set()
-    for index, argument in enumerate(restored):
-        flag, separator, value = argument.partition("=")
-        normalized_flag = (
-            flag.removeprefix("--").removeprefix("-").lower().replace("_", "-")
-        )
-        if not argument.startswith("-"):
-            continue
-        hidden_values = values_by_flag.get(normalized_flag, [])
-        if separator and value == _REDACTED_ACP_ARGUMENT:
-            current_flagged.add(index)
-            if hidden_values:
-                restored[index] = f"{flag}={hidden_values.pop(0)}"
-        elif (
-            not separator
-            and index + 1 < len(restored)
-            and restored[index + 1] == _REDACTED_ACP_ARGUMENT
-        ):
-            current_flagged.add(index + 1)
-            if hidden_values:
-                restored[index + 1] = hidden_values.pop(0)
-
-    unflagged_values = [
-        argument
-        for index, argument in enumerate(previous)
-        if previous_redacted[index] == _REDACTED_ACP_ARGUMENT
-        and index not in previous_flagged
-    ]
-    for index, argument in enumerate(restored):
-        if (
-            argument == _REDACTED_ACP_ARGUMENT
-            and index not in current_flagged
-            and unflagged_values
-        ):
-            restored[index] = unflagged_values.pop(0)
-    return restored
+    return list(command)
 
 
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
@@ -573,6 +371,8 @@ def _validate_acp_request_fields(body: Any, provider: str, *, creating: bool) ->
             status_code=400,
             detail="command must be a non-empty list of non-empty strings",
         )
+    if creating and command:
+        _restore_masked_acp_arguments(command, None)
     if creating and provider.lower() == "acp" and not command:
         raise HTTPException(
             status_code=422,
@@ -740,8 +540,11 @@ async def check_provider(body: CreateProfileRequest):
     """Check an unsaved provider and return model ids when available."""
     provider = (body.provider or "").strip().lower()
     api_key = body.api_key
-    if not api_key and body.profile_name:
-        saved_profile = _get_profile_manager().get_profile(body.profile_name)
+    saved_profile = (
+        _get_profile_manager().get_profile(body.profile_name)
+        if body.profile_name else None
+    )
+    if not api_key and saved_profile is not None:
         requested_base_url = body.base_url.strip()
         saved_base_url = str(getattr(saved_profile, "base_url", "") or "").strip()
         default_base_url = {
@@ -765,14 +568,23 @@ async def check_provider(body: CreateProfileRequest):
             detail="This provider must be connected through its sign-in flow",
         )
     if provider == "acp":
-        command = list(body.command or [])
+        saved_acp = (
+            saved_profile
+            if saved_profile is not None and saved_profile.provider.lower() == "acp"
+            else None
+        )
+        command = _restore_masked_acp_arguments(
+            list(body.command or []), saved_acp.command if saved_acp else None
+        )
+        environment = dict(saved_acp.env or {}) if saved_acp else {}
+        environment.update(body.env)
         if not command or not command[0].strip():
             return {"success": False, "message": "Enter an ACP command.", "models": []}
         from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
 
         profile = ACPProfile.from_dict(body.name or "ACP check", {
             "command": command,
-            "env": body.env,
+            "env": environment,
         })
         runner = ACPRunner(
             profile,
