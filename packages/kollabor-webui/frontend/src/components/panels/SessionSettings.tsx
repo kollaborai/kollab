@@ -133,7 +133,7 @@ export function SessionSettings({
           Live settings for this session. They apply now and
           do not rewrite your saved profile.
         </p>
-        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-xl bg-white/[0.035] px-3.5 py-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-xl bg-foreground/[0.035] px-3.5 py-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <span className="text-muted-foreground">Session</span>
           <span className="break-all">{sessionLabel}</span>
           <span className="text-muted-foreground">Agent</span>
@@ -146,7 +146,7 @@ export function SessionSettings({
           <PathText path={workspace} />
         </div>
         {hub ? (
-          <div className="flex items-start justify-between gap-3 rounded-xl bg-white/[0.035] px-3.5 py-3">
+          <div className="flex items-start justify-between gap-3 rounded-xl bg-foreground/[0.035] px-3.5 py-3">
             <div className="flex min-w-0 flex-col gap-0.5">
               <label htmlFor="settings-hub" className="font-medium">Hub</label>
               <p className="text-muted-foreground text-xs">
@@ -179,7 +179,7 @@ export function SessionSettings({
           ) : (
             <div className="grid gap-2">
               <Input aria-label="Search profiles" value={profileSearch} onChange={(event) => setProfileSearch(event.target.value)} placeholder="Search profiles…" disabled={applyBusy} />
-              <div role="listbox" aria-label="Session profile" className="grid max-h-48 gap-px overflow-y-auto rounded-xl bg-white/[0.035] p-1">
+              <div role="listbox" aria-label="Session profile" className="grid max-h-48 gap-px overflow-y-auto rounded-xl bg-foreground/[0.035] p-1">
                 {profiles.filter((profile) => `${profile.name} ${profile.model || ""}`.toLowerCase().includes(profileSearch.toLowerCase())).map((profile) => <Button key={profile.name} type="button" role="option" aria-selected={editProfile === profile.name} variant="ghost" size="sm" disabled={applyBusy} onClick={() => setEditProfile(profile.name)} className={cn("justify-start whitespace-normal text-left", editProfile === profile.name && "bg-background shadow-sm")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
               </div>
             </div>
@@ -218,7 +218,7 @@ export function SessionSettings({
             className="text-[13px]"
           />
         </div>
-        <div className="rounded-xl bg-white/[0.035] px-3.5 py-3 text-xs">
+        <div className="rounded-xl bg-foreground/[0.035] px-3.5 py-3 text-xs">
           {settingsBusy ? (
             <span className="text-muted-foreground">
               Refreshing…
@@ -258,7 +258,7 @@ export function SessionSettings({
         </div>
         <VersionsSection api={api} />
       </div>
-      <footer className="bg-white/[0.025] flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
+      <footer className="bg-foreground/[0.025] flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
         {message ? (
           <p
             role="status"
