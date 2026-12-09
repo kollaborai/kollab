@@ -333,14 +333,24 @@
         "send and receive",
         "switch session and return",
         "reload and recreate browser profile",
-        "history error with cached messages"
+        "history error with cached messages",
+        "reply growing past the bottom of the chat",
+        "failed turn after an accepted message",
+        "engine failure reason appears once in the failed reply",
+        "send the daemon did not accept"
       ],
       "status": "partial",
       "suites": [
-        "remote-chat-lifecycle"
+        "remote-chat-lifecycle",
+        "chat-follow",
+        "failed-turn-label",
+        "failed-turn-error"
       ],
       "coverage": [
-        "tests/remote-chat-lifecycle-browser-acceptance.mjs"
+        "tests/remote-chat-lifecycle-browser-acceptance.mjs",
+        "tests/acceptance/chat-follow-2035.browser.mjs",
+        "tests/acceptance/failed-turn-label-2043.browser.mjs",
+        "tests/acceptance/failed-turn-error-2040.browser.mjs"
       ],
       "limitation": "The suite uses isolated synthetic services; live remote persistence and real service reconnect are not covered."
     },
@@ -560,6 +570,31 @@
         "tests/acceptance/composer-clear-1617.browser.mjs",
         "tests/acceptance/composer-touch-slot-1908.browser.mjs"
       ]
+    },
+    {
+      "name": "Records history pagination and refresh",
+      "controls": [
+        "Records tab",
+        "Search trajectory",
+        "Load Earlier",
+        "record detail expansion"
+      ],
+      "states": [
+        "initial 50-record page",
+        "cursor pagination",
+        "turn-completion refresh",
+        "overlapping page deduplication",
+        "successful tool output"
+      ],
+      "status": "automated",
+      "suites": [
+        "trajectory-records"
+      ],
+      "coverage": [
+        "tests/trajectory-view-2054-browser-acceptance.mjs",
+        "tests/trajectory-view-2054.test.tsx"
+      ],
+      "limitation": "The browser proof uses synthetic history and mocked APIs; live engine records are not covered."
     },
     {
       "name": "Settings and configuration panels",
