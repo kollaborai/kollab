@@ -2369,7 +2369,7 @@
       "src/components/shell/MenuHoverCard.tsx:244:9:HoverCardPrimitive.Content",
       "src/components/shell/MenuHoverCard.tsx:252:13:Icon",
       "src/components/shell/MenuHoverCard.tsx:256:15:Icon",
-      "src/components/shell/MobileDrawerHandles.tsx:90:5:button",
+      "src/components/shell/MobileDrawerHandles.tsx:131:5:button",
       "src/components/shell/ModelPicker.tsx:213:17:ChoiceLabel",
       "src/components/shell/ModelPicker.tsx:216:5:button",
       "src/components/shell/ModelPicker.tsx:238:7:PopoverTrigger",

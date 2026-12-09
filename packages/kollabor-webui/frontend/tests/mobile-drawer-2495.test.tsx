@@ -10,22 +10,40 @@ import { drawerShouldOpen, MobileDrawerHandles } from "@/components/shell/Mobile
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: Root;
+let sessionOpen: boolean;
 let onSessionOpenChange: ReturnType<typeof vi.fn>;
 
-function pointer(type: string, x: number, y = 100) {
+function renderHandles() {
+  root.render(<MobileDrawerHandles sessionOpen={sessionOpen} onSessionOpenChange={onSessionOpenChange} />);
+}
+
+function pointer(type: string, x: number, y = 100, pointerId = 1) {
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
-  Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } });
-  return event;
+  Object.defineProperties(event, { pointerId: { value: pointerId }, isPrimary: { value: true } });
+  return event as PointerEvent;
+}
+
+function click(detail = 1) {
+  return new MouseEvent("click", { bubbles: true, cancelable: true, detail });
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
+  sidebar.openMobile = false;
   sidebar.setOpenMobile.mockReset();
-  onSessionOpenChange = vi.fn();
+  sessionOpen = false;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root.render(<MobileDrawerHandles sessionOpen={false} onSessionOpenChange={onSessionOpenChange} />));
+  onSessionOpenChange = vi.fn((open: boolean) => {
+    sessionOpen = open;
+    renderHandles();
+  });
+  sidebar.setOpenMobile.mockImplementation((open: boolean) => {
+    sidebar.openMobile = open;
+    renderHandles();
+  });
+  act(renderHandles);
 });
 
 afterEach(() => {
@@ -35,29 +53,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("clears the animation marker after either drawer closes", () => {
-  const left = document.createElement("div");
-  left.dataset.testDrawer = "true";
-  left.dataset.sidebar = "sidebar";
-  left.dataset.mobile = "true";
-  const right = document.createElement("div");
-  right.dataset.testDrawer = "true";
-  right.dataset.sessionControlsSheet = "";
-  document.body.append(left, right);
-
-  sidebar.openMobile = true;
-  act(() => root.render(<MobileDrawerHandles sessionOpen={true} onSessionOpenChange={onSessionOpenChange} />));
-  left.dataset.kollabDrawerHandled = "true";
-  right.dataset.kollabDrawerHandled = "true";
-
-  sidebar.openMobile = false;
-  act(() => root.render(<MobileDrawerHandles sessionOpen={false} onSessionOpenChange={onSessionOpenChange} />));
-  expect(left.hasAttribute("data-kollab-drawer-handled")).toBe(false);
-  expect(right.hasAttribute("data-kollab-drawer-handled")).toBe(false);
-});
-
-it("uses the threshold, cancellation, and total travel when deciding to open", () => {
-  expect(drawerShouldOpen(0, 288)).toBe(true);
+it("uses the distance threshold, drag slop, and cancellation when deciding to open", () => {
+  expect(drawerShouldOpen(0, 288)).toBe(false);
   expect(drawerShouldOpen(30, 288)).toBe(false);
   expect(drawerShouldOpen(72, 288)).toBe(true);
   expect(drawerShouldOpen(200, 288, true)).toBe(false);
@@ -68,6 +65,8 @@ describe.each([
   { label: "Agents", side: "left", start: 20, finish: 120, selector: '[data-sidebar="sidebar"][data-mobile="true"]' },
   { label: "Session", side: "right", start: 370, finish: 270, selector: "[data-session-controls-sheet]" },
 ] as const)("$side drawer handle", ({ label, side, start, finish, selector }) => {
+  const openDrawer = () => side === "left" ? sidebar.setOpenMobile : onSessionOpenChange;
+
   function drawer() {
     const el = document.createElement("div");
     el.dataset.testDrawer = "true";
@@ -77,41 +76,78 @@ describe.each([
     document.body.appendChild(el);
     return el;
   }
-  function begin() {
-    const handle = host.querySelector<HTMLButtonElement>(`[aria-label="Open ${label}"]`)!;
-    act(() => handle.dispatchEvent(pointer("pointerdown", start)));
-    expect(side === "left" ? sidebar.setOpenMobile : onSessionOpenChange).toHaveBeenCalledWith(true);
-    return handle;
+
+  function handle() {
+    return host.querySelector<HTMLButtonElement>(`[aria-label="Open ${label}"]`)!;
   }
 
-  it("opens on a pull and keeps the entry animation suppressed after settling", () => {
+  function begin() {
+    act(() => handle().dispatchEvent(pointer("pointerdown", start)));
+  }
+
+  it("opens on a tap only after the visible handle is clicked", () => {
+    const button = handle();
+    const path = button.querySelector("path")!;
+    expect(button.className).toContain("pointer-events-none");
+    expect(path.className.baseVal).toContain("pointer-events-auto");
+
+    begin();
+    expect(openDrawer()).not.toHaveBeenCalled();
+    act(() => window.dispatchEvent(pointer("pointerup", start)));
+    expect(openDrawer()).not.toHaveBeenCalled();
+    act(() => button.dispatchEvent(click()));
+    expect(openDrawer()).toHaveBeenCalledWith(true);
+  });
+
+  it("opens on a directional horizontal pull and suppresses the repeated entry animation", () => {
     const sheet = drawer();
     expect(document.querySelector(selector)).toBe(sheet);
     begin();
+    expect(openDrawer()).not.toHaveBeenCalled();
     act(() => window.dispatchEvent(pointer("pointermove", finish)));
+    expect(openDrawer()).toHaveBeenCalledWith(true);
     expect(document.documentElement.style.getPropertyValue("--kollab-drawer-distance")).toBe("100px");
     act(() => window.dispatchEvent(pointer("pointerup", finish)));
     expect(document.documentElement.dataset.kollabDrawerDrag).toBe(`${side}-open`);
     expect(sheet.dataset.kollabDrawerHandled).toBe("true");
     act(() => vi.advanceTimersByTime(220));
     expect(document.documentElement.dataset.kollabDrawerDrag).toBeUndefined();
-    expect(document.querySelector(selector)?.getAttribute("data-kollab-drawer-handled")).toBe("true");
-    expect(side === "left" ? sidebar.setOpenMobile : onSessionOpenChange).not.toHaveBeenCalledWith(false);
+    expect(sheet.getAttribute("data-kollab-drawer-handled")).toBe("true");
+    expect(openDrawer()).not.toHaveBeenCalledWith(false);
   });
 
-  it("opens on a tap and returns a short pull to the edge", () => {
-    drawer();
+  it("does not open or prevent a vertical scroll", () => {
     begin();
-    act(() => window.dispatchEvent(pointer("pointerup", start)));
-    expect(document.documentElement.dataset.kollabDrawerDrag).toBe(`${side}-open`);
-    act(() => vi.advanceTimersByTime(220));
+    const move = pointer("pointermove", start, 124);
+    act(() => window.dispatchEvent(move));
+    expect(openDrawer()).not.toHaveBeenCalled();
+    expect(move.defaultPrevented).toBe(false);
+    expect(document.documentElement.dataset.kollabDrawerDrag).toBeUndefined();
+    act(() => window.dispatchEvent(pointer("pointerup", start, 124)));
+  });
+
+  it("ignores other pointers and rejects a pull toward the opposite edge", () => {
+    begin();
+    act(() => window.dispatchEvent(pointer("pointermove", finish, 100, 2)));
+    expect(openDrawer()).not.toHaveBeenCalled();
+    const opposite = side === "left" ? start - 40 : start + 40;
+    const move = pointer("pointermove", opposite);
+    act(() => window.dispatchEvent(move));
+    expect(openDrawer()).not.toHaveBeenCalled();
+    expect(move.defaultPrevented).toBe(false);
+    expect(document.documentElement.dataset.kollabDrawerDrag).toBeUndefined();
+  });
+
+  it("returns a short horizontal pull to the edge", () => {
+    drawer();
     begin();
     const short = side === "left" ? start + 20 : start - 20;
     act(() => window.dispatchEvent(pointer("pointermove", short)));
+    expect(openDrawer()).toHaveBeenCalledWith(true);
     act(() => window.dispatchEvent(pointer("pointerup", short)));
     expect(document.documentElement.dataset.kollabDrawerDrag).toBe(`${side}-closed`);
     act(() => vi.advanceTimersByTime(220));
-    expect(side === "left" ? sidebar.setOpenMobile : onSessionOpenChange).toHaveBeenLastCalledWith(false);
+    expect(openDrawer()).toHaveBeenLastCalledWith(false);
   });
 
   it("closes after a cancelled pull", () => {
@@ -121,6 +157,48 @@ describe.each([
     act(() => window.dispatchEvent(pointer("pointercancel", finish)));
     expect(document.documentElement.dataset.kollabDrawerDrag).toBe(`${side}-closed`);
     act(() => vi.advanceTimersByTime(220));
-    expect(side === "left" ? sidebar.setOpenMobile : onSessionOpenChange).toHaveBeenLastCalledWith(false);
+    expect(openDrawer()).toHaveBeenLastCalledWith(false);
   });
+
+  it("cancels its close timer when the header closes and reopens the drawer", () => {
+    drawer();
+    begin();
+    act(() => window.dispatchEvent(pointer("pointermove", finish)));
+    act(() => window.dispatchEvent(pointer("pointerup", finish)));
+
+    act(() => openDrawer()(false));
+    act(() => openDrawer()(true));
+    act(() => vi.advanceTimersByTime(220));
+
+    expect(openDrawer().mock.calls.filter(([open]) => open === false)).toHaveLength(1);
+    expect(openDrawer()).toHaveBeenLastCalledWith(true);
+    expect(document.documentElement.dataset.kollabDrawerDrag).toBeUndefined();
+  });
+});
+
+it("clears each drawer animation marker after its panel closes", () => {
+  const left = document.createElement("div");
+  left.dataset.testDrawer = "true";
+  left.dataset.sidebar = "sidebar";
+  left.dataset.mobile = "true";
+  const right = document.createElement("div");
+  right.dataset.testDrawer = "true";
+  right.dataset.sessionControlsSheet = "";
+  document.body.append(left, right);
+
+  act(() => {
+    sidebar.openMobile = true;
+    sessionOpen = true;
+    renderHandles();
+  });
+  left.dataset.kollabDrawerHandled = "true";
+  right.dataset.kollabDrawerHandled = "true";
+
+  act(() => {
+    sidebar.openMobile = false;
+    sessionOpen = false;
+    renderHandles();
+  });
+  expect(left.hasAttribute("data-kollab-drawer-handled")).toBe(false);
+  expect(right.hasAttribute("data-kollab-drawer-handled")).toBe(false);
 });
