@@ -150,6 +150,7 @@ def script_story(
                                       reduced_motion="reduce", record_video_dir=str(video_dir),
                                       record_video_size={"width": 1280, "height": 800})
         context.add_init_script(
+            "if (location.origin !== 'null') window.localStorage.setItem('kollab.session-panel', 'closed');"
             "if (location.origin !== 'null') window.localStorage.setItem("
             "'kollab.setup-guide.v1', JSON.stringify({step: 'done', dismissed: true}));"
             "if (location.origin !== 'null') window.localStorage.setItem("
@@ -201,14 +202,12 @@ def script_story(
             raise TimeoutError(
                 "agents did not all come online and settle before the story prompt"
             )
-        # A targeted operator message starts the same real story without
-        # broadcasting the prompt into every participant's captured thread.
+        # Submit the prompt in the real composer so the video shows the user action.
         check_text(page, deny_pattern())
         story_started = time.monotonic() - video_started
-        subprocess.run(
-            [sys.executable, str(repo_root / "main.py"), "--hub", "msg", "koordinator", STORY],
-            cwd=repo, env=cli_env, capture_output=True, text=True, timeout=30, check=True,
-        )
+        composer = page.get_by_role("textbox", name="Message input")
+        composer.fill(STORY)
+        composer.press("Enter")
         status_url = f"http://127.0.0.1:{llm_port}/status"
         import urllib.request
         deadline = time.monotonic() + 240
