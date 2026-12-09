@@ -107,6 +107,30 @@ def dismiss_notices(page: Page) -> None:
         visible[0].click(timeout=10000)
 
 
+WORKSPACE_VIEWS = (("code", "shot-code-dark"), ("git", "shot-git-dark"), ("terminal", "shot-terminal-dark"))
+
+
+def show_workspace_view(page: Page, tab: str) -> None:
+    """Open the Code Editor on checkout.py, the Git view, or a terminal that ran the tests."""
+    page.get_by_test_id(f"{tab}-tab").click(timeout=20000)
+    page.wait_for_timeout(1500)
+    if tab == "code":
+        page.keyboard.press("Meta+p")
+        dialog = page.get_by_role("dialog", name="Quick open")
+        search = dialog.get_by_role("textbox", name="Search files")
+        search.fill("checkout.py")
+        file = dialog.get_by_role("button", name=re.compile(r"checkout\.py"))
+        file.first.click(timeout=20000)
+        page.wait_for_timeout(800)
+    elif tab == "terminal":
+        if not page.get_by_role("tab", name=re.compile(r"^Terminal 1")).count():
+            new_terminal = page.get_by_role("button", name="New terminal", exact=True)
+            if not new_terminal.count():
+                raise RuntimeError("terminal view cannot open a terminal")
+            new_terminal.last.click()
+        page.get_by_text(re.compile(r"Ran 5 tests")).first.wait_for(state="visible", timeout=20000)
+
+
 def capture(out: Path, port: int) -> None:
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -204,25 +228,8 @@ def capture(out: Path, port: int) -> None:
 
         # Show the workspace tools with the expanded session controls visible.
         page.get_by_role("button", name=re.compile(r"^Koordinator(?:\s|$)", re.I)).first.click(timeout=20000)
-        for tab, stem in (("code", "shot-code-dark"), ("git", "shot-git-dark"),
-                          ("terminal", "shot-terminal-dark")):
-            page.get_by_test_id(f"{tab}-tab").click(timeout=20000)
-            page.wait_for_timeout(1500)
-            if tab == "code":
-                page.keyboard.press("Meta+p")
-                dialog = page.get_by_role("dialog", name="Quick open")
-                search = dialog.get_by_role("textbox", name="Search files")
-                search.fill("checkout.py")
-                file = dialog.get_by_role("button", name=re.compile(r"checkout\.py"))
-                file.first.click(timeout=20000)
-                page.wait_for_timeout(800)
-            elif tab == "terminal":
-                if not page.get_by_role("tab", name=re.compile(r"^Terminal 1")).count():
-                    new_terminal = page.get_by_role("button", name="New terminal", exact=True)
-                    if not new_terminal.count():
-                        raise RuntimeError("terminal view cannot open a terminal")
-                    new_terminal.last.click()
-                page.get_by_text(re.compile(r"Ran 5 tests")).first.wait_for(state="visible", timeout=20000)
+        for tab, stem in WORKSPACE_VIEWS:
+            show_workspace_view(page, tab)
             dismiss_notices(page)
             save(page, output / f"{stem}.png", deny)
         context.close()

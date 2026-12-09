@@ -19,6 +19,8 @@ from pathlib import Path
 FORBIDDEN_PORTS = {7433, 7434, 8080, 5173, 3113, 3333, 5291, 7461, 8091}
 DEMO_WORKSPACE = "shop"
 STORY = f"The checkout test in {DEMO_WORKSPACE} is failing. Fix it and have a second agent review the diff."
+LEAD_IN = 1.0  # seconds of quiet chat the video keeps before the prompt is typed
+TYPE_DELAY_MS = 28  # per key, so the prompt takes about three seconds to type
 DEMO_FILES = {
     "shop/cart.py": '''"""A tiny shopping cart."""
 
@@ -142,7 +144,7 @@ def script_story(
     repo_root: Path, repo: Path, cli_env: dict[str, str], video_dir: Path, out: Path,
 ) -> None:
     from playwright.sync_api import sync_playwright
-    from capture import check_text, deny_pattern
+    from capture import WORKSPACE_VIEWS, check_text, deny_pattern, show_workspace_view
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -203,13 +205,8 @@ def script_story(
             raise TimeoutError(
                 "agents did not all come online and settle before the story prompt"
             )
-        # Submit the prompt in the real composer so the video shows the user action.
-        # Startup notices precede the story and would crowd the recording.
         check_text(page, deny_pattern())
-        story_started = time.monotonic() - video_started
-        composer = page.get_by_role("textbox", name="Message input")
-        composer.fill(STORY)
-        composer.press("Enter")
+        story_started = type_story(page, page.get_by_role("textbox", name="Message input"), video_started)
         status_url = f"http://127.0.0.1:{llm_port}/status"
         import urllib.request
         deadline = time.monotonic() + 240
@@ -243,6 +240,14 @@ def script_story(
                 if request_cards.count() < 2:
                     raise RuntimeError("Koordinator chat is missing the scripted Lapis request card")
                 check_text(page, deny_pattern())
+                page.wait_for_timeout(1500)
+                # Show the fixed file, its diff and the passing tests, as the stills do.
+                page.get_by_role("button", name="Show Session Panel").first.click(timeout=20000)
+                page.wait_for_timeout(800)
+                for tab, _ in WORKSPACE_VIEWS:
+                    show_workspace_view(page, tab)
+                    check_text(page, deny_pattern())
+                    page.wait_for_timeout(1800)
                 video = page.video
                 context.close()
                 browser.close()
@@ -255,6 +260,22 @@ def script_story(
     raise TimeoutError("scripted ACP story did not reach its completed stage")
 
 
+def type_story(page, composer, video_started: float) -> float:
+    """Hold a quiet chat for the lead-in, then type and send the prompt.
+
+    Returns when the story starts, in seconds since recording began."""
+    # Startup notices are hidden from page load (script_story); hold the quiet
+    # chat for longer than the lead-in the encoder keeps.
+    page.wait_for_timeout(int((LEAD_IN + 0.5) * 1000))
+    story_started = time.monotonic() - video_started
+    # Type in the real composer so the video shows the user action.
+    composer.click()
+    composer.press_sequentially(STORY, delay=TYPE_DELAY_MS)
+    page.wait_for_timeout(500)
+    composer.press("Enter")
+    return story_started
+
+
 def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tuple[float, float]] | None = None) -> None:
     """Encode the recorded demo as browser-compatible video and a matching poster."""
     import io
@@ -263,7 +284,7 @@ def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tupl
     if not raw.is_file() or raw.stat().st_size == 0:
         raise RuntimeError("story recording is missing or empty")
     # Avoid recording boot/login screens. Keep the actual story at real speed.
-    offset = max(0, start - 1)
+    offset = max(0, start - LEAD_IN)
     common = ["ffmpeg", "-v", "error", "-y", "-ss", f"{offset:.3f}", "-i", str(raw), "-an"]
     intervals = [(max(0, lo - offset), max(0, hi - offset)) for lo, hi in (raw_frames or []) if hi > offset]
     # Inspect the recording itself as well as the DOM: some tool text is painted
