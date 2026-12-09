@@ -145,7 +145,7 @@ describe("Agent Settings MCP Servers and Plugins tabs (#2129)", () => {
     await render(api);
     expect(text()).toContain(NOTE);
     await render(api, session("session-a"), "plugins");
-    expect(text().trim()).toBe(NOTE);
+    expect(text("Plugins").trim()).toBe(NOTE);
     expect(api.getSessionMcp).toHaveBeenCalledTimes(1);
   });
 
