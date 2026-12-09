@@ -142,10 +142,16 @@ def show_workspace_view(page: Page, tab: str) -> None:
     # The folded rail and the docked panel both carry these buttons, and which one is
     # shown depends on the current view; either opens the same view.
     page.locator(f'[data-testid="{tab}-tab"]:visible').first.click(timeout=20000)
-    page.wait_for_timeout(1500)
     if tab == "code":
+        # Open the file as soon as the editor view is drawn, so the video holds no empty editor.
+        page.get_by_text("select a file to open").or_(page.locator(".monaco-editor")).first.wait_for(
+            state="visible", timeout=20000
+        )
+        page.wait_for_timeout(400)
         open_in_editor(page, "checkout.py", r"COUPONS")
-    elif tab == "terminal":
+        return
+    page.wait_for_timeout(1500)
+    if tab == "terminal":
         if not page.get_by_role("tab", name=re.compile(r"^Terminal 1")).count():
             new_terminal = page.get_by_role("button", name="New terminal", exact=True)
             if not new_terminal.count():
