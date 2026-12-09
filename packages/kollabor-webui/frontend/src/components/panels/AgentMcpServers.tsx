@@ -71,7 +71,7 @@ export function AgentMcpServers({ api, sessionId }: { api: EngineApi; sessionId:
                       <span className="min-w-0 break-words">{name}</span>
                       <span className="text-muted-foreground shrink-0">
                         {server.status === "connected"
-                          ? <>Connected <span className="ml-2">{server.tool_count}</span></>
+                          ? `Connected · ${server.tool_count} ${server.tool_count === 1 ? "Tool" : "Tools"}`
                           : "Not Connected"}
                       </span>
                     </div>
