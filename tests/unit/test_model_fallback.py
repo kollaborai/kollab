@@ -201,7 +201,8 @@ async def test_voice_failure_uses_voice_job_fallback(monkeypatch):
 
     notices = [event for event in tap.get_snapshot() if event["type"] == "model_fallback"]
     assert len(notices) == 1
-    assert "/llm codex-loadout" in notices[0]["message"]
+    assert 'PUT /jobs request ({"voice": {"use": "codex-loadout"}})' in notices[0]["message"]
+    assert "/llm" not in notices[0]["message"]
     assert "same model" not in notices[0]["message"]
     assert _Loadouts.activated == []
 
