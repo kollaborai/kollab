@@ -316,4 +316,4 @@ def test_profiles_panel_explains_the_utility_job():
     asyncio.run(view.on_enter(renderer))
     asyncio.run(view.render_frame(0.1))
     rendered = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", "\n".join(renderer.writes))
-    assert "Utility job runs conversation compaction summaries" in rendered
+    assert "Utility runs compaction summaries and session titles" in rendered

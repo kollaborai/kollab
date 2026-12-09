@@ -18,7 +18,7 @@ _JOBS = (
     ("3", "utility", "Utility"),
 )
 
-_UTILITY_NOTE = "  Utility job runs conversation compaction summaries; when unset, it uses the Default Profile."
+_UTILITY_NOTE = "  Utility runs compaction summaries and session titles; when unset, it uses Default."
 
 
 class ProfilesAltView(AltView):
