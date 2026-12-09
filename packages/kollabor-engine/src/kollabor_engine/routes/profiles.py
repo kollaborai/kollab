@@ -304,7 +304,18 @@ _ACP_PRIVATE_PATH_FLAGS = frozenset(
     }
 )
 _ACP_MASKED_FLAGS = _ACP_SECRET_FLAGS | _ACP_PRIVATE_PATH_FLAGS
-_ACP_SECRET_FLAG_TERMS = ("token", "key", "password", "secret")
+_ACP_SECRET_FLAG_TERMS = (
+    "token",
+    "key",
+    "password",
+    "secret",
+    "auth",
+    "credential",
+    "bearer",
+    "passwd",
+    "passphrase",
+    "pwd",
+)
 _ACP_KEY_PREFIXES = (
     "sk-",
     "aiza",
