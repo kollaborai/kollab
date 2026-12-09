@@ -83,6 +83,7 @@ class LoadoutCommandHandler(BaseCommandHandler):
                 SubcommandInfo("", "", "Open the Profiles picker"),
                 SubcommandInfo("new", "", "Create a Profile"),
                 SubcommandInfo("default <name>", "", "Set the Default job Profile"),
+                SubcommandInfo("voice <name>", "", "Set the Voice job Profile"),
                 SubcommandInfo(
                     "fallback <name|off>", "", "Set the Default fallback Profile"
                 ),
@@ -99,7 +100,9 @@ class LoadoutCommandHandler(BaseCommandHandler):
         if args[0].lower() == "new":
             return await self._open_new()
         if args[0].lower() == "default":
-            return await self._set_default(" ".join(args[1:]))
+            return await self._set_job_profile("default", " ".join(args[1:]))
+        if args[0].lower() == "voice":
+            return await self._set_job_profile("voice", " ".join(args[1:]))
         if args[0].lower() == "fallback":
             return await self._fallback(" ".join(args[1:]).strip())
         return await self._activate_by_name(" ".join(args))
@@ -339,10 +342,11 @@ class LoadoutCommandHandler(BaseCommandHandler):
 
     # -- direct activation (no UI) ----------------------------------------
 
-    async def _set_default(self, query: str) -> CommandResult:
-        """Set the Default job's Profile in the shared jobs block."""
+    async def _set_job_profile(self, job: str, query: str) -> CommandResult:
+        """Set a job's Profile in the shared jobs block."""
         from kollabor_ai.jobs import get_jobs, set_job
 
+        label = job.title()
         manager = self._get_manager()
         if manager is None:
             return CommandResult(False, "Profile manager unavailable.", "error")
@@ -350,12 +354,12 @@ class LoadoutCommandHandler(BaseCommandHandler):
             loadouts = manager.list_loadouts()
             if not loadouts:
                 return CommandResult(False, "No Profiles available.", "error")
-            current = get_jobs(self.config_manager)["default"].use
-            lines = ["Choose a Profile for the Default job:"]
+            current = get_jobs(self.config_manager)[job].use
+            lines = [f"Choose a Profile for the {label} job:"]
             for loadout in loadouts:
                 marker = " (current)" if loadout.name == current else ""
                 lines.append(f"  {loadout.name}{marker}")
-            lines.append("Use: /profiles default <name>")
+            lines.append(f"Use: /profiles {job} <name>")
             return CommandResult(True, "\n".join(lines), "info")
         profile, suggestions = manager.resolve(query)
         if profile is None:
@@ -363,13 +367,20 @@ class LoadoutCommandHandler(BaseCommandHandler):
             if suggestions:
                 message += "\n  did you mean:\n    " + "\n    ".join(suggestions)
             return CommandResult(False, message, "error")
+        if job == "voice":
+            try:
+                from kollabor.panels.profiles import ensure_voice_direct_connection
+
+                ensure_voice_direct_connection(
+                    profile.provider_profile or profile.name, self.profile_manager
+                )
+            except ValueError as exc:
+                return CommandResult(False, str(exc), "error")
         try:
-            set_job(self.config_manager, "default", use=profile.name, level="global")
+            set_job(self.config_manager, job, use=profile.name, level="global")
         except RuntimeError:
-            return CommandResult(
-                False, "Could not save the Default job Profile.", "error"
-            )
-        return CommandResult(True, f"Default: {profile.name}.", "success")
+            return CommandResult(False, f"Could not save the {label} job Profile.", "error")
+        return CommandResult(True, f"{label}: {profile.name}.", "success")
 
     async def _activate_by_name(self, query: str) -> CommandResult:
         manager = self._get_manager()

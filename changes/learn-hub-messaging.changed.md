@@ -1,0 +1,1 @@
+- Refresh the Hub Messaging Learn image to match the current web interface (#2305).

@@ -6,7 +6,7 @@ Run from the Kollab checkout with its Python environment active:
 python scripts/readme_shots/run.py --out <directory> [--work <empty-directory>] [--keep]
 ```
 
-The command builds the frontend into an isolated work directory, starts the local scripted model, engine, WebUI, and four demo agents, plays the checkout-fix story, captures the five views, converts them to WebP when a supported converter is available, scans the page text and output bytes for private strings, and tears down processes tied to the scratch HOME. It starts the story with a targeted Hub operator message to the coordinator, so the prompt is not broadcast into every participant's conversation. `--work` must be empty. The default scratch directory is created under `~/.rv`; `--keep` retains it for diagnosis. No login or network model service is used. A child-only startup shim redirects OS-home and shared Hub socket-root lookups into scratch because those machine-wide discovery paths bypass `HOME`.
+The command builds the frontend into an isolated work directory, starts the local scripted model, engine, WebUI, and four demo agents, plays the checkout-fix story, captures eight views and records the session as MP4, WebM and a WebP poster, converts the stills to WebP when a supported converter is available, scans the page text and output bytes for private strings, and tears down processes tied to the scratch HOME. It submits the story in the coordinator chat composer and automatically cuts detected transient raw tool-markup intervals from the recorded video. The desktop capture shows the expanded session controls and workspace views. `--work` must be empty. The default scratch directory is created under `~/.rv`; `--keep` retains it for diagnosis. No login or network model service is used. A child-only startup shim redirects OS-home and shared Hub socket-root lookups into scratch because those machine-wide discovery paths bypass `HOME`.
 
 `README_SHOTS_CHROMIUM_ARGS` replaces the default Chromium arguments. On macOS the default enables Metal-backed WebGL for agent gems. `README_SHOTS_DENY` adds a regular expression to the runtime-derived privacy gate. The gate also rejects user/home paths, private IPv4 ranges, the current login name, and the current host name.
 
@@ -17,10 +17,12 @@ Output files:
 - `shot-apps-dark.webp`: the Apps panel.
 - `shot-mobile-dark.webp`: the narrow mobile view at 1170 by 2532 pixels.
 - `shot-roster-dark.webp`: the agent roster/sidebar view.
+- `shot-code-dark.webp`, `shot-git-dark.webp`, `shot-terminal-dark.webp`: workspace views with expanded session controls.
+- `app-demo.mp4`, `app-demo.webm`, `app-demo-poster.webp`: the recorded scripted session and poster.
 - `png/`: full-resolution PNG capture sources.
 - `manifest.json`: output filenames, pixel dimensions, byte sizes, Kollab version, and source commit.
 
-If Pillow is unavailable, the runner uses `cwebp` when installed; with neither converter it retains PNG deliverables and records those filenames in the manifest. Scratch config disables update checks to keep update notices out of the captures. The roster shot is a narrow sidebar crop. The scripted ACP harnesses are stand-ins: their tool cards and the checkout edit are real local runtime events, while their reasoning text is deterministic demo content. Reduced-motion emulation is enabled for gem blink handling because the UI does not expose a stable blink-state hook.
+Video encoding requires FFmpeg with VP9 and H.264 encoders and Pillow for the poster. Scratch config disables update checks to keep update notices out of the captures. The roster shot is a narrow sidebar crop. The scripted ACP harnesses are stand-ins: their tool cards and the checkout edit are real local runtime events, while their reasoning text is deterministic demo content. Reduced-motion emulation is enabled for gem blink handling because the UI does not expose a stable blink-state hook.
 
 ## Known blemishes
 

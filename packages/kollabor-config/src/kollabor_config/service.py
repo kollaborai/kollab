@@ -99,7 +99,7 @@ class ConfigService:
                 # from other config files are not copied into this file.
                 if not self.config_loader.save_merged_config(
                     {"_config_version": complete_config.get("_config_version", 1)},
-                    path=self.config_manager.config_path,
+                    save_path=self.config_manager.config_path,
                 ):
                     self._config_error = self.config_loader.config_load_error or (
                         "The configuration could not be saved. Check permissions and retry."

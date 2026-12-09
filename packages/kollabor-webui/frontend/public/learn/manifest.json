@@ -154,21 +154,27 @@
     },
     "hub-messaging": {
       "source_files": {
-        "packages/kollabor-webui/frontend/src/styles.css": "d498155d5b880f1851cecf7e98290e4bcfd0aa097a3ab3e1be62ad702362a364",
-        "packages/kollabor-webui/frontend/src/api.ts": "ee2eac2f50c47291f8fbf78572153e1d9baa99815d065c189a7c60a40460f8ba",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
-        "packages/kollabor-webui/frontend/src/chat-runtime.tsx": "e0a15645de7b8361ad011f25285cb71432f6a49fdd829f9f3a0939c60ceb89aa",
-        "packages/kollabor-webui/frontend/src/hub-notes.ts": "6d5e704e63bfe2954cb6df854bb3c1182359deb4891586d9ecd90a7db57b3ec5"
+        "packages/kollabor-webui/frontend/src/styles.css": "fb0e3f266ca8d695b935e7952cce41c7356e7d7b0f9143714cf15eed7110e154",
+        "packages/kollabor-webui/frontend/src/api.ts": "0c4e3ca2ffd514b5a6a4386f3095516fe35e787b128e9ff38a40702f7a5517c4",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "9cbbd709b6637f3fbd10ac4577572b2afc55d25a1230366863fdf19ab0012c9a",
+        "packages/kollabor-webui/frontend/src/chat-runtime.tsx": "c2fbb15ed840092f39002b0a9121791a7dac7b89422839402e9ca6faa7f2c8b2",
+        "packages/kollabor-webui/frontend/src/hub-notes.ts": "6d5e704e63bfe2954cb6df854bb3c1182359deb4891586d9ecd90a7db57b3ec5",
+        "packages/kollabor-webui/frontend/src/components/gems/gem-engine.ts": "fcf3710ac740d8ade6fcdbb86ccaf099505c5eefc53eafdb62eecde8252d5473",
+        "packages/kollabor-webui/frontend/src/components/gems/gem-face.ts": "2bf6e56f767a436ba5ede6c980ad3b302346201df3738b4abfa74113eb70b433",
+        "packages/kollabor-webui/frontend/src/components/gems/gem-hats.ts": "ba1717701e2fe83b760528090cfbb348f841ded9e23792f0740637e3c4edb321",
+        "packages/kollabor-webui/frontend/src/components/gems/gem-props.ts": "5e855bc02a0b935c74085cc6db0ff54606780b3925e465e8efec9fa86efc4719",
+        "packages/kollabor-webui/frontend/src/components/gems/gem-routines.ts": "f1ea3ea36b68d687a1fb1881c2cdc7d15e258caca2b98e47dfbeaba1d51f69e2",
+        "packages/kollabor-webui/frontend/src/components/gems/routines/kit.ts": "3c5424f4e29e99961f81d6bba5a166bb3d1745e17754546a32b48b224d93da45"
       },
-      "recipe_sha256": "9547052c643872ab7577630c274ab6811a8c033e40c0c25ba63b7b7a2c95934b",
+      "recipe_sha256": "41ad268bd64530f334666e8a873ea1e9af015310ecae8a52070ac47a56777e95",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 6112,
-          "sha256": "04935da1d4b8e4df8abee262ebfa3822077853c029e50b24e040b1ea82966b39"
+          "bytes": 6166,
+          "sha256": "1d8861a3ad637b54fb81b945b2517cc96334fe63b90ab3da574a6fa27ceec963"
         }
       },
-      "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
+      "source_sha": "210ecbb51d16f18d07a0c478e25674bc16acb19f"
     },
     "voice": {
       "source_files": {
