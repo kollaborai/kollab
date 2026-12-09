@@ -1049,6 +1049,7 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
     class MCPState:
         def __init__(self):
             self.enabled = {"server-a": True, "server-b": False}
+            self.session_enabled = {}
             self.connected = {"server-a": True, "server-b": False}
             self.reload_calls = 0
 
@@ -1073,20 +1074,28 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
             return {"found": True, "enabled": self.enabled[name]}
 
         async def enable_mcp_server(self, name, *, persist=True):
-            self.enabled[name] = True
+            if persist:
+                self.enabled[name] = True
+            else:
+                self.session_enabled[name] = True
 
         async def disable_mcp_server(self, name):
             self.enabled[name] = False
             self.connected[name] = False
+            self.session_enabled[name] = False
 
         async def disconnect_mcp_server(self, name):
             self.connected[name] = False
+            self.session_enabled[name] = False
 
         async def reload_mcp_servers(self):
             self.reload_calls += 1
             if fail_attach and self.reload_calls == 1:
                 raise RuntimeError("simulated attach reload failure")
-            self.connected = dict(self.enabled)
+            self.connected = {
+                name: self.session_enabled.get(name, enabled)
+                for name, enabled in self.enabled.items()
+            }
             return {}
 
     state = MCPState()
@@ -1117,7 +1126,7 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
                 f"/sessions/{session.session_id}/mcp/server-a/disconnect"
             )
             assert disconnected.status_code == 200, disconnected.text
-            assert state.enabled["server-a"] is False
+            assert state.enabled["server-a"] is True
 
             response = await client.post(
                 "/sessions",
@@ -1126,8 +1135,10 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
             )
 
     assert response.status_code == (503 if fail_attach else 200), response.text
-    assert state.enabled["server-a"] is False
-    assert state.enabled["server-b"] is (not fail_attach)
+    assert state.enabled["server-a"] is True
+    assert state.enabled["server-b"] is False
+    assert state.session_enabled.get("server-b", False) is (not fail_attach)
+    assert state.connected["server-a"] is False
     assert session.mcp_server_names == ([] if fail_attach else ["server-b"])
 
 
