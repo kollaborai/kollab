@@ -90,7 +90,7 @@ function useAvatarPicture(avatar: AvatarSpec | null | undefined, folder: string)
 export function MascotAvatar({ spot, maxScale, size = 32, ...props }: AvatarProps & { spot: string; maxScale?: number }) {
   const [shown, ref] = useWheelSize<HTMLSpanElement>(spot, size, maxScale);
   return (
-    <span ref={ref} className="contents">
+    <span ref={ref} className="inline-flex shrink-0">
       <Avatar {...props} size={shown} />
     </span>
   );
