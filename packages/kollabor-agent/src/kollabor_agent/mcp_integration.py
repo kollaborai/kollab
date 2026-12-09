@@ -1117,6 +1117,33 @@ class MCPIntegration:
             "cancelled": cancelled,
         }
 
+    async def disconnect_mcp_server(self, server_name: str) -> None:
+        """Disconnect one server for this integration without changing config."""
+        server_config = self.mcp_servers.get(server_name)
+        if not isinstance(server_config, dict):
+            raise ValueError(f"MCP server {server_name!r} is not configured")
+
+        connection = self.server_connections.pop(server_name, None)
+        if connection is not None:
+            try:
+                if self.event_bus:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_SERVER_DISCONNECT,
+                        {"server_name": server_name, "name": server_name},
+                        source="mcp_integration",
+                    )
+                await connection.close()
+            finally:
+                self._active_connections.discard(connection)
+
+        self.session_servers[server_name] = {**server_config, "enabled": False}
+        self.tool_registry = {
+            tool_name: tool
+            for tool_name, tool in self.tool_registry.items()
+            if tool.get("server") != server_name
+        }
+        await self._refresh_native_tools_after_reload()
+
     async def _refresh_native_tools_after_reload(self) -> None:
         """Refresh the native tool schema snapshot after MCP state changes.
 
