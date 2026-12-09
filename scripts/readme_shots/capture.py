@@ -127,7 +127,7 @@ def capture(out: Path, port: int) -> None:
                                           reduced_motion="reduce")
             context.add_init_script(
                 "if (location.origin !== 'null') {"
-                "window.localStorage.setItem('kollab.session-panel', 'closed');"
+                "window.localStorage.setItem('kollab.session-panel', 'open');"
                 "window.localStorage.setItem('kollab.setup-guide.v1', "
                 "JSON.stringify({step: 'done', dismissed: true}));"
                 "window.localStorage.setItem('kollab.whats-new.v1', "
@@ -148,6 +148,7 @@ def capture(out: Path, port: int) -> None:
         composer.wait_for(state="visible", timeout=20000)
         if not (composer.get_attribute("placeholder") or "").startswith("Message Koordinator"):
             raise RuntimeError("hero composer is not scoped to Koordinator")
+        page.get_by_role("group", name="Session view").wait_for(state="visible", timeout=10000)
         composer.fill(
             "Nice. Commit it with a clear message,\n"
             "then open a PR against main.\n\n"
@@ -200,6 +201,31 @@ def capture(out: Path, port: int) -> None:
         page.keyboard.press("Escape")
         save(page, output / "shot-roster-dark.png", deny,
              clip={"x": 0, "y": 0, "width": 320, "height": 800})
+
+        # Show the workspace tools with the expanded session controls visible.
+        page.get_by_role("button", name=re.compile(r"^Koordinator(?:\s|$)", re.I)).first.click(timeout=20000)
+        for tab, stem in (("code", "shot-code-dark"), ("git", "shot-git-dark"),
+                          ("terminal", "shot-terminal-dark")):
+            page.get_by_test_id(f"{tab}-tab").click(timeout=20000)
+            page.wait_for_timeout(1500)
+            if tab == "code":
+                folder = page.get_by_role("button", name="shop", exact=True)
+                if folder.count():
+                    folder.first.click()
+                    page.wait_for_timeout(400)
+                file = page.get_by_role("button", name="checkout.py", exact=True)
+                if not file.count():
+                    raise RuntimeError("code editor did not show the demo checkout file")
+                file.first.dblclick()
+                page.wait_for_timeout(800)
+            elif tab == "terminal":
+                new_terminal = page.get_by_role("button", name="New terminal", exact=True)
+                if not new_terminal.count():
+                    raise RuntimeError("terminal view cannot open a terminal")
+                new_terminal.last.click()
+                page.wait_for_timeout(1500)
+            dismiss_notices(page)
+            save(page, output / f"{stem}.png", deny)
         context.close()
 
         context, mobile = open_page(390, 844, 3, True)
@@ -236,7 +262,10 @@ def convert_and_gate(out: Path, version: str, commit: str) -> None:
                "shot-acp-dark": ("png/shot-acp-dark.png", (2560, 1600)),
                "shot-apps-dark": ("png/shot-apps-dark.png", (2560, 1600)),
                "shot-mobile-dark": ("png/shot-mobile-dark.png", (1170, 2532)),
-               "shot-roster-dark": ("png/shot-roster-dark.png", None)}
+               "shot-roster-dark": ("png/shot-roster-dark.png", None),
+               "shot-code-dark": ("png/shot-code-dark.png", (2560, 1600)),
+               "shot-git-dark": ("png/shot-git-dark.png", (2560, 1600)),
+               "shot-terminal-dark": ("png/shot-terminal-dark.png", (2560, 1600))}
     try:
         from PIL import Image
     except ImportError:
