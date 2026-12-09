@@ -353,6 +353,17 @@ def _loadout_config(workspace: str = ""):
     return _LayeredConfig(load_layered_user_config(folder))
 
 
+def _migrate_legacy_profile_keys(workspace: str) -> None:
+    from kollabor_ai.jobs import migrate_legacy_keys
+    from kollabor_config.config_utils import get_global_config_path
+
+    migrate_legacy_keys(
+        _loadout_config(workspace),
+        get_global_config_path(),
+        project_folder=workspace,
+    )
+
+
 def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[str, str]]:
     """The Default job Profile the terminal starts on in ``workspace``.
 
@@ -404,19 +415,22 @@ _Workspace = Annotated[str, Query(description="Folder whose Default job applies;
 async def list_profiles(workspace: _Workspace = ""):
     """List all available profiles."""
     requested_workspace = workspace.strip()
-    workspace = folder_or_400(requested_workspace)
+    workspace = await asyncio.to_thread(folder_or_400, requested_workspace)
     if requested_workspace:
-        from kollabor_ai.jobs import migrate_legacy_keys
-        from kollabor_config.config_utils import get_global_config_path
-
-        migrate_legacy_keys(
-            _loadout_config(workspace),
-            get_global_config_path(),
-            project_folder=workspace,
-        )
-    pm = _folder_profile_manager(requested_workspace)
-    profiles = pm.list_profiles()
+        await asyncio.to_thread(_migrate_legacy_profile_keys, workspace)
+    pm = await asyncio.to_thread(_folder_profile_manager, requested_workspace)
+    profiles = await asyncio.to_thread(pm.list_profiles)
     get_unavailable_models = getattr(pm, "get_unavailable_models", lambda _name: [])
+    unavailable_models = await asyncio.gather(
+        *(
+            asyncio.to_thread(get_unavailable_models, profile.name)
+            for profile in profiles
+        )
+    )
+    invalid_profiles = await asyncio.to_thread(
+        getattr(pm, "get_invalid_profiles", lambda: {})
+    )
+    default_loadout = await asyncio.to_thread(_default_loadout, pm, workspace)
 
     return {
         "profiles": [
@@ -427,17 +441,15 @@ async def list_profiles(workspace: _Workspace = ""):
                     if isinstance(getattr(profile, "last_completed_turn", None), dict)
                     else None
                 ),
-                "unavailable_models": list(
-                    get_unavailable_models(profile.name) or []
-                ),
+                "unavailable_models": list(unavailable or []),
             }
-            for profile in profiles
+            for profile, unavailable in zip(profiles, unavailable_models)
         ],
         "active": pm.active_profile_name,
         "count": len(profiles),
         "providers": [provider.value for provider in ProviderType],
-        "invalid_profiles": getattr(pm, "get_invalid_profiles", lambda: {})(),
-        "default_loadout": _default_loadout(pm, workspace),
+        "invalid_profiles": invalid_profiles,
+        "default_loadout": default_loadout,
     }
 
 
@@ -494,7 +506,7 @@ async def warm_model_choices() -> None:
 
     if not acp_discovery.warming_enabled():
         return
-    manager = _picker_manager()
+    manager = await asyncio.to_thread(_picker_manager)
     profiles = manager.provider_profiles()
     _catalogs.ensure(manager)
     acp_discovery.warm_in_background(profiles)
@@ -537,12 +549,16 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     profiles whose list is incomplete."""
     from kollabor.llm import acp_discovery
 
-    manager = _picker_manager(workspace)
+    manager = await asyncio.to_thread(_picker_manager, workspace)
     profiles = manager.provider_profiles()
 
     if acp_discovery.warming_enabled():
         refreshing = _catalogs.ensure(manager)
-        scope = "" if not workspace.strip() else str(folder_or_400(workspace.strip()))
+        scope = (
+            ""
+            if not workspace.strip()
+            else str(await asyncio.to_thread(folder_or_400, workspace.strip()))
+        )
         try:
             if scope:
                 acp_discovery.warm_in_background(profiles, force=refresh, scope=scope)
