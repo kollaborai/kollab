@@ -511,6 +511,10 @@ export type AgentDefinition = {
   tools: string[] | null;
   skills: string[];
   layer: "project" | "global" | "bundled";
+  type?: string | null;
+  sections?: string[] | null;
+  effective_sections?: string[];
+  type_missing?: boolean;
 };
 
 export type AgentDefinitionScope = "project" | "global";
@@ -2016,6 +2020,8 @@ export class EngineApi {
       description?: string;
       tools?: string[];
       skills?: string[];
+      type?: string | null;
+      sections?: string[] | null;
       scope: AgentDefinitionScope;
       workspace?: string;
     },
@@ -2025,6 +2031,9 @@ export class EngineApi {
       description?: string;
       tools?: string[];
       skills?: string[];
+      type?: string | null;
+      type_missing?: boolean;
+      effective_sections?: string[];
       layer: AgentDefinitionScope;
     }>(
       `/agents/bundles/${encodeURIComponent(name)}/definition`,
@@ -2046,7 +2055,7 @@ export class EngineApi {
     return this.json<{ types: AgentTypeEntry[]; count: number }>(`/agent-types${query}`);
   }
 
-  createAgentType(body: { name: string; description: string; section_order?: string[]; enabled_sections?: string[]; tools?: string[]; skills?: string[]; sections?: AgentTypeSection[] }) {
+  createAgentType(body: { name: string; description: string; copy_from?: string; section_order?: string[]; enabled_sections?: string[]; tools?: string[]; skills?: string[]; sections?: AgentTypeSection[] }) {
     return this.json<AgentType>("/agent-types", { method: "POST", body: JSON.stringify(body) });
   }
 
