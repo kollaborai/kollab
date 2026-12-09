@@ -120,9 +120,9 @@ or write generated images directly to `main`.
   fails, the capture job fails; the job also has a 30-minute timeout.
 - If page text or output bytes match a privacy denial rule, the runner rejects
   the capture and exits unsuccessfully.
-- If FFmpeg, its VP9 or H.264 encoder, Tesseract, or Pillow cannot produce the
-  video and poster, then the capture fails and does not report a complete
-  artifact.
+- If FFmpeg or either required codec cannot encode the recording, or Tesseract
+  cannot scan sampled frames, or Pillow cannot read or convert them for OCR and
+  poster generation, then capture fails before reporting a complete artifact.
 - If image conversion is unavailable locally, capture keeps PNG deliverables
   and records their filenames in the manifest. The workflow proposal requires
   all five WebP files and fails if one is missing.
