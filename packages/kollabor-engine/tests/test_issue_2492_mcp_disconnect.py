@@ -8,12 +8,19 @@ from kollabor_agent.mcp_integration import MCPIntegration
 
 
 @pytest.mark.asyncio
-async def test_disconnect_is_session_scoped_and_can_be_reconnected(monkeypatch):
+async def test_disconnect_is_session_scoped_and_can_be_reconnected(monkeypatch, tmp_path):
     from kollabor.state.snapshots import McpServerInfo, McpSnapshot
+    from kollabor_agent import MCPManager
+
+    manager = MCPManager(mcp_dir=tmp_path / "mcp")
+    manager.save_config({"servers": {"server-a": {"enabled": True}}})
 
     class MCPState:
+        @property
+        def settings_enabled(self):
+            return manager.load_config()["servers"]["server-a"]["enabled"]
+
         def __init__(self):
-            self.settings_enabled = True
             self.connected = True
 
         async def get_mcp_state(self):
@@ -32,7 +39,7 @@ async def test_disconnect_is_session_scoped_and_can_be_reconnected(monkeypatch):
             )
 
         async def disable_mcp_server(self, name):
-            self.settings_enabled = False
+            manager.disable_server(name)
 
         async def disconnect_mcp_server(self, name):
             self.connected = False
@@ -56,14 +63,14 @@ async def test_disconnect_is_session_scoped_and_can_be_reconnected(monkeypatch):
 
     assert disconnected["status"] == "disconnected"
     assert disconnected["tools_removed"] == 2
-    assert state.settings_enabled is True
+    assert manager.load_config()["servers"]["server-a"]["enabled"] is True
     assert session.mcp_server_names == []
     snapshot = await sessions.get_session_mcp(session.session_id)
     assert snapshot["servers"]["server-a"]["status"] == "disconnected"
 
     connected = await sessions.connect_server(session.session_id, "server-a")
     assert connected["status"] == "connected"
-    assert state.settings_enabled is True
+    assert manager.load_config()["servers"]["server-a"]["enabled"] is True
 
 
 @pytest.mark.asyncio
