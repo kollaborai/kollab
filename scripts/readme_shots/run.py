@@ -152,7 +152,9 @@ def script_story(
                                       reduced_motion="reduce", record_video_dir=str(video_dir),
                                       record_video_size={"width": 1280, "height": 800})
         context.add_init_script(
-            "if (location.origin !== 'null') window.localStorage.setItem('kollab.session-panel', 'closed');"
+            # Dock the session panel from the start, as the stills do, so the closing
+            # workspace tour never depends on the rail's hover preview.
+            "if (location.origin !== 'null') window.localStorage.setItem('kollab.session-panel', 'open');"
             "if (location.origin !== 'null') window.localStorage.setItem("
             "'kollab.setup-guide.v1', JSON.stringify({step: 'done', dismissed: true}));"
             "if (location.origin !== 'null') window.localStorage.setItem("
@@ -242,11 +244,7 @@ def script_story(
                 check_text(page, deny_pattern())
                 page.wait_for_timeout(1500)
                 # Show the fixed file, its diff and the passing tests, as the stills do.
-                page.get_by_role("button", name="Show Session Panel").first.click(timeout=20000)
-                # Leave the rail so its hover preview closes and only the docked panel remains.
-                page.mouse.move(640, 400)
                 page.get_by_role("group", name="Session view").wait_for(state="visible", timeout=10000)
-                page.wait_for_timeout(800)
                 for tab, _ in WORKSPACE_VIEWS:
                     show_workspace_view(page, tab)
                     check_text(page, deny_pattern())
