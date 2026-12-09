@@ -738,6 +738,10 @@ class ResumeConversationPlugin:
                     else 0
                 )
                 if isinstance(message_count, int) and message_count > 2:
+                    try:
+                        self._fallback_session_title(session_data)
+                    except Exception:
+                        continue
                     title_sessions.append(session_data)
             titles_by_session = dict(
                 zip(
