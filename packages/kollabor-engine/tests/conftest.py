@@ -1,8 +1,15 @@
 """Test configuration and fixtures."""
 
+import importlib
+import pkgutil
 import tempfile
 
 import pytest
+from kollabor_engine import routes
+
+# Route modules bind the getter on import; patched tests must not import them first.
+for route_module in pkgutil.iter_modules(routes.__path__):
+    importlib.import_module(f"{routes.__name__}.{route_module.name}")
 
 
 @pytest.fixture(autouse=True)
