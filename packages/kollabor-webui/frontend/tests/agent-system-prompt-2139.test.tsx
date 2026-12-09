@@ -75,6 +75,7 @@ describe("Agent Settings System Prompt tab (#2139)", () => {
     expect(api.getAgentDefinition).toHaveBeenCalledWith("coder", "/work");
     expect(api.getAgentType).toHaveBeenCalledWith("reviewer", "/work");
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="Role Prompt"]')?.value).toBe("Stored role prompt");
+    expect(host.textContent).toContain("Changes apply to this agent.");
     await change("Role Prompt", "Updated role"); await click("Save Changes");
     expect(api.updateAgentPrompt).toHaveBeenCalledWith("coder", { text: "Updated role", scope: "project", workspace: "/work" });
     expect(host.textContent).toContain("System Prompt Saved");
