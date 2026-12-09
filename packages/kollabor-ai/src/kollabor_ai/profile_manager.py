@@ -3375,6 +3375,12 @@ class ProfileManager:
         if max_tokens is not None:
             profile.max_tokens = max_tokens
         if provider is not None:
+            if provider.lower() != profile.provider.lower():
+                # A key or OAuth access token belongs to the provider it was
+                # entered for. Never carry it to a different provider kind.
+                profile.api_key = ""
+                if profile.auth_type == "oauth":
+                    profile.auth_type = ""
             profile.provider = provider
         if supports_tools is not None:
             profile.supports_tools = supports_tools
