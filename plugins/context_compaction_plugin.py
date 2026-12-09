@@ -4069,52 +4069,74 @@ class ContextCompactionPlugin(BasePlugin):
         selected_model: Optional[str] = None
 
         try:
-            # Get profile for summarization
-            profile_name = self.config.get(
-                "plugins.context_compaction.summarization_profile", None
-            )
-            profile_data = None
+            from kollabor_ai.jobs import get_jobs
+            from kollabor_ai.jobs import resolve as resolve_job
+            from kollabor_ai.loadout_manager import Loadout
 
-            if profile_name and self._profile_manager:
-                profile_obj = self._profile_manager.get_profile(profile_name)
-                if profile_obj:
-                    profile_data = profile_obj.to_dict()
-                else:
+            utility_is_set = bool(get_jobs(self.config)["utility"].use)
+            job_order = (
+                (("utility", False), ("utility", True), ("default", False))
+                if utility_is_set
+                else (("default", False),)
+            )
+            candidates = []
+            for job, fallback in job_order:
+                try:
+                    loadout = resolve_job(
+                        self.config, self._profile_manager, job, fallback=fallback
+                    )
+                    if loadout is None:
+                        if job == "default" and not fallback:
+                            active_profile = self._profile_manager.get_active_profile()
+                            if active_profile is not None:
+                                profile_data = dict(active_profile.to_dict())
+                                profile_name = str(profile_data.get("name") or "active")
+                                loadout = Loadout(
+                                    name=profile_name,
+                                    provider_profile=profile_name,
+                                    model=str(profile_data.get("model") or ""),
+                                )
+                                candidates.append((loadout, profile_data))
+                                continue
+                        logger.warning(
+                            "%s summarization Profile could not be resolved; trying the next job Profile",
+                            "Utility fallback" if fallback else job.title(),
+                        )
+                        continue
+                    profile_obj = self._profile_manager.get_profile(
+                        loadout.provider_profile
+                    )
+                    if profile_obj is None:
+                        logger.warning(
+                            "%s summarization Profile %r could not be loaded; trying the next job Profile",
+                            "Utility fallback" if fallback else job.title(),
+                            loadout.name,
+                        )
+                        continue
+                    profile_data = dict(profile_obj.to_dict())
+                    # A job selects a saved Profile (loadout), which carries both
+                    # its connection Profile and the model/effort for this chore.
+                    profile_data["model"] = loadout.model
+                    if loadout.effort:
+                        profile_data["effort"] = loadout.effort
+                    candidates.append((loadout, profile_data))
+                except Exception:
                     logger.warning(
-                        f"Summarization profile '{profile_name}' not found, "
-                        "falling back to current"
+                        "Could not load the %s summarization Profile; trying the next job Profile",
+                        "Utility fallback" if fallback else job.title(),
+                        exc_info=True,
                     )
 
-            if not profile_data and self._profile_manager:
-                profile_obj = self._profile_manager.get_active_profile()
-                if profile_obj:
-                    profile_data = profile_obj.to_dict()
-
-            if not profile_data:
-                logger.error("No profile available for summarization")
+            if not candidates:
+                logger.error("No Utility or Default Profile available for summarization")
                 return None
 
-            profile_data = dict(profile_data)
-            selected_model = self._resolve_summarization_model(profile_data)
-            if selected_model:
-                profile_data["model"] = selected_model
-            self._last_summarization_model = selected_model
-            agent, hub_identity = self._get_agent_labels()
-            logger.info(
-                "[context_compaction][agent=%s][hub=%s] round=%s "
-                "summarization_start model=%s source=%s",
-                agent,
-                hub_identity,
-                self._compaction_round + 1,
-                selected_model or profile_data.get("model", "profile_default"),
-                self._summarization_model_source(),
+            model_override = resolve_fast_model(
+                self.config, "plugins.context_compaction.summarization_model"
             )
+            if not model_override:
+                model_override = self.config.get("kollabor.llm.fast_model", None)
 
-            # Create provider config and get provider
-            provider_config = create_config_from_profile(profile_data)
-            provider = await ProviderRegistry.get_provider(provider_config)
-
-            # Build messages for the summarization call
             messages = [
                 {"role": "system", "content": system_prompt},
                 {
@@ -4122,30 +4144,57 @@ class ContextCompactionPlugin(BasePlugin):
                     "content": f"Summarize this conversation:\n\n{formatted_messages}",
                 },
             ]
+            last_error = None
+            for loadout, base_profile_data in candidates:
+                profile_data = dict(base_profile_data)
+                selected_model = str(model_override or loadout.model)
+                profile_data["model"] = selected_model
+                self._last_summarization_model = selected_model
+                agent, hub_identity = self._get_agent_labels()
+                logger.info(
+                    "[context_compaction][agent=%s][hub=%s] round=%s "
+                    "summarization_start model=%s source=utility_job",
+                    agent,
+                    hub_identity,
+                    self._compaction_round + 1,
+                    selected_model,
+                )
+                try:
+                    provider_config = create_config_from_profile(profile_data)
+                    provider = await ProviderRegistry.get_provider(provider_config)
+                    response = await self._call_provider_with_retry(provider, messages)
+                except Exception as exc:
+                    last_error = exc
+                    logger.warning(
+                        "%s summarization Profile %r failed; trying the next job Profile: %s",
+                        "Utility fallback" if fallback else job.title(),
+                        loadout.name,
+                        exc,
+                        exc_info=True,
+                    )
+                    continue
 
-            # provider.call() returns UnifiedResponse
-            # max_tokens is determined by the provider config from the profile
-            response = await self._call_provider_with_retry(provider, messages)
+                if hasattr(response, "get_text_content"):
+                    summary = response.get_text_content()
+                elif isinstance(response, str):
+                    summary = response
+                else:
+                    summary = str(response)
 
-            # UnifiedResponse has get_text_content() helper
-            if hasattr(response, "get_text_content"):
-                summary = response.get_text_content()
-            elif isinstance(response, str):
-                summary = response
-            else:
-                summary = str(response)
-
-            self._last_compaction_duration_seconds = time.perf_counter() - started_at
-            logger.info(
-                "[context_compaction][agent=%s][hub=%s] round=%s "
-                "summarization_complete model=%s duration_seconds=%.3f",
-                agent,
-                hub_identity,
-                self._compaction_round + 1,
-                selected_model or profile_data.get("model", "profile_default"),
-                self._last_compaction_duration_seconds,
-            )
-            return summary
+                self._last_compaction_duration_seconds = time.perf_counter() - started_at
+                logger.info(
+                    "[context_compaction][agent=%s][hub=%s] round=%s "
+                    "summarization_complete model=%s duration_seconds=%.3f",
+                    agent,
+                    hub_identity,
+                    self._compaction_round + 1,
+                    selected_model,
+                    self._last_compaction_duration_seconds,
+                )
+                return summary
+            if last_error is not None:
+                logger.error("All configured summarization Profiles failed: %s", last_error)
+            return None
 
         except Exception as e:
             self._last_compaction_duration_seconds = time.perf_counter() - started_at

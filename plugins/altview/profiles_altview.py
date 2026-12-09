@@ -18,8 +18,7 @@ _JOBS = (
     ("3", "utility", "Utility"),
 )
 
-# ponytail: drop this note when #2340 gives the Utility job its first real chore.
-_UTILITY_NOTE = "  Utility job: Not built yet. Nothing uses it today."
+_UTILITY_NOTE = "  Utility job runs conversation compaction summaries; when unset, it uses the Default Profile."
 
 
 class ProfilesAltView(AltView):

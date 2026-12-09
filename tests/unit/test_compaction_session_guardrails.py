@@ -440,6 +440,10 @@ class TestHardCapToolBoundary(IsolatedAsyncioTestCase):
         plugin.config.values["plugins.context_compaction.summarization_model"] = (
             "plugin-model"
         )
+        plugin.config.values["kollabor.llm.jobs"] = {
+            "default": {"use": "Default summary"},
+            "utility": {"use": "Utility summary"},
+        }
         plugin.config.values["kollabor.llm.fast_model"] = "fast-model"
         llm_service.api_service._provider.model = "session-model"
         profile = {
@@ -460,6 +464,14 @@ class TestHardCapToolBoundary(IsolatedAsyncioTestCase):
 
         plugin._call_provider_with_retry = AsyncMock(return_value="summary text")
         with patch(
+            "kollabor_ai.loadout_manager.LoadoutManager.get",
+            lambda _manager, name: SimpleNamespace(
+                name=name,
+                provider_profile="utility-connection",
+                model="utility-model",
+                effort="",
+            ),
+        ), patch(
             "kollabor_ai.providers.registry.create_config_from_profile",
             side_effect=make_provider_config,
         ):
