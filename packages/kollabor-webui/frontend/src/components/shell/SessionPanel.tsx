@@ -207,7 +207,7 @@ export function FoldedRail({ rail, panel }: { rail: ReactNode; panel: ReactNode 
         onBlur={(event) => {
           if (!box.current?.contains(event.relatedTarget as Node | null)) setPeek(false);
         }}
-        className="bg-sidebar text-sidebar-foreground absolute top-0 right-0 z-30 max-h-[calc(100svh-1rem)] overflow-x-hidden overflow-y-auto rounded-xl shadow-lg transition-[width,height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+        className="bg-sidebar dark:bg-black text-sidebar-foreground absolute top-0 right-0 z-30 max-h-[calc(100svh-1rem)] overflow-x-hidden overflow-y-auto rounded-xl shadow-lg dark:shadow-none transition-[width,height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
         style={{ width: peek ? "15rem" : "2.5rem", height: height || undefined }}
       >
         <div
@@ -239,8 +239,8 @@ function storeOpen(open: boolean) {
   }
 }
 
-// A panel row: small text, the width of the panel. 44px tall on a touch screen.
-const ROW = "h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11";
+// A panel row: small text, the width of the panel. Phone sheets compact this in styles.css.
+const ROW = "session-panel-row h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11";
 /**
  * The session's own column: who it is, Chat or Trajectory, and its controls.
  * Docked at the chat's right edge and open by default; closed, it leaves a
@@ -543,7 +543,7 @@ export function SessionPanel({
   };
 
   const body = (action: ReactNode, cardSurface: "sheet" | "panel" | "peek" = "peek") => (
-    <div className="flex min-w-0 flex-col gap-3 text-xs">
+    <div className={cn("flex min-w-0 flex-col text-xs", cardSurface === "sheet" ? "gap-2 md:gap-3" : "gap-3")}>
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold" title={sessionLabel}>{sessionLabel}</h2>
@@ -696,7 +696,7 @@ export function SessionPanel({
       <span className="sr-only" role={statusError ? "alert" : "status"}>{status || (session.acp_waiting ? "Waiting for Approval" : "")}</span>
       {isMobile ? (
         <Sheet open={sheetOpen} onOpenChange={onSheetOpenChange}>
-          <SheetContent side="right" className="bg-sidebar top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg">
+          <SheetContent side="right" data-session-controls-sheet className="bg-sidebar dark:bg-black top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg dark:shadow-none">
             <SheetTitle className="sr-only">Session Controls</SheetTitle>
             <SheetDescription className="sr-only">{sessionLabel}</SheetDescription>
             {body(null, "sheet")}
@@ -710,7 +710,7 @@ export function SessionPanel({
         // below) and the negative margin that leaves the panel and the card where they were: the column still
         // takes 248px beside the chat, 240px of it the panel's own width.
         <div className="mt-2 -ml-2 flex max-h-[calc(100%-0.5rem)] w-64 shrink-0 flex-col gap-2 self-start overflow-y-auto px-2 pb-6">
-          <aside aria-label="Session Controls" className="bg-sidebar text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg">
+          <aside aria-label="Session Controls" className="bg-sidebar dark:bg-black text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg dark:shadow-none">
             {body(
               <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
                 <SidebarRightFilled className="size-4" />
