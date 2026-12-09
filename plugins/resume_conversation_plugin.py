@@ -1740,7 +1740,9 @@ class ResumeConversationPlugin:
             parsed = [parsed]
         if not isinstance(parsed, list) or len(parsed) != expected:
             return None
-        titles = [" ".join(str(title).strip().split()).strip('"\'') for title in parsed]
+        if any(not isinstance(title, str) for title in parsed):
+            return None
+        titles = [" ".join(title.strip().split()).strip('"\'') for title in parsed]
         if any(not title for title in titles):
             return None
         return [title[:120] for title in titles]
