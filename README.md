@@ -660,7 +660,7 @@ Plugin entry points live under `plugins/`, and the plugin SDK lives in
 | Command | Description |
 | --- | --- |
 | `/providers` | Add, inspect, edit, and remove provider connections |
-| `/profiles` (`/llm`) | Activate Profiles and set Default, Voice, and Utility picks |
+| `/profiles` (`/llm`) | Activate Profiles and set Default, Voice, and Utility picks; Utility runs compaction summaries |
 | `/model` | Select a profile/model, copy a saved profile (`/model copy <source> <new-name>`), and set reasoning effort |
 | `/agent` | Switch agent definitions when available |
 | `/skill` | Load or unload agent skills when available |
