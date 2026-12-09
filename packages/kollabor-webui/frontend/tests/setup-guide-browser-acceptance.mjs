@@ -27,7 +27,15 @@ async function main() {
     assert.deepEqual(firstRun.pageErrors, [], "the setup guide should open on a clean first run without errors");
     await firstRun.context.close();
 
-    const view = await openPage(browser, baseUrl, makeFixtures(), {
+    const view = await openPage(browser, baseUrl, makeFixtures({
+      defaultLoadout: {
+        name: "default",
+        profile: "default",
+        provider: "openai_responses",
+        model: "gpt-6-luna",
+        effort: "max",
+      },
+    }), {
       viewport: { width: 390, height: 844 },
       isMobile: true,
     });
