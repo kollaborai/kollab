@@ -112,7 +112,8 @@ WORKSPACE_VIEWS = (("code", "shot-code-dark"), ("git", "shot-git-dark"), ("termi
 
 def show_workspace_view(page: Page, tab: str) -> None:
     """Open the Code Editor on checkout.py, the Git view, or a terminal that ran the tests."""
-    page.get_by_test_id(f"{tab}-tab").click(timeout=20000)
+    # The folded rail repeats these buttons as icons; use the docked panel's.
+    page.get_by_role("group", name="Session view").get_by_test_id(f"{tab}-tab").click(timeout=20000)
     page.wait_for_timeout(1500)
     if tab == "code":
         page.keyboard.press("Meta+p")

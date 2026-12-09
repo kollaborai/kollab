@@ -243,6 +243,9 @@ def script_story(
                 page.wait_for_timeout(1500)
                 # Show the fixed file, its diff and the passing tests, as the stills do.
                 page.get_by_role("button", name="Show Session Panel").first.click(timeout=20000)
+                # Leave the rail so its hover preview closes and only the docked panel remains.
+                page.mouse.move(640, 400)
+                page.get_by_role("group", name="Session view").wait_for(state="visible", timeout=10000)
                 page.wait_for_timeout(800)
                 for tab, _ in WORKSPACE_VIEWS:
                     show_workspace_view(page, tab)
