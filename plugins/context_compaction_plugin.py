@@ -4071,7 +4071,6 @@ class ContextCompactionPlugin(BasePlugin):
         try:
             from kollabor_ai.jobs import get_jobs
             from kollabor_ai.jobs import resolve as resolve_job
-            from kollabor_ai.loadout_manager import Loadout
 
             utility_is_set = bool(get_jobs(self.config)["utility"].use)
             job_order = (
@@ -4079,8 +4078,23 @@ class ContextCompactionPlugin(BasePlugin):
                 if utility_is_set
                 else (("default", False),)
             )
+            # (label, profile data, whether the fast-model override applies).
+            # A Utility Profile's model is the user's explicit choice: no override.
             candidates = []
+            explicit_name = self.config.get(
+                "plugins.context_compaction.summarization_profile", None
+            )
+            if explicit_name and self._profile_manager:
+                explicit = self._profile_manager.get_profile(explicit_name)
+                if explicit is not None:
+                    candidates.append(("Compaction", dict(explicit.to_dict()), True))
+                else:
+                    logger.warning(
+                        "Summarization Profile %r not found; using the job Profiles",
+                        explicit_name,
+                    )
             for job, fallback in job_order:
+                label = "Utility fallback" if fallback else job.title()
                 try:
                     loadout = resolve_job(
                         self.config, self._profile_manager, job, fallback=fallback
@@ -4089,18 +4103,13 @@ class ContextCompactionPlugin(BasePlugin):
                         if job == "default" and not fallback:
                             active_profile = self._profile_manager.get_active_profile()
                             if active_profile is not None:
-                                profile_data = dict(active_profile.to_dict())
-                                profile_name = str(profile_data.get("name") or "active")
-                                loadout = Loadout(
-                                    name=profile_name,
-                                    provider_profile=profile_name,
-                                    model=str(profile_data.get("model") or ""),
+                                candidates.append(
+                                    ("Active", dict(active_profile.to_dict()), True)
                                 )
-                                candidates.append((loadout, profile_data))
                                 continue
                         logger.warning(
                             "%s summarization Profile could not be resolved; trying the next job Profile",
-                            "Utility fallback" if fallback else job.title(),
+                            label,
                         )
                         continue
                     profile_obj = self._profile_manager.get_profile(
@@ -4109,7 +4118,7 @@ class ContextCompactionPlugin(BasePlugin):
                     if profile_obj is None:
                         logger.warning(
                             "%s summarization Profile %r could not be loaded; trying the next job Profile",
-                            "Utility fallback" if fallback else job.title(),
+                            label,
                             loadout.name,
                         )
                         continue
@@ -4119,11 +4128,11 @@ class ContextCompactionPlugin(BasePlugin):
                     profile_data["model"] = loadout.model
                     if loadout.effort:
                         profile_data["effort"] = loadout.effort
-                    candidates.append((loadout, profile_data))
+                    candidates.append((label, profile_data, job != "utility"))
                 except Exception:
                     logger.warning(
                         "Could not load the %s summarization Profile; trying the next job Profile",
-                        "Utility fallback" if fallback else job.title(),
+                        label,
                         exc_info=True,
                     )
 
@@ -4134,8 +4143,6 @@ class ContextCompactionPlugin(BasePlugin):
             model_override = resolve_fast_model(
                 self.config, "plugins.context_compaction.summarization_model"
             )
-            if not model_override:
-                model_override = self.config.get("kollabor.llm.fast_model", None)
 
             messages = [
                 {"role": "system", "content": system_prompt},
@@ -4145,19 +4152,24 @@ class ContextCompactionPlugin(BasePlugin):
                 },
             ]
             last_error = None
-            for loadout, base_profile_data in candidates:
+            for label, base_profile_data, use_override in candidates:
                 profile_data = dict(base_profile_data)
-                selected_model = str(model_override or loadout.model)
+                selected_model = str(
+                    (model_override if use_override else None)
+                    or profile_data.get("model")
+                    or ""
+                )
                 profile_data["model"] = selected_model
                 self._last_summarization_model = selected_model
                 agent, hub_identity = self._get_agent_labels()
                 logger.info(
                     "[context_compaction][agent=%s][hub=%s] round=%s "
-                    "summarization_start model=%s source=utility_job",
+                    "summarization_start model=%s source=%s",
                     agent,
                     hub_identity,
                     self._compaction_round + 1,
                     selected_model,
+                    label.lower(),
                 )
                 try:
                     provider_config = create_config_from_profile(profile_data)
@@ -4166,9 +4178,8 @@ class ContextCompactionPlugin(BasePlugin):
                 except Exception as exc:
                     last_error = exc
                     logger.warning(
-                        "%s summarization Profile %r failed; trying the next job Profile: %s",
-                        "Utility fallback" if fallback else job.title(),
-                        loadout.name,
+                        "%s summarization Profile failed; trying the next one: %s",
+                        label,
                         exc,
                         exc_info=True,
                     )

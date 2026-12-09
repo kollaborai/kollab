@@ -7,7 +7,6 @@ import sys
 import time
 from pathlib import Path
 
-import kollabor_events
 from kollabor_config import file_lock
 from kollabor_plugins import cli, services
 
@@ -31,11 +30,7 @@ def test_reattach_stops_the_previous_wrapper(tmp_path, monkeypatch):
     }
     path.write_text(json.dumps(manifest))
     assert cli.main(["dev", str(source)]) == 0
-    paths = [
-        Path(module.__file__).resolve().parent.parent
-        for module in (services, file_lock, kollabor_events)
-    ]
-    paths.extend(Path(path) for path in sys.path if path)
+    paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
     wrapper = subprocess.Popen(
         [

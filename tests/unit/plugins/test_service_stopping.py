@@ -150,7 +150,6 @@ def test_disable_cannot_miss_a_starting_wrapper(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    paths.extend(Path(path) for path in sys.path if path)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
@@ -227,7 +226,6 @@ def test_wrapper_cannot_overwrite_stopping_state_during_startup(tmp_path, monkey
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    paths.extend(Path(path) for path in sys.path if path)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
@@ -301,7 +299,6 @@ def test_disable_exposes_live_stopping_service_and_rejects_restart(tmp_path, mon
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    paths.extend(Path(path) for path in sys.path if path)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
@@ -482,7 +479,6 @@ def test_stop_wins_when_wrapper_waits_for_registry_lock(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    paths.extend(Path(path) for path in sys.path if path)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"

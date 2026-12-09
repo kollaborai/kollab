@@ -17,7 +17,6 @@ def test_disable_stops_live_service(tmp_path, monkeypatch):
     from kollabor_plugins.settings import set_enabled
 
     paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    paths.extend(Path(path) for path in sys.path if path)
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
