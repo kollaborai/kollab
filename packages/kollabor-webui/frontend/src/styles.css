@@ -229,8 +229,7 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
 @media (max-width: 767px) {
   /* Compact the phone's right-hand session menu, including its context row. */
   [data-session-controls-sheet] .session-panel-row {
-    height: 36px;
-    min-height: 36px;
+    min-height: 44px;
     line-height: 1.2;
   }
 
