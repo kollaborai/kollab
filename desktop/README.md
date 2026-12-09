@@ -201,8 +201,8 @@ error screen adds Scan QR Code, which comes back to the link screen. Only
 the link screen may use the camera scanner (`src-tauri/capabilities/phone.json`);
 pages a directory serves get no app permissions.
 
-iOS and Android store builds bundle the PhoneLink loader and phone UI. Their
-Tauri configs run `npm run build:store` in the frontend package before packaging,
+iOS and Android store builds bundle the PhoneLink loader and phone UI. Tauri runs
+the frontend package's `build:store` command from `desktop/` before packaging,
 writing the generated assets into `desktop/mobile`.
 
 Build and run it in the iPhone simulator (Xcode with an iOS simulator runtime,
