@@ -25,10 +25,12 @@ async def test_session_delete_detaches_terminal_links_concurrently(monkeypatch):
             calls += 1
             active += 1
             peak_active = max(peak_active, active)
-            if calls == 1:
-                asyncio.get_running_loop().call_soon(release.set)
-            await release.wait()
-            active -= 1
+            if calls == 2:
+                release.set()
+            try:
+                await release.wait()
+            finally:
+                active -= 1
             return {"status": 200, "body": {"success": True, "data": {}}}
 
         def discard_terminal_history(self, link):

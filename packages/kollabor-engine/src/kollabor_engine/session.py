@@ -309,13 +309,13 @@ class EngineSession:
 
     # === lifecycle ===
 
-    def _notify_persistence_changed(self) -> None:
+    async def _notify_persistence_changed(self) -> None:
         """Persist changed public session metadata without interrupting chat."""
         callback = getattr(self, "on_persistence_changed", None)
         if callback is None:
             return
         try:
-            callback(self)
+            await asyncio.to_thread(callback, self)
         except Exception:
             logger.exception("could not update persisted metadata for session %s", self.session_id)
             # Report the failure, never the underlying path or transport error.
@@ -441,8 +441,11 @@ class EngineSession:
             raise ValueError("This agent is not connected to this engine.")
 
         bridge = HubBridge()
-        presence = bridge.get_agent_by_identity(
-            daemon.identity, use_cache=False, project=daemon.project or self.workspace
+        presence = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
         )
         if not presence:
             raise ValueError("This agent could not be found in the hub.")
@@ -468,8 +471,11 @@ class EngineSession:
         generation = AgentMessenger.shutdown_generation(agent_id, pid, started_at)
         if not generation:
             raise ValueError("This agent's identity could not be confirmed.")
-        current = bridge.get_agent_by_identity(
-            daemon.identity, use_cache=False, project=daemon.project or self.workspace
+        current = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
         )
         if not current or (
             current.get("agent_id") != agent_id
@@ -489,13 +495,16 @@ class EngineSession:
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 10.0
-        while daemon.alive and loop.time() < deadline:
+        while await asyncio.to_thread(lambda: daemon.alive) and loop.time() < deadline:
             await asyncio.sleep(0.1)
-        if daemon.alive:
+        if await asyncio.to_thread(lambda: daemon.alive):
             raise ValueError("This agent did not shut down. Try again.")
 
-        current = bridge.get_agent_by_identity(
-            daemon.identity, use_cache=False, project=daemon.project or self.workspace
+        current = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
         )
         if current and (
             current.get("agent_id") != agent_id
@@ -516,7 +525,7 @@ class EngineSession:
 
         async def persist_spawned(candidate: "EngineSession") -> None:
             candidate._outdated_restart_pending = False
-            candidate._notify_persistence_changed()
+            await candidate._notify_persistence_changed()
 
         try:
             # initialize() uses DaemonPool.spawn(), the same kollab_argv()-based
@@ -550,7 +559,7 @@ class EngineSession:
         waiting_for_turn = False
 
         while True:
-            if not daemon.alive:
+            if not await asyncio.to_thread(lambda: daemon.alive):
                 raise ValueError("This agent stopped before its turn could finish.")
             status = await messenger.request_status(daemon.socket_path, timeout=3.0)
             state = status.get("state") if isinstance(status, dict) else None
@@ -579,7 +588,7 @@ class EngineSession:
         try:
             async with asyncio.timeout(ACP_STARTUP_TIMEOUT_SECONDS):
                 while True:
-                    if not self.alive:
+                    if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
                         raise RuntimeError("ACP daemon closed before startup completed")
                     info = await self.state.get_system_info()
                     status = getattr(info, "startup_state", "")
@@ -643,11 +652,20 @@ class EngineSession:
         # project data directory; never guess by newest mtime.
         session_log = str(found.get("session_log") or "")
         if session_log and not session.device:
-            log_path = Path(session_log).expanduser()
+            def is_valid_session_log() -> bool:
+                log_path = Path(session_log).expanduser()
+                conversations_dir = Path(
+                    session._disk_conversation_dir() or ""
+                ).resolve()
+                return (
+                    log_path.is_file()
+                    and conversations_dir in log_path.resolve().parents
+                )
+
             try:
-                conversations_dir = Path(session._disk_conversation_dir() or "").resolve()
-                if log_path.is_file() and conversations_dir in log_path.resolve().parents:
-                    session.conversation_id = log_path.stem
+                valid_log = await asyncio.to_thread(is_valid_session_log)
+                if valid_log:
+                    session.conversation_id = Path(session_log).stem
             except OSError:
                 pass
         if created_at is not None:
@@ -712,7 +730,7 @@ class EngineSession:
                 # A profile-change event can arrive while this initial RPC waits.
                 if revision == self._profile_revision:
                     self.profile = profile
-                    self._notify_persistence_changed()
+                    await self._notify_persistence_changed()
             except Exception as e:
                 logger.debug(
                     "session %s: could not read its profile: %s", self.session_id, e
@@ -1045,7 +1063,7 @@ class EngineSession:
         if native_session_id and not getattr(self, "conversation_id", ""):
             self.conversation_id = native_session_id
 
-            self._notify_persistence_changed()
+            await self._notify_persistence_changed()
         if native_session_id and display_history and display_history[0].get("role") == "user":
             # Old resumed bases lost initialization metadata. Recover it
             # from typed source records for display only; the daemon and
@@ -1188,7 +1206,7 @@ class EngineSession:
         ``notify``: announce what the refresh changed to the open windows
         (history_updated). Keeping the mirror warm needs no announcement.
         """
-        if not self.alive:
+        if self.daemon is None:
             return
         self._history_refresh_notify = self._history_refresh_notify or notify
         if (
@@ -1202,6 +1220,8 @@ class EngineSession:
         async def _run() -> None:
             retries = iter(HISTORY_UNCONFIRMED_RETRY_DELAYS_SECONDS)
             try:
+                if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
+                    return
                 while True:
                     self._history_refresh_again = False
                     announce, self._history_refresh_notify = (
@@ -1216,7 +1236,8 @@ class EngineSession:
                     if (
                         not getattr(self, "_history_authoritative", False)
                         and getattr(self, "_history_refresh_failed", False)
-                        and self.alive
+                        and self.daemon is not None
+                        and await asyncio.to_thread(lambda: self.alive)
                     ):
                         # The daemon has never answered: the page waits on this
                         # refresh alone, since it polls sessions, not history.
@@ -1245,6 +1266,8 @@ class EngineSession:
         self, turn_error: str, turn_error_fields: Dict[str, Any]
     ) -> None:
         """Refresh after turn completion without blocking daemon event reads."""
+        if not turn_error:
+            self.last_turn_error = None
         try:
             self._schedule_refresh(notify=True)
         except Exception as error:
@@ -1396,7 +1419,7 @@ class EngineSession:
         on_admission: Any = None,
     ) -> Dict[str, Any]:
         """Admit an ordered Send Now batch through the session state service."""
-        if not self.alive:
+        if not await asyncio.to_thread(lambda: self.alive):
             return {
                 "accepted": False,
                 "complete": False,
@@ -1727,7 +1750,7 @@ class EngineSession:
                     if isinstance(payload, dict) and payload.get("name"):
                         self.profile = ProfileSnapshot.from_dict(payload)
 
-                        self._notify_persistence_changed()
+                        await self._notify_persistence_changed()
                         self._profile_revision += 1
                         if self.profile.provider != "acp":
                             self.acp_plan = {}
