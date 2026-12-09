@@ -156,6 +156,8 @@ export function normalizeHubMcpToolName(toolName: string): string {
 }
 
 export function humanizeToolName(toolName: string): string {
+  if (!/^[\w-]+$/.test(toolName)) return toolName;
+
   const knownLabels: Record<string, string> = {
     hub_msg: "Hub Message",
     hub_reply: "Hub Reply",
@@ -206,7 +208,7 @@ export function summarizeToolCall(toolName: string, argsText?: string): string {
     return `${humanizeToolName(normalizedName)} · ${basename(target)}`;
   }
 
-  return humanizeToolName(normalizedName);
+  return humanizeToolName(nativeToolName(toolName));
 }
 
 /**
