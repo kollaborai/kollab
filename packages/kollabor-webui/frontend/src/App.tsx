@@ -90,6 +90,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { MobileDrawerHandles } from "@/components/shell/MobileDrawerHandles";
 import {
   engineApi,
   type EngineApi,
@@ -429,7 +430,7 @@ function RuntimeShell({
           Session
         </Button>
       </ShellHeader>
-      <div className="flex min-h-0 flex-1">
+      <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {session.harness && Boolean(session.acp_plan?.entries?.length) && (
             <details className="bg-muted/30 px-3 py-2 text-xs">
@@ -525,6 +526,7 @@ function RuntimeShell({
           sheetOpen={panelSheetOpen}
           onSheetOpenChange={setPanelSheetOpen}
         />
+        <MobileDrawerHandles sessionOpen={panelSheetOpen} onSessionOpenChange={setPanelSheetOpen} />
       </div>
     </>
     </MediaSessionProvider>
