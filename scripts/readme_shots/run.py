@@ -281,7 +281,13 @@ def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tupl
                 at = (index + 0.5) / 2
                 intervals.append((max(0, at - 0.75), at + 0.75))
     if intervals:
-        cuts = "+".join(f"between(t,{lo:.3f},{hi:.3f})" for lo, hi in intervals)
+        merged_intervals = []
+        for lo, hi in sorted(intervals):
+            if merged_intervals and lo <= merged_intervals[-1][1]:
+                merged_intervals[-1] = (merged_intervals[-1][0], max(merged_intervals[-1][1], hi))
+            else:
+                merged_intervals.append((lo, hi))
+        cuts = "+".join(f"between(t,{lo:.3f},{hi:.3f})" for lo, hi in merged_intervals)
         common += ["-vf", f"select='not({cuts})',setpts=N/FRAME_RATE/TB"]
     subprocess.run(common + ["-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", str(out / "app-demo.webm")], check=True)
     subprocess.run(common + ["-c:v", "libx264", "-crf", "26", "-preset", "fast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out / "app-demo.mp4")], check=True)
