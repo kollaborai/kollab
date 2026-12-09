@@ -209,11 +209,11 @@ def capture(out: Path, port: int) -> None:
             page.get_by_test_id(f"{tab}-tab").click(timeout=20000)
             page.wait_for_timeout(1500)
             if tab == "code":
-                folder = page.get_by_role("button", name="shop", exact=True)
+                folder = page.get_by_role("button", name=re.compile(r"^shop(?:\s|$)"))
                 if folder.count():
                     folder.first.click()
                     page.wait_for_timeout(400)
-                file = page.get_by_role("button", name="checkout.py", exact=True)
+                file = page.get_by_role("button", name=re.compile(r"^checkout\.py(?:\s|$)"))
                 if not file.count():
                     raise RuntimeError("code editor did not show the demo checkout file")
                 file.first.dblclick()
