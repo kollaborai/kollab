@@ -30,7 +30,7 @@ export function MobileDrawerHandles({ sessionOpen, onSessionOpenChange }: {
       return;
     }
     ignoreGestureOpenState.current = null;
-    if (settleTimer.current !== null) cleanup.current?.();
+    cleanup.current?.();
   }, [openMobile, sessionOpen]);
   useEffect(() => {
     if (!openMobile) document.querySelector<HTMLElement>('[data-sidebar="sidebar"][data-mobile="true"]')

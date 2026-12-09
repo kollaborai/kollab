@@ -174,6 +174,23 @@ describe.each([
     expect(openDrawer()).toHaveBeenLastCalledWith(true);
     expect(document.documentElement.dataset.kollabDrawerDrag).toBeUndefined();
   });
+
+  it("cancels an active pull when the header closes and reopens before pointer release", () => {
+    drawer();
+    begin();
+    const short = side === "left" ? start + 20 : start - 20;
+    act(() => window.dispatchEvent(pointer("pointermove", short)));
+    expect(openDrawer()).toHaveBeenCalledWith(true);
+
+    act(() => openDrawer()(false));
+    act(() => openDrawer()(true));
+    act(() => window.dispatchEvent(pointer("pointerup", short)));
+    act(() => vi.advanceTimersByTime(220));
+
+    expect(openDrawer().mock.calls.filter(([open]) => open === false)).toHaveLength(1);
+    expect(openDrawer()).toHaveBeenLastCalledWith(true);
+    expect(document.documentElement.dataset.kollabDrawerDrag).toBeUndefined();
+  });
 });
 
 it("clears each drawer animation marker after its panel closes", () => {
