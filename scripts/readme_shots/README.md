@@ -17,6 +17,8 @@ Output files:
 - `shot-apps-dark.webp`: the Apps panel.
 - `shot-mobile-dark.webp`: the narrow mobile view at 1170 by 2532 pixels.
 - `shot-roster-dark.webp`: the agent roster/sidebar view.
+- `shot-code-dark.webp`, `shot-git-dark.webp`, `shot-terminal-dark.webp`: workspace views with expanded session controls.
+- `app-demo.mp4`, `app-demo.webm`, `app-demo-poster.webp`: the recorded scripted session and poster.
 - `png/`: full-resolution PNG capture sources.
 - `manifest.json`: output filenames, pixel dimensions, byte sizes, Kollab version, and source commit.
 
