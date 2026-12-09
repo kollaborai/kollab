@@ -315,30 +315,21 @@ class TerminalLLMChat:
         # Initialize profile manager (for LLM endpoint profiles)
         # Pass cli_profile so auto-detection is skipped when --llm is used
         self.profile_manager = ProfileManager(self.config, cli_profile=profile_name)
+        from kollabor_ai.jobs import get_jobs, migrate_legacy_keys, resolve
+        from kollabor_config.config_utils import get_global_config_path
+
+        migrate_legacy_keys(self.config, get_global_config_path())
         self.acp_orchestrator = None
         self._startup_acp_loadout: tuple[str, str, str] | None = None
 
-        # Apply a persisted loadout default when no explicit --llm override was given.
+        # Apply the Default job Profile when no explicit --llm override was given.
         if not profile_name:
             try:
-                from kollabor_ai.loadout_manager import LoadoutManager
-
-                default_loadout = LoadoutManager(
-                    self.profile_manager, config=self.config
-                ).get_default()
-                if default_loadout:
-                    loadout_manager = LoadoutManager(
-                        self.profile_manager, config=self.config
-                    )
-                    # The saved default is an exact name, not typed input: a forgiving
-                    # match would start on a similarly named loadout nobody chose once
-                    # the default is deleted (#964). resolve() stays for --llm and
-                    # /llm typed names.
-                    loadout = loadout_manager.get(default_loadout)
+                default_job_profile = get_jobs(self.config)["default"].use
+                loadout = resolve(self.config, self.profile_manager, "default")
+                if loadout:
                     loadout_profile = (
                         self.profile_manager.get_profile(loadout.provider_profile)
-                        if loadout
-                        else None
                     )
                     if loadout and getattr(loadout_profile, "provider", "") == "acp":
                         validate_acp_loadout(loadout)
@@ -376,19 +367,25 @@ class TerminalLLMChat:
                             loadout.provider_profile, persist=False
                         )
                         self.profile_manager.active_loadout_name = loadout.name
-                        logger.info("Applied default loadout '%s'", loadout.name)
-                    elif not loadout:
-                        # Exact-name miss (a deleted or re-cased default): the
-                        # terminal stays on the active profile; say why (#964).
-                        logger.warning(
-                            "Default loadout '%s' matches no saved loadout; "
-                            "starting on the active profile",
-                            default_loadout,
+                        logger.info(
+                            "Applied default loadout '%s' as the Default job Profile",
+                            loadout.name,
                         )
+                    elif loadout:
+                        logger.warning(
+                            "Could not apply Default job Profile '%s'; starting on the active profile",
+                            loadout.name,
+                        )
+                elif default_job_profile:
+                    logger.warning(
+                        "Default job Profile '%s' matches no available Profile; "
+                        "starting on the active profile",
+                        default_job_profile,
+                    )
             except InvalidACPLoadoutError:
                 raise
             except Exception as exc:
-                logger.warning("Could not apply default loadout: %s", exc)
+                logger.warning("Could not apply the Default job Profile: %s", exc)
 
         # Log auto-detection result
         if self.profile_manager.is_auto_detected:
@@ -1932,6 +1929,11 @@ class TerminalLLMChat:
             # Check for first-run wizard after startup is ready
             await self._check_first_run_wizard()
 
+            if os.environ.get("KOLLAB_PLUGIN_RUN_ID"):
+                from kollabor.plugin_run import drive
+
+                self.create_background_task(drive(self), "plugin_run")
+
             # Send initial message if provided
             if initial_message:
                 logger.info(f"Sending initial message: {initial_message[:50]}...")
@@ -1979,7 +1981,12 @@ class TerminalLLMChat:
                     "Startup ready set in finally (startup may be incomplete)"
                 )
 
-    async def start_pipe_mode(self, piped_input: str, timeout: float = 120) -> None:
+    async def start_pipe_mode(
+        self,
+        piped_input: str,
+        timeout: float = 120,
+        max_turns: int | None = None,
+    ) -> None:
         """Start in pipe mode: process input and exit after response.
 
         Args:
@@ -1988,6 +1995,17 @@ class TerminalLLMChat:
         """
         # Set a flag to indicate we're in pipe mode (plugins can check this)
         self.pipe_mode = True
+        # No permission manager (app not built by __init__) means no pipe gate to set
+        permission_manager = getattr(self, "permission_manager", None)
+        if permission_manager is not None:
+            permission_manager.pipe_mode = True
+        approval_mode = getattr(getattr(self, "args", None), "approval", None)
+        if approval_mode:
+            from kollabor_events.permissions_models import ApprovalMode
+
+            self.permission_manager.set_approval_mode(
+                ApprovalMode[approval_mode.upper()], persist=False
+            )
         self.renderer.pipe_mode = True  # Also set on renderer for llm_service access
         # Propagate pipe_mode to message renderer
         if hasattr(self.renderer, "message_renderer"):
@@ -2001,15 +2019,69 @@ class TerminalLLMChat:
 
             # Initialize LLM core service
             await self._initialize_llm_core()
+            processor = getattr(self.llm_service, "_queue_processor", None)
+            if processor is not None:
+                processor.pipe_turn_limit = max_turns
+                processor.pipe_turn_count = 0
+                processor.pipe_turn_limit_reached = False
+
+            # No CLI args (app not built by cli.py) means no per-run --tools scope
+            run_tools = getattr(getattr(self, "args", None), "tools", None)
+            if run_tools is not None:
+                self.llm_service.tool_executor.set_run_tool_scope(run_tools)
+                self.llm_service.mcp_integration.set_run_tool_scope(run_tools)
+                await self.llm_service.tool_executor._notify_scope_change()
 
             # Register LLM hooks (in interactive mode this is done early in start())
             await self.llm_service.register_hooks()
+
+            args = getattr(self, "args", None)
+            max_tokens = getattr(args, "max_tokens", None)
+            max_cost = getattr(args, "max_cost", None)
+            pipe_budget = None
+            if max_tokens is not None or max_cost is not None:
+                from kollabor.pipe_json import PipeBudget
+                from kollabor_events import Hook, HookPriority
+
+                price_table = self.config.get(
+                    "plugins.usage_ledger.price_table", {}
+                )
+                pipe_budget = PipeBudget(
+                    max_tokens=max_tokens,
+                    max_cost=max_cost,
+                    price_table=price_table,
+                )
+                self._pipe_budget = pipe_budget
+                api_service = self.llm_service.api_service
+                preflight_error = pipe_budget.preflight(
+                    getattr(api_service, "provider_type", ""),
+                    getattr(api_service, "model", "unknown"),
+                )
+                if preflight_error:
+                    self._pipe_budget_status = "budget"
+                    self._pipe_budget_error = preflight_error
+                    print(f"Error: {preflight_error}", file=sys.stderr)
+                    sys.exit(3)
+                await self.event_bus.register_hook(Hook(
+                    name="pipe_budget_usage",
+                    plugin_name="pipe_budget",
+                    event_type=EventType.LLM_REQUEST_POST,
+                    priority=HookPriority.POSTPROCESSING.value,
+                    callback=pipe_budget.usage_hook,
+                ))
+                await self.event_bus.register_hook(Hook(
+                    name="pipe_budget_response",
+                    plugin_name="pipe_budget",
+                    event_type=EventType.LLM_RESPONSE,
+                    priority=HookPriority.POSTPROCESSING.value,
+                    callback=pipe_budget.response_hook,
+                ))
 
             # Check if provider has configuration error - exit early in pipe mode
             api_service = self.llm_service.api_service
             if not api_service.is_provider_available():
                 error_msg = api_service.get_provider_error()
-                if getattr(self.args, "json", False):
+                if getattr(args, "json", False):
                     raise RuntimeError(error_msg or "LLM provider unavailable")
                 if error_msg:
                     print(
@@ -2116,6 +2188,17 @@ class TerminalLLMChat:
                 sys.exit(124)
             else:
                 logger.info("Pipe mode processing complete")
+                if pipe_budget is not None and pipe_budget.stop_reason == "budget":
+                    self._pipe_budget_status = "budget"
+                    self._pipe_budget_error = pipe_budget.error
+                    sys.exit(3)
+                if getattr(processor, "pipe_turn_limit_reached", False):
+                    from kollabor.pipe_json import MAX_TURNS_EXIT_CODE
+
+                    message = f"stopped at the turn limit ({max_turns})"
+                    print(message, file=sys.stderr)
+                    self._pipe_json_error = message
+                    sys.exit(MAX_TURNS_EXIT_CODE)
 
         except KeyboardInterrupt:
             logger.info("Pipe mode interrupted by user")
@@ -2251,7 +2334,7 @@ class TerminalLLMChat:
                     "kollabor.updates.auto_update_enabled", False
                 ) and not getattr(self.args, "detached", False):
                     update_result: AutoUpdateResult = await asyncio.to_thread(
-                        run_auto_update
+                        run_auto_update, latest_version=release_info.version
                     )
                     if update_result.success and update_result.changed:
                         update_msg = (
@@ -2488,6 +2571,7 @@ class TerminalLLMChat:
             else:
                 try:
                     self._attach_writer.close()
+                    await asyncio.wait_for(self._attach_writer.wait_closed(), 1.0)
                 except Exception:
                     pass
                 self._attach_writer = new_writer
@@ -2713,6 +2797,7 @@ class TerminalLLMChat:
 
             try:
                 self._attach_writer.close()
+                await asyncio.wait_for(self._attach_writer.wait_closed(), 1.0)
             except Exception:
                 pass
 
@@ -4263,6 +4348,7 @@ class TerminalLLMChat:
         if hasattr(self, "_attach_writer") and self._attach_writer:
             try:
                 self._attach_writer.close()
+                await asyncio.wait_for(self._attach_writer.wait_closed(), 1.0)
             except Exception:
                 pass
             self._attach_writer = None  # type: ignore[assignment]
@@ -4306,6 +4392,16 @@ class TerminalLLMChat:
         # Call full shutdown to cleanup other resources.
         if not await self.shutdown():
             return False
+
+        goal_service = getattr(self, "_goal_service", None)
+        if goal_service is not None:
+            try:
+                goal_service.store.close()
+            except Exception:
+                logger.warning(
+                    "Goal store close failed during application cleanup",
+                    exc_info=True,
+                )
 
         logger.info("Application cleanup complete")
         return True

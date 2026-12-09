@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const streamMocks = vi.hoisted(() => ({ getChatStreamContent: vi.fn(), getChatStreamToolOutput: vi.fn() }));
 vi.mock("@/api", () => ({
   CHAT_STREAM_TOOL_OUTPUT_CHUNK_SIZE: 32768,
+  engineApi: {
+    getChatStreamContent: streamMocks.getChatStreamContent,
+    getChatStreamToolOutput: streamMocks.getChatStreamToolOutput,
+  },
   EngineApi: class {
     getChatStreamContent = streamMocks.getChatStreamContent;
     getChatStreamToolOutput = streamMocks.getChatStreamToolOutput;
@@ -377,6 +381,8 @@ describe("permission prompt outcome from the tool-call row", () => {
     );
 
     await vi.waitFor(() => expect(container.textContent).toContain("critical/path/authorization/"));
+    // The preview already holds that text, so also wait for the full args to register the prompt.
+    await vi.waitFor(() => expect(visibleRecoveredPermissionPrompts([row], marker.session_id)).toHaveLength(1));
     expect(container.querySelector("details[open]")?.textContent).toContain(fullArgs.command);
     expect(visibleRecoveredPermissionPrompts([row], marker.session_id)).toMatchObject([{
       sessionId: marker.session_id,

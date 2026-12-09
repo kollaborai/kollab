@@ -574,6 +574,9 @@ async def test_retry_wrapper_does_not_retry_untyped_timeout_wording():
 
     class _Harness:
         def __init__(self):
+            self.pipe_turn_limit: int | None = None
+            self.pipe_turn_count = 0
+            self.pipe_turn_limit_reached = False
             self._goal_scoped_call_llm = AsyncMock(
                 side_effect=RuntimeError("request timed out")
             )
@@ -591,6 +594,9 @@ async def test_retry_wrapper_still_retries_typed_timeout_once():
 
     class _Harness:
         def __init__(self):
+            self.pipe_turn_limit: int | None = None
+            self.pipe_turn_count = 0
+            self.pipe_turn_limit_reached = False
             self.calls = 0
 
         async def _goal_scoped_call_llm(self, **kwargs):
@@ -635,9 +641,8 @@ def test_publish_turn_error_forwards_cause_to_event(monkeypatch):
 
 
 # === round 2, finding A: the run-status surface carries the structured error ===
-# With no message state to persist, the route's only run-level error surface
-# was controller.add_error(display text). The wire's message-finish chunk is
-# the run-status record: it must carry the structured fields too (#720).
+# The route's message-finish wire record carries the structured run error too
+# (#720).
 
 
 @pytest.mark.asyncio

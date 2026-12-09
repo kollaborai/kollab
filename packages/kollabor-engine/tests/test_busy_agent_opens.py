@@ -78,7 +78,7 @@ async def test_opening_an_agent_does_not_wait_for_what_it_runs_with(monkeypatch)
     async def adopt(session_id, found, *, owned=False, webui_owned=False):
         assert owned is False
         assert webui_owned is False
-        return _daemon(state)
+        return _daemon(state), False
 
     async def stop(session_id):
         return None

@@ -1,6 +1,6 @@
 # Code, Git and Terminal views
 
-The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat.
+The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat. An attached remote session gets its workspace from the remote daemon. While that fact is being read, the panel explains that Code Editor, Git and Terminal are unavailable; they appear after the remote daemon reports its working directory.
 
 - **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search.
 - **Git**: status, stage, commit, branches, stash, log, diff. It sits beside the same editor panes.
@@ -9,6 +9,12 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
+Terminal output is pushed over the attached daemon stream, so an idle terminal makes no polling RPCs. Engine terminal links
+are owned by the app lifecycle and end promptly when their request, session, or app closes.
+Direct terminal WebSocket connections complete their handshake before the socket's auth message is checked.
+
+Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
+continued with **Load more**.
 
 ## Gallery
 
@@ -16,7 +22,8 @@ The Gallery sits under Terminal in the session panel and shows for every chat, w
 
 - **Sent images** lists every image sent to the agent, newest first, as a grid. Click one for a full-size
   view; the viewer steps through them oldest first (the order they were sent) with the arrow keys, and
-  Escape or a click outside closes it.
+  Escape or a click outside closes it. If the list cannot be loaded, the Gallery shows the request error
+  and a Retry action; artifact loading remains independent.
 - **Artifacts** lists the tool outputs too long to keep in the conversation (each session's
   `tool_outputs/` folder under the project data directory). Click one to read its text; a Download button
   saves it.
@@ -96,6 +103,12 @@ A refusal names the setting that caused it. Examples:
 - `Read only is on for this agent. Setting: kollabor.code.read_only` (403 `read_only`)
 - `Terminals are turned off for this agent. Setting: kollabor.code.terminal.enabled`
 
+The CLI refuses `kollab --hub stop all` from code terminals hosted by a Hub
+agent daemon. The PTY cannot establish whether a person or the daemon is driving
+its input. To stop every agent as an operator, use `/hub stop all` in Kollab
+chat; that command checks the caller's Hub context. Failed CLI ancestry or Hub
+presence checks also report that caller verification failed.
+
 ## The terminal's hidden variables
 
 A new shell gets only the environment the filters allow. The Terminal view's header shows "Env: N Hidden". Hover it to
@@ -107,8 +120,8 @@ values. The same list comes from `GET /sessions/{id}/code/terminal/env`.
 A daemon started before Code, Git and Terminal were added has no `state.code_call` method, so the engine answers 502
 `daemon_outdated`. Terminal, Code and Git show the same recovery notice as the chat, including when the very first
 folder-list request of the Code or Git view is the one refused: an agent with no published version
-gets the `kollab --hub stop <name>` and Offline-row instruction; a versioned agent gets **Restart Agent** when that
-setting is on, or the `/restart` instruction when it is off. Terminal does not offer Retry for `daemon_outdated`, since
+gets **Restart Agent**; a versioned agent gets the same action regardless of the setting, because the route accepts
+user-requested restarts when it is off. Terminal does not offer Retry for `daemon_outdated`, since
 the same daemon would refuse the request again.
 
 ## Behaviors worth knowing

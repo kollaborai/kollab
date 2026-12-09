@@ -34,7 +34,7 @@ koordinator starts three agents that build and test a change together. A second 
 - Bring Claude Code and Codex onto that network as named agents, and use Kollab from Zed and other ACP clients with `kollab acp`.
 - Add MCP servers, CLI tools, and skills from `/mcp` in the terminal or the Apps button in the browser UI.
 - Open every agent in a browser UI (`kollab --web-ui`): a roster of this computer and your network, chat with tool and diff cards, and a layout that fits a phone. Agents created in the Web UI stay running across Web UI/engine restarts and return with their conversation; use Web UI Delete or send `/quit` to stop one.
-- Pick the model for each agent: Anthropic, OpenAI, Google Gemini, Azure OpenAI, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible endpoint, with named loadouts for model, effort, and sampling. Switch with `/llm` without leaving the session.
+- Pick Providers and Profiles for each agent: Anthropic, OpenAI, Google Gemini, Azure OpenAI, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible endpoint. Use `/providers` and `/profiles` in the terminal.
 - Chat in a fast terminal UI, or run one-shot prompts and shell pipelines with `kollab -p`.
 - Gate shell, file, and MCP tool use through risk-aware approvals.
 - Load tools on demand instead of injecting every schema into every request, and keep oversized tool results as inspectable artifacts.
@@ -261,7 +261,7 @@ kollab --as codex --llm codex-cli --detached      # Codex joins as "codex"
 kollab --attach claude                            # open a window on it
 ```
 
-Install the harness and its ACP adapter on that computer and sign in there first; `/llm` shows the exact install command. Both have been run through model, tool, permission, cancel, steering and resume checks, and Codex has answered a request across two devices.
+Install the harness and its ACP adapter on that computer and sign in there first; `/llm` shows the exact install command. The pinned Claude Code adapter has passed the model, tool, permission, cancel, steering and resume checks. As of the 2026-10-18 evidence snapshot, the pinned Codex adapter had a focused live multi-tool check, and its full qualification matrix was still open. Codex has answered a request across two devices.
 
 ### Use Kollab from Zed
 
@@ -659,11 +659,12 @@ Plugin entry points live under `plugins/`, and the plugin SDK lives in
 
 | Command | Description |
 | --- | --- |
-| `/llm` | Switch model loadouts — provider + model + param presets |
+| `/providers` | Add, inspect, edit, and remove provider connections |
+| `/profiles` (`/llm`) | Activate Profiles and set Default, Voice, and Utility picks; Utility runs compaction summaries and generates session titles |
 | `/model` | Select a profile/model, copy a saved profile (`/model copy <source> <new-name>`), and set reasoning effort |
 | `/agent` | Switch agent definitions when available |
 | `/skill` | Load or unload agent skills when available |
-| `/setup` | Guided provider/profile setup |
+| `/setup` | Add a provider connection |
 | `/save` | Save conversation output |
 | `/hub` | Manage the agent hub |
 | `/hub dns` | Resolve agents, inspect trust, find capabilities, and show Agent DNS keys |
@@ -737,6 +738,10 @@ uv run python -m pytest \
 uv run python -m ruff check --select E9,F63,F7,F82 kollabor packages plugins tests
 uv run python -m py_compile kollabor/cli.py kollabor_cli_main.py plugins/hub/plugin.py
 ```
+
+Pytest warnings remain enabled. An unraisable exception raised while a coroutine
+is finalized is an error, so assertions inside an async test cannot pass without
+being awaited.
 
 For contribution guidance, see [CONTRIBUTING.md](https://github.com/kollaborai/kollab/blob/main/CONTRIBUTING.md). For agent and
 architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob/main/AGENTS.md), [CLAUDE.md](https://github.com/kollaborai/kollab/blob/main/CLAUDE.md), and

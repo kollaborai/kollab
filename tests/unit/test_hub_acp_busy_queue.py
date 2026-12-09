@@ -164,9 +164,11 @@ async def test_retry_overlapping_passes_are_coalesced():
         "message": message, "turn": None, "attempts": 1, "ts": 0.0,
     }]
     gate = asyncio.Event()
-    llm.submit_human_input = AsyncMock(
-        side_effect=lambda *a, **k: gate.wait() or {"status": "queued"}
-    )
+    async def wait_until_released(*_args, **_kwargs):
+        await gate.wait()
+        return {"status": "queued"}
+
+    llm.submit_human_input = AsyncMock(side_effect=wait_until_released)
 
     plugin._kick_parked_busy_retries()
     first = plugin._busy_retry_task

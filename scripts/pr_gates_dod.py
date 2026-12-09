@@ -148,8 +148,29 @@ class DodConfig:
     checks: list[str] = field(default_factory=lambda: list(ALL_CHECKS))
     docs_paths: dict[str, list[str]] = field(default_factory=dict)
     check_name: str = DEFAULT_CHECK_NAME
+    base_max_age_hours: float = 48
     regression: RegressionProfile = field(default_factory=RegressionProfile)
     spec_or_fix_brief_mode: str = "block"
+    linked_issue_exempt_authors: tuple[str, ...] = ()
+    linked_issue_exempt_batch_authors: tuple[str, ...] = ()
+
+
+def _normalize_author_login(login: str) -> str:
+    """Normalize GitHub GraphQL (`app/dependabot`) and REST (`dependabot[bot]`) bot logins."""
+    raw = (login or "").strip().casefold()
+    if raw.startswith("app/"):
+        return f"{raw[4:]}[bot]"
+    return raw
+
+
+def _as_unique_logins(value: Any, what: str) -> tuple[str, ...]:
+    items = _as_str_tuple(value, what)
+    normalized = [_normalize_author_login(login) for login in items]
+    if any(not login for login in normalized):
+        raise ConfigError(f"{what} cannot contain empty logins")
+    if len(set(normalized)) != len(normalized):
+        raise ConfigError(f"{what} cannot contain duplicate logins")
+    return items
 
 
 def _as_str_tuple(value: Any, what: str) -> tuple[str, ...]:
@@ -174,6 +195,13 @@ def load_config(path: str | os.PathLike[str]) -> DodConfig:
 
     enabled = bool(section.get("enabled", False))
     check_name = str(section.get("check_name", DEFAULT_CHECK_NAME))
+    base_max_age_hours = section.get("base_max_age_hours", 48)
+    if (
+        isinstance(base_max_age_hours, bool)
+        or not isinstance(base_max_age_hours, (int, float))
+        or not 0 < base_max_age_hours < float("inf")
+    ):
+        raise ConfigError("pr_gates.dod.base_max_age_hours must be a positive number")
 
     checks = _as_str_tuple(
         section.get("checks", list(ALL_CHECKS)), "pr_gates.dod.checks"
@@ -241,13 +269,25 @@ def load_config(path: str | os.PathLike[str]) -> DodConfig:
         trusted_reviewers=trusted_reviewers,
     )
 
+    linked_issue_exempt_authors = _as_unique_logins(
+        section.get("linked_issue_exempt_authors", []),
+        "pr_gates.dod.linked_issue_exempt_authors",
+    )
+    linked_issue_exempt_batch_authors = _as_unique_logins(
+        section.get("linked_issue_exempt_batch_authors", []),
+        "pr_gates.dod.linked_issue_exempt_batch_authors",
+    )
+
     return DodConfig(
         enabled=enabled,
         checks=list(checks),
         docs_paths=docs_paths,
         check_name=check_name,
+        base_max_age_hours=float(base_max_age_hours),
         regression=regression,
         spec_or_fix_brief_mode=spec_or_fix_brief_mode,
+        linked_issue_exempt_authors=linked_issue_exempt_authors,
+        linked_issue_exempt_batch_authors=linked_issue_exempt_batch_authors,
     )
 
 
@@ -275,12 +315,17 @@ class PRData:
     default_branch_head: str
     merge_base_sha: str
     commits_behind_base: int
+    merge_base_age_hours: float = 0
+    mergeable: str | None = None
     changed_file_contents: dict[str, str] = field(default_factory=dict)
     comments: tuple["PRComment", ...] = ()
     reviews: tuple["PRReview", ...] = ()
     pull_author_login: str = ""
     head_sha: str = ""
     linked_issue_bodies: dict[int, str] = field(default_factory=dict)
+    pull_number: int = 0
+    head_ref: str = ""
+    is_cross_repository: bool = False
 
 
 @dataclass(frozen=True)
@@ -397,13 +442,13 @@ def _check_threads_resolved(data: PRData) -> str:
     return ""
 
 
-def _check_base_current(data: PRData) -> str:
-    if data.merge_base_sha != data.default_branch_head:
-        return (
-            f"PR head is {data.commits_behind_base} commit(s) behind "
-            f"{data.default_branch} head {data.default_branch_head[:10]} "
-            f"(merge-base {data.merge_base_sha[:10]}); update the branch from main"
-        )
+def _check_base_current(cfg: DodConfig, data: PRData) -> str:
+    age = data.merge_base_age_hours
+    age_detail = f"merge-base age {age:.1f} hours (limit {cfg.base_max_age_hours:g})"
+    if data.mergeable == "CONFLICTING":
+        return f"GitHub reports merge conflict; {age_detail}"
+    if age > cfg.base_max_age_hours:
+        return f"merge-base exceeds maximum age; {age_detail}"
     return ""
 
 
@@ -413,8 +458,50 @@ def _check_conventional_title(data: PRData) -> str:
     return ""
 
 
-def _check_linked_issue(data: PRData) -> str:
-    if not LINKED_ISSUE_RE.search(data.body or ""):
+def _is_exempt_merge_flow_batch(cfg: DodConfig, data: PRData) -> bool:
+    """Allow trusted non-fork merge-flow batch PRs that carry a valid merge-flow payload."""
+    if not cfg.linked_issue_exempt_batch_authors or data.is_cross_repository:
+        return False
+    if not data.head_ref.startswith("merge-flow/"):
+        return False
+    allowed = {_normalize_author_login(a) for a in cfg.linked_issue_exempt_batch_authors}
+    if _normalize_author_login(data.pull_author_login) not in allowed:
+        return False
+    body = data.body or ""
+    marker = "<!-- merge-flow "
+    start = body.find(marker)
+    if start < 0:
+        return False
+    end = body.find("-->", start + len(marker))
+    if end < 0:
+        return False
+    try:
+        payload = json.loads(body[start + len(marker) : end].strip())
+    except ValueError:
+        return False
+    return (
+        isinstance(payload, dict)
+        and isinstance(payload.get("base"), str)
+        and bool(payload["base"])
+        and isinstance(payload.get("heads"), dict)
+        and bool(payload["heads"])
+    )
+
+
+def _check_linked_issue(cfg: DodConfig, data: PRData) -> str:
+    if data.pull_author_login:
+        exempt = {_normalize_author_login(a) for a in cfg.linked_issue_exempt_authors}
+        if _normalize_author_login(data.pull_author_login) in exempt:
+            return ""
+        if _is_exempt_merge_flow_batch(cfg, data):
+            return ""
+    issue_numbers = {
+        int(match.group("number"))
+        for match in LINKED_ISSUE_RE.finditer(data.body or "")
+    }
+    if data.pull_number and issue_numbers == {data.pull_number}:
+        return f"body must reference an issue other than PR #{data.pull_number}"
+    if not issue_numbers or issue_numbers == {data.pull_number}:
         return "no 'Fixes #N' / 'Closes #N' / 'Refs #N' link in the body"
     return ""
 
@@ -761,11 +848,11 @@ def evaluate(cfg: DodConfig, data: PRData) -> DoDReport:
         elif name == "threads_resolved":
             detail = _check_threads_resolved(data)
         elif name == "base_current":
-            detail = _check_base_current(data)
+            detail = _check_base_current(cfg, data)
         elif name == "conventional_title":
             detail = _check_conventional_title(data)
         elif name == "linked_issue":
-            detail = _check_linked_issue(data)
+            detail = _check_linked_issue(cfg, data)
         elif name == "regression_test":
             detail, suppression_notes, manual_warning = _check_regression_test(cfg, data)
             audit_notes.extend(suppression_notes)
@@ -973,7 +1060,9 @@ def collect_pr_data(
     title_type = re.match(r"^([a-z]+)(?:\([^)]*\))?!?:", title.strip())
     if need_spec_or_fix_brief and title_type and title_type.group(1) in {"feat", "fix"}:
         issue_numbers = {
-            int(match.group("number")) for match in LINKED_ISSUE_RE.finditer(body)
+            int(match.group("number"))
+            for match in LINKED_ISSUE_RE.finditer(body)
+            if int(match.group("number")) != pr
         }
         for issue_number in sorted(issue_numbers):
             issue = _gh("api", f"repos/{repo}/issues/{issue_number}")
@@ -1029,11 +1118,25 @@ def collect_pr_data(
 
     default_branch = pull["base"]["ref"]
     branch_info = _gh("api", f"repos/{repo}/branches/{default_branch}")
-    # base_current must judge the PR head, not two base-branch facts: a PR
-    # cut from an old point passes or fails by its merge-base with the
-    # target branch, so compare head against the branch tip.
+    # Compare the PR head with the target branch to obtain its merge-base,
+    # age, and conflict state for the base_current gate.
     head_sha = pull["head"]["sha"]
     compare = _gh("api", f"repos/{repo}/compare/{default_branch}...{head_sha}")
+    merge_base_date = compare["merge_base_commit"]["commit"]["committer"]["date"]
+    try:
+        merge_base_timestamp = datetime.fromisoformat(
+            merge_base_date.replace("Z", "+00:00")
+        )
+        if merge_base_timestamp.tzinfo is None:
+            raise ValueError("merge-base date has no timezone")
+    except (AttributeError, ValueError) as exc:
+        raise RuntimeError(
+            "compare response has no valid merge-base committer date; failing closed"
+        ) from exc
+    merge_base_age_hours = max(
+        0.0,
+        (datetime.now(timezone.utc) - merge_base_timestamp).total_seconds() / 3600,
+    )
 
     threads_query = (
         "query($owner: String!, $name: String!, $pr: Int!, $cursor: String) { "
@@ -1163,6 +1266,9 @@ def collect_pr_data(
     if current_pull.get("head", {}).get("sha") != head_sha:
         raise RuntimeError("PR head changed while collecting facts; failing closed")
 
+    head_repo = ((pull.get("head") or {}).get("repo") or {}).get("full_name")
+    base_repo = ((pull.get("base") or {}).get("repo") or {}).get("full_name")
+
     return PRData(
         title=title,
         body=body,
@@ -1174,12 +1280,17 @@ def collect_pr_data(
         default_branch_head=branch_info["commit"]["sha"],
         merge_base_sha=compare["merge_base_commit"]["sha"],
         commits_behind_base=compare["behind_by"],
+        merge_base_age_hours=merge_base_age_hours,
+        mergeable=pull.get("mergeable"),
         changed_file_contents=contents,
         comments=comment_records,
         reviews=reviews,
         pull_author_login=login(pull),
         head_sha=head_sha,
         linked_issue_bodies=linked_issue_bodies,
+        pull_number=pr,
+        head_ref=str((pull.get("head") or {}).get("ref") or ""),
+        is_cross_repository=not head_repo or not base_repo or head_repo != base_repo,
     )
 
 
@@ -1194,6 +1305,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", help="OWNER/REPO, e.g. kollaborai/kollab")
     parser.add_argument("--pr", type=int, help="pull request number")
     parser.add_argument("--head-sha", help="expected PR head SHA (checked when supplied)")
+    parser.add_argument(
+        "--event-name",
+        default="pull_request_target",
+        help="GitHub event that triggered this run (only issue_comment treats a moved head as neutral)",
+    )
     parser.add_argument(
         "--post", action="store_true", help="post one check run with the verdict"
     )
@@ -1216,6 +1332,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.post and args.head_sha and data.head_sha != args.head_sha:
             raise RuntimeError("event head differs from collected PR head; failing closed")
     except (ConfigError, RuntimeError, KeyError, ValueError) as exc:
+        if (
+            args.event_name == "issue_comment"
+            and isinstance(exc, RuntimeError)
+            and str(exc) == "PR head changed while collecting facts; failing closed"
+        ):
+            print("pr-gates DoD: PR head changed during issue_comment; skipping stale verdict.")
+            return 0
         print(f"pr-gates DoD: error: {_redact(str(exc))}", file=sys.stderr)
         return 2
 

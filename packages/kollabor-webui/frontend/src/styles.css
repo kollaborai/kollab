@@ -4,7 +4,15 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* An iPhone draws the page under its status bar (viewport-fit=cover, #1893). A surface that reaches
+   the top of the screen takes `safe-top`: its background still fills the screen, and its content
+   and absolutely placed children start below the status bar. Both are 0 on a computer. */
+.safe-top {
+  border-top: var(--safe-top) solid transparent;
+}
+
 :root {
+  --safe-top: env(safe-area-inset-top, 0px);
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -181,10 +189,63 @@
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
 
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+/* A hidden action bar renders no children; it must not reserve a blank row. */
+[data-slot="aui_assistant-message-footer"]:empty {
+  display: none;
+}
+
+/* A grabbed handle carries the actual drawer, then it settles open or closed. */
+html[data-kollab-drawer-drag^="left"] [data-sidebar="sidebar"][data-mobile="true"],
+html[data-kollab-drawer-drag^="right"] [data-session-controls-sheet],
+[data-kollab-drawer-handled="true"] {
+  animation: none !important;
+}
+html[data-kollab-drawer-drag="left"] [data-sidebar="sidebar"][data-mobile="true"] {
+  transform: translateX(min(0px, calc(var(--kollab-drawer-distance) - 100%))) !important;
+  transition: none !important;
+}
+html[data-kollab-drawer-drag="right"] [data-session-controls-sheet] {
+  transform: translateX(max(0px, calc(100% - var(--kollab-drawer-distance)))) !important;
+  transition: none !important;
+}
+html[data-kollab-drawer-drag="left-open"] [data-sidebar="sidebar"][data-mobile="true"],
+html[data-kollab-drawer-drag="right-open"] [data-session-controls-sheet] {
+  transform: translateX(0) !important;
+  transition: transform 220ms ease-out !important;
+}
+html[data-kollab-drawer-drag="left-closed"] [data-sidebar="sidebar"][data-mobile="true"] {
+  transform: translateX(-100%) !important;
+  transition: transform 220ms ease-out !important;
+}
+html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
+  transform: translateX(100%) !important;
+  transition: transform 220ms ease-out !important;
+}
+
 /* iOS Safari zooms focused editable controls below 16px on narrow viewports.
    Keep the composer readable on touch devices while preserving the denser
    pointer-fine desktop treatment above. */
 @media (max-width: 767px) {
+  /* Compact the phone's right-hand session menu, including its context row. */
+  [data-session-controls-sheet] .session-panel-row {
+    min-height: 44px;
+    line-height: 1.2;
+  }
+
+  /* Keep conversation text compact on a phone without shrinking touch targets
+     or the editable composer (iOS zooms controls smaller than 16px). */
+  [data-slot="aui_assistant-message-content"],
+  .aui-user-message-content,
+  [data-slot="kollab_hub-note-content"] {
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  [data-slot="aui_assistant-message-content"] :is(.aui-md-p, .aui-md-li, .aui-md-pre) {
+    line-height: 1.4;
+  }
+
   .aui-composer-root .aui-composer-input,
   .aui-composer-root input,
   .aui-composer-root textarea,
@@ -223,4 +284,55 @@
   [data-plugin] :is(button, [role="button"], [role="tab"], a[href], select, summary, input, textarea):not([role="switch"], [role="checkbox"], [role="radio"], [type="checkbox"], [type="radio"], [type="range"], [type="hidden"]) {
     min-height: 44px;
   }
+}
+
+/* Fine triangle lattice rising from the bottom edge: texture behind the sidebar's agent list. Put it first inside
+   a positioned surface; z-index -1 keeps it under the rows. The color is shadcn's stock dark border, which this
+   pattern was drawn for, raised to read on the black sidebar (this theme's --border is transparent). */
+.tri-lattice {
+  --tri-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='23.09' viewBox='0 0 40 23.09'%3E%3Cpath d='M0 23.09 L40 0 M0 0 L40 23.09 M0 0 V23.09 M20 0 V23.09' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
+  --tri-fade: linear-gradient(to top, #000 0%, transparent 85%);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: oklch(1 0 0 / 18%);
+  opacity: 0.4;
+  -webkit-mask-image: var(--tri-tile), var(--tri-fade);
+  mask-image: var(--tri-tile), var(--tri-fade);
+  -webkit-mask-repeat: repeat, no-repeat;
+  mask-repeat: repeat, no-repeat;
+  -webkit-mask-size: 40px 23.09px, 100% 100%;
+  mask-size: 40px 23.09px, 100% 100%;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* The left sidebar sits on black in dark mode. Only its own subtree: cards and popovers it opens are portaled to
+   the body and keep --sidebar. */
+.dark [data-slot="sidebar"] {
+  --sidebar: oklch(0 0 0);
+}
+/* Soft mesh of blurred light behind borderless dialog content. */
+.mesh-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 93% 76% at 9% 10%, rgba(200, 200, 215, 0.26), transparent 72%),
+    radial-gradient(ellipse 89% 73% at 80% 24%, rgba(220, 220, 232, 0.3), transparent 74%),
+    radial-gradient(ellipse 86% 71% at 17% 83%, rgba(185, 185, 205, 0.23), transparent 76%),
+    radial-gradient(ellipse 90% 75% at 89% 89%, rgba(212, 212, 225, 0.28), transparent 74%),
+    radial-gradient(ellipse 83% 68% at 50% 50%, rgba(240, 240, 248, 0.18), transparent 78%),
+    linear-gradient(180deg, #f8f8fa 0%, #f3f3f7 100%);
+}
+.dark .mesh-backdrop {
+  background:
+    radial-gradient(ellipse 93% 76% at 9% 10%, rgba(80, 80, 120, 0.33), transparent 66%),
+    radial-gradient(ellipse 89% 73% at 80% 24%, rgba(100, 100, 150, 0.31), transparent 68%),
+    radial-gradient(ellipse 86% 71% at 17% 83%, rgba(70, 70, 110, 0.28), transparent 70%),
+    radial-gradient(ellipse 90% 75% at 89% 89%, rgba(90, 90, 140, 0.32), transparent 68%),
+    radial-gradient(ellipse 83% 68% at 50% 50%, rgba(110, 110, 160, 0.22), transparent 72%),
+    linear-gradient(180deg, #050508 0%, #07070c 100%);
 }

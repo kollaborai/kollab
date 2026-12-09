@@ -1,7 +1,8 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type ReactNode } from "react";
-import { Dices, Loader2, RotateCcw } from "lucide-react";
+import { ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
-import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor, Session } from "@/api";
+import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
 import { titleCase } from "@/components/panels/panel-model";
@@ -15,12 +16,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Slider } from "@/components/ui/slider";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { agentName, formatSessionName } from "@/utils/session-display";
+import { agentName } from "@/utils/session-display";
 import { GemAvatar } from "./GemAvatar";
+import { GEM_PAD } from "./gem-engine";
 import {
   EVERYDAY_FACES,
   EVERYDAY_HATS,
@@ -98,18 +99,14 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 }
 
 /**
- * A session's Properties: the studio on that session's agent alone, plus a
- * Chat tab for the session itself. `hub` is whether its agent is on the hub
- * mesh, null when no agent runs it (nothing to switch). Its Avatar tab swaps
- * the roster's picture for a gem, initials, an emoji or a picture of the
- * user's; eyes and hat are there only while it is a gem.
+ * One agent's Appearance settings. The embedded editor does not open another dialog.
  */
 export type StudioFocus = {
   gem: string;
   /** Where that agent runs (its folder, or its device): the look is that agent's alone. */
   where?: string | null;
-  tab?: "eyes" | "hat" | "color" | "chat";
-  chat?: { session: Session; hub: boolean | null; setHub: (enabled: boolean) => Promise<void> };
+  folder?: string | null;
+  tab?: "eyes" | "hat" | "color";
 };
 
 /**
@@ -135,12 +132,12 @@ export function GemStudio({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0",
+          "flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0",
           focus ? "sm:max-w-[min(54rem,calc(100%-2rem))]" : "sm:max-w-[min(66rem,calc(100%-2rem))]",
         )}
       >
         {/* Mounted per open, so each visit starts from what is saved. */}
-        {/* The list dresses gems; a chat's Properties dress its agent, whatever its roster drew it as. */}
+        {/* The list dresses gems; Agent Settings dresses one agent, whatever its roster drew it as. */}
         <StudioBody
           agents={agents.filter((agent) => isGemAvatar(agent.avatar))}
           pinned={focused ?? null}
@@ -152,17 +149,29 @@ export function GemStudio({
   );
 }
 
+/** The per-agent editor, rendered directly inside Agent Settings without a nested dialog. */
+export function AgentAppearance({ agents, focus, onDone }: {
+  agents: readonly AgentPoolEntry[];
+  focus: StudioFocus;
+  onDone: () => void;
+}) {
+  const pinned = agents.find((agent) => agent.name === focus.gem) ?? null;
+  return <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />;
+}
+
 function StudioBody({
   agents,
   pinned: pooled,
   focus,
   onDone,
+  embedded = false,
 }: {
   agents: readonly AgentPoolEntry[];
   /** The focused agent, as the pool has it when the dialog opens. */
   pinned: AgentPoolEntry | null;
   focus: StudioFocus | null;
   onDone: () => void;
+  embedded?: boolean;
 }) {
   const studio = useGemAppearance();
   // It opens as what the agent is then: one that exits while it is open leaves the pool.
@@ -174,8 +183,6 @@ function StudioBody({
   const [error, setError] = useState<{ message: string } | null>(null);
   const { ref: headerRef, scrollable: headerScrollable } = useScrollRegion();
   const { ref: footerRef, scrollable: footerScrollable } = useScrollRegion();
-  const chat = focus?.chat;
-  const [hub, setHub] = useState(chat?.hub ?? true);
 
   useLayoutEffect(() => {
     const footer = footerRef.current;
@@ -213,7 +220,6 @@ function StudioBody({
     setError(null);
     try {
       await studio.save(draft);
-      if (chat && chat.hub !== null && hub !== chat.hub) await chat.setHub(hub);
       onDone();
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : String(err) });
@@ -225,7 +231,7 @@ function StudioBody({
   return (
     <>
       {/* Keep the editor reachable when a large introduction and wrapped footer share a short dialog. */}
-      <DialogHeader
+      {embedded ? null : <DialogHeader
         ref={headerRef}
         tabIndex={headerScrollable ? 0 : -1}
         role="region"
@@ -235,12 +241,10 @@ function StudioBody({
         <DialogTitle>{focus ? name : "Gem Studio"}</DialogTitle>
         <DialogDescription>
           {focus
-            ? chat
-              ? "Pick this agent's avatar and dress it, or change how it takes part in the hub."
-              : "Pick this agent's avatar and dress it; every browser shows the same look."
-            : "Agents are born with a random look that sticks. Dress them over it; every browser shows the same gems. An agent in another folder or on another computer has its own look: dress it from its chat's Properties."}
+            ? "Pick this agent's avatar and dress it; every browser shows the same look."
+            : "Agents are born with a random look that sticks. Dress them over it; every browser shows the same gems. An agent in another folder or on another computer has its own look: dress it from Agent Settings."}
         </DialogDescription>
-      </DialogHeader>
+      </DialogHeader>}
 
       <GemAppearancePreview appearance={draft}>
         <div
@@ -284,7 +288,7 @@ function StudioBody({
                 gem={current.name}
                 avatar={rosterAvatar}
                 displayName={current.display_name}
-                folder={chat?.session.device ? undefined : chat?.session.workspace}
+                folder={focus?.folder ?? undefined}
                 where={where}
                 caste={current.caste}
                 color={current.color}
@@ -297,7 +301,8 @@ function StudioBody({
                 label={name}
               />
             ) : null}
-            <div className="text-center">
+            {/* A routine's props (a yo-yo, a laptop) reach past the gem by its canvas overhang; the name starts below it. gap-4 gives 1rem of it. */}
+            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{titleCase(current?.caste || "")}</p>
             </div>
@@ -334,7 +339,7 @@ function StudioBody({
                   onClick={() => set({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() })}
                   disabled={!current}
                 >
-                  <Dices className="size-4" />
+                  <ShuffleFilled className="size-4" />
                   Random Look
                 </Button>
               </>
@@ -355,7 +360,6 @@ function StudioBody({
                   {dressGem ? <TabsTrigger className={SCROLL_TAB} value="hat">Hat</TabsTrigger> : null}
                   {dressGem ? <TabsTrigger className={SCROLL_TAB} value="aura">Aura</TabsTrigger> : null}
                   <TabsTrigger className={SCROLL_TAB} value="color">Color</TabsTrigger>
-                  {chat ? <TabsTrigger className={SCROLL_TAB} value="chat">Chat</TabsTrigger> : null}
                 </TabsList>
 
                 {focus && current ? (
@@ -371,11 +375,6 @@ function StudioBody({
                   </TabsContent>
                 ) : null}
 
-                {chat ? (
-                  <TabsContent value="chat" className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-                    <ChatPanel chat={chat} hub={hub} onHub={setHub} />
-                  </TabsContent>
-                ) : null}
 
                 <TabsContent value="shape" className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                   {current ? (
@@ -592,7 +591,7 @@ function StudioBody({
                   ))}
                 </div>
                 <p className="text-muted-foreground mt-2 text-[0.6875rem]">
-                  Auto: Halloween in October, Christmas in December.
+                  Auto: the holiday in season ({SEASONS.filter((s) => s.id !== "none").map((s) => s.label).join(", ")}).
                 </p>
               </div>
             )}
@@ -627,21 +626,19 @@ function StudioBody({
               title={`Reset ${name}`}
               className="h-auto min-h-8 max-w-full whitespace-normal text-left"
             >
-              <RotateCcw className="size-4" />
+              <RotateLeftFilled className="size-4" />
               <span className="line-clamp-2 min-w-0 break-words">Reset {name}</span>
             </Button>
           ) : null}
         </div>
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
+        {embedded ? null : <Button type="button" variant="outline" onClick={onDone}>Cancel</Button>}
         <Button
           type="button"
           onClick={() => void save()}
           disabled={saving || !studio}
           className="bg-highlight text-highlight-foreground hover:bg-highlight/90"
         >
-          {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+          {saving ? <MetaballLoader size={16} aria-hidden="true" /> : null}
           Save
         </Button>
       </DialogFooter>
@@ -649,54 +646,7 @@ function StudioBody({
   );
 }
 
-/** What a chat's Properties hold apart from the look: the hub switch, and the session's own facts. */
-function ChatPanel({
-  chat,
-  hub,
-  onHub,
-}: {
-  chat: NonNullable<StudioFocus["chat"]>;
-  hub: boolean;
-  onHub: (enabled: boolean) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex flex-col gap-0.5">
-          <label htmlFor="studio-hub" className="text-sm font-medium">
-            Hub
-          </label>
-          <p className="text-muted-foreground text-[0.6875rem]">
-            {chat.hub === null
-              ? "This session has no running agent, so there is nothing to switch."
-              : hub
-                ? "On the hub: it can see and message your other agents."
-                : "Off the hub: your other agents can't see it or message it. Your chat with it keeps working."}
-          </p>
-        </div>
-        <Switch
-          id="studio-hub"
-          checked={hub}
-          onCheckedChange={onHub}
-          disabled={chat.hub === null}
-        />
-      </div>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-muted/40 p-3 text-xs">
-        <dt className="text-muted-foreground">Session</dt>
-        <dd className="truncate">
-          {formatSessionName(chat.session.name, chat.session.session_id)}
-        </dd>
-        <dt className="text-muted-foreground">Model</dt>
-        <dd className="truncate">{chat.session.model || chat.session.profile || "Default"}</dd>
-        <dt className="text-muted-foreground">Workspace</dt>
-        <dd className="truncate" title={chat.session.workspace ?? undefined}>
-          {chat.session.workspace || "Default"}
-        </dd>
-      </dl>
-    </div>
-  );
-}
-
+// The picker tiles' gems stay on Classic (routine 0): a routine's props (a yo-yo, a mug) would hang into the caption.
 function ShapeTile({
   active,
   onClick,
@@ -723,7 +673,7 @@ function ShapeTile({
         active ? "bg-accent" : "bg-muted/30 hover:bg-accent/50",
       )}
     >
-      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} cut={cut} state="idle" live season="auto" size={44} />
+      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} cut={cut} state="idle" live season="auto" size={44} routine={0} />
       <span className="mt-1.5">{label}</span>
     </button>
   );
@@ -765,6 +715,7 @@ function EyeTile({
         live
         season="auto"
         size={44}
+        routine={0}
       />
       <span className="mt-1.5">{label}</span>
     </button>
@@ -857,7 +808,7 @@ function CoatPicker({
             <p className="text-muted-foreground text-[0.6875rem] font-medium">{title} Details</p>
             {knobs ? (
               <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[0.6875rem]" onClick={() => onKnobs(undefined)}>
-                <RotateCcw className="size-3" />
+                <RotateLeftFilled className="size-3" />
                 Reset
               </Button>
             ) : null}
@@ -977,7 +928,7 @@ function AvatarPanel({
   const picture = picked?.kind === "image" ? picked : roster?.kind === "image" ? roster : null;
   const tile = (avatar: AvatarSpec | null | undefined) =>
     isGemAvatar(avatar) ? (
-      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={44} />
+      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={44} routine={0} />
     ) : (
       // No gem name: the tile draws what it is handed, not the agent's pick.
       <Avatar gem="" avatar={avatar} displayName={agentName(agent.name, agent.display_name)} color={color ? [...color] : agent.color} size={44} />

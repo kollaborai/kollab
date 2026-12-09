@@ -396,4 +396,7 @@ def test_cross_node_routes_carry_the_kind_and_the_knock_ticket():
     for message in accepted:
         assert backend._parse_node_message(json.dumps(message)) == ("route", message)
     for message in refused:
-        assert backend._parse_node_message(json.dumps(message)) is None
+        assert backend._parse_node_message(json.dumps(message)) == (
+            "rejected_route",
+            message,
+        )

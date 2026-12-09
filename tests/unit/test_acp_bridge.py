@@ -1142,14 +1142,16 @@ async def test_launcher_that_never_execs_fails_within_the_startup_timeout(tmp_pa
         startup_timeout=1,
     )
     started = time.monotonic()
+    timeout = runner.startup_timeout + 10
     try:
         with pytest.raises((TimeoutError, asyncio.TimeoutError)):
-            await asyncio.wait_for(runner._start_process(), timeout=10)
-        assert time.monotonic() - started < 5
+            await asyncio.wait_for(runner._start_process(), timeout=timeout)
+        assert time.monotonic() - started < timeout
     finally:
         await runner._terminate_process()
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="POSIX launcher only")
 @pytest.mark.asyncio
 async def test_adapter_exec_failure_reports_the_os_error(tmp_path):

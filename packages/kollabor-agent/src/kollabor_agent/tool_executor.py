@@ -1464,7 +1464,17 @@ class ToolExecutor:
         interactive_shell = False
         if config:
             interactive_shell = config.get("terminal.interactive_shell", False)
-        self.shell_executor = ShellExecutor(interactive=interactive_shell)
+        network_access = (
+            config.get("tools.agent_shell_sandbox.network", False) is True
+            if config
+            else False
+        )
+        self.shell_executor = ShellExecutor(
+            interactive=interactive_shell,
+            agent_sandbox=False,
+            network_access=network_access,
+        )
+        self.agent_shell_executor = self.shell_executor
         self._voice_tool_guard = VoiceToolExecutionGuard()
         self.yes_approvals = YesApprovals()
         # Promotion gate (#725): off unless sandbox_gate.enabled.
@@ -1498,10 +1508,14 @@ class ToolExecutor:
         self._plugin_handlers: Dict[
             str, Callable[[Dict[str, Any]], Awaitable["ToolExecutionResult"]]
         ] = {}
+        # Plugin tool types that tool scopes never block (register_plugin_handler bypass_scope)
+        self._scope_exempt_types: set[str] = set()
 
         # Bundle scope enforcement
         self._bundle_tools: Optional[List[str]] = None
         """If set, only these tool names are allowed. None = all tools allowed."""
+        self._run_tools: Optional[List[str]] = None
+        """Optional per-run scope, intersected with the bundle scope."""
         self._enforce_bundle_scope: bool = True
         """Whether to enforce bundle scope. Can be toggled via config."""
 
@@ -1647,6 +1661,12 @@ class ToolExecutor:
         """Clear bundle scope, allowing all tools."""
         self._bundle_tools = None
 
+    def set_run_tool_scope(self, allowed_tools: Optional[List[str]]) -> None:
+        """Set a per-run tool scope that can only further restrict the bundle."""
+        if allowed_tools is not None and "*" in allowed_tools:
+            allowed_tools = None
+        self._run_tools = list(allowed_tools) if allowed_tools is not None else None
+
     # Internal dispatch types that bypass scope checks. ``mcp_tool`` is
     # deliberately absent: external MCP calls are agent-facing and must be
     # denied when a bounded bundle does not grant them.
@@ -1712,14 +1732,11 @@ class ToolExecutor:
         Returns:
             None if allowed, error message string if denied.
         """
-        if not self._enforce_bundle_scope:
+        if not self._enforce_bundle_scope and self._run_tools is None:
             return None
 
-        if self._bundle_tools is None:
-            return None  # Legacy: all tools allowed
-
-        # Internal dispatch types bypass scope
-        if tool_type in self._INTERNAL_TYPES:
+        # Internal dispatch types and runtime control channels bypass scope
+        if tool_type in self._INTERNAL_TYPES or tool_type in self._scope_exempt_types:
             return None
 
         registry_name = self._tool_type_to_registry_name(tool_type)
@@ -1728,27 +1745,21 @@ class ToolExecutor:
         if registry_name is None:
             return None
 
-        # Direct match against bundle tools
-        if registry_name in self._bundle_tools:
-            return None
-
-        # MCP schemas can be scoped to a single tool name as well as to the
-        # generic mcp-tool capability. Keep execution aligned with that list.
-        if tool_type == "mcp_tool" and isinstance(tool_name, str):
-            if tool_name in self._bundle_tools:
-                return None
-            mcp_tool = (
-                self.mcp_integration.tool_registry.get(tool_name)
-                if self.mcp_integration is not None
-                else None
+        if self._run_tools is not None and not self._scope_allows_tool(
+            self._run_tools, registry_name, tool_type, tool_name
+        ):
+            return (
+                f"[{tool_type}] this pipe run does not allow the {registry_name} "
+                f"tool. allowed tools: {', '.join(sorted(set(self._run_tools)))}"
             )
-            server = mcp_tool.get("server", "") if mcp_tool else ""
-            if server and f"mcp:{server}:{tool_name}" in self._bundle_tools:
-                return None
 
-        # Also check the original tool_type (some tools like 'terminal'
-        # are the same in both forms)
-        if tool_type in self._bundle_tools:
+        if self._bundle_tools is None:
+            return None  # Legacy: all bundle tools allowed
+
+        # Direct match against bundle tools
+        if self._scope_allows_tool(
+            self._bundle_tools, registry_name, tool_type, tool_name
+        ):
             return None
 
         # Tool not in scope
@@ -1759,10 +1770,33 @@ class ToolExecutor:
             f"{', '.join(sorted_tools)}"
         )
 
+    def _scope_allows_tool(
+        self,
+        scope: List[str],
+        registry_name: str,
+        tool_type: str,
+        tool_name: Optional[str],
+    ) -> bool:
+        if registry_name in scope or tool_type in scope:
+            return True
+        if tool_type == "mcp_tool" and isinstance(tool_name, str):
+            if tool_name in scope:
+                return True
+            mcp_tool = (
+                self.mcp_integration.tool_registry.get(tool_name)
+                if self.mcp_integration is not None
+                else None
+            )
+            server = mcp_tool.get("server", "") if mcp_tool else ""
+            if server and f"mcp:{server}:{tool_name}" in scope:
+                return True
+        return False
+
     def register_plugin_handler(
         self,
         tool_type: str,
         handler: Callable[[Dict[str, Any]], Awaitable["ToolExecutionResult"]],
+        bypass_scope: bool = False,
     ) -> None:
         """Register a plugin tool handler.
 
@@ -1772,8 +1806,14 @@ class ToolExecutor:
         Args:
             tool_type: matches tool_type from parser registration
             handler: async function that executes the tool and returns ToolExecutionResult
+            bypass_scope: a control channel of the runtime itself (goal_report),
+                not an agent capability; bundle and run tool scopes never block it
         """
         self._plugin_handlers[tool_type] = handler
+        if bypass_scope:
+            self._scope_exempt_types.add(tool_type)
+        else:
+            self._scope_exempt_types.discard(tool_type)
         logger.debug(f"Registered plugin handler for tool type: {tool_type}")
 
     @property
@@ -2404,6 +2444,22 @@ class ToolExecutor:
 
         return results
 
+    def _sync_agent_sandbox(self) -> bool:
+        """Say whether agent shells use the OS sandbox now, and set the shell to match.
+
+        The sandbox is opt-in (``tools.agent_shell_sandbox.enabled``) and Trust All
+        always runs without it (#1947). Read per command so a config or approval-mode
+        change applies to the next command.
+        """
+        enabled = (
+            self._config.get("tools.agent_shell_sandbox.enabled", False) is True
+            if self._config
+            else False
+        )
+        active = enabled and not self.trust_all
+        self.agent_shell_executor.agent_sandbox = active
+        return active
+
     async def _execute_voice_terminal_plan(
         self,
         tool_data: Dict[str, Any],
@@ -2412,9 +2468,10 @@ class ToolExecutor:
     ) -> ToolExecutionResult:
         """Run a canonical voice plan with argv, never through a command shell."""
         async with self._terminal_execution_lock:
-            self._active_shell_executor = self.shell_executor
+            self._sync_agent_sandbox()
+            self._active_shell_executor = self.agent_shell_executor
             try:
-                result = await self.shell_executor.run_argv(
+                result = await self.agent_shell_executor.run_argv(
                     plan.argv,
                     timeout=min(
                         timeout_seconds,
@@ -2572,6 +2629,8 @@ class ToolExecutor:
                         name=tool_data.get("name"),
                         timeout=background_timeout,
                         cwd=str(cwd) if cwd else None,
+                        agent_sandbox=self._sync_agent_sandbox(),
+                        network_access=self.agent_shell_executor.network_access,
                     )
                     return ToolExecutionResult(
                         tool_id=tool_id,
@@ -2592,6 +2651,8 @@ class ToolExecutor:
                             command=command,
                             timeout=timeout_seconds,
                             cwd=str(cwd) if cwd else None,
+                            agent_sandbox=self._sync_agent_sandbox(),
+                            network_access=self.agent_shell_executor.network_access,
                         )
                     return ToolExecutionResult(
                         tool_id=tool_id,
@@ -2608,9 +2669,10 @@ class ToolExecutor:
 
         # Fallback: Use ShellExecutor (no terminal plugin available or it failed)
         async with self._terminal_execution_lock:
-            self._active_shell_executor = self.shell_executor
+            self._sync_agent_sandbox()
+            self._active_shell_executor = self.agent_shell_executor
             try:
-                result = await self.shell_executor.run(
+                result = await self.agent_shell_executor.run(
                     command,
                     timeout=fallback_timeout_seconds,
                     cwd=cwd,
@@ -2763,7 +2825,7 @@ class ToolExecutor:
                         "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
                         "-c", "protocol.allow=never", *actions[action]]
                 async with self._terminal_execution_lock:
-                    result = await self.shell_executor.run_argv(
+                    result = await ShellExecutor().run_argv(
                         argv, timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
                         cwd=root, env=env, max_output_bytes=MAX_VOICE_OUTPUT_BYTES,
                     )
@@ -2870,9 +2932,10 @@ class ToolExecutor:
             }
 
         async with self._terminal_execution_lock:
-            self._active_shell_executor = self.shell_executor
+            self._sync_agent_sandbox()
+            self._active_shell_executor = self.agent_shell_executor
             try:
-                result = await self.shell_executor.run_argv(
+                result = await self.agent_shell_executor.run_argv(
                     argv,
                     timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
                     cwd=cwd,
@@ -2930,13 +2993,22 @@ class ToolExecutor:
                     else:
                         lines = ["Active sessions:"]
                         for session in sessions:
+                            sandbox = session.get("sandbox_state", "inactive")
+                            network = "on" if session.get("network_access") else "off"
                             lines.append(
-                                f"  - {session['name']}: {session['status']} ({session['command']})"
+                                f"  - {session['name']}: {session['status']} ({session['command']}) "
+                                f"[OS sandbox: {sandbox}; network: {network}]"
                             )
                         output = "\n".join(lines)
                 else:
                     # Single session status
-                    output = f"Session '{session_name}': {result['status']} (command: {result['command']})"
+                    sandbox = result.get("sandbox_state", "inactive")
+                    network = "on" if result.get("network_access") else "off"
+                    output = (
+                        f"Session '{session_name}': {result['status']} "
+                        f"(command: {result['command']}) "
+                        f"[OS sandbox: {sandbox}; network: {network}]"
+                    )
             else:
                 output = result.get("message", "Failed to get session status")
 
@@ -3155,7 +3227,27 @@ class ToolExecutor:
             )
 
         try:
-            result = self.tmux_plugin.send_to_session(session_name.strip(), text)
+            safe_name = session_name.strip()
+            status = await self.tmux_plugin.get_session_status(safe_name)
+            if not status.get("success"):
+                return ToolExecutionResult(
+                    tool_id=tool_id,
+                    tool_type="terminal_send",
+                    success=False,
+                    error=status.get("message") or "Terminal session not found",
+                )
+            # With the sandbox on, input never reaches a session started outside it.
+            if self._sync_agent_sandbox() and status.get("sandbox_state") != "active":
+                return ToolExecutionResult(
+                    tool_id=tool_id,
+                    tool_type="terminal_send",
+                    success=False,
+                    error=(
+                        "Input is allowed only for an active OS-sandboxed agent "
+                        "terminal session"
+                    ),
+                )
+            result = self.tmux_plugin.send_to_session(safe_name, text)
             return ToolExecutionResult(
                 tool_id=tool_id,
                 tool_type="terminal_send",

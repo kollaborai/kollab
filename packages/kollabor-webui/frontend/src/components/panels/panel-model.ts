@@ -1,6 +1,7 @@
 import type { PanelActionResult, PanelField, SlashCommand } from "@/api";
 
 export type SettingsTab =
+  | "agent-types"
   | "session"
   | "configuration"
   | "loadouts"
@@ -11,11 +12,26 @@ export type SettingsTab =
   | "voice"
   | "plugins"
   | "prompts"
-  | "cron";
+  | "cron"
+  | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "phonelink" | "plugins" | "cron"
+  "session" | "agent-types" | "phonelink" | "plugins" | "cron" | "goals"
 >;
+export type SettingsIconKey =
+  | "agent-types"
+  | "play-circle"
+  | "setting-2"
+  | "layer"
+  | "cpu"
+  | "key"
+  | "global"
+  | "mobile"
+  | "microphone-2"
+  | "component"
+  | "document-text"
+  | "calendar"
+  | "flag";
 
 /** A step to run once the tab is ready: `/connect code`, `/connect knocks`. */
 export type PanelIntent = "new_code" | "knocks" | "halt";
@@ -26,44 +42,61 @@ export const SETTINGS_TABS: readonly {
   id: SettingsTab;
   label: string;
   scope: string;
+  icon: SettingsIconKey;
 }[] = [
-  { id: "session", label: "Session", scope: "This session only, not saved" },
+  { id: "agent-types", label: "Agent Types", scope: "Reusable defaults for agents in any project", icon: "agent-types" },
+  { id: "session", label: "Session", scope: "This session only, not saved", icon: "play-circle" },
   {
     id: "configuration",
     label: "Configuration",
     scope: "Saved to the Project or Global config file",
+    icon: "setting-2",
   },
   {
     id: "loadouts",
     label: "Loadouts",
     scope: "Saved to the provider profile; applies to every session using it",
+    icon: "layer",
   },
   {
     id: "model",
     label: "Model",
     scope:
       "Saved to the active provider profile; applies to every session using it",
+    icon: "cpu",
   },
   {
     id: "setup",
     label: "Setup",
     scope: "Adds a provider profile and makes it the active one",
+    icon: "key",
   },
-  { id: "network", label: "Network", scope: "This device's agent network" },
-  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone" },
-  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab" },
-  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer" },
+  { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
+  { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
+  { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
+  { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: "component" },
   {
     id: "prompts",
     label: "Prompts",
     scope: "Shared libraries and each role's picks, saved in ~/.kollab",
+    icon: "document-text",
   },
   {
     id: "cron",
     label: "Schedules",
     scope: "Scheduled prompts on every live agent",
+    icon: "calendar",
+  },
+  {
+    id: "goals",
+    label: "Goals",
+    scope: "Limits and the reviewer for new goals",
+    icon: "flag",
   },
 ];
+
+/** Session controls are part of Agent Settings; app areas stay backed by real app content. */
+export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session");
 
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
@@ -124,6 +157,15 @@ export function titleCase(id: string): string {
     .replace(/[-_]+/g, " ")
     .trim()
     .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+const MINOR_WORDS = /(?<=\s)(A|An|And|As|At|By|For|In|Of|On|Or|The|To|Via|With)(?=\s)/g;
+
+/** Keep short connector words lowercase in supplied human-readable labels. */
+export function displayTitle(text: string): string {
+  return text
+    .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+    .replace(MINOR_WORDS, (word) => word.toLowerCase());
 }
 
 /** An agent bundle's name for people ("creative-writer" reads "Creative Writer"); none is the default one. The API keeps the id. */
@@ -292,5 +334,5 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 
 /** The tabs a sessionless Settings mount offers. */
 export function sessionlessTabs(haltedFolder: boolean): readonly SettingsTab[] {
-  return haltedFolder ? ["network", "plugins"] : ["setup", "network", "plugins"];
+  return haltedFolder ? ["agent-types", "network", "plugins"] : ["agent-types", "setup", "network", "plugins"];
 }

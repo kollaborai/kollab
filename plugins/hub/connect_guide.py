@@ -33,7 +33,7 @@ NOTICE_LINES = (
     "New: connect your agents across computers.",
     "Enter sets it up now; Esc for later (/connect any time).",
 )
-NO_NETWORK_LINE = "This computer is not on a network yet."
+NO_NETWORK_LINE = "This folder is not on a network yet."
 CHOICE_NEW_NETWORK = "Start a new network on kollabor.ai"
 CHOICE_JOIN = "Join with a code"
 CHOICES = (CHOICE_NEW_NETWORK, CHOICE_JOIN)
@@ -64,6 +64,14 @@ JOIN_FAILURE_REASONS = {
     "update_required": "this version of kollab is too old for that relay; run kollab --upgrade",
 }
 
+WEBUI_JOIN_FAILURE_REASONS = {
+    "update_required": (
+        "This version of Kollab is too old for this relay. Use Update Now in the update notice, then retry the "
+        "join here. If no update is listed, use Check Again there (or Try Again if the check failed). If update "
+        "checks are off, open Settings → Configuration and enable kollabor.updates.check_enabled; reload this "
+        "page to check again. If no release is available, retry once one is offered."
+    ),
+}
 
 def join_failure_reason(code: Any) -> str:
     """One short line saying why a join failed, for a fixed failure code."""

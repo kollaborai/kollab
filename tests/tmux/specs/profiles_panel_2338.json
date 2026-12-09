@@ -1,0 +1,25 @@
+{
+  "name": "profiles-panel-2338",
+  "description": "The Profiles picker displays the three jobs and their Use/Fallback cycle controls.",
+  "config": {
+    "command": "bash -lc 'R=$(pwd); HOME=\"$HOME\" OPENAI_API_KEY=sk-test-dummy KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" /home/almazan/dev/kollab/.venv/bin/python \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 3,
+    "show_captures": false,
+    "term_width": 120,
+    "term_height": 40
+  },
+  "steps": [
+    { "action": "start_app" },
+    { "action": "wait_for", "pattern": "Ready mic off", "timeout": 30, "description": "app ready" },
+    { "action": "sleep", "seconds": 2 },
+    { "action": "slash_command", "command": "profiles" },
+    { "action": "wait_for", "pattern": "Choose a row, then cycle its job cell", "timeout": 15 },
+    { "action": "capture" },
+    { "action": "assert_contains", "pattern": "Default" },
+    { "action": "assert_contains", "pattern": "Voice" },
+    { "action": "assert_contains", "pattern": "Utility" },
+    { "action": "assert_contains", "pattern": "1 Default.*2 Voice.*3 Utility" },
+    { "action": "assert_not_contains", "pattern": "loadout" },
+    { "action": "escape" }
+  ]
+}

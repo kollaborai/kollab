@@ -10,6 +10,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import uuid
@@ -41,6 +42,52 @@ from .acp_state import ACPBindingStore
 from .agent_hud import AgentHudEntry, build_hub_note, format_agent_hud
 
 logger = logging.getLogger(__name__)
+
+_UNEXECUTED_HUB_TASK_TAG = re.compile(
+    r"<task_(checkpoint|complete)\s+id=([\"'])(.*?)\2>(.*?)</task_\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_HUB_TASK_TAG_TOKEN = re.compile(
+    r"</?task_(?:checkpoint|complete)\b[^>]*>|</?task_(?:checkpoint|complete)\b[^>]*$",
+    re.IGNORECASE,
+)
+
+
+def _explain_unexecuted_hub_task_tags(text: str) -> str:
+    """Keep failed ACP tag attempts visible without showing runnable-looking XML."""
+
+    def explain(match: re.Match[str]) -> str:
+        tool = f"task_{match.group(1).lower()}"
+        task_id = match.group(3)
+        payload = match.group(4).strip()
+        return (
+            f"[Hub {tool} markup for task {task_id} was not executed. "
+            f"Use the kollab-hub {tool} tool instead; provided content: {payload}]"
+        )
+
+    explained = _UNEXECUTED_HUB_TASK_TAG.sub(explain, text)
+    return _HUB_TASK_TAG_TOKEN.sub(
+        lambda match: f"[{match.group()[1:-1]}]", explained
+    )
+
+
+def _hub_task_tag_preview(text: str) -> str:
+    """Hide incomplete task-tag prefixes until the final explanation is ready."""
+    preview = _explain_unexecuted_hub_task_tags(text)
+    tag_start = preview.lower().rfind("<task_")
+    if tag_start < 0:
+        return preview
+
+    opening = re.match(r"<task_(checkpoint|complete)\b[^>]*>", preview[tag_start:], re.I)
+    if opening is None:
+        return preview[:tag_start]
+    closing = re.search(
+        rf"</task_{opening.group(1)}\s*>",
+        preview[tag_start + opening.end():],
+        re.I,
+    )
+    return preview if closing else preview[:tag_start]
+
 
 # How long a close may hold the session transition. The runner's own teardown
 # is bounded well under this; a close still running after it is set aside.
@@ -585,7 +632,8 @@ class ACPOrchestrator:
                 "login and context. The final message of a turn answering a Hub request is returned "
                 "to its requester automatically on that thread; do not send the final answer with hub_msg. "
                 "Replies and broadcasts get no automatic answer. Use hub_msg, hub_ask, hub_status and "
-                "hub_agents to collaborate. A thread handle may be used only after you received or started it."
+                "hub_agents to collaborate, and task_checkpoint and task_complete for Hub tasks given to you. "
+                "A thread handle may be used only after you received or started it."
             )
             self._binding_conversation_id = self._conversation_id()
             self._resume_requested = binding is not None
@@ -602,9 +650,14 @@ class ACPOrchestrator:
                                     and value not in option_values(option))
                     if value and (option is None or option.get("currentValue") != value or unadvertised):
                         reported = option.get("currentValue") if option else None
+                        # _restore_options recorded the harness's own reason for a refused pick.
+                        prefix = f"{label} {value} was not applied: "
+                        reason = next(
+                            (n[len(prefix):] for n in self.restore_notices if n.startswith(prefix)), ""
+                        )
                         raise ValueError(
                             f"ACP loadout {label} {value!r} was not applied "
-                            f"(harness reports {reported!r})"
+                            f"(harness reports {reported!r})" + (f": {reason}" if reason else "")
                         )
             self._announce_restore_notices()
             self.event_bus.register_service("acp_orchestrator", self)
@@ -1688,7 +1741,10 @@ class ACPOrchestrator:
         try:
             result = callback(
                 request_id=request_id, turn_id=turn_id, thread_id=thread_id,
-                source=source, text=text, end_frame=dict(end_frame), failed=failed,
+                source=source,
+                text=_explain_unexecuted_hub_task_tags(text),
+                end_frame=dict(end_frame),
+                failed=failed,
             )
             if inspect.isawaitable(result):
                 await asyncio.wait_for(result, timeout=10.0)
@@ -2025,6 +2081,7 @@ class ACPOrchestrator:
         bound = self._turn_conversations.get(turn_key)
         elsewhere = manager is not None and bound is not None and bound != self._conversation_id()
         text = "".join(str(update.get("text") or "") for update in result.updates if update.get("kind") == "text")
+        reply_text = _explain_unexecuted_hub_task_tags(text or result.text)
         thoughts = [str((update.get("payload", {}).get("content") or {}).get("text") or "")
                     for update in result.updates if update.get("kind") == "agent_thought_chunk"]
         metadata = {"provider": "acp", "profile": self._profile_name, "request_id": result.request_id,
@@ -2053,13 +2110,13 @@ class ACPOrchestrator:
                 "metadata": {"acp": dict(payload)}}
         metadata["tool_calls"] = list(tools.values())
         if manager is not None and not elsewhere:
-            manager.add_message("assistant", text or result.text,
+            manager.add_message("assistant", reply_text,
                                 parent_uuid=parent, metadata=metadata)
             manager.save_conversation()
         history = getattr(llm, "conversation_history", None)
         if (isinstance(history, list) and history is not getattr(manager, "messages", None)
                 and not elsewhere):
-            history.append(ConversationMessage(role="assistant", content=text or result.text,
+            history.append(ConversationMessage(role="assistant", content=reply_text,
                                                metadata=metadata, thinking="".join(thoughts)))
         logger_service = getattr(llm, "conversation_logger", None)
         if logger_service is not None:
@@ -2069,7 +2126,7 @@ class ACPOrchestrator:
             # duplicate the row. Cancellation still propagates.
             owner = {"session_id": bound} if elsewhere else {}
             try:
-                await logger_service.log_assistant_message(text or result.text,
+                await logger_service.log_assistant_message(reply_text,
                     parent_uuid=parent or "", model=self._profile_name,
                     thinking_content=thoughts, tool_calls=list(tools.values()), display_metadata=metadata,
                     **owner)
@@ -2191,7 +2248,12 @@ class ACPOrchestrator:
                 # Match native streaming: the active area previews buffered text;
                 # only the coordinator writes the final transcript above it.
                 if not getattr(display.renderer, "pipe_mode", False) and observed.text.strip():
-                    display.show_loading("\n".join(observed.text.replace("\r\n", "\n").splitlines()[-5:]))
+                    preview = _hub_task_tag_preview(observed.text)
+                    display.show_loading(
+                        "\n".join(
+                            preview.replace("\r\n", "\n").splitlines()[-5:]
+                        )
+                    )
             elif kind == "turn_finished" and key == self._display_turn:
                 self._display_turn = None
                 display.hide_loading()
@@ -2200,12 +2262,17 @@ class ACPOrchestrator:
                     from kollabor_ai.response_channels import display_response_text
 
                     display.display_complete_response(
-                        thinking_duration=0, response=display_response_text(observed.text)
+                        thinking_duration=0,
+                        response=_explain_unexecuted_hub_task_tags(
+                            display_response_text(observed.text)
+                        ),
                     )
         if kind == "turn_finished" and observed is not None:
             voice = self.voice_turns.pop(key, None)
             if voice is not None:
-                self._speak_reply(voice, observed.text)
+                self._speak_reply(
+                    voice, _explain_unexecuted_hub_task_tags(observed.text)
+                )
             elif kind == "agent_thought_chunk" and key == self._display_turn:
                 display.show_loading(str((payload.get("content") or {}).get("text") or "Harness is thinking")[:120])
         if kind in {"tool_call", "tool_call_update"}:
@@ -2262,7 +2329,11 @@ class ACPOrchestrator:
             if self.hub_plugin is not None:
                 callback = getattr(self.hub_plugin, "on_acp_waiting", None)
                 if callback is not None:
-                    callback(str(owner_request_id or ""), True, payload)
+                    callback_payload = dict(payload)
+                    input_source = update.get("source")
+                    if isinstance(input_source, str):
+                        callback_payload["_kollab_input_source"] = input_source
+                    callback(str(owner_request_id or ""), True, callback_payload)
         elif kind in {"permission_resolved", "turn_finished"}:
             # A stopped prompt can finish before its SDK permission callback
             # resumes. Clear its waiting state at this still-owned turn boundary.

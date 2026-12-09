@@ -36,6 +36,43 @@ from ..workspace_folder import folder_or_400
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 _CHOICES_FINGERPRINT_KEYS: dict[Path, bytes] = {}
+_ACP_TEST_STARTUP_TIMEOUT_SECONDS = 10.0
+_ACP_TEST_PROMPT_TIMEOUT_SECONDS = 30.0
+
+
+async def _close_acp_test_runner(runner: Any) -> None:
+    """Finish bounded adapter cleanup even if the request is cancelled."""
+    close_task = asyncio.create_task(runner.close())
+    try:
+        await asyncio.shield(close_task)
+    except asyncio.CancelledError:
+        await asyncio.shield(close_task)
+        raise
+
+
+def _acp_test_error(exc: BaseException) -> tuple[str, str]:
+    """Map adapter failures to safe UI text without exposing launch inputs."""
+    from kollabor.llm.acp_bridge import ACPError
+
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "timeout", "The ACP adapter timed out during its connection test."
+    if isinstance(exc, ValueError):
+        return "adapter_not_configured", "Configure a non-empty ACP adapter command and retry."
+    if isinstance(exc, ACPError):
+        if exc.error_class == "authentication":
+            return "authentication_required", (
+                "ACP authentication is required. Log in to the configured harness and retry."
+            )
+        detail = str(exc).lower()
+        if detail.startswith("acp adapter executable not found"):
+            return "adapter_not_found", (
+                "The configured ACP adapter executable could not be found. Check its installation and command."
+            )
+        if detail.startswith("adapter did not negotiate acp protocol"):
+            return "unsupported_protocol", (
+                "The configured adapter does not support ACP protocol version 1."
+            )
+    return "connection_failed", "The ACP adapter failed to start or complete its connection test."
 
 
 def _choices_fingerprint_key() -> bytes:
@@ -299,8 +336,8 @@ class _LayeredConfig:
 
 
 def _loadout_config(workspace: str = ""):
-    """The saved config as the terminal reads it when started in ``workspace``: loadouts and the default
-    loadout live there. The global config, then that folder's project and local config; an empty
+    """The saved config as the terminal reads it when started in ``workspace``: loadouts and jobs
+    live there. The global config, then that folder's project and local config; an empty
     ``workspace`` is the engine's own folder.
 
     Read from the files, not through a ConfigService: a service polls its file every second until it is
@@ -316,8 +353,19 @@ def _loadout_config(workspace: str = ""):
     return _LayeredConfig(load_layered_user_config(folder))
 
 
+def _migrate_legacy_profile_keys(workspace: str) -> None:
+    from kollabor_ai.jobs import migrate_legacy_keys
+    from kollabor_config.config_utils import get_global_config_path
+
+    migrate_legacy_keys(
+        _loadout_config(workspace),
+        get_global_config_path(),
+        project_folder=workspace,
+    )
+
+
 def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[str, str]]:
-    """The loadout the terminal starts on (``kollabor.llm.default_loadout``) in ``workspace``.
+    """The Default job Profile the terminal starts on in ``workspace``.
 
     A web session always names a profile, which makes the terminal skip its
     default, so the form needs this to start on it (#957). The default belongs to
@@ -330,16 +378,11 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
     """
     import dataclasses
 
-    from kollabor_ai.loadout_manager import (
-        LoadoutManager,
-        acp_loadout_model,
-        loadout_sendable_effort,
-    )
+    from kollabor_ai.jobs import resolve
+    from kollabor_ai.loadout_manager import acp_loadout_model, loadout_sendable_effort
 
     try:
-        manager = LoadoutManager(pm, config=_loadout_config(workspace))
-        name = manager.get_default()
-        loadout = manager.get(name) if name else None
+        loadout = resolve(_loadout_config(workspace), pm, "default")
         profile = pm.get_profile(loadout.provider_profile) if loadout else None
         if loadout is None or profile is None:
             return None
@@ -365,16 +408,29 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
 
 
 # Annotated, not ``= Query(...)``: a direct call (the unit tests make them) then gets the real default "".
-_Workspace = Annotated[str, Query(description="Folder whose default loadout applies; empty is the engine's own")]
+_Workspace = Annotated[str, Query(description="Folder whose Default job applies; empty is the engine's own")]
 
 
 @router.get("")
 async def list_profiles(workspace: _Workspace = ""):
     """List all available profiles."""
-    pm = _folder_profile_manager(workspace)
-    workspace = folder_or_400(workspace.strip())
-    profiles = pm.list_profiles()
+    requested_workspace = workspace.strip()
+    workspace = await asyncio.to_thread(folder_or_400, requested_workspace)
+    if requested_workspace:
+        await asyncio.to_thread(_migrate_legacy_profile_keys, workspace)
+    pm = await asyncio.to_thread(_folder_profile_manager, requested_workspace)
+    profiles = await asyncio.to_thread(pm.list_profiles)
     get_unavailable_models = getattr(pm, "get_unavailable_models", lambda _name: [])
+    unavailable_models = await asyncio.gather(
+        *(
+            asyncio.to_thread(get_unavailable_models, profile.name)
+            for profile in profiles
+        )
+    )
+    invalid_profiles = await asyncio.to_thread(
+        getattr(pm, "get_invalid_profiles", lambda: {})
+    )
+    default_loadout = await asyncio.to_thread(_default_loadout, pm, workspace)
 
     return {
         "profiles": [
@@ -385,17 +441,15 @@ async def list_profiles(workspace: _Workspace = ""):
                     if isinstance(getattr(profile, "last_completed_turn", None), dict)
                     else None
                 ),
-                "unavailable_models": list(
-                    get_unavailable_models(profile.name) or []
-                ),
+                "unavailable_models": list(unavailable or []),
             }
-            for profile in profiles
+            for profile, unavailable in zip(profiles, unavailable_models)
         ],
         "active": pm.active_profile_name,
         "count": len(profiles),
         "providers": [provider.value for provider in ProviderType],
-        "invalid_profiles": getattr(pm, "get_invalid_profiles", lambda: {})(),
-        "default_loadout": _default_loadout(pm, workspace),
+        "invalid_profiles": invalid_profiles,
+        "default_loadout": default_loadout,
     }
 
 
@@ -452,7 +506,7 @@ async def warm_model_choices() -> None:
 
     if not acp_discovery.warming_enabled():
         return
-    manager = _picker_manager()
+    manager = await asyncio.to_thread(_picker_manager)
     profiles = manager.provider_profiles()
     _catalogs.ensure(manager)
     acp_discovery.warm_in_background(profiles)
@@ -495,12 +549,16 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     profiles whose list is incomplete."""
     from kollabor.llm import acp_discovery
 
-    manager = _picker_manager(workspace)
+    manager = await asyncio.to_thread(_picker_manager, workspace)
     profiles = manager.provider_profiles()
 
     if acp_discovery.warming_enabled():
         refreshing = _catalogs.ensure(manager)
-        scope = "" if not workspace.strip() else str(folder_or_400(workspace.strip()))
+        scope = (
+            ""
+            if not workspace.strip()
+            else str(await asyncio.to_thread(folder_or_400, workspace.strip()))
+        )
         try:
             if scope:
                 acp_discovery.warm_in_background(profiles, force=refresh, scope=scope)
@@ -789,7 +847,52 @@ async def test_profile(name: str):
     warning = None
 
     try:
-        if provider == "anthropic":
+        if provider == "acp":
+            from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+
+            acp_profile = ACPProfile.from_dict(name, {
+                "command": getattr(profile, "command", None),
+                "cwd": getattr(profile, "cwd", None) or None,
+                "workspace": getattr(profile, "workspace", None) or None,
+                "env": getattr(profile, "env", None) or {},
+                "pass_env": getattr(profile, "pass_env", None) or (),
+                # A connection check must not start profile tools or persist
+                # profile-specific options as a side effect.
+                "mcp_servers": (),
+                "session_mode": getattr(profile, "session_mode", None) or None,
+            })
+            runner = ACPRunner(
+                acp_profile,
+                remember_options=False,
+                operation_timeout=_ACP_TEST_STARTUP_TIMEOUT_SECONDS,
+                startup_timeout=_ACP_TEST_STARTUP_TIMEOUT_SECONDS,
+                persist_profile_resolution=False,
+            )
+            # Adapter stderr may contain credentials or private paths. The
+            # test result carries safe classifications instead.
+            runner.stderr_callback = lambda _chunk: None
+            try:
+                await asyncio.wait_for(
+                    runner.start(),
+                    timeout=2 * _ACP_TEST_STARTUP_TIMEOUT_SECONDS + 0.25,
+                )
+                prompt_result = await asyncio.wait_for(
+                    runner.prompt("Reply with exactly: OK"),
+                    timeout=_ACP_TEST_PROMPT_TIMEOUT_SECONDS,
+                )
+                if prompt_result.stop_reason != "end_turn":
+                    return {
+                        "success": False,
+                        "profile": name,
+                        "error": "prompt_failed",
+                        "message": "ACP initialized and created a session, but the test prompt did not complete.",
+                    }
+            finally:
+                await _close_acp_test_runner(runner)
+
+            message = "ACP initialization, session creation, and test prompt succeeded."
+
+        elif provider == "anthropic":
             test_profile = replace(profile, max_tokens=1, streaming=False)
             api_service = APICommunicationService(
                 config=_DictConfig({"kollabor.llm.enable_streaming": False}),
@@ -841,6 +944,23 @@ async def test_profile(name: str):
             result["warning"] = warning
 
         return result
+
+    except (asyncio.TimeoutError, TimeoutError) as e:
+        if provider == "acp":
+            error, message = _acp_test_error(e)
+            return {
+                "success": False,
+                "profile": name,
+                "error": error,
+                "message": message,
+            }
+        logger.warning("Profile test failed for %s (%s)", name, type(e).__name__)
+        return {
+            "success": False,
+            "profile": name,
+            "error": "internal_error",
+            "message": "The profile test failed unexpectedly. Check the endpoint configuration and application logs.",
+        }
 
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 401:
@@ -900,6 +1020,14 @@ async def test_profile(name: str):
         }
 
     except Exception as e:
+        if provider == "acp":
+            error, message = _acp_test_error(e)
+            return {
+                "success": False,
+                "profile": name,
+                "error": error,
+                "message": message,
+            }
         logger.warning(
             "Profile test failed for %s (%s)", name, type(e).__name__
         )

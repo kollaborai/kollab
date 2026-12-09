@@ -141,7 +141,7 @@ def test_rename_source_overlaps_a_change_to_the_original_path():
     assert "src/old.py" in matches[0].reasons[0]
 
 
-def test_insertion_at_the_end_of_a_changed_hunk_is_adjacent_not_overlapping():
+def test_same_file_is_reported_even_when_hunks_are_adjacent():
     current = _pr(
         2,
         files=[{"filename": "src/a.py", "patch": "@@ -10,3 +10,3 @@\n changed"}],
@@ -151,17 +151,17 @@ def test_insertion_at_the_end_of_a_changed_hunk_is_adjacent_not_overlapping():
         files=[{"filename": "src/a.py", "patch": "@@ -13,0 +14 @@\n added"}],
     )
 
-    assert detector.find_overlaps(current, [adjacent]) == []
+    assert [match.number for match in detector.find_overlaps(current, [adjacent])] == [1]
 
 
-def test_common_base_or_one_nonoverlapping_file_is_not_enough():
+def test_common_base_without_a_shared_file_is_not_enough():
     current = _pr(
         2,
         files=[{"filename": "src/a.py", "patch": "@@ -10,2 +10,2 @@\n changed"}],
     )
     unrelated = _pr(
         1,
-        files=[{"filename": "src/a.py", "patch": "@@ -200,2 +200,2 @@\n changed"}],
+        files=[{"filename": "src/b.py", "patch": "@@ -200,2 +200,2 @@\n changed"}],
     )
 
     assert detector.find_overlaps(current, [unrelated]) == []

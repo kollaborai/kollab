@@ -1,5 +1,7 @@
 "use client";
 
+import { MetaballLoader } from "@/components/ui/metaball-loader";
+
 import {
   memo,
   useCallback,
@@ -8,7 +10,7 @@ import {
   type FC,
   type PropsWithChildren,
 } from "react";
-import { ChevronDownIcon, LoaderIcon } from "lucide-react";
+import { ArrowDownFilled, RefreshFilled } from "@aliimam/icons";
 import { cva, type VariantProps } from "class-variance-authority";
 import { useAuiState, useScrollLock } from "@assistant-ui/react";
 import {
@@ -138,10 +140,7 @@ function ToolGroupTrigger({
       {...props}
     >
       {active && (
-        <LoaderIcon
-          data-slot="tool-group-trigger-loader"
-          className="aui-tool-group-trigger-loader size-3 shrink-0 animate-spin [animation-duration:0.6s]"
-        />
+        <MetaballLoader size={12} data-slot="tool-group-trigger-loader" className="aui-tool-group-trigger-loader shrink-0" aria-hidden="true" />
       )}
       <span
         data-slot="tool-group-trigger-label"
@@ -163,7 +162,7 @@ function ToolGroupTrigger({
           </span>
         )}
       </span>
-      <ChevronDownIcon
+      <ArrowDownFilled
         data-slot="tool-group-trigger-chevron"
         className={cn(
           "aui-tool-group-trigger-chevron size-3 shrink-0",

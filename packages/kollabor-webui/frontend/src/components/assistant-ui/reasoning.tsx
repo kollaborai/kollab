@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { BrainIcon, ChevronDownIcon } from "lucide-react";
+import { LampChargeFilled, ArrowDownFilled } from "@aliimam/icons";
 import {
   useScrollLock,
   useAuiState,
@@ -189,7 +189,7 @@ function ReasoningTrigger({
       )}
       {...props}
     >
-      <BrainIcon
+      <LampChargeFilled
         data-slot="reasoning-trigger-icon"
         className="aui-reasoning-trigger-icon size-4 shrink-0"
       />
@@ -208,7 +208,7 @@ function ReasoningTrigger({
           </span>
         ) : null}
       </span>
-      <ChevronDownIcon
+      <ArrowDownFilled
         data-slot="reasoning-trigger-chevron"
         className={cn(
           "aui-reasoning-trigger-chevron mt-0.5 size-4 shrink-0",

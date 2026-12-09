@@ -359,11 +359,12 @@ async function json(route, body, status = 200) {
   return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-export async function openVite() {
+export async function openVite({ optimizeDeps, configLoader, cacheDir } = {}) {
   // Keep helper-only subprocesses light; browser suites load Vite on demand.
   const { createServer } = await import("vite");
   const server = await createServer({
     configFile: path.join(frontendRoot, "vite.config.ts"),
+    ...(configLoader ? { configLoader } : {}),
     root: frontendRoot,
     logLevel: "error",
     clearScreen: false,
@@ -371,7 +372,8 @@ export async function openVite() {
     // per suite) so concurrent suites never share the dep-optimizer cache in
     // node_modules/.vite, which serializes cold starts and can trigger
     // outdated-optimize-dep reloads mid-suite (#1022).
-    cacheDir: path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    cacheDir: cacheDir ?? path.join(process.env.TMPDIR ?? os.tmpdir(), "kollab-vite-cache"),
+    ...(optimizeDeps ? { optimizeDeps } : {}),
     server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
   });
   await server.listen();
@@ -615,6 +617,13 @@ export async function launchAcceptanceBrowser() {
   });
 }
 
+export async function pickModel(page, profile, model) {
+  const picker = page.getByRole("dialog");
+  await picker.getByRole("button", { name: profile, exact: true }).click();
+  await picker.getByRole("group", { name: profile, exact: true })
+    .getByRole("option", { name: model }).click();
+}
+
 async function main() {
   const captureCodeHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
   console.log(`Learn browser acceptance code head: ${captureCodeHead}`);
@@ -679,8 +688,7 @@ async function main() {
     await discoveryWarning.getByRole("button", { name: "Retry" }).click();
     await discoveryWarning.waitFor({ state: "hidden" });
     assert.equal(fixtures.refreshRequests(), 1);
-    await shell.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(shell.page, "review", /claude-haiku/);
     await shell.page.locator("#new-session-gem").click();
     await shell.page.getByRole("option", { name: /Local Coder/ }).click();
     const createWait = fixtures.createRequest;

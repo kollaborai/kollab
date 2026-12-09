@@ -15,10 +15,10 @@ jobs:
   report:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Generate PR throughput report
@@ -31,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Upload PR throughput report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pr-throughput-kpi
           path: |

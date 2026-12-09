@@ -52,6 +52,9 @@ def tree(root: Path, release: str = "0.22.1") -> None:
         '  "dependencies": {\n    "react": "19.0.0"\n  }\n}\n',
         encoding="utf-8",
     )
+    tauri = root / "desktop/src-tauri/tauri.conf.json"
+    tauri.parent.mkdir(parents=True)
+    tauri.write_text(f'{{\n  "version": "{release}"\n}}\n', encoding="utf-8")
 
 
 def test_stamping_rewrites_every_version_and_kollabor_constraint(tmp_path):
@@ -68,6 +71,8 @@ def test_stamping_rewrites_every_version_and_kollabor_constraint(tmp_path):
     frontend = json.loads((tmp_path / nightly_version.FRONTEND_PACKAGE_JSON).read_text())
     assert frontend["version"] == "0.22.2.dev202611200900"
     assert frontend["dependencies"] == {"react": "19.0.0"}
+    tauri = json.loads((tmp_path / "desktop/src-tauri/tauri.conf.json").read_text())
+    assert tauri["version"] == "0.22.2.dev202611200900"
 
 
 def test_a_file_without_the_release_version_stops_the_stamp(tmp_path):

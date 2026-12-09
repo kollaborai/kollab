@@ -1,6 +1,7 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { editorOwner, editorOwnerEpoch } from "@/components/code/workspace-tabs";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Archive, Clock, GitBranch, Loader2, Minus, Plus, RefreshCw } from "lucide-react";
+import { ArchiveFilled, ClockFilled, Hierarchy2Filled, RefreshFilled, MinusFilled, AddFilled } from "@aliimam/icons";
 import { useEditorStore } from "@/components/code/editor-store";
 import { BranchSelector } from "@/components/code/git/branch-selector";
 import { StashSelector } from "@/components/code/git/stash-selector";
@@ -90,7 +91,7 @@ function FileRow({
               title="Stage file"
               className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-highlight"
             >
-              <Plus className="h-3 w-3" />
+              <AddFilled className="h-3 w-3" />
             </button>
           )}
           {canUnstage && (
@@ -103,7 +104,7 @@ function FileRow({
               title="Unstage file"
               className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-amber-600"
             >
-              <Minus className="h-3 w-3" />
+              <MinusFilled className="h-3 w-3" />
             </button>
           )}
         </div>
@@ -421,7 +422,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
-        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
       </div>
     );
   }
@@ -449,10 +450,10 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
             <span className="font-mono">{totalChanges}</span>
           </TabButton>
           <TabButton title="Stashes" active={activeView === "stash"} onClick={() => setActiveView("stash")}>
-            <Archive className="h-3 w-3" />
+            <ArchiveFilled className="h-3 w-3" />
           </TabButton>
           <TabButton title="Log" active={activeView === "log"} onClick={() => setActiveView("log")}>
-            <Clock className="h-3 w-3" />
+            <ClockFilled className="h-3 w-3" />
           </TabButton>
         </div>
         <div className="flex items-center gap-1">
@@ -465,7 +466,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
                 title="Refresh"
                 className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-40"
               >
-                <RefreshCw className="h-3 w-3" />
+                <RefreshFilled className="h-3 w-3" />
               </button>
               {totalChanges > 0 && (
                 <button
@@ -570,7 +571,7 @@ export function GitPanel({ sessionId, workspace, daemonNotice, onOpenFile, onOpe
           <div className="flex shrink-0 flex-col gap-1.5 bg-muted/40 p-2">
             <div className="flex items-center justify-between">
               <div className="flex min-w-0 items-center gap-1.5">
-                <GitBranch className="h-3 w-3 shrink-0 text-muted-foreground" />
+                <Hierarchy2Filled className="h-3 w-3 shrink-0 text-muted-foreground" />
                 <span className="truncate font-mono text-[10px] text-muted-foreground">
                   {status?.branch ?? "…"}
                 </span>

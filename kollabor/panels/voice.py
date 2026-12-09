@@ -7,7 +7,6 @@ from typing import Any
 
 from kollabor_voice.bootstrap import prepared_runtime_python
 from kollabor_voice.control import service_root
-from kollabor_voice.responder import RESPONDER_KEY
 from kollabor_voice.speech_settings import (
     KOKORO_VOICES,
     MAX_CONTEXT_LINES,
@@ -96,9 +95,9 @@ def _quick_model_choices(ctx, plugin):
     labels = {"": "Same as Chat"}
     agents: set[str] = set()
     if config_service is not None:
-        value = config_service.get(RESPONDER_KEY, "")
-        if isinstance(value, str) and value.strip():
-            current = value.strip()
+        from kollabor_ai.jobs import get_jobs
+
+        current = get_jobs(config_service)["voice"].use
     if profile_manager is not None:
         from kollabor_ai.loadout_manager import LoadoutManager
 
@@ -281,6 +280,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         if "parakeet" in engines
                         else "Local speech recognition with Whisper Base."
                     ),
+                    group="Engines",
                 ),
                 make_field(
                     "tts_engine",
@@ -293,6 +293,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Local synthesis. Selecting VibeVoice prepares its isolated runtime "
                         "and warms the model in the background."
                     ),
+                    group="Engines",
                 ),
                 make_field(
                     "kokoro_voice",
@@ -300,6 +301,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Kokoro Voice",
                     value=preferences["kokoro_voice"],
                     options=list(KOKORO_VOICES),
+                    group="Kokoro",
                 ),
                 make_field(
                     "kokoro_speed",
@@ -309,6 +311,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     min_value=0.5,
                     max_value=2.0,
                     step=0.1,
+                    group="Kokoro",
                 ),
                 make_field(
                     "vibevoice_voice",
@@ -316,6 +319,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "VibeVoice Voice",
                     value=preferences["vibevoice_voice"],
                     options=list(manifest()["tts"]["vibevoice"]["voices"]),
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_prompt",
@@ -326,6 +330,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Optional absolute path to your trusted cached .pt voice prompt. "
                         "Leave blank to use the selected preset."
                     ),
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_model",
@@ -336,6 +341,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Microsoft VibeVoice-Realtime-0.5B or an existing absolute model directory. "
                         "The default model download is pinned."
                     ),
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_device",
@@ -344,6 +350,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     value=preferences["vibevoice_device"],
                     options=["auto", "mps", "cuda", "cpu"],
                     help="Auto uses Apple MPS or CUDA when available, otherwise CPU.",
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_steps",
@@ -353,6 +360,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     min_value=1,
                     max_value=20,
                     step=1,
+                    group="VibeVoice",
                 ),
                 make_field(
                     "vibevoice_cfg",
@@ -362,6 +370,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     min_value=1.0,
                     max_value=3.0,
                     step=0.1,
+                    group="VibeVoice",
                 ),
                 make_field(
                     "transcription_status",
@@ -372,6 +381,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         f" · {transcription.get('state', 'off')}"
                     ),
                     help=transcription.get("detail", ""),
+                    group="Status and Device",
                 ),
                 make_field(
                     "speech_status",
@@ -382,6 +392,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         f" · {speech.get('state', 'off')}"
                     ),
                     help=speech.get("detail", ""),
+                    group="Status and Device",
                 ),
                 make_field(
                     "microphone",
@@ -392,6 +403,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                         "Voice captures and plays audio on the device running Kollab. "
                         "This panel does not start the microphone."
                     ),
+                    group="Status and Device",
                 ),
                 make_field(
                     "voice_state",
@@ -399,9 +411,9 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Voice State",
                     value=state.get("state", "off").replace("_", " ").title(),
                     help=(
-                        "Turn voice on with the microphone button in a chat, or /voice on; "
-                        "/voice off, /voice status and /voice retry work in the terminal."
+                        "Turn voice on or off with the microphone button in a chat."
                     ),
+                    group="Status and Device",
                 ),
                 make_field(
                     "preferences_path",
@@ -409,6 +421,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     "Preferences File",
                     value=display_path(service_root() / "preferences.json"),
                     help="Saved for every chat on this device; independent of Project and Global configuration.",
+                    group="Status and Device",
                 ),
             ],
         },
@@ -528,7 +541,7 @@ class VoicePanel:
             )
         if errors:
             return error_result("Some voice settings were not saved", errors)
-        # Quick Model is a config key (a loadout name), not a speech preference.
+        # Quick Model selects the Voice job's Profile, not a speech preference.
         quick = changes.pop("quick_model", None)
         try:
             await voice_plugin(ctx).configure_voice(changes)
@@ -541,13 +554,21 @@ class VoicePanel:
             refused = (
                 _save_prompt(config_service, prompt_changes) if prompt_changes else {}
             )
-            if quick is not None and (
-                config_service is None
-                or not apply_config_changes(
-                    config_service, {RESPONDER_KEY: quick}, "global"
-                )
-            ):
-                refused["quick_model"] = "configuration is not available"
+            if quick is not None:
+                if config_service is None:
+                    refused["quick_model"] = "configuration is not available"
+                else:
+                    try:
+                        from kollabor_ai.jobs import set_job
+
+                        set_job(
+                            config_service,
+                            "voice",
+                            use=str(quick or ""),
+                            level="global",
+                        )
+                    except (RuntimeError, ValueError):
+                        refused["quick_model"] = "configuration is not available"
             if refused:
                 return error_result("Some voice settings were not saved", refused)
         return ok_result(

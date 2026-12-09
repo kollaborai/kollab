@@ -26,9 +26,8 @@ provider (a fresh install runs the built-in `default` profile, whose provider is
 `auto`, and that does not count as a choice). Once a provider is chosen,
 **Get Started** moves on to the network and agent cards, and a card whose goal is
 already done (a live network, a running agent) is skipped.
-
-If saved progress names a step that is no longer available, the guide resumes at
-Welcome and keeps any saved dismissal, so it does not reopen on its own.
+Saved progress with a step that is no longer available resumes at Welcome and
+retains the guide's dismissed state, so it does not auto-open again at startup.
 
 While the guide is still loading provider facts, **Open provider setup** remains
 available as a direct recovery action. It stays available if `/profiles` fails
