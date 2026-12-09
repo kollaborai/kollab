@@ -19,6 +19,7 @@ export const browserSuites = Object.freeze([
   { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs", requiresXvfb: true },
   { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
   { name: "agent-sidebar", script: "tests/agent-sidebar-glyph-browser-acceptance.mjs" },
+  { name: "agent-settings-mcp", script: "tests/agent-settings-mcp-2129-browser-acceptance.mjs" },
   { name: "sidebar-footer", script: "tests/sidebar-footer-touch-target-browser-acceptance.mjs" },
   { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
   { name: "remote-chat-lifecycle", script: "tests/remote-chat-lifecycle-browser-acceptance.mjs" },

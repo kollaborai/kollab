@@ -266,6 +266,27 @@
       "limitation": "Agent launch, stop, deletion, permission denial and remote failures are not covered by this suite."
     },
     {
+      "name": "Agent Settings MCP Servers",
+      "controls": [
+        "MCP Servers tab",
+        "read-only server rows"
+      ],
+      "states": [
+        "connected server with tool count",
+        "disconnected server",
+        "responsive layout at 390px, 820px and 1280px",
+        "dark and light themes"
+      ],
+      "status": "automated",
+      "suites": [
+        "agent-settings-mcp"
+      ],
+      "coverage": [
+        "tests/agent-settings-mcp-2129-browser-acceptance.mjs",
+        "tests/agent-settings-mcp-2129.fixture.tsx"
+      ]
+    },
+    {
       "name": "Responsive navigation sidebar",
       "controls": [
         "SidebarTrigger"
