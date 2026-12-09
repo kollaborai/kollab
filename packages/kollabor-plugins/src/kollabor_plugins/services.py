@@ -140,6 +140,34 @@ def restart_decision(policy: str, exit_code: int, crashes: list[float], now: flo
     return min(300, 2 ** max(1, len(recent))), False
 
 
+def _publish_unless_stopped(
+    lock_path: Path, state_path: Path, state: dict, *, finalize_stopped: bool = False
+) -> bool:
+    """Write a wrapper's running-side state unless a stop is already recorded.
+
+    ``control_service`` records ``desired: stopped`` under the registry lock and then
+    signals the wrapper. A wrapper that checked ``stopping`` before that signal arrived
+    would otherwise write its own ``desired: running`` over the stop (#1602). Returns
+    True when a stop is recorded. A final stopped publish may then close the stop while
+    preserving the latest exit data under the same lock.
+    """
+    with locked_file(lock_path, private=True):
+        try:
+            current = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current = None
+        if isinstance(current, dict) and current.get("desired") == "stopped":
+            if finalize_stopped:
+                final = dict(current)
+                final.update(state)
+                final.update({"desired": "stopped", "status": "stopped"})
+                final.pop("stop_deadline", None)
+                _write_state(state_path, final)
+            return True
+        _write_state(state_path, state)
+        return False
+
+
 def _write_state(path: Path, data: dict) -> None:
     write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
@@ -421,7 +449,8 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
             _write_state(pid_path, identity)
             if not stopping:
                 state["status"] = "running"
-                _write_state(state_path, state)
+                if _publish_unless_stopped(home / "plugins.json.lock", state_path, state):
+                    stopping = True
             deadline = None
             term_sent = False
             log_filter = _LogFilter([*secret_values.values(), token])
@@ -489,10 +518,13 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
             if stopping or crash_stopped or delay is None:
                 state["desired"] = "stopped" if stopping or crash_stopped else "running"
                 state["status"] = "crash-stopped" if crash_stopped else ("stopped" if stopping else "exited")
-                _write_state(state_path, state)
+                _publish_unless_stopped(
+                    home / "plugins.json.lock", state_path, state, finalize_stopped=True
+                )
                 return code if code >= 0 else 128 - code
             state["status"] = "backoff"
-            _write_state(state_path, state)
+            if _publish_unless_stopped(home / "plugins.json.lock", state_path, state):
+                stopping = True
             until = time.monotonic() + delay
             while not stopping and time.monotonic() < until:
                 time.sleep(min(0.1, max(0, until - time.monotonic())))
