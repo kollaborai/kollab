@@ -140,13 +140,16 @@ def restart_decision(policy: str, exit_code: int, crashes: list[float], now: flo
     return min(300, 2 ** max(1, len(recent))), False
 
 
-def _publish_unless_stopped(lock_path: Path, state_path: Path, state: dict) -> bool:
+def _publish_unless_stopped(
+    lock_path: Path, state_path: Path, state: dict, *, finalize_stopped: bool = False
+) -> bool:
     """Write a wrapper's running-side state unless a stop is already recorded.
 
     ``control_service`` records ``desired: stopped`` under the registry lock and then
     signals the wrapper. A wrapper that checked ``stopping`` before that signal arrived
     would otherwise write its own ``desired: running`` over the stop (#1602). Returns
-    True when a stop is recorded; the caller then treats itself as stopping.
+    True when a stop is recorded. A final stopped publish may then close the stop while
+    preserving the latest exit data under the same lock.
     """
     with locked_file(lock_path, private=True):
         try:
@@ -154,6 +157,12 @@ def _publish_unless_stopped(lock_path: Path, state_path: Path, state: dict) -> b
         except (OSError, ValueError):
             current = None
         if isinstance(current, dict) and current.get("desired") == "stopped":
+            if finalize_stopped:
+                final = dict(current)
+                final.update(state)
+                final.update({"desired": "stopped", "status": "stopped"})
+                final.pop("stop_deadline", None)
+                _write_state(state_path, final)
             return True
         _write_state(state_path, state)
         return False
@@ -509,7 +518,9 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
             if stopping or crash_stopped or delay is None:
                 state["desired"] = "stopped" if stopping or crash_stopped else "running"
                 state["status"] = "crash-stopped" if crash_stopped else ("stopped" if stopping else "exited")
-                _write_state(state_path, state)
+                _publish_unless_stopped(
+                    home / "plugins.json.lock", state_path, state, finalize_stopped=True
+                )
                 return code if code >= 0 else 128 - code
             state["status"] = "backoff"
             if _publish_unless_stopped(home / "plugins.json.lock", state_path, state):
