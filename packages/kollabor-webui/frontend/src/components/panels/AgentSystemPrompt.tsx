@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Edit2Filled, MagicStarFilled } from "@aliimam/icons";
 import type { AgentDefinition, AgentType, AgentTypeSection, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -44,8 +44,10 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [toast, setToast] = useTimedToast<string>();
+  const loadRequest = useRef(0);
 
   const load = useCallback(async () => {
+    const request = ++loadRequest.current;
     setLoading(true);
     setError(null);
     setConflict(false);
@@ -53,6 +55,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
       const current = await api.getAgentDefinition(agent, workspace);
       let loadedType: AgentType | null = null;
       if (current.type && !current.type_missing) loadedType = await api.getAgentType(current.type, workspace);
+      if (request !== loadRequest.current) return;
       setDefinition(current);
       setType(loadedType);
       setRolePrompt(current.system_prompt);
@@ -60,12 +63,15 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
       setSectionsTouched(false);
       setEdit(null);
     } catch (reason) {
-      setError(messageOf(reason));
+      if (request === loadRequest.current) setError(messageOf(reason));
     } finally {
-      setLoading(false);
+      if (request === loadRequest.current) setLoading(false);
     }
   }, [api, agent, workspace]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadRequest.current += 1; };
+  }, [load]);
 
   const sectionProviders = useMemo(() => [...new Set((type?.sections ?? [])
     .flatMap((section) => section.provider_variants.map((variant) => normalizeProvider(variant.provider)))
