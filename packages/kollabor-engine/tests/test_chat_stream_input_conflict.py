@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from kollabor_engine import server
-from kollabor_engine.routes import stream
+from kollabor_engine.routes import sidebar, stream
 
 
 class _Rpc:
@@ -20,6 +20,7 @@ def test_input_route_returns_conflict_when_client_id_has_different_content(monke
     session = SimpleNamespace(daemon=SimpleNamespace(rpc=_Rpc()))
     registry = {"s1": session}
     monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(sidebar, "get_session_registry", lambda: registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
     client = TestClient(server.create_app())

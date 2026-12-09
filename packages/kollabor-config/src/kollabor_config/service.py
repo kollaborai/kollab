@@ -94,12 +94,10 @@ class ConfigService:
                 complete_config = self.config_loader.load_complete_config()
                 self.config_manager.config = complete_config
                 self._cached_config = complete_config.copy()
-                # The in-memory config merges every layer, but the new file has no
-                # layer of its own yet: write an empty one so no other layer's
-                # settings (Profiles, keys) are copied into it (#2526).
+                # This file has no user values yet. Persist only its empty layer;
+                # complete_config may include profiles and keys from other layers.
                 if not self.config_loader.save_merged_config(
-                    {"_config_version": complete_config.get("_config_version", 1)},
-                    save_path=self.config_manager.config_path,
+                    {}, save_path=self.config_manager.config_path
                 ):
                     self._config_error = self.config_loader.config_load_error or (
                         "The configuration could not be saved. Check permissions and retry."
