@@ -49,6 +49,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
   const load = useCallback(async () => {
     const request = ++loadRequest.current;
     setLoading(true);
+    setSaving(false);
     setError(null);
     setConflict(false);
     try {
@@ -88,6 +89,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
   };
   const save = async () => {
     if (!definition) return;
+    const request = loadRequest.current;
     setSaving(true);
     setError(null);
     try {
@@ -97,6 +99,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
           scope: definition.layer === "global" ? "global" : "project",
           workspace,
         });
+        if (request !== loadRequest.current) return;
         setDefinition((current) => current ? { ...current, system_prompt: saved.system_prompt } : current);
       }
       if (sectionsTouched && type) {
@@ -106,19 +109,22 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
           scope: definition.layer === "global" ? "global" : "project",
           workspace,
         });
+        if (request !== loadRequest.current) return;
         setDefinition((current) => current ? { ...current, type: saved.type ?? type.slug, sections: type.section_order.filter((id) => selected.has(id)) } : current);
         setSectionsTouched(false);
       }
+      if (request !== loadRequest.current) return;
       setToast("System Prompt Saved");
     } catch (reason) {
-      setError(messageOf(reason));
+      if (request === loadRequest.current) setError(messageOf(reason));
     } finally {
-      setSaving(false);
+      if (request === loadRequest.current) setSaving(false);
     }
   };
 
   const saveSection = async () => {
     if (!type || !edit) return;
+    const request = loadRequest.current;
     const existing = type.sections.find((section) => section.id === edit.id);
     if (!existing) return;
     const sections = type.sections.map((section) => {
@@ -133,14 +139,17 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
     setConflict(false);
     try {
       const saved = await api.updateAgentType(type.slug, { ...completeType({ ...type, sections }), base_version: type.version });
+      if (request !== loadRequest.current) return;
       setType(saved);
       setEdit(null);
       setToast(`${existing.title} Saved`);
     } catch (reason) {
-      if (isConflict(reason)) setConflict(true);
-      else setError(messageOf(reason));
+      if (request === loadRequest.current) {
+        if (isConflict(reason)) setConflict(true);
+        else setError(messageOf(reason));
+      }
     } finally {
-      setSaving(false);
+      if (request === loadRequest.current) setSaving(false);
     }
   };
 
