@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kollabor-webui"
-version = "0.28.0"
+version = "0.29.0"
 description = "Web UI for Kollab Engine"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "Apache-2.0"
 dependencies = [
-    "kollabor-engine>=0.28.0",
+    "kollabor-engine>=0.29.0",
     "fastapi>=0.115.0",
     # opentelemetry-api 1.46.0 changed _logs.get_logger; FastAPI 0.165.1 then
     # raises a TypeError on every request (#1954). Lift when FastAPI supports it.

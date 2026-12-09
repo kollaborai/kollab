@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-09
+
+### Added
+- Agent Settings now shows read-only MCP server status and a Plugins setup note (#2129).
+
+### Changed
+- Make phone chat denser, support mascot resizing and side-drawer pulls by touch, and use a black session backdrop (#2495).
+
 ## [0.28.0] - 2026-12-09
 
 ### Added
