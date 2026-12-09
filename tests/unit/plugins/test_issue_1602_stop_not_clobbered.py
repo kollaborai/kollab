@@ -31,14 +31,12 @@ def _wait_for(path: Path, timeout: float, what: str) -> None:
 
 
 def test_wrapper_does_not_overwrite_a_stop_recorded_while_it_starts_the_child(tmp_path, monkeypatch):
-    from kollabor_config import file_lock
     from kollabor_plugins import services
     from kollabor_plugins.packages import files_sha256
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
-    paths = [Path(module.__file__).resolve().parent.parent for module in (services, file_lock)]
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sys.path))
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)
@@ -113,6 +111,66 @@ def test_wrapper_does_not_overwrite_a_stop_recorded_while_it_starts_the_child(tm
         go.touch()
         checked.touch()
         if wrapper is not None and wrapper.poll() is None:
+            wrapper.terminate()
+            try:
+                wrapper.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                wrapper.kill()
+                wrapper.wait(timeout=3)
+
+
+def test_wrapper_preserves_stop_recorded_before_exit_state_publish(tmp_path, monkeypatch):
+    from kollabor_plugins import services
+    from kollabor_plugins.packages import files_sha256
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sys.path))
+    home = tmp_path / ".kollab"
+    root = home / "plugins" / "hello"
+    root.mkdir(parents=True)
+    manifest = {"id": "hello", "services": {"worker": {"command": [sys.executable, "-c", "pass"]}}}
+    (root / "kollab-plugin.json").write_text(json.dumps(manifest))
+    (home / "plugins.json").write_text(json.dumps({"plugins": {"hello": {
+        "enabled": True,
+        "enabled_path": "/usr/bin:/bin",
+        "granted": [],
+        "files_sha256": files_sha256(root),
+    }}, "dev": {}}))
+    run = home / "plugin-data" / "hello" / "run"
+    run.mkdir(parents=True)
+    paused, go = tmp_path / "paused-before-exit-write", tmp_path / "go"
+    source = "\n".join(
+        [
+            "import signal, sys, time",
+            "from pathlib import Path",
+            "from kollabor_plugins import services",
+            "original = services._write_state",
+            "def gated(path, data):",
+            '    if path.name.endswith(".state") and data.get("status") == "exited":',
+            "        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})",
+            f"        Path({str(paused)!r}).touch()",
+            "        deadline = time.monotonic() + 10",
+            f"        while not Path({str(go)!r}).exists() and time.monotonic() < deadline: time.sleep(0.01)",
+            "    original(path, data)",
+            "services._write_state = gated",
+            'services.run_service("hello", "worker", "abcd")',
+        ]
+    )
+    wrapper = subprocess.Popen([sys.executable, "-c", source], env=os.environ.copy())
+    try:
+        _wait_for(paused, 10, "wrapper did not reach the exit-state publish")
+        services.control_service("hello", "worker", "stop")
+        recorded = json.loads((run / "worker.state").read_text())
+        assert recorded["desired"] == "stopped"
+        go.touch()
+        wrapper.wait(timeout=5)
+        final = json.loads((run / "worker.state").read_text())
+        assert final["desired"] == "stopped", f"wrapper overwrote the recorded stop: {final!r}"
+        assert final["status"] == "stopped"
+    finally:
+        go.touch()
+        if wrapper.poll() is None:
             wrapper.terminate()
             try:
                 wrapper.wait(timeout=5)
