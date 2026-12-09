@@ -948,7 +948,7 @@ class LLMProfile:
             if resolved:
                 return resolved
             logger.warning(
-                f"Profile '{self.name}': sentinel found but keyring lookup failed for '{keyring_key}'"
+                f"Profile '{self.name}': sentinel found but keyring lookup failed"
             )
             return ""
 
