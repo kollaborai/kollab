@@ -107,12 +107,12 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/already exists/i);
   });
 
-  it("shows a read-only derived Id, helper copy, and optional description on the Name step", async () => {
+  it("shows a read-only derived ID, helper copy, and optional description on the Name step", async () => {
     await renderDialog();
     await click("Custom Endpoint");
     await click("Next");
     await fill("Name", "Local Models");
-    const id = document.querySelector<HTMLInputElement>('[aria-label="Id"]');
+    const id = document.querySelector<HTMLInputElement>('[aria-label="ID"]');
     expect(id?.value).toBe("local-models");
     expect(id?.readOnly).toBe(true);
     expect(host.textContent).toContain("Shown in the provider list and every model picker.");
@@ -470,8 +470,8 @@ describe("Add Provider dialog (#2330)", () => {
     await renderDialog();
     await click("Custom Endpoint");
     await click("Next");
-    expect(host.querySelector('[aria-label="Id"]')?.className).toMatch(/font-mono/);
-    expect(host.querySelector('[aria-label="Id"]')?.className).toMatch(/text-muted-foreground/);
+    expect(host.querySelector('[aria-label="ID"]')?.className).toMatch(/font-mono/);
+    expect(host.querySelector('[aria-label="ID"]')?.className).toMatch(/text-muted-foreground/);
     expect(host.textContent).toContain("Direct Connection");
     await fill("Name", "Local Models");
     await click("Next");

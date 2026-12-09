@@ -273,6 +273,14 @@ describe("Settings Providers area (#2330)", () => {
     expect(onAddProvider).toHaveBeenCalledOnce();
   });
 
+  it("uses sentence style for an empty Profiles list", async () => {
+    api.listLoadouts.mockResolvedValueOnce({ loadouts: [], count: 0 });
+    await render();
+    const emptyMessage = [...(host.querySelector('[aria-label="Profiles"]')?.querySelectorAll("p") ?? [])]
+      .find((item) => item.textContent?.startsWith("No Profiles"));
+    expect(emptyMessage?.textContent).toBe("No Profiles yet.");
+  });
+
   it("gives editable fields coarse-pointer targets and the Profiles help a 44px hit area", async () => {
     await render();
     await click("New Profile");
