@@ -144,7 +144,7 @@ def script_story(
     repo_root: Path, repo: Path, cli_env: dict[str, str], video_dir: Path, out: Path,
 ) -> None:
     from playwright.sync_api import sync_playwright
-    from capture import WORKSPACE_VIEWS, check_text, deny_pattern, show_workspace_view, warm_code_editor
+    from capture import WORKSPACE_VIEWS, check_text, deny_pattern, show_workspace_view, warm_workspace_views
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -208,7 +208,7 @@ def script_story(
                 "agents did not all come online and settle before the story prompt"
             )
         # Off camera: the encoder keeps only the lead-in onward.
-        warm_code_editor(page)
+        warm_workspace_views(page)
         check_text(page, deny_pattern())
         story_started = type_story(page, page.get_by_role("textbox", name="Message input"), video_started)
         status_url = f"http://127.0.0.1:{llm_port}/status"

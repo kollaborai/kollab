@@ -121,17 +121,17 @@ def open_in_editor(page: Page, name: str, marker: str) -> None:
     page.wait_for_timeout(300)
 
 
-def warm_code_editor(page: Page) -> None:
-    """Load the Code Editor once on cart.py, close it and return to the chat.
+def warm_workspace_views(page: Page) -> None:
+    """Open the Code Editor, Git and Terminal views once, then return to the chat.
 
-    The editor's first open shows a loading screen. The demo video does this before
-    the part it keeps, so the closing tour opens checkout.py at once. cart.py, not
-    checkout.py: a reopened file shows its cached buffer, which would predate the fix.
+    Each view shows a loading screen the first time it opens. The demo video does
+    this before the part it keeps, so the closing tour opens them at once. No file
+    is opened here: the editor keeps open tabs, and a reopened file shows its
+    cached buffer.
     """
-    page.locator('[data-testid="code-tab"]:visible').first.click(timeout=20000)
-    page.get_by_text("select a file to open").first.wait_for(state="visible", timeout=20000)
-    open_in_editor(page, "cart.py", r"qty=1")
-    page.get_by_role("button", name="Close tab").first.click(timeout=20000)
+    for tab, _ in WORKSPACE_VIEWS:
+        page.locator(f'[data-testid="{tab}-tab"]:visible').first.click(timeout=20000)
+        page.wait_for_timeout(1500)
     page.locator('[data-testid="chat-tab"]:visible').first.click(timeout=20000)
     page.get_by_role("textbox", name="Message input").wait_for(state="visible", timeout=20000)
 
