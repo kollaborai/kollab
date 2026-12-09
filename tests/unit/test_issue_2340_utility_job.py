@@ -22,7 +22,13 @@ class _Profile:
         self.name = name
 
     def to_dict(self):
-        return {"provider": "openai", "model": self.name, "api_key": "test"}
+        return {
+            "provider": "openai",
+            "model": self.name,
+            "api_key": "test",
+            "temperature": 0.8,
+            "max_tokens": 100,
+        }
 
 
 class TestUtilityJobForCompaction(IsolatedAsyncioTestCase):
@@ -59,7 +65,13 @@ class TestUtilityJobForCompaction(IsolatedAsyncioTestCase):
             return SimpleNamespace(provider="openai", model=profile_data["model"])
 
         def get_loadout(_manager, name):
-            return Loadout(name=name, provider_profile=name, model=name)
+            return Loadout(
+                name=name,
+                provider_profile=name,
+                model=name,
+                temperature=0.2,
+                max_tokens=77,
+            )
 
         with patch("kollabor_ai.loadout_manager.LoadoutManager.get", get_loadout), patch(
             "kollabor_ai.providers.registry.create_config_from_profile",
@@ -79,6 +91,16 @@ class TestUtilityJobForCompaction(IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "summary text")
         self.assertEqual([profile["model"] for profile in profiles], ["Utility Profile"])
+
+    async def test_compaction_applies_utility_loadout_generation_overrides(self):
+        plugin = self._plugin(utility="Utility Profile")
+        plugin._call_provider_with_retry = AsyncMock(return_value="summary text")
+
+        result, profiles = await self._call(plugin, AsyncMock(return_value=object()))
+
+        self.assertEqual(result, "summary text")
+        self.assertEqual(profiles[0]["temperature"], 0.2)
+        self.assertEqual(profiles[0]["max_tokens"], 77)
 
     async def test_compaction_uses_default_profile_when_utility_is_unset(self):
         plugin = self._plugin()
@@ -149,6 +171,44 @@ class TestUtilityJobForCompaction(IsolatedAsyncioTestCase):
 
 
 class TestUtilityJobForSessionTitles(IsolatedAsyncioTestCase):
+    async def test_session_title_applies_utility_loadout_generation_overrides(self):
+        from kollabor_ai.providers.registry import ProviderRegistry
+
+        plugin = ResumeConversationPlugin()
+        plugin.config = _Config(
+            {"kollabor.llm.jobs": {"utility": {"use": "Utility Profile"}}}
+        )
+        plugin.llm_service = SimpleNamespace(
+            profile_manager=SimpleNamespace(
+                get_profile=lambda name: _Profile(name),
+            )
+        )
+        provider = SimpleNamespace(call=AsyncMock(return_value='["A title"]'))
+        configured_profiles = []
+        with patch(
+            "kollabor_ai.loadout_manager.LoadoutManager.get",
+            new=lambda _manager, name: Loadout(
+                name=name,
+                provider_profile=name,
+                model=name,
+                temperature=0.2,
+                max_tokens=77,
+            ),
+        ), patch(
+            "kollabor_ai.providers.registry.create_config_from_profile",
+            side_effect=lambda profile: configured_profiles.append(dict(profile))
+            or SimpleNamespace(model=profile["model"]),
+        ), patch.object(
+            ProviderRegistry, "get_provider", new=AsyncMock(return_value=provider)
+        ):
+            title = await plugin._generate_session_title(
+                {"topics": [], "working_directory": "/tmp/project"}
+            )
+
+        self.assertEqual(title, "A title")
+        self.assertEqual(configured_profiles[0]["temperature"], 0.2)
+        self.assertEqual(configured_profiles[0]["max_tokens"], 77)
+
     async def test_session_title_uses_utility_profile_when_set(self):
         from kollabor_ai.providers.registry import ProviderRegistry
 
