@@ -110,6 +110,32 @@ def dismiss_notices(page: Page) -> None:
 WORKSPACE_VIEWS = (("code", "shot-code-dark"), ("git", "shot-git-dark"), ("terminal", "shot-terminal-dark"))
 
 
+def open_in_editor(page: Page, name: str, marker: str) -> None:
+    """Quick-open a demo file and return once its code is drawn (marker is a regex from the file)."""
+    page.keyboard.press("Meta+p")
+    dialog = page.get_by_role("dialog", name="Quick open")
+    dialog.get_by_role("textbox", name="Search files").fill(name)
+    # Match the file name as a whole word, so cart.py never picks test_cart.py.
+    dialog.get_by_role("button", name=re.compile(rf"(^|\W){re.escape(name)}")).first.click(timeout=20000)
+    page.get_by_text(re.compile(marker)).first.wait_for(state="visible", timeout=20000)
+    page.wait_for_timeout(300)
+
+
+def warm_code_editor(page: Page) -> None:
+    """Load the Code Editor once on cart.py, close it and return to the chat.
+
+    The editor's first open shows a loading screen. The demo video does this before
+    the part it keeps, so the closing tour opens checkout.py at once. cart.py, not
+    checkout.py: a reopened file shows its cached buffer, which would predate the fix.
+    """
+    page.locator('[data-testid="code-tab"]:visible').first.click(timeout=20000)
+    page.get_by_text("select a file to open").first.wait_for(state="visible", timeout=20000)
+    open_in_editor(page, "cart.py", r"qty=1")
+    page.get_by_role("button", name="Close tab").first.click(timeout=20000)
+    page.locator('[data-testid="chat-tab"]:visible').first.click(timeout=20000)
+    page.get_by_role("textbox", name="Message input").wait_for(state="visible", timeout=20000)
+
+
 def show_workspace_view(page: Page, tab: str) -> None:
     """Open the Code Editor on checkout.py, the Git view, or a terminal that ran the tests."""
     # The folded rail and the docked panel both carry these buttons, and which one is
@@ -117,15 +143,7 @@ def show_workspace_view(page: Page, tab: str) -> None:
     page.locator(f'[data-testid="{tab}-tab"]:visible').first.click(timeout=20000)
     page.wait_for_timeout(1500)
     if tab == "code":
-        page.keyboard.press("Meta+p")
-        dialog = page.get_by_role("dialog", name="Quick open")
-        search = dialog.get_by_role("textbox", name="Search files")
-        search.fill("checkout.py")
-        file = dialog.get_by_role("button", name=re.compile(r"checkout\.py"))
-        file.first.click(timeout=20000)
-        # The editor loads before it draws the file; return once the code is on screen.
-        page.get_by_text(re.compile(r"COUPONS")).first.wait_for(state="visible", timeout=20000)
-        page.wait_for_timeout(300)
+        open_in_editor(page, "checkout.py", r"COUPONS")
     elif tab == "terminal":
         if not page.get_by_role("tab", name=re.compile(r"^Terminal 1")).count():
             new_terminal = page.get_by_role("button", name="New terminal", exact=True)

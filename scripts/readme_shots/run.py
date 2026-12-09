@@ -144,7 +144,7 @@ def script_story(
     repo_root: Path, repo: Path, cli_env: dict[str, str], video_dir: Path, out: Path,
 ) -> None:
     from playwright.sync_api import sync_playwright
-    from capture import WORKSPACE_VIEWS, check_text, deny_pattern, show_workspace_view
+    from capture import WORKSPACE_VIEWS, check_text, deny_pattern, show_workspace_view, warm_code_editor
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -207,6 +207,8 @@ def script_story(
             raise TimeoutError(
                 "agents did not all come online and settle before the story prompt"
             )
+        # Off camera: the encoder keeps only the lead-in onward.
+        warm_code_editor(page)
         check_text(page, deny_pattern())
         story_started = type_story(page, page.get_by_role("textbox", name="Message input"), video_started)
         status_url = f"http://127.0.0.1:{llm_port}/status"
@@ -246,11 +248,7 @@ def script_story(
                 # Show the fixed file, its diff and the passing tests, as the stills do.
                 page.get_by_role("group", name="Session view").wait_for(state="visible", timeout=10000)
                 for tab, _ in WORKSPACE_VIEWS:
-                    opened = time.monotonic() - video_started
                     show_workspace_view(page, tab)
-                    if tab == "code":
-                        # Keep the click on Code Editor, cut the empty editor while it loads checkout.py.
-                        raw_frames.append((opened + 0.5, time.monotonic() - video_started))
                     check_text(page, deny_pattern())
                     page.wait_for_timeout(1800)
                 video = page.video

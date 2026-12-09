@@ -61,9 +61,11 @@ def test_quiet_lead_in_then_prompt_typed(monkeypatch):
     assert events[-1] == ("press", "Enter")
 
 
-def test_code_editor_loading_is_cut_from_the_video():
+def test_code_editor_is_warmed_off_camera():
     capture = (ROOT / "scripts/readme_shots/capture.py").read_text(encoding="utf-8")
     story = (ROOT / "scripts/readme_shots/run.py").read_text(encoding="utf-8")
-    # The tour waits for checkout.py's code, and the video skips the empty editor before it.
-    assert 'get_by_text(re.compile(r"COUPONS")).first.wait_for(state="visible"' in capture
-    assert "raw_frames.append((opened + 0.5, time.monotonic() - video_started))" in story
+    # The tour waits for checkout.py's code, and the editor's first-load screen happens
+    # before the story starts, outside the part of the recording the encoder keeps.
+    assert 'open_in_editor(page, "checkout.py", r"COUPONS")' in capture
+    assert 'open_in_editor(page, "cart.py"' in capture
+    assert story.index("warm_code_editor(page)") < story.index("story_started = type_story(")
