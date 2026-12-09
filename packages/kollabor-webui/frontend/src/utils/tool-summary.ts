@@ -156,6 +156,7 @@ export function normalizeHubMcpToolName(toolName: string): string {
 }
 
 export function humanizeToolName(toolName: string): string {
+  if (!toolName) return "Tool";
   if (!/^[\w-]+$/.test(toolName)) return toolName;
 
   const knownLabels: Record<string, string> = {
