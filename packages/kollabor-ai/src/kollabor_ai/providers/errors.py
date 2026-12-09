@@ -983,16 +983,19 @@ def map_openai_error(error: Exception, provider: str = "openai") -> ProviderErro
 
     if OpenAIRateLimitError is not None and isinstance(error, OpenAIRateLimitError):
         # Extract retry-after from response headers if available
+        response = getattr(error, "response", None)
         retry_after = None
-        if hasattr(error, "response") and error.response is not None:
-            headers = getattr(error.response, "headers", {})
+        error_code = None
+        if response is not None:
+            headers = getattr(response, "headers", {})
             retry_after = parse_retry_after_headers(headers)
+            error_code = _response_error_code(response)
 
         return RateLimitError(
             error_message,
             provider,
             retry_after=retry_after,
-            error_code="rate_limit_error",
+            error_code=safe_provider_error_code(error_code) or "rate_limit_error",
             original_error=error,
         )
 
