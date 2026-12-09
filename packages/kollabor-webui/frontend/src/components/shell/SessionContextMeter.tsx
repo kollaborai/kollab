@@ -596,7 +596,7 @@ export function SessionContextMeter({
         aria-controls="session-context-card"
         aria-disabled={!available}
         className={cn(
-          "h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11",
+          "session-panel-row h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11",
           expanded && "bg-accent text-accent-foreground",
         )}
         onClick={() => {

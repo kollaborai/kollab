@@ -189,10 +189,64 @@
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
 
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+/* A hidden action bar renders no children; it must not reserve a blank row. */
+[data-slot="aui_assistant-message-footer"]:empty {
+  display: none;
+}
+
+/* A grabbed handle carries the actual drawer, then it settles open or closed. */
+html[data-kollab-drawer-drag^="left"] [data-sidebar="sidebar"][data-mobile="true"],
+html[data-kollab-drawer-drag^="right"] [data-session-controls-sheet],
+[data-kollab-drawer-handled="true"] {
+  animation: none !important;
+}
+html[data-kollab-drawer-drag="left"] [data-sidebar="sidebar"][data-mobile="true"] {
+  transform: translateX(min(0px, calc(var(--kollab-drawer-distance) - 100%))) !important;
+  transition: none !important;
+}
+html[data-kollab-drawer-drag="right"] [data-session-controls-sheet] {
+  transform: translateX(max(0px, calc(100% - var(--kollab-drawer-distance)))) !important;
+  transition: none !important;
+}
+html[data-kollab-drawer-drag="left-open"] [data-sidebar="sidebar"][data-mobile="true"],
+html[data-kollab-drawer-drag="right-open"] [data-session-controls-sheet] {
+  transform: translateX(0) !important;
+  transition: transform 220ms ease-out !important;
+}
+html[data-kollab-drawer-drag="left-closed"] [data-sidebar="sidebar"][data-mobile="true"] {
+  transform: translateX(-100%) !important;
+  transition: transform 220ms ease-out !important;
+}
+html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
+  transform: translateX(100%) !important;
+  transition: transform 220ms ease-out !important;
+}
+
 /* iOS Safari zooms focused editable controls below 16px on narrow viewports.
    Keep the composer readable on touch devices while preserving the denser
    pointer-fine desktop treatment above. */
 @media (max-width: 767px) {
+  /* Compact the phone's right-hand session menu, including its context row. */
+  [data-session-controls-sheet] .session-panel-row {
+    height: 36px;
+    min-height: 36px;
+    line-height: 1.2;
+  }
+
+  /* Keep conversation text compact on a phone without shrinking touch targets
+     or the editable composer (iOS zooms controls smaller than 16px). */
+  [data-slot="aui_assistant-message-content"],
+  .aui-user-message-content,
+  [data-slot="kollab_hub-note-content"] {
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  [data-slot="aui_assistant-message-content"] :is(.aui-md-p, .aui-md-li, .aui-md-pre) {
+    line-height: 1.4;
+  }
+
   .aui-composer-root .aui-composer-input,
   .aui-composer-root input,
   .aui-composer-root textarea,
