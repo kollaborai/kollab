@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import re
@@ -138,14 +139,16 @@ def wait_http(url: str, process: subprocess.Popen, timeout: float = 60) -> None:
 
 def script_story(
     port: int, llm_port: int, engine_port: int, engine_token: str,
-    repo_root: Path, repo: Path, cli_env: dict[str, str],
+    repo_root: Path, repo: Path, cli_env: dict[str, str], video_dir: Path, out: Path,
 ) -> None:
     from playwright.sync_api import sync_playwright
+    from capture import check_text, deny_pattern
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context(viewport={"width": 1280, "height": 800}, color_scheme="dark",
-                                      reduced_motion="reduce")
+                                      reduced_motion="reduce", record_video_dir=str(video_dir),
+                                      record_video_size={"width": 1280, "height": 800})
         context.add_init_script(
             "if (location.origin !== 'null') window.localStorage.setItem("
             "'kollab.setup-guide.v1', JSON.stringify({step: 'done', dismissed: true}));"
@@ -153,6 +156,7 @@ def script_story(
             "'kollab.whats-new.v1', JSON.stringify({seenVersion: '999.0.0'}))"
         )
         page = context.new_page()
+        video_started = time.monotonic()
         page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(2000)
         guide_state = page.evaluate("window.localStorage.getItem('kollab.setup-guide.v1')")
@@ -199,6 +203,8 @@ def script_story(
             )
         # A targeted operator message starts the same real story without
         # broadcasting the prompt into every participant's captured thread.
+        check_text(page, deny_pattern())
+        story_started = time.monotonic() - video_started
         subprocess.run(
             [sys.executable, str(repo_root / "main.py"), "--hub", "msg", "koordinator", STORY],
             cwd=repo, env=cli_env, capture_output=True, text=True, timeout=30, check=True,
@@ -209,6 +215,7 @@ def script_story(
         last = -1
         while time.monotonic() < deadline:
             page.wait_for_timeout(1000)
+            check_text(page, deny_pattern())
             try:
                 with urllib.request.urlopen(status_url, timeout=2) as response:
                     stage = int(json.loads(response.read()).get("stage", 0))
@@ -230,12 +237,46 @@ def script_story(
                     raise RuntimeError("Koordinator chat is missing the scripted Lapis request card")
                 request_cards.last.click()
                 page.wait_for_timeout(300)
+                check_text(page, deny_pattern())
+                video = page.video
                 context.close()
                 browser.close()
+                if video is None:
+                    raise RuntimeError("story recording was not created")
+                encode_story_video(Path(video.path()), out, story_started)
                 return
         context.close()
         browser.close()
     raise TimeoutError("scripted ACP story did not reach its completed stage")
+
+
+def encode_story_video(raw: Path, out: Path, start: float) -> None:
+    """Encode the recorded demo as browser-compatible video and a matching poster."""
+    from PIL import Image
+
+    if not raw.is_file() or raw.stat().st_size == 0:
+        raise RuntimeError("story recording is missing or empty")
+    # Avoid recording boot/login screens. Keep the actual story at real speed.
+    common = ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, start - 1):.3f}", "-i", str(raw), "-an"]
+    subprocess.run(common + ["-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", str(out / "app-demo.webm")], check=True)
+    subprocess.run(common + ["-c:v", "libx264", "-crf", "26", "-preset", "fast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out / "app-demo.mp4")], check=True)
+    poster = out / "app-demo-poster.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out / "app-demo.mp4"), "-frames:v", "1", str(poster)], check=True)
+    with Image.open(poster) as image:
+        image.save(out / "app-demo-poster.webp", "WEBP", quality=88)
+
+
+def add_video_manifest(out: Path) -> None:
+    manifest_path = out / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["video"] = []
+    for name in ("app-demo.webm", "app-demo.mp4", "app-demo-poster.webp"):
+        path = out / name
+        data = path.read_bytes()
+        if not data:
+            raise RuntimeError(f"empty demo asset: {name}")
+        manifest["video"].append({"file": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 def dismiss_notices(page) -> None:
@@ -518,7 +559,9 @@ def main() -> int:
             print(f"agent ready {identity}", flush=True)
 
         engine_token = (home / ".kollab/engine.token").read_text(encoding="utf-8").strip()
-        script_story(ui_port, llm_port, engine_port, engine_token, repo_root, repo, cli_env)
+        video_dir = work / "video-raw"
+        video_dir.mkdir()
+        script_story(ui_port, llm_port, engine_port, engine_token, repo_root, repo, cli_env, video_dir, out)
         print("stage scripted story completed", flush=True)
         capture(out, ui_port)
         print("stage five PNG captures saved", flush=True)
@@ -527,6 +570,7 @@ def main() -> int:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_root,
                                          text=True, env=base_env).strip()
         convert_and_gate(out, version, commit)
+        add_video_manifest(out)
         print("stage conversion and output privacy gate passed", flush=True)
         return 0
     except Exception as exc:
