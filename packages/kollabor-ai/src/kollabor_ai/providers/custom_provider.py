@@ -44,6 +44,21 @@ from .tuning import EffortStyle, effort_params, sampling_params
 logger = logging.getLogger(__name__)
 
 
+def _provider_error_code(error_text: str) -> Optional[str]:
+    """Extract the structured code from an OpenAI-compatible error body."""
+    try:
+        body = json.loads(error_text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return None
+    code = error.get("code")
+    return code if isinstance(code, str) else None
+
+
 def _coerce_sse_object(data: Any, provider_name: str) -> Dict[str, Any]:
     """Require an SSE payload object; type the mismatch at the boundary.
 
@@ -328,6 +343,7 @@ class CustomProvider(LLMProvider):
                             self.provider_name,
                             response.status,
                             response.headers,
+                            error_code=_provider_error_code(error_text),
                         ) from safe_goal_error_cause(error)
 
                     raw = await response.json()
@@ -523,6 +539,7 @@ class CustomProvider(LLMProvider):
                         self.provider_name,
                         response.status,
                         response.headers,
+                        error_code=_provider_error_code(error_text),
                     ) from safe_goal_error_cause(error)
 
                 # Parse SSE stream

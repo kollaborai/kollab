@@ -210,6 +210,8 @@ Precedence is explicit flag → loadout field → provider profile value.
 `/llm fallback <name>` picks the loadout suggested when a turn fails because
 its model cannot serve it: a usage limit, a quota, a rate limit that outlasted
 the provider's retries, or an expired login.
+An OpenAI-compatible `429` response with `insufficient_quota` is reported as a
+usage limit, so the notice points to adding credit or choosing another Profile.
 
 Automatic switching is disabled in both native and daemon-backed sessions.
 The notice gives an explicit `/llm <name>` selection to make before sending

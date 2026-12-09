@@ -746,6 +746,7 @@ def map_http_status_error(
     authentication_safe_message: Optional[str] = None,
     not_found_safe_message: Optional[str] = None,
     detail: str = "",
+    error_code: Optional[str] = None,
 ) -> ProviderError:
     """Map an HTTP status while preserving response headers for retry policy.
 
@@ -774,7 +775,7 @@ def map_http_status_error(
             error_message,
             provider,
             retry_after=retry_after,
-            error_code="rate_limit_error",
+            error_code=safe_provider_error_code(error_code) or "rate_limit_error",
             original_error=error,
         )
 
@@ -882,6 +883,7 @@ def map_httpx_error(
             authentication_safe_message=authentication_safe_message,
             not_found_safe_message=not_found_safe_message,
             detail=_response_detail(response),
+            error_code=_response_error_code(response),
         )
 
     return ProviderError(error_message, provider, original_error=error)
@@ -919,6 +921,21 @@ def _response_detail(response: Any) -> str:
             if isinstance(value, str) and value:
                 return value[:500]
     return str(body)[:500] if body else ""
+
+
+def _response_error_code(response: Any) -> Optional[str]:
+    """Read the structured provider code without relying on rendered text."""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 -- non-JSON response
+        return None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return None
+    code = error.get("code")
+    return code if isinstance(code, str) else None
 
 
 def map_openai_error(error: Exception, provider: str = "openai") -> ProviderError:
@@ -1017,6 +1034,9 @@ def map_openai_error(error: Exception, provider: str = "openai") -> ProviderErro
                 provider,
                 status_code,
                 headers,
+                error_code=(
+                    _response_error_code(response) if response is not None else None
+                ),
             )
 
     if OpenAITimeoutError is not None and isinstance(error, OpenAITimeoutError):
