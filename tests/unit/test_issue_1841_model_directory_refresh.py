@@ -16,7 +16,7 @@ def test_bundled_model_catalog_contains_current_reviewed_values():
             "pricing_cached_in": 0.035,
         },
         "deepseek/deepseek-v4-pro-0813": {
-            "pricing_in": 0.2948,
+            "pricing_in": 0.289,
             "pricing_cached_in": 0.29,
         },
         "qwen/qwen3.6-35b-a3b": {
@@ -25,7 +25,7 @@ def test_bundled_model_catalog_contains_current_reviewed_values():
             "pricing_cached_in": 0.05,
         },
         "~deepseek/deepseek-pro-latest": {
-            "pricing_in": 0.2948,
+            "pricing_in": 0.289,
             "pricing_cached_in": 0.29,
         },
         "reflection/beam-1.0-501b-a23b": {
