@@ -1,12 +1,11 @@
-// The only page code a connection directory serves. It holds no app UI: it
-// opens the encrypted session to the user's computer, fetches the phone app
-// from there, runs it only after the computer's signature checks out, and keeps
-// the verified copy on this phone so later launches need no new code from anyone.
+// The browser loader fetches and verifies the signed app from the computer.
+// Store builds replace that path at compile time with the app bundled in Tauri.
 import { AppRefused, verifyFile, verifyManifest, type AppManifest } from "../app-verify";
 import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
 import { appRelink } from "./app-shell";
 
 const DB = "kollab-phonelink-app";
+const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";
 type Stored = { host: string; manifest: AppManifest & { protocol: string }; files: Record<string, Uint8Array> };
 
 const shell = document.getElementById("kollab-phone-shell")!;
@@ -383,4 +382,137 @@ async function main() {
     screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
   }
 }
-void main();
+
+async function storeMain() {
+  document.getElementById("app")?.replaceChildren();
+  const root = document.getElementById("root");
+  if (root) root.hidden = true;
+  let transport: PhoneTransport | null = null;
+  let failed = false;
+  let appLoading = false;
+  let appLoaded = false;
+  let connectionState = "connecting";
+
+  const showConnecting = (code?: string, fingerprint?: string) => {
+    if (root) root.hidden = true;
+    screen("Connecting to your Kollab computer…", { code, fingerprint });
+  };
+  const showOffline = () => {
+    if (root) root.hidden = true;
+    screen(STORE_OFFLINE_MESSAGE, { retry: true });
+  };
+  const loadApp = async () => {
+    if (appLoading || appLoaded || failed || !transport) return;
+    appLoading = true;
+    try {
+      transport.installFetch();
+      (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
+        transport.callPacket.bind(transport);
+
+      const style = document.createElement("link");
+      style.rel = "stylesheet";
+      style.href = "./dist/phonelink/app/phone-app.css";
+      await new Promise<void>((resolve, reject) => {
+        style.onload = () => resolve();
+        style.onerror = () => reject(new Error("Kollab's bundled phone app styles could not load. Refresh and retry."));
+        document.head.append(style);
+      });
+
+      const script = document.createElement("script");
+      await new Promise<void>((resolve, reject) => {
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error("Kollab's bundled phone app could not start. Refresh and retry."));
+        script.src = "./dist/phonelink/app/phone-app.js";
+        document.head.append(script);
+      });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (!root?.querySelector(":scope > *")) {
+        throw new Error("Kollab's bundled phone app did not render. Refresh and retry.");
+      }
+      appLoaded = true;
+      if (connectionState === "connected" || connectionState === "temporary") {
+        root.hidden = false;
+        shell.replaceChildren();
+        if (connectionState === "temporary")
+          banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+      } else {
+        showOffline();
+      }
+    } catch (error) {
+      failed = true;
+      transport?.reportDiagnostic("load_failure");
+      if (root) root.hidden = true;
+      screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
+    } finally {
+      appLoading = false;
+    }
+  };
+
+  try {
+    const identity = await phoneIdentity();
+    const fingerprint = await hostFingerprint(identity.host);
+    const phoneTransport = new PhoneTransport(identity, (state, code) => {
+      connectionState = state;
+      if (failed) return;
+      if (state === "approval") {
+        if (root) root.hidden = true;
+        screen(
+          "Approve this phone in PhoneLink on your computer. Check that the codes match.",
+          { code, fingerprint },
+        );
+        return;
+      }
+      if (state === "connecting") {
+        if (appLoaded) showOffline();
+        else showConnecting();
+        return;
+      }
+      if (state === "offline") {
+        showOffline();
+        return;
+      }
+      if (state === "connected" || state === "temporary") {
+        if (appLoaded) {
+          if (root) root.hidden = false;
+          shell.replaceChildren();
+          if (state === "temporary")
+            banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+        } else {
+          void loadApp();
+        }
+      }
+    });
+    transport = phoneTransport;
+    window.addEventListener("pagehide", () => phoneTransport.reportDiagnostic("pagehide"), { once: true });
+    document.addEventListener("freeze", () => phoneTransport.reportDiagnostic("freeze"));
+    document.addEventListener("visibilitychange", () => {
+      const visible = document.visibilityState !== "hidden";
+      phoneTransport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
+      if (visible) phoneTransport.wake?.();
+    });
+    window.addEventListener("online", () => {
+      phoneTransport.reportDiagnostic("online");
+      phoneTransport.wake?.();
+    });
+    window.addEventListener("offline", () => phoneTransport.reportDiagnostic("offline"));
+    window.addEventListener("error", () => phoneTransport.reportDiagnostic("runtime_error"));
+    window.addEventListener("unhandledrejection", () =>
+      phoneTransport.reportDiagnostic("unhandled_rejection"),
+    );
+
+    showConnecting();
+    void phoneTransport.connect().catch(() => {
+      if (!failed) showOffline();
+    });
+  } catch (error) {
+    failed = true;
+    transport?.reportDiagnostic("load_failure");
+    if (root) root.hidden = true;
+    screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
+  }
+}
+
+if (__KOLLAB_STORE_BUILD__) void storeMain();
+else void main();

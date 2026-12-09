@@ -602,6 +602,14 @@ class ConfigLoader:
         system_prompt = self._load_system_prompt(skip_render=self.fast_mode)
 
         return {
+            "goals": {
+                "auto_turn_limit": 0,
+                "auto_time_limit_s": 0,
+                "token_budget": 0,
+                "reviewer_enabled": True,
+                "reviewer_prompt": "",
+                "reviewer_profile": "",
+            },
             # Promotion gate (#725): protected shared checkouts, off by default.
             "sandbox_gate": {
                 "enabled": False,
