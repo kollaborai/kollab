@@ -60,12 +60,13 @@ set_color_support(ColorSupport.EXTENDED)
 
 **Built-in:**
 - `/help` - Show available commands
-- `/setup` (aliases: `/onboard`, `/wizard`) - Guided fullscreen wizard to configure a new LLM provider (pick provider → API key → endpoint → model → optional live test → save + activate). New-user entry point; ChatGPT OAuth delegates to `/login`, Azure/advanced is configured manually in `config.json` (see `docs/providers.md`).
+- `/setup` (aliases: `/onboard`, `/wizard`) - Add Provider wizard (Provider → Name → Connect); ChatGPT sign-in delegates to `/login`.
+- `/providers` - Picker for configured provider connections, details, edit and removal.
+- `/profiles` (alias: `/llm`) - Profile picker with Default, Voice and Utility job marks. `/profiles <name>` activates a Profile, `/profiles new` creates one, and `default` / `fallback` update the Default job.
 - `/save` - Save conversation (transcript|markdown|jsonl|clipboard|both|local)
 - `/model` (aliases: `/mod`, `/m`) - Fullscreen model picker for the active provider (list|search|set|effort). The list is seeded from `bundles/data/models.json` (retired entries filtered) and merged with the provider's live catalog when one exists. `/model effort [level]` shows or sets reasoning effort — see `docs/features/reasoning-effort.md`.
-- `/llm` (aliases: `/loadout`, `/ld`) - Fullscreen loadout picker: provider + model + param presets. Every `models.json` model for a configured provider is an implicit loadout; `/llm <name>` activates one directly, `/llm new` opens a pre-filled create form, and `kollab --llm <loadout>` resolves loadouts at launch, with `--model` / `--effort` overriding individual fields on top — see `docs/features/loadouts.md`.
 
-The `/llm` list is the provider's **live** catalog once it is cached (`model_catalog.py`, TTL + versioned disk cache), plus the profile's own model; `models.json` seeds it only while the catalog was never fetched or the provider has no listing API (#558). The list reads the cache with no TTL (an expired entry is still the last list the provider served; the pickers refresh on open), and the Anthropic fetcher reads every `/v1/models` page, returning empty rather than a partial list. Each cache entry records the provider and a fingerprint of the endpoint it came from (never the endpoint, which can hold credentials) and is ignored for a profile now on another provider or endpoint. A provider contributing zero rows still renders a section explaining why — never silently omit it, that was the original bug.
+Profile model choices continue to use the provider's live catalog and cached model registry; endpoint fingerprints prevent a catalog from one connection appearing under another.
 - `/permissions` (aliases: `/perms`, `/security`) - Manage permissions (show|default|strict|trust|stats|clear)
 - `/terminal` (aliases: `/tmux`, `/term`, `/t`) - Manage tmux sessions (new|view|list|kill)
 - `/hub` (aliases: `/mesh`) - Agent hub (status|msg|broadcast|feed|console|org|vault|whoami)

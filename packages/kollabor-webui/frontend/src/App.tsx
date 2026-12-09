@@ -25,6 +25,12 @@ const CodeEditorView = lazy(() =>
 const TerminalView = lazy(() =>
   import("./components/terminal/TerminalView").then((m) => ({ default: m.TerminalView })),
 );
+const LearnDialog = lazy(() =>
+  import("./components/learn/LearnDialog").then((m) => ({ default: m.LearnDialog })),
+);
+const GemStudio = lazy(() =>
+  import("./components/gems/GemStudio").then((m) => ({ default: m.GemStudio })),
+);
 
 function ViewLoading() {
   return (
@@ -44,7 +50,6 @@ import { MediaImageProvider, MediaSessionProvider, MediaViewerProvider } from "@
 import { AgentLibrary } from "@/components/agents/AgentLibrary";
 import { buildLaunchChoices, keepPick } from "@/components/agents/launch-choices";
 import { GemAppearanceProvider } from "@/components/gems/gem-appearance";
-import { GemStudio } from "@/components/gems/GemStudio";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { titleCase } from "@/components/panels/panel-model";
 import type { Activity } from "@/components/gems/gem-face";
@@ -59,7 +64,7 @@ import { AppSidebar } from "@/components/shell/AppSidebar";
 import { networkOf, prepareRemoteOpen, targetsOn } from "@/components/shell/agent-network";
 import { AgentVersionNotice, agentVersionNotice, versionNoticeKey } from "@/components/shell/AgentVersionNotice";
 import type { DaemonNoticeProps } from "@/components/code/DaemonNotice";
-import { liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
+import { agentSettingsAreas, liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
 import { PanelHost } from "@/components/panels/PanelHost";
 import { WaiterChat } from "@/components/shell/WaiterChat";
 import { panelHostMount } from "@/components/panels/panel-model";
@@ -86,7 +91,8 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import {
-  EngineApi,
+  engineApi,
+  type EngineApi,
   ApiError,
   type AgentBundleEntry,
   type AgentNetwork,
@@ -123,9 +129,8 @@ import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
-import { LearnDialog } from "@/components/learn/LearnDialog";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
-import { navigateToLearn } from "@/learn/catalog";
+import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
@@ -150,7 +155,7 @@ function waitForRetry(signal: AbortSignal, delayMs: number, timerRef: { current:
   });
 }
 
-const api = new EngineApi();
+const api = engineApi;
 
 /** True while this browser has no engaged guided-setup record: a first run,
  * or a record stuck at an undismissed welcome (older builds wrote that on
@@ -992,6 +997,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [dismissedVersionNotices, setDismissedVersionNotices] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
+    if (__KOLLAB_STORE_BUILD__) return;
     let active = true;
     void api.checkForUpdate().then((result) => {
       if (active) setUpdateInfo(result);
@@ -1505,7 +1511,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     ? { ...activeSession, ...selectedSettingsSession, session_id: agentSettingsFor ?? selectedSettingsSession.session_id }
     : selectedSettingsSession || undefined;
   const settingsAgent = settingsSession ? liveAgentOf(settingsSession, liveAgents) : undefined;
-  const settingsHub = settingsSession?.identity ? {
+  const settingsAreas = settingsSession
+    ? agentSettingsAreas(settingsSession, settingsAgent)
+    : { appearance: false, hub: false };
+  const settingsHub = settingsSession?.identity && settingsAreas.hub ? {
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
       const result = await api.setSessionHub(settingsSession.session_id, enabled);
@@ -1513,7 +1522,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       await refreshAgentPool();
     },
   } : undefined;
-  const settingsAppearance = settingsSession?.identity && settingsAgent ? {
+  const settingsAppearance = settingsSession?.identity && settingsAreas.appearance ? {
     agents,
     focus: {
       gem: settingsSession.identity,
@@ -1560,21 +1569,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
+  const pluginHostActions = useRef({ returnToChat, selectSession });
+  pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => startPluginRuntime(api), []);
-  useEffect(() =>
-    setPluginHost({
-      // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
-      openView: (key) => {
-        returnToChat();
-        setSessionView(key);
-      },
-      openSession: (sessionId) => {
-        returnToChat();
-        void selectSession(sessionId);
-      },
-    }),
+  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
+  useEffect(
+    () =>
+      setPluginHost({
+        // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
+        openView: (key) => {
+          pluginHostActions.current.returnToChat();
+          setSessionView(key);
+        },
+        openSession: (sessionId) => {
+          pluginHostActions.current.returnToChat();
+          void pluginHostActions.current.selectSession(sessionId);
+        },
+      }),
+    [],
   );
 
   return (
@@ -1656,7 +1669,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onDelete={(id) => void deleteSession(id)}
           onProperties={openProperties}
         />
-        <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} />
+        <Suspense fallback={null}>
+          <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} />
+        </Suspense>
         <AgentLibrary
           api={api}
           open={agentsOpen}
@@ -1733,7 +1748,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             hub={settingsHub}
           />
         ) : null}
-        {learnRoute ? <LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /> : null}
+        {learnRoute ? <Suspense fallback={null}><LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /></Suspense> : null}
         <SidebarInset
           id="app-main-pane"
           tabIndex={-1}
@@ -1780,7 +1795,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {updateStatus || desktopUpdateProgress ? (
+          {!__KOLLAB_STORE_BUILD__ && (updateStatus || desktopUpdateProgress) ? (
             <NoticeBar
               urgent={desktopUpdateProgress?.stage === "failed"}
               detail={

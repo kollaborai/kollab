@@ -115,6 +115,8 @@ from .supervisor import (
     SupervisorState,
     ack_handoff,
     begin_handoff,
+    runs_on_acp,
+    task_report_calls,
     unacked_handoffs,
 )
 from .supervisor import (
@@ -600,6 +602,16 @@ def _safe_semantic_id(tool_data: dict, primary_keys: List[str]) -> str:
     if legacy_id and not _looks_like_transport_tool_id(legacy_id):
         return legacy_id
     return ""
+
+
+def _task_reminder_text(task: Any, acp: bool) -> str:
+    """The task cron reminder, naming report calls the assignee can run (#2322)."""
+    checkpoint, complete = task_report_calls(task.id, acp)
+    return (
+        f"[task reminder: {task.id}] {task.directive}\n"
+        f"report to: {task.report_to}\n"
+        f"use {checkpoint} to save progress or {complete} when done."
+    )
 
 
 class HubPlugin(BasePlugin):
@@ -6898,6 +6910,21 @@ class HubPlugin(BasePlugin):
         except Exception:
             pass
 
+    def _claim_vacant_coordinator(self) -> None:
+        """Take the coordinator role a folder's coordinator left (#2240).
+
+        Only hub start and leaving solo ran the election, so when the
+        coordinator exited the folder had none, and join codes were refused.
+        The lock decides: while another agent holds it, this changes nothing.
+        """
+        identity = self._identity
+        if self._solo or self._election is None or not identity or identity.is_coordinator:
+            return
+        if self._election.try_become_coordinator(identity):
+            identity.is_coordinator = True
+            self._election.update_identity(identity)
+            logger.info("hub: %s took the coordinator role", identity.identity)
+
     async def _heartbeat_loop(self, interval: float) -> None:
         """Periodically update presence and check for dead agents."""
         while True:
@@ -6950,6 +6977,8 @@ class HubPlugin(BasePlugin):
                     # manager's internal cache for sync callers.
                     await self._presence.discover_agents_async()
                     self._roster = self._presence.get_roster_summary()
+
+                    self._claim_vacant_coordinator()
 
                     # If coordinator, check for dead agents and clean up
                     if self._identity.is_coordinator:
@@ -7834,6 +7863,7 @@ class HubPlugin(BasePlugin):
                         "is_coordinator": bool(
                             getattr(a, "is_coordinator", False)
                         ),
+                        "tags": getattr(a, "tags", None) or {},
                     }
                 )
         decisions, self._supervisor_state = evaluate_supervisor(
@@ -8299,6 +8329,8 @@ class HubPlugin(BasePlugin):
         agents = await self._presence.discover_agents_async()
         for agent in agents:
             if agent.identity == task.assignee:
+                if runs_on_acp(agent):
+                    reminder_msg.content = _task_reminder_text(task, acp=True)
                 return await self._deliver_to_agent(agent, reminder_msg)
         return False
 
@@ -8586,14 +8618,7 @@ class HubPlugin(BasePlugin):
                                 from_agent=self._identity.agent_id,
                                 from_identity="task-cron",
                                 to=task.assignee,
-                                content=(
-                                    f"[task reminder: {task.id}]"
-                                    f" {task.directive}\n"
-                                    f"report to: {task.report_to}\n"
-                                    f'use <task_checkpoint id="{task.id}">note</task_checkpoint> to save'
-                                    f' progress or <task_complete id="{task.id}">result</task_complete>'
-                                    " when done."
-                                ),
+                                content=_task_reminder_text(task, acp=False),
                                 scope=MessageScope.DIRECT.value,
                                 metadata={
                                     "task_cron": True,
@@ -11364,6 +11389,7 @@ class HubPlugin(BasePlugin):
             )
             if my_tasks:
                 task_lines = ["", "--- active tasks (DO NOT FORGET) ---"]
+                acp_worker = runs_on_acp(self._identity)
                 for task in my_tasks:
                     task_lines.append(
                         f"task {task.id} from {task.assigner}"
@@ -11388,15 +11414,15 @@ class HubPlugin(BasePlugin):
                             f" ({task.snooze_remaining_str()} left)"
                         )
                     task_lines.append("")
-                task_lines.append(
-                    "when done, use:"
-                    ' <task_complete id="TASK_ID">result</task_complete>'
-                )
-                task_lines.append(
-                    "to checkpoint progress:"
-                    ' <task_checkpoint id="TASK_ID">'
-                    "progress note</task_checkpoint>"
-                )
+                    if acp_worker:
+                        checkpoint, complete = task_report_calls(task.id, True)
+                        task_lines.append(f"when done, use {complete}")
+                        task_lines.append(f"to checkpoint progress, use {checkpoint}")
+                        task_lines.append("")
+                if not acp_worker:
+                    checkpoint, complete = task_report_calls("TASK_ID", False)
+                    task_lines.append(f"when done, use {complete}")
+                    task_lines.append(f"to checkpoint progress, use {checkpoint}")
                 task_lines.append(
                     "to request QA:"
                     ' <task_qa id="TASK_ID">'

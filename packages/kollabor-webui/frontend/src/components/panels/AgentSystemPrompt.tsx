@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Edit2Filled, MagicStarFilled } from "@aliimam/icons";
 import type { AgentDefinition, AgentType, AgentTypeSection, EngineApi } from "@/api";
 import { Button } from "@/components/ui/button";
+import { HoverHelp } from "@/components/ui/hover-help";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn, onOffIcon } from "@/lib/utils";
@@ -141,7 +143,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
   const typed = !!type && !definition.type_missing;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
+    <TooltipProvider><div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
       {conflict ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm"><span>This type changed elsewhere.</span><Button type="button" size="xs" variant="secondary" onClick={() => void load()}>Reload Type</Button></div> : null}
       <section>
@@ -154,9 +156,9 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
       {typed ? <section className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div><h2 className="text-sm font-semibold">Prompt Sections</h2><p className="text-muted-foreground mt-1 text-sm">Reusable sections included in agent type prompts.</p></div>
-          <div className={segmentedTrack} role="group" aria-label="Prompt provider variant">
-            {["all", ...sectionProviders].map((item) => <Button key={item} type="button" variant="ghost" size="sm" aria-pressed={provider === item} onClick={() => setProvider(item)} className={segmentedItem(provider === item)}>{item === "all" ? "All Providers" : providerLabel(item)}</Button>)}
-          </div>
+          <div className="flex flex-wrap items-center gap-2"><span className="text-muted-foreground text-xs">Provider</span><div className={segmentedTrack} role="group" aria-label="Prompt provider variant">
+            {["all", ...sectionProviders].map((item) => <Button key={item} type="button" variant="ghost" size="sm" aria-pressed={provider === item} onClick={() => setProvider(item)} className={segmentedItem(provider === item, "pointer-coarse:min-h-11 pointer-coarse:min-w-11")}>{item === "all" ? "All Providers" : providerLabel(item)}</Button>)}
+          </div></div>
         </div>
         <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
           {orderedSections.map((section) => {
@@ -165,9 +167,9 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
             const variant = provider === "all" ? undefined : section.provider_variants.find((item) => normalizeProvider(item.provider) === provider);
             const detail = variant?.text ?? section.text;
             return <div key={section.id} className={agentTypeSectionRowClassName}>
-              <button type="button" aria-pressed={included} aria-label={`${included ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className={agentTypeSectionToggleClassName}><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(included))} /></button>
+              <HoverHelp className="mt-0.5" text={included ? "Remove this section from this agent." : "Add this section to this agent."}><button type="button" aria-pressed={included} aria-label={`${included ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className={agentTypeSectionToggleClassName}><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(included))} /></button></HoverHelp>
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{section.title}</h3>{!editing ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${section.title}`} title="Edit" onClick={() => setEdit({ id: section.id, text: detail, provider: provider === "all" ? null : provider })} className="text-muted-foreground hover:text-foreground"><Edit2Filled className="size-4" /></Button> : null}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{section.title}</h3>{!editing ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${section.title}`} title="Edit" onClick={() => setEdit({ id: section.id, text: detail, provider: provider === "all" ? null : provider })} className="text-muted-foreground hover:text-foreground pointer-coarse:size-11"><Edit2Filled className="size-4" /></Button> : null}</div>
                 {editing ? <div className="mt-2 grid gap-2"><textarea aria-label={`Edit ${section.title}`} value={edit.text} onChange={(event) => setEdit((current) => current ? { ...current, text: event.target.value } : current)} className="bg-muted/50 min-h-20 w-full resize-y rounded-lg p-2 text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring" /><div className="flex justify-end gap-2"><Button type="button" variant="ghost" size="xs" onClick={() => setEdit(null)}>Cancel</Button><Button type="button" size="xs" disabled={saving} onClick={() => void saveSection()}>Save Section</Button></div></div> : <p className="text-muted-foreground mt-1 text-xs leading-relaxed">{detail}</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-1 text-xs"><span className="text-muted-foreground">Used By</span><button type="button" className="text-highlight hover:underline" onClick={() => onAgentTypeTab("agent-type")}>{type.name}</button></div>
               </div>
@@ -177,6 +179,6 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
       </section> : <p className="text-sm">No Agent Type. Choose one in <button type="button" className="text-highlight hover:underline" onClick={() => onAgentTypeTab("agent-type")}>Agent Type</button>.</p>}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1"><span className="text-muted-foreground text-xs">Changes apply to This Agent.</span><Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save Changes"}</Button></div>
       {toast ? <div role="status" className="bg-popover fixed bottom-4 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg">{toast}</div> : null}
-    </div>
+    </div></TooltipProvider>
   );
 }

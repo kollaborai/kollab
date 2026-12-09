@@ -32,13 +32,13 @@ _MAX_PARAM_CHARS = 256
 _MAX_BODY_BYTES = 256 * 1024
 
 
-def _live_session(session_id: str) -> EngineSession:
+async def _live_session(session_id: str) -> EngineSession:
     session = get_session_registry().get(session_id)
     if not session:
         raise HTTPException(
             status_code=404, detail="Session not found", headers=_NO_STORE
         )
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(
             status_code=409, detail="Session daemon is not running", headers=_NO_STORE
         )
@@ -135,7 +135,7 @@ async def _network_owner(
         other
         for other in get_session_registry().values()
         if other is not session
-        and other.alive
+        and await asyncio.to_thread(lambda: other.alive)
         and not getattr(other, "device", "")
         and _folder(other) == _folder(session)
     ]
@@ -189,7 +189,7 @@ async def _computer_networks(session: EngineSession) -> list:
     for other in list(get_session_registry().values()):
         if (
             other is session
-            or not other.alive
+            or not await asyncio.to_thread(lambda: other.alive)
             or getattr(other, "device", "")
             or _folder(other) == here
         ):
@@ -289,7 +289,7 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
     offer = await owner.state.hub_enrollment_offer(domain)
     if offer.get("status") != "offered":
         reason = offer.get("reason") or "try again"
-        return error_result(f"Could not create a join code in {where}: {reason}.")
+        return error_result(f"Could not create a join code in {where}: {str(reason).rstrip('.')}.")
     offer_id = offer["offer_id"]
     sent = await session.state.hub_enroll(domain, offer.pop("code"))
     if sent.get("status") not in ("pending", "approved"):
@@ -310,7 +310,7 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
             return error_result(message)
         reason = await owner.state.hub_connect_decide(request["enrollment_id"], "accept")
         if reason:
-            return error_result(f"Could not accept this folder in {where}: {reason}.")
+            return error_result(f"Could not accept this folder in {where}: {str(reason).rstrip('.')}.")
 
         async def approved():
             status = (await session.state.hub_enroll_status(sent["receipt_id"])).get("status")
@@ -329,7 +329,7 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
 
 @router.get("/{session_id}/panels/{name}")
 async def describe_panel(session_id: str, name: str, request: Request):
-    session = _live_session(session_id)
+    session = await _live_session(session_id)
     try:
         params = _query_params(request)
         target = session
@@ -350,7 +350,7 @@ async def describe_panel(session_id: str, name: str, request: Request):
 
 @router.post("/{session_id}/panels/{name}/actions/{action}")
 async def panel_action(session_id: str, name: str, action: str, request: Request):
-    session = _live_session(session_id)
+    session = await _live_session(session_id)
     try:
         payload = await _json_body(request)
         if name == "connect-join":

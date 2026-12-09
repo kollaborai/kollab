@@ -89,7 +89,7 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     await render();
     expect(api.getAgentDefinition).toHaveBeenCalledWith("coder", "/work");
     expect(host.textContent).toContain("Reviewer");
-    expect(host.textContent).toContain("2 shared types");
+    expect(host.textContent).toContain("2 Shared Types");
     expect(host.textContent).toContain("Assigned To coder");
     expect(host.querySelectorAll('[data-testid="agent-type-choice"]')).toHaveLength(2);
     expect([...host.querySelectorAll('[data-testid="agent-type-choice"]')].map((row) => row.textContent)).not.toContain("Reviews changes");
@@ -156,7 +156,10 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(host.querySelector('[role="group"][aria-label="Prompt provider variant"]')).toBeTruthy();
     expect(host.querySelector('[role="group"][aria-label="Tool Access"]')).toBeTruthy();
 
-    await click("Create Agent Type");
+    await click("New Agent Type");
+    expect(api.createAgentType).not.toHaveBeenCalled();
+    expect(api.updateAgentDefinition).not.toHaveBeenCalled();
+    await click("Save Agent Type");
     expect(host.textContent).toContain("New Agent Type Created");
   });
 
@@ -164,7 +167,7 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     await render();
     await change("Type Name", "Reviewer Copy");
     await click("Save Agent Type");
-    await click("Create A New Agent Type");
+    await click("Create a New Agent Type");
     expect(api.createAgentType).toHaveBeenCalledWith(expect.objectContaining({ copy_from: "reviewer", name: "Reviewer Copy", sections: oldType.sections }));
     expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "reviewer-copy", scope: "project", workspace: "/work" });
   });
@@ -204,7 +207,8 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
       .mockResolvedValueOnce({ types: [{ ...oldType, agents: 2 }, { ...otherType, agents: 4 }], count: 2 })
       .mockResolvedValue({ types: [{ ...oldType, agents: 1 }, { ...otherType, agents: 4 }, { ...oldType, slug: "reviewer-copy", name: "Reviewer Copy", version: 1, agents: 1 }], count: 3 });
     await render();
-    await click("Create Agent Type");
+    await click("New Agent Type");
+    await click("Save Agent Type");
     expect(choice("Reviewer")?.textContent).toContain("1 Agent");
     expect(choice("Reviewer Copy")?.textContent).toContain("Assigned To coder");
   });
@@ -216,7 +220,7 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     await render();
     await change("Type Name", "Reviewer Copy");
     await click("Save Agent Type");
-    await click("Create A New Agent Type");
+    await click("Create a New Agent Type");
     expect(choice("Reviewer Copy")?.textContent).toContain("Assigned To coder");
     expect(choice("Reviewer")?.textContent).toContain("1 Agent");
   });
@@ -224,7 +228,8 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
   it("names a created but unassigned type when assignment fails", async () => {
     api.updateAgentDefinition.mockRejectedValueOnce(new Error("assignment rejected"));
     await render();
-    await click("Create Agent Type");
+    await click("New Agent Type");
+    await click("Save Agent Type");
     expect(host.textContent).toContain("Reviewer Copy");
     expect(host.textContent).toContain("assignment rejected");
   });
@@ -248,7 +253,7 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
   it("undoes a copy by assigning the previous type back", async () => {
     await render();
     await click("Save Agent Type");
-    await click("Create A New Agent Type");
+    await click("Create a New Agent Type");
     await click("Undo");
     expect(api.updateAgentDefinition).toHaveBeenLastCalledWith("coder", { type: "reviewer", scope: "project", workspace: "/work" });
   });
@@ -258,7 +263,7 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     await render();
     expect(host.textContent).toContain("gone");
     expect(button("None")).toBeFalsy();
-    expect(host.textContent).toContain("2 shared types");
+    expect(host.textContent).toContain("2 Shared Types");
   });
 
   it("keeps edits and offers reload after a stale type save", async () => {
@@ -271,9 +276,12 @@ describe("Agent Settings Agent Type tab (#2050)", () => {
     expect(button("Reload Type")).toBeTruthy();
   });
 
-  it("shows an error when the agent definition cannot be read", async () => {
+  it("shows a plain load error with retry when the agent definition cannot be read", async () => {
     api.getAgentDefinition.mockRejectedValueOnce(new Error("definition unavailable"));
     await render();
-    expect(host.textContent).toContain("definition unavailable");
+    expect(host.textContent).toContain("Couldn't load Agent Types.");
+    expect(host.textContent).not.toContain("definition unavailable");
+    expect(button("Try Again")).toBeTruthy();
+    expect(host.textContent).not.toContain("1 Shared Type");
   });
 });

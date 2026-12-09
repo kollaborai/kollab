@@ -1,12 +1,11 @@
-// The only page code a connection directory serves. It holds no app UI: it
-// opens the encrypted session to the user's computer, fetches the phone app
-// from there, runs it only after the computer's signature checks out, and keeps
-// the verified copy on this phone so later launches need no new code from anyone.
+// The browser loader fetches and verifies the signed app from the computer.
+// Store builds replace that path at compile time with the app bundled in Tauri.
 import { AppRefused, verifyFile, verifyManifest, type AppManifest } from "../app-verify";
 import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
 import { appRelink } from "./app-shell";
 
 const DB = "kollab-phonelink-app";
+const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";
 type Stored = { host: string; manifest: AppManifest & { protocol: string }; files: Record<string, Uint8Array> };
 
 const shell = document.getElementById("kollab-phone-shell")!;
@@ -171,7 +170,10 @@ async function trustedApp(
     screen("Getting Kollab from your computer. This only takes a moment…");
   }
   const files: Record<string, Uint8Array> = {};
-  for (const entry of manifest.files) {
+  const eager = manifest.files.filter((entry) =>
+    entry.name === "phone-app.js.gz" || entry.name === "phone-app.css" || entry.name === "phone-app.css.gz",
+  );
+  for (const entry of eager) {
     files[entry.name] = await download(transport, "/phone-app/" + entry.name, entry.size);
     await verifyFile(manifest, entry.name, files[entry.name]);
   }
@@ -183,7 +185,12 @@ async function trustedApp(
 /** Stored bytes are checked again at every launch, not trusted because they are local. */
 async function recheck(stored: Stored, host: string): Promise<Stored> {
   const manifest = await verifyManifest(stored.manifest, host);
-  for (const entry of manifest.files) await verifyFile(manifest, entry.name, stored.files[entry.name] ?? new Uint8Array());
+  for (const entry of manifest.files) {
+    const bytes = stored.files[entry.name];
+    if (bytes) await verifyFile(manifest, entry.name, bytes);
+  }
+  if (!stored.files["phone-app.js.gz"] || (!stored.files["phone-app.css"] && !stored.files["phone-app.css.gz"]))
+    throw new AppRefused("the saved app is incomplete");
   return stored;
 }
 
@@ -192,11 +199,59 @@ async function gunzip(bytes: Uint8Array): Promise<ArrayBuffer> {
   return new Response(stream).arrayBuffer();
 }
 
-async function run(stored: Stored) {
+function moduleName(from: string, specifier: string): string {
+  return new URL(specifier, `https://phone.invalid/${from}`).pathname.slice(1);
+}
+
+async function run(stored: Stored, transport: PhoneTransport) {
   if (typeof DecompressionStream === "undefined")
     throw new Error("This browser is too old to open Kollab. Update it and try again.");
-  const scriptBytes = await gunzip(stored.files["phone-app.js.gz"] ?? new Uint8Array());
-  const script = new Blob([scriptBytes], { type: "text/javascript" });
+  const urls = new Map<string, string>();
+  const modulePromises = new Map<string, Promise<string>>();
+  async function moduleBytes(name: string): Promise<Uint8Array> {
+    const manifestName = name === "phone-app.js" ? "phone-app.js.gz" : name;
+    let bytes = stored.files[manifestName];
+    if (!bytes) {
+      const entry = stored.manifest.files.find((file) => file.name === manifestName);
+      if (!entry) throw new AppRefused(`the app module ${manifestName} is not signed`);
+      bytes = await download(transport, "/phone-app/" + manifestName, entry.size);
+      await verifyFile(stored.manifest, manifestName, bytes);
+      stored.files[manifestName] = bytes;
+      await writeStored(stored);
+    }
+    return name === "phone-app.js" ? new Uint8Array(await gunzip(bytes)) : bytes;
+  }
+  async function moduleUrl(name: string): Promise<string> {
+    const existing = urls.get(name);
+    if (existing) return existing;
+    const pending = modulePromises.get(name);
+    if (pending) return pending;
+    const building = (async () => {
+      const source = new TextDecoder().decode(await moduleBytes(name));
+      const imports = [...source.matchAll(/\b(?:import|export)(?!\s*\()\s*(?:[^;"']*?\s*from\s*)?["']([^"']+\.js)["']/g)]
+        .map((match) => match[1]!)
+        .filter((specifier) => specifier.startsWith("."));
+      const replacements = new Map<string, string>();
+      for (const specifier of imports) replacements.set(specifier, await moduleUrl(moduleName(name, specifier)));
+      let code = source;
+      for (const [specifier, url] of replacements) {
+        code = code.replaceAll(`"${specifier}"`, JSON.stringify(url)).replaceAll(`'${specifier}'`, JSON.stringify(url));
+      }
+      code = code.replace(/\bimport\((['"])([^'"]+\.js)\1\)/g, (_match, _quote: string, specifier: string) =>
+        `globalThis.__KOLLAB_PHONE_IMPORT__(${JSON.stringify(specifier)}, ${JSON.stringify(name)})`,
+      );
+      const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      urls.set(name, url);
+      return url;
+    })();
+    modulePromises.set(name, building);
+    return building;
+  }
+  const moduleLoader = async (specifier: string, from: string) => {
+    const name = moduleName(from, specifier);
+    return import(/* @vite-ignore */ await moduleUrl(name));
+  };
+  (globalThis as typeof globalThis & { __KOLLAB_PHONE_IMPORT__?: typeof moduleLoader }).__KOLLAB_PHONE_IMPORT__ = moduleLoader;
   const style = document.createElement("style");
   const cssBytes = stored.files["phone-app.css.gz"]
     ? new Uint8Array(await gunzip(stored.files["phone-app.css.gz"]))
@@ -204,7 +259,8 @@ async function run(stored: Stored) {
   style.textContent = new TextDecoder().decode(cssBytes);
   document.head.append(style);
   const element = document.createElement("script");
-  const scriptUrl = URL.createObjectURL(script);
+  element.type = "module";
+  const scriptUrl = await moduleUrl("phone-app.js");
   try {
     await new Promise<void>((resolve, reject) => {
       element.onload = () => resolve();
@@ -250,12 +306,12 @@ async function main() {
     document.addEventListener("freeze", () => transport.reportDiagnostic("freeze"));
     document.addEventListener("visibilitychange", () => {
       const visible = document.visibilityState !== "hidden";
-      transport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
-      if (visible) transport.wake?.();
+      void transport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
+      if (visible) void transport.wake?.();
     });
     window.addEventListener("online", () => {
-      transport.reportDiagnostic("online");
-      transport.wake?.();
+      void transport.reportDiagnostic("online");
+      void transport.wake?.();
     });
     window.addEventListener("offline", () => transport.reportDiagnostic("offline"));
     window.addEventListener("error", () => transport.reportDiagnostic("runtime_error"));
@@ -301,7 +357,7 @@ async function main() {
         }
       })();
       failureEvent = "render_failure";
-      await run(cached);
+      await run(cached, transport);
     } else {
       let app: Stored;
       try {
@@ -318,7 +374,7 @@ async function main() {
       running = true;
       banner("");
       failureEvent = "render_failure";
-      await run(app);
+      await run(app, transport);
     }
   } catch (error) {
     failed = true;
@@ -326,4 +382,137 @@ async function main() {
     screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
   }
 }
-void main();
+
+async function storeMain() {
+  document.getElementById("app")?.replaceChildren();
+  const root = document.getElementById("root");
+  if (root) root.hidden = true;
+  let transport: PhoneTransport | null = null;
+  let failed = false;
+  let appLoading = false;
+  let appLoaded = false;
+  let connectionState = "connecting";
+
+  const showConnecting = (code?: string, fingerprint?: string) => {
+    if (root) root.hidden = true;
+    screen("Connecting to your Kollab computer…", { code, fingerprint });
+  };
+  const showOffline = () => {
+    if (root) root.hidden = true;
+    screen(STORE_OFFLINE_MESSAGE, { retry: true });
+  };
+  const loadApp = async () => {
+    if (appLoading || appLoaded || failed || !transport) return;
+    appLoading = true;
+    try {
+      transport.installFetch();
+      (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
+        transport.callPacket.bind(transport);
+
+      const style = document.createElement("link");
+      style.rel = "stylesheet";
+      style.href = "./dist/phonelink/app/phone-app.css";
+      await new Promise<void>((resolve, reject) => {
+        style.onload = () => resolve();
+        style.onerror = () => reject(new Error("Kollab's bundled phone app styles could not load. Refresh and retry."));
+        document.head.append(style);
+      });
+
+      const script = document.createElement("script");
+      await new Promise<void>((resolve, reject) => {
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error("Kollab's bundled phone app could not start. Refresh and retry."));
+        script.src = "./dist/phonelink/app/phone-app.js";
+        document.head.append(script);
+      });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (!root?.querySelector(":scope > *")) {
+        throw new Error("Kollab's bundled phone app did not render. Refresh and retry.");
+      }
+      appLoaded = true;
+      if (connectionState === "connected" || connectionState === "temporary") {
+        root.hidden = false;
+        shell.replaceChildren();
+        if (connectionState === "temporary")
+          banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+      } else {
+        showOffline();
+      }
+    } catch (error) {
+      failed = true;
+      transport?.reportDiagnostic("load_failure");
+      if (root) root.hidden = true;
+      screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
+    } finally {
+      appLoading = false;
+    }
+  };
+
+  try {
+    const identity = await phoneIdentity();
+    const fingerprint = await hostFingerprint(identity.host);
+    const phoneTransport = new PhoneTransport(identity, (state, code) => {
+      connectionState = state;
+      if (failed) return;
+      if (state === "approval") {
+        if (root) root.hidden = true;
+        screen(
+          "Approve this phone in PhoneLink on your computer. Check that the codes match.",
+          { code, fingerprint },
+        );
+        return;
+      }
+      if (state === "connecting") {
+        if (appLoaded) showOffline();
+        else showConnecting();
+        return;
+      }
+      if (state === "offline") {
+        showOffline();
+        return;
+      }
+      if (state === "connected" || state === "temporary") {
+        if (appLoaded) {
+          if (root) root.hidden = false;
+          shell.replaceChildren();
+          if (state === "temporary")
+            banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+        } else {
+          void loadApp();
+        }
+      }
+    });
+    transport = phoneTransport;
+    window.addEventListener("pagehide", () => phoneTransport.reportDiagnostic("pagehide"), { once: true });
+    document.addEventListener("freeze", () => phoneTransport.reportDiagnostic("freeze"));
+    document.addEventListener("visibilitychange", () => {
+      const visible = document.visibilityState !== "hidden";
+      phoneTransport.reportDiagnostic(visible ? "visibility_visible" : "visibility_hidden");
+      if (visible) phoneTransport.wake?.();
+    });
+    window.addEventListener("online", () => {
+      phoneTransport.reportDiagnostic("online");
+      phoneTransport.wake?.();
+    });
+    window.addEventListener("offline", () => phoneTransport.reportDiagnostic("offline"));
+    window.addEventListener("error", () => phoneTransport.reportDiagnostic("runtime_error"));
+    window.addEventListener("unhandledrejection", () =>
+      phoneTransport.reportDiagnostic("unhandled_rejection"),
+    );
+
+    showConnecting();
+    void phoneTransport.connect().catch(() => {
+      if (!failed) showOffline();
+    });
+  } catch (error) {
+    failed = true;
+    transport?.reportDiagnostic("load_failure");
+    if (root) root.hidden = true;
+    screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
+  }
+}
+
+if (__KOLLAB_STORE_BUILD__) void storeMain();
+else void main();

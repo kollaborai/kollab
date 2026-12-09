@@ -103,6 +103,17 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
     expect(host.textContent).toContain("2 Agents");
   });
 
+  it("shows a text empty state when no skills are installed", async () => {
+    api.listSkills.mockResolvedValue({ skills: [], count: 0 });
+    await render();
+    await click("Reviewer");
+
+    const skillsHeading = [...host.querySelectorAll("h3")].find((heading) => heading.textContent === "Skills");
+    const skillsSection = skillsHeading?.parentElement;
+    expect(skillsSection?.textContent).toContain("No skills installed.");
+    expect(skillsSection?.querySelector(".flex.flex-col")).toBeNull();
+  });
+
   it("creates a type and opens its editor", async () => {
     await render();
     await click("New Agent Type");
