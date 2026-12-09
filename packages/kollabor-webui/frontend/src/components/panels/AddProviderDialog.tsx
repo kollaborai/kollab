@@ -49,6 +49,55 @@ const HARNESS_CHOICES: Array<ProviderChoice | (typeof NOT_BUILT)[number]> = [
 ];
 const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
+function parseArguments(value: string): string[] | null {
+  const result: string[] = [];
+  const characters = Array.from(value);
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  let started = false;
+
+  for (let index = 0; index < characters.length; index += 1) {
+    const character = characters[index];
+    if (escaped) {
+      current += character;
+      escaped = false;
+      started = true;
+    } else if (quote === "'") {
+      if (character === "'") quote = null;
+      else current += character;
+      started = true;
+    } else if (character === "\\") {
+      const next = characters[index + 1];
+      if (next && (/\s/.test(next) || next === "\\" || next === "'" || next === '"')) {
+        escaped = true;
+        started = true;
+      } else {
+        current += character;
+        started = true;
+      }
+    } else if (quote) {
+      if (character === quote) quote = null;
+      else current += character;
+      started = true;
+    } else if (character === "'" || character === '"') {
+      quote = character;
+      started = true;
+    } else if (/\s/.test(character)) {
+      if (started) result.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += character;
+      started = true;
+    }
+  }
+
+  if (quote) return null;
+  if (started) result.push(current);
+  return result;
+}
+
 export function AddProviderDialog({
   api, profiles, open, onOpenChange, onSaved, initialStep = "provider", profile,
 }: {
@@ -184,9 +233,11 @@ export function AddProviderDialog({
     if (choice.kind === "key" && !editing && !apiKey.trim()) { setError("Enter an API key."); return null; }
     const executable = command.trim();
     if (choice.kind === "harness" && !executable) { setError("Enter an ACP command."); return null; }
+    const parsedArgs = parseArguments(args);
+    if (parsedArgs === null) { setError("Close the quote in Arguments."); return null; }
     setBusy(true); setError("");
     try {
-      const commandParts = [executable, ...args.trim().split(/\s+/).filter(Boolean)];
+      const commandParts = [executable, ...parsedArgs];
       const environmentValues = Object.fromEntries(environmentRows.flatMap(({ name: key, value }) =>
         key.trim() && value ? [[key.trim(), value]] : [],
       ));
@@ -264,12 +315,17 @@ export function AddProviderDialog({
       commandInputRef.current?.focus();
       return;
     }
+    const parsedArgs = parseArguments(args);
+    if (parsedArgs === null) {
+      setError("Close the quote in Arguments.");
+      return;
+    }
     try {
       setCheckedConnection(false);
       setCommandError("");
       setInstallCommand("");
       setBusy(true); setError(""); setStatus("");
-      const commandParts = [executable, ...args.trim().split(/\s+/).filter(Boolean)];
+      const commandParts = [executable, ...parsedArgs];
       const environmentValues = Object.fromEntries(environmentRows.flatMap(({ name: key, value }) =>
         key.trim() && value ? [[key.trim(), value]] : [],
       ));
