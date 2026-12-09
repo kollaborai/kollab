@@ -178,6 +178,11 @@ class ConfigService:
                 changed = False
                 for key_path, default_value in additive_defaults.items():
                     if safe_get(raw, key_path, missing) is missing:
+                        current_value = safe_get(
+                            self.config_manager.config, key_path, missing
+                        )
+                        if current_value is not missing and current_value != default_value:
+                            continue
                         safe_set(raw, key_path, default_value)
                         safe_set(self.config_manager.config, key_path, default_value)
                         changed = True
