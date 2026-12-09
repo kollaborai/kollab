@@ -10,6 +10,7 @@ vi.mock("@/components/ui/hover-help", () => ({ HoverHelp: ({ children }: { child
 
 it("preserves an opaque saved command on save/check and replaces it only in full", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
