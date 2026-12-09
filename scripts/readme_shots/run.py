@@ -477,9 +477,15 @@ def main() -> int:
             py_roots.append(venv_site)
         pythonpath = os.pathsep.join(str(path) for path in py_roots)
         base_env = environment(home, project, pythonpath)
+        # The terminal runs in this disposable HOME; keep its prompt generic so
+        # the host account and scratch path never enter a captured frame.
+        (home / ".bashrc").write_text("PS1='$ '\nPROMPT_COMMAND=''\n", encoding="utf-8")
         config = {"application": {"setup_completed": True},
                   "plugins": {"hub": {"enabled": True, "user_name": "Alex"}},
                   "kollabor": {"permissions": {"approval_mode": "trust_all"},
+                               "code": {"terminal": {"shell": "/bin/bash", "login": False,
+                                                       "env_set": {"USER": "developer", "LOGNAME": "developer", "HOSTNAME": "laptop"},
+                                                       "start_command": "python -m unittest"}},
                                "updates": {"check_enabled": False},
                                "llm": {"active_profile": "koordinator", "default_profile": "koordinator",
                                        "profiles": {
