@@ -1,17 +1,29 @@
-"""The chat stream test registry must not leak into engine routes."""
+"""Creating an app under a fake registry must not bind that fake into a route."""
+
+import importlib
+import sys
 
 from kollabor_engine import server
 
-from test_chat_stream_routes import _install_client
 
+def test_chat_stream_test_does_not_leave_sidebar_registry_replaced(monkeypatch):
+    routes = importlib.import_module("kollabor_engine.routes")
+    sidebar_name = "kollabor_engine.routes.sidebar"
+    original_sidebar = sys.modules.pop(sidebar_name, None)
+    original_attr = getattr(routes, "sidebar", None)
+    if hasattr(routes, "sidebar"):
+        del routes.sidebar
 
-def test_chat_stream_registry_isolated_and_restored(monkeypatch):
-    original_sessions = server._sessions
+    try:
+        stream_test = importlib.import_module("test_chat_stream_input_conflict")
+        stream_test.test_input_route_returns_conflict_when_client_id_has_different_content(
+            monkeypatch
+        )
+        monkeypatch.undo()
 
-    _client, session = _install_client(monkeypatch, bypass_auth=True)
-
-    assert server._sessions == {"s1": session}
-    assert server._sessions is not original_sessions
-
-    monkeypatch.undo()
-    assert server._sessions is original_sessions
+        sidebar = importlib.import_module(sidebar_name)
+        assert sidebar.get_session_registry is server.get_session_registry
+    finally:
+        if original_sidebar is not None:
+            sys.modules[sidebar_name] = original_sidebar
+            routes.sidebar = original_attr
