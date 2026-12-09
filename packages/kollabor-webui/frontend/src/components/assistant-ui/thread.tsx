@@ -383,7 +383,7 @@ const ThreadRoot: FC<{
 
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root bg-background dark:bg-transparent @container flex h-full flex-col"
+      className="aui-root aui-thread-root bg-transparent @container flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
@@ -459,7 +459,7 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer safe-bottom bg-background dark:bg-transparent flex flex-col gap-4 overflow-visible",
+              "aui-thread-viewport-footer safe-bottom bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
               isEmpty
                 ? "mb-auto"
                 : "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",

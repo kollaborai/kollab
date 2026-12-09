@@ -473,7 +473,8 @@ async def test_adopted_approval_mode_failure_is_unknown_and_recovers(monkeypatch
         await session.shutdown(stop_daemon=False)
 
 
-def test_persistence_warning_is_actionable_and_clears_after_retry():
+@pytest.mark.asyncio
+async def test_persistence_warning_is_actionable_and_clears_after_retry():
     session = EngineSession(session_id="persist-warning", profile=None)
     attempts = 0
 
@@ -484,14 +485,14 @@ def test_persistence_warning_is_actionable_and_clears_after_retry():
             raise OSError("private manifest location")
 
     session.on_persistence_changed = persist
-    session._notify_persistence_changed()
+    await session._notify_persistence_changed()
     failed = session.to_dict()
     assert failed["persistence_warning"]
     assert "private manifest location" not in repr(failed)
 
     # A later metadata change invokes the same callback again and clears the
     # warning once its durable write succeeds.
-    session._notify_persistence_changed()
+    await session._notify_persistence_changed()
     assert session.to_dict()["persistence_warning"] is None
     assert attempts == 2
 
@@ -1075,6 +1076,10 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
             self.enabled[name] = True
 
         async def disable_mcp_server(self, name):
+            self.enabled[name] = False
+            self.connected[name] = False
+
+        async def disconnect_mcp_server(self, name):
             self.enabled[name] = False
             self.connected[name] = False
 

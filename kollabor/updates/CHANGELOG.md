@@ -7,6 +7,108 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-09
+
+### Added
+- Agent Settings now shows read-only MCP server status and a Plugins setup note (#2129).
+
+### Changed
+- Make phone chat denser, support mascot resizing and side-drawer pulls by touch, and use a black session backdrop (#2495).
+
+## [0.28.0] - 2026-12-09
+
+### Added
+- `kollab plugin secret <plugin-id> <NAME>` saves a secret a plugin was granted, without echoing it. Each plugin's secrets are kept apart from model keys and other plugins (#2357).
+- Gems shuffle through animation routines in every mode instead of playing one loop: each resting, thinking, busy,
+  reading, talking, done, dreaming and stuck gem picks one of 12 to 18 routines at random and switches every few
+  seconds. Errors get routines of their own (Pound It slams the keys), every hat is redrawn with real shading,
+  and gems dress up for six more holidays: New Year, Valentine's Day, St. Patrick's Day, Easter, Fourth of July
+  and Thanksgiving (#2326).
+- Default, Voice and Utility now use Profiles from one jobs setting; startup migrates the previous picks once, and the engine provides Profile and job routes (#2250).
+- Goals no longer stop at 40 turns or 2 hours by default: they run until a reviewer judges them done. A new Goals settings area (TUI `/config` and web Settings) sets optional turn, time and token limits, and the reviewer's prompt and profile; `/goal` also takes `--turns`, `--time` and `--budget` when you start a goal (#2234).
+- Phone app store builds ship the interface, styles, and editor workers, skip app update checks, and show a single offline screen until the paired computer connects (#2147).
+- Agent Settings has an Agent Type tab: it lists the shared types with how many agents use each, opens one to edit,
+  uses it for this agent with Undo, creates a new one, and saves edits as a copy or for every agent that uses it (#2050).
+- Plugins can start agent runs: `ctx.agents.run()` and `POST /plugins/{id}/agents`, with a tool list, approval
+  mode, time limit, token limit and a daily cap (#1028).
+- A run reports its model and, when the model has a known price, its cost.
+- The web UI sidebar lists a running plugin agent under a group named after its plugin.
+
+### Changed
+- The terminal now manages provider connections with `/providers`, displays redacted endpoint details, manages model Profiles and Default/Voice/Utility picks with `/profiles` (alias `/llm`), and adds connections through the Provider, Name and Connect wizard at `/setup` (#2338).
+- The website can prepare documentation and screenshot updates after a stable Kollab release (#2324).
+- Site release notifications use a short-lived GitHub App token, with scheduled reconciliation if notification fails (#2323).
+- Refreshed Learn media for eleven topics to match the current UI (#2305)
+- Refreshed the System Prompts image in Learn to match the current interface (#2305).
+- Clarify that current-build network acceptance is unestablished without live source and installed-package runs (#2195).
+- Plugin installation warns when the built stylesheet contains selectors outside its plugin scope (#1204).
+
+### Fixed
+- Fix session context checks on Linux so missing tools and Kubernetes configuration are reported correctly (#1677).
+- The sidebar logo now keeps its flat mark visible without a broken canvas when glass rendering cannot start or loses its context (#2305).
+- Settings rows and option buttons retain visible shades in the light theme (#2484).
+- File tools accept filenames containing consecutive dots while still rejecting parent-directory traversal (#2482).
+- The pull request definition-of-done check no longer fails with an unrecognized `--event-name` argument on pull requests that are behind `main` (#2474).
+- Invalid non-object JSONL records no longer hide otherwise readable conversations from session history (#2467).
+- The ACP bridge startup timeout test allows scheduler delays while confirming a stuck launcher times out (#2438).
+- Make the Prompts editor wider with resizable columns and an expand control (#2358).
+- A plugin background process whose secret cannot be read now shows an error naming it instead of staying at starting (#2352).
+- The PhoneLink lesson now explains how to link the installed phone app again from its reconnect message after a link is removed. (#2331)
+- Release screenshots avoid an unanswered demo startup and fall back to a collapsed tool card when an edit diff is unavailable (#2325).
+- An agent on an ACP harness can save progress on and finish a Hub task with the kollab-hub `task_checkpoint` and `task_complete` tools, and task reminders name those tools instead of tags it cannot run, so the reminder stops repeating (#2322).
+- Main-red issues refresh and reopen correctly, stale opt-outs lose stale labels, and overlapping-file PRs are detected (#2320).
+- Direct terminal WebSocket connections reach the terminal authentication flow instead of failing with HTTP 500 (#2314).
+- Opening a session by a malformed agent@computer name is refused instead of creating a local session under that name (#2311).
+- Windows release agent smoke allows a cold runtime to start without timing out (#2309).
+- Agent Settings of an agent on another computer offers Appearance, and no longer shows a Hub card that said the running agent was not running. (#2300)
+- An agent in another folder of this computer no longer shows a second time under the network, as a device named for its folder. (#2299)
+- The MCP Hub server and its tools work with MCP 2.3.0. (#2283)
+- Stabilized host-load-sensitive terminal, hub presence, and tool-shell unit tests (#2262).
+- Web UI galleries show sent-image request errors and let you retry loading the images (#2258).
+- Bundled agents now write replies in markdown that reads cleanly in both the terminal and the web UI (bold, bullets, numbered lists, inline code, fenced code; no tables, headings or emojis), and their todo example uses the `todo:` label the web task panel reads. Settings > Prompts names every bundled section in Title Case instead of showing its first line, an include tag or a blank name (#2256).
+- The web UI no longer says "Goal completed" under a `/goal` message as soon as the goal starts; the reply shows the command's own text, and a failed command still says "Goal failed" (#2232).
+- Comment-triggered DoD checks skip stale verdicts when a pull request head moves during fact collection (#2231).
+- Automatic startup updates report when the known newer release remains uninstalled (#2230).
+- The Web UI composer uses a short “Message…” placeholder on phone-width screens so it fits beside the agent's gem (#2199).
+- Hub status queries network details through a reachable local agent when the coordinator is unreachable (#2189).
+- Keep a pending approval available above the Web UI composer and hold new messages until it is answered (#2176).
+- The Code editor shows the top folder as soon as it opens and loads the full file tree in the background, once per open instead of twice; on the phone a large repository no longer waits for the whole tree (#2141, #2101).
+- Stopping plugin loads cancels their pending fetches and timers, while plugin API polling pauses in hidden tabs and cleans up on unmount (#2107).
+- Reduced Web UI chat cache work during streaming and recovered the cache when the browser closes its database handle (#2103).
+- Web UI requests recover together when the engine rotates its token, and malformed event streams release their reader (#2102).
+- PhoneLink starts with a smaller chat bundle and loads signed Code and Terminal modules when opened (#2099).
+- PhoneLink validates online directory status and opens saved cached apps while offline (#2098).
+- Voice session events release disconnected subscribers, publish state changes immediately, and discard terminal session data after a bounded replay grace (#2094).
+- RPC replies serialize once, malformed requests return structured errors, and client timeouts cover blocked writes (#2093).
+- Voice replies keep their final transcript and show each response across tool calls (#2092).
+- PhoneLink microphone mute keeps assistant playback and the call active until unmuted (#2090).
+- Session and network presence refreshes no longer block the engine event loop, and concurrent roster writes stay complete (#2086).
+- Assistant streams preserve events across disconnects and clean up handover timers when sessions close (#2084).
+- Cancelled or failed chat streams now release their daemon subscribers, and token deltas avoid unnecessary deep copies (#2080)
+- Web UI session history no longer revives cleared disk messages or loses incremental prefixes, and daemon disconnects promptly clear pending permission prompts (#2078).
+- Hub presence scans and daemon lifecycle I/O no longer stall active engine streams (#2077).
+- Engine daemon reconnects now release failed sockets, back off after short sessions, and reap detached launchers (#2076)
+- WebUI static assets avoid repeated frontend scans, compress and cache hashed bundles, and close plugin asset snapshots safely (#2075).
+- The WebUI keeps engine configuration responsive and streams proxied requests while preserving upstream headers (#2074).
+- Keep relay health probes moving during worker teardown, reset restart backoff after sustained health, and bound supervisor log drains and status writes (#2070).
+- PhoneLink reconnects promptly when the app returns to the foreground or network, and stale socket sends no longer delay a replacement connection (#2056).
+- Records loads one history page at a time, follows the app's existing event stream, cancels stale requests, and correctly marks successful tool calls (#2054).
+- PhoneLink Terminal tabs use an encrypted WebSocket tunnel and no longer occupy ordinary request slots while idle (#2053).
+- The web UI no longer says "Send was not confirmed" under a message the agent received but could not answer; it says the agent hit an error on that message, and keeps the retry advice for a send that never reached the agent (#2043).
+- Tool result display handles missing output and error text without interrupting the agent turn (#2041).
+- A failed engine turn shows its reason once in the failed reply row and does not suggest resending an accepted input (#2040).
+- The web UI chat follows a reply that grows past the bottom of the screen, so new lines no longer slide under the message box (#2035).
+- Large inputs with many unmatched plugin tags are parsed with fewer allocations (#2010).
+- Web UI browser acceptance runs remove temporary suite homes and Chromium profiles after cleanup (#2008).
+- Trajectory record details wrap long text to fit phone screens (#1990)
+- OpenAPI checks now gate changes, resource leak checks isolate prior tests, and goal store shutdown waits for active operations (#1978).
+- Plugin install CSS warnings require a containment proof and inspect nested grouping rules instead of trusting scope-shaped text (#1204).
+
+### Security
+- The web UI now uses a patched DOMPurify version for Monaco's dependency (#2294).
+- Updated the Web UI's DOMPurify dependency to a patched release (#2293).
+- The web UI now resolves Monaco's DOMPurify dependency to a patched release (#2291).
+
 ## [0.27.0] - 2026-12-07
 
 ### Added

@@ -8,6 +8,16 @@ status: active
 
 Profiles are named LLM configurations that define how you connect to AI providers. Each profile specifies the provider, model, API key, and parameters like temperature and max tokens.
 
+The Utility job runs conversation compaction summaries and generates session titles on its
+selected Profile. If Utility is unset, both chores use the Default job's Profile. If a
+configured Utility Profile cannot load or its call fails, Kollab tries Utility's fallback
+Profile and then the Default Profile. The resume view keeps its deterministic local title if
+no job Profile can serve the request.
+A `plugins.context_compaction.summarization_profile` set in config still comes first. The
+fast-model settings (`kollabor.llm.fast_model`, `plugins.context_compaction.summarization_model`)
+apply to that explicit Profile and to Default summary paths; a selected Utility Profile keeps
+its own model.
+
 In Manage Profiles, **Test Connection** checks ACP profiles by starting the configured adapter, creating a session, and sending a short prompt. Its result reports whether that prompt completed; missing adapters, unsupported protocol, authentication requirements, and timeouts receive safe, actionable messages.
 
 When a running session's model or effort is overridden by an environment variable, the Web UI reports the variable name with the effective value. If the returned value differs without a reported environment override, the UI identifies the mismatch without guessing its cause.

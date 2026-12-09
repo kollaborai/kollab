@@ -94,7 +94,11 @@ class ConfigService:
                 complete_config = self.config_loader.load_complete_config()
                 self.config_manager.config = complete_config
                 self._cached_config = complete_config.copy()
-                if not self.config_loader.save_merged_config(complete_config):
+                # This file has no user values yet. Persist only its empty layer;
+                # complete_config may include profiles and keys from other layers.
+                if not self.config_loader.save_merged_config(
+                    {}, save_path=self.config_manager.config_path
+                ):
                     self._config_error = self.config_loader.config_load_error or (
                         "The configuration could not be saved. Check permissions and retry."
                     )

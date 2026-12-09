@@ -243,7 +243,7 @@ function Sidebar({
           data-slot="sidebar"
           data-mobile="true"
           className={cn(
-            "w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
+            "w-(--sidebar-width) max-w-[85vw] bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
             variant === "floating" && cn("inset-y-2 h-auto overflow-hidden rounded-xl shadow-lg", side === "left" ? "left-2" : "right-2")
           )}
           style={

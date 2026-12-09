@@ -23,27 +23,31 @@ def _profile_manager(ctx: Any) -> Any:
     return getattr(ctx, "_profile_manager", None)
 
 
+def ensure_voice_direct_connection(name: str, profile_manager: Any) -> None:
+    """Reject harness Profiles where the Voice job requires a direct provider."""
+    if profile_manager is None:
+        return
+    profile = profile_manager.get_profile(name)
+    if profile is None:
+        from kollabor_ai.loadout_manager import LoadoutManager
+
+        selected = LoadoutManager(
+            profile_manager, config=getattr(profile_manager, "config", None)
+        ).get(name)
+        if selected is not None:
+            profile = profile_manager.get_profile(selected.provider_profile)
+    if profile is not None and str(getattr(profile, "provider", "")).lower() == "acp":
+        raise ValueError("Voice needs a direct connection")
+
+
 def cycle_job(config: Any, job: str, name: str, profile_manager: Any = None) -> str:
     """Advance a Profile's job cell through Use, Fallback, and off."""
     if job not in JOBS:
         raise ValueError(f"Unknown job: {job}")
     if not name:
         raise ValueError("Choose a Profile first")
-    if job == "voice" and profile_manager is not None:
-        profile = profile_manager.get_profile(name)
-        if profile is None:
-            from kollabor_ai.loadout_manager import LoadoutManager
-
-            selected = LoadoutManager(
-                profile_manager, config=getattr(profile_manager, "config", None)
-            ).get(name)
-            if selected is not None:
-                profile = profile_manager.get_profile(selected.provider_profile)
-        if (
-            profile is not None
-            and str(getattr(profile, "provider", "")).lower() == "acp"
-        ):
-            raise ValueError("Voice needs a direct connection")
+    if job == "voice":
+        ensure_voice_direct_connection(name, profile_manager)
     current = get_jobs(config)[job]
     if current.use == name:
         set_job(config, job, use="", fallback=name, level="global")
