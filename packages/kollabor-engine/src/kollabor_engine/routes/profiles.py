@@ -669,7 +669,7 @@ async def check_provider(body: CreateProfileRequest):
                 or (not saved_base_url and requested_base_url == default_base_url)
             )
         ):
-            api_key = str(getattr(saved_profile, "api_key", "") or "")
+            api_key = str(saved_profile.get_api_key(migrate_plaintext=False) or "")
     if provider == "openai_responses":
         raise HTTPException(
             status_code=422,
