@@ -72,7 +72,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
     assert created["acp_command"] == [
         "codex-acp",
         "--profile",
-        "work",
+        "••••••••",
         "--prefix",
         "••••••••",
         "--token",
@@ -100,7 +100,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
         assert secret_env not in returned.text
         assert "inline-key-must-not-leak" not in returned.text
         assert "sk-live-key-must-not-leak" not in returned.text
-    assert read_response.json()["acp_command"][2] == "work"
+    assert read_response.json()["acp_command"][2] == "••••••••"
     assert "command" not in read_response.json()
     assert read_response.json()["env_keys"] == ["CODEX_HOME"]
     assert "env" not in read_response.json()
@@ -109,7 +109,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
     )
     assert "env" not in harness_row
     assert "command" not in harness_row
-    assert harness_row["acp_command"][2] == "work"
+    assert harness_row["acp_command"][2] == "••••••••"
 
     update = await client.put(
         "/profiles/harness",
@@ -127,7 +127,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
     assert update.json()["acp_command"] == [
         "codex-acp",
         "--profile",
-        "review",
+        "••••••••",
         "--token",
         "••••••••",
     ]
@@ -213,7 +213,7 @@ async def test_copying_an_acp_profile_keeps_its_command_and_environment(api):
     )
 
     assert copied.status_code == 201, copied.text
-    assert copied.json()["acp_command"] == ["runner", "--profile", "stored"]
+    assert copied.json()["acp_command"] == ["runner", "--profile", "••••••••"]
     assert "command" not in copied.json()
     assert copied.json()["env_keys"] == ["RUNNER_HOME"]
     assert manager.get_profile("copied-harness").env == {"RUNNER_HOME": "private-path"}

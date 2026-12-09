@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+import math
 import os
 import secrets
 import tempfile
@@ -312,13 +313,21 @@ _ACP_SAFE_VALUE_FLAGS = frozenset(
         "max-budget-usd",
         "max-turns",
         "mode",
-        "model",
         "output-format",
         "permission-mode",
-        "profile",
         "temperature",
     }
 )
+_ACP_SAFE_ENUM_VALUES = {
+    "approval-policy": frozenset({"always", "auto", "never", "on-request"}),
+    "effort": frozenset({"low", "medium", "high", "xhigh"}),
+    "log-level": frozenset({"debug", "info", "warning", "error", "critical"}),
+    "mode": frozenset({"ask", "plan", "code", "agent", "auto"}),
+    "output-format": frozenset({"text", "json", "stream-json"}),
+    "permission-mode": frozenset(
+        {"default", "acceptedits", "bypasspermissions", "plan", "dontask"}
+    ),
+}
 _ACP_BOOLEAN_FLAGS = frozenset(
     {"debug", "help", "no-color", "quiet", "verbose", "version"}
 )
@@ -334,36 +343,25 @@ _ACP_SECRET_FLAG_TERMS = (
     "passphrase",
     "pwd",
 )
-_ACP_KEY_PREFIXES = (
-    "sk-",
-    "aiza",
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "xoxb-",
-    "xoxp-",
-    "xoxa-",
-    "xoxr-",
-)
-
-
-def _looks_like_sensitive_acp_value(value: str) -> bool:
+def _is_known_safe_acp_option_value(flag: str, value: str) -> bool:
+    """Expose only constrained enum or numeric values for known ACP options."""
     normalized = value.strip().lower()
-    return (
-        normalized.startswith(("bearer ", "basic "))
-        or any(prefix in normalized for prefix in _ACP_KEY_PREFIXES)
-        or any(term in normalized for term in _ACP_SECRET_FLAG_TERMS)
-        or normalized.startswith(("/", "~/", "\\\\"))
-        or (
-            len(normalized) >= 3
-            and normalized[0].isalpha()
-            and normalized[1] == ":"
-            and normalized[2] in ("/", "\\")
-        )
-    )
+    enum_values = _ACP_SAFE_ENUM_VALUES.get(flag)
+    if enum_values is not None:
+        return normalized in enum_values
+    if flag not in {"max-budget-usd", "max-turns", "temperature"}:
+        return False
+    if flag == "max-turns":
+        return normalized.isdecimal()
+    try:
+        number = float(normalized)
+    except ValueError:
+        return False
+    if not math.isfinite(number):
+        return False
+    if flag == "temperature":
+        return 0 <= number <= 2
+    return number >= 0
 
 
 def _is_masked_acp_flag(flag: str) -> bool:
@@ -399,10 +397,9 @@ def _redacted_acp_command(command: Any) -> list[str]:
             or normalized_flag not in _ACP_SAFE_VALUE_FLAGS
         )
         if separator:
-            sensitive_value = _looks_like_sensitive_acp_value(_value)
             redacted.append(
                 f"{flag}={_REDACTED_ACP_ARGUMENT}"
-                if masked_flag or sensitive_value
+                if masked_flag or not _is_known_safe_acp_option_value(normalized_flag, _value)
                 else argument
             )
             index += 1
@@ -420,13 +417,13 @@ def _redacted_acp_command(command: Any) -> list[str]:
         if index < len(arguments) and (
             not arguments[index].startswith("-")
             or masked_flag
-            or _looks_like_sensitive_acp_value(arguments[index])
+            or not _is_known_safe_acp_option_value(normalized_flag, arguments[index])
         ):
             value = arguments[index]
-            sensitive_value = _looks_like_sensitive_acp_value(value)
             redacted.append(
                 _REDACTED_ACP_ARGUMENT
-                if masked_flag or sensitive_value
+                if masked_flag
+                or not _is_known_safe_acp_option_value(normalized_flag, value)
                 else value
             )
             index += 1
