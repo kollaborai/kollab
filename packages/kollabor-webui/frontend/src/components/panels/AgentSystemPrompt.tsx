@@ -160,7 +160,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
             {["all", ...sectionProviders].map((item) => <Button key={item} type="button" variant="ghost" size="sm" aria-pressed={provider === item} onClick={() => setProvider(item)} className={segmentedItem(provider === item, "pointer-coarse:min-h-11 pointer-coarse:min-w-11")}>{item === "all" ? "All Providers" : providerLabel(item)}</Button>)}
           </div></div>
         </div>
-        <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
+        <div className="flex flex-col rounded-xl bg-foreground/[0.035] p-1">
           {orderedSections.map((section) => {
             const included = selected.has(section.id);
             const editing = edit?.id === section.id;

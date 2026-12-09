@@ -25,7 +25,7 @@ const PROVIDER_NAMES: Record<string, string> = {
 };
 /** A normalized provider id named as the design names it ("ollama" -> "Ollama"); unknown ids get a capital first letter. */
 export const providerLabel = (provider: string) => PROVIDER_NAMES[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
-export const agentTypeSectionRowClassName = "flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]";
+export const agentTypeSectionRowClassName = "flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-foreground/[0.04]";
 export const agentTypeSectionToggleClassName = "grid size-9 shrink-0 place-items-center rounded-xl pointer-coarse:size-11";
 
 function editable(type: AgentType): Editable {
