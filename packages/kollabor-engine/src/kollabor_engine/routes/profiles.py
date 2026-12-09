@@ -322,6 +322,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         "authorization",
         "cookie",
         "api_key_from_env",
+        "api_key_invalidated",
     ):
         result.pop(key, None)
 

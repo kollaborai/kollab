@@ -718,6 +718,9 @@ class LLMProfile:
     supports_tools: bool = True  # Enable tool/function calling
     auth_type: str = ""  # "oauth" for OAuth tokens, empty for api_key
     api_key_from_env: bool = False
+    # A profile whose provider or endpoint changed must not reuse its old
+    # profile-scoped credential, even when that value still exists in env.
+    api_key_invalidated: bool = False
     is_provisioned: bool = False
     context_window: Optional[int] = None
     organization: Optional[str] = None
@@ -922,10 +925,12 @@ class LLMProfile:
         6. Plaintext from config (backwards compat fallback)
         """
         # 1-2. Environment variables (highest priority)
-        env_val = self._get_env_value("API_KEY")
+        env_val = (
+            None if self.api_key_invalidated else self._get_env_value("API_KEY")
+        )
         if env_val:
             return env_val
-        raw = self.api_key or ""
+        raw = "" if self.api_key_invalidated else (self.api_key or "")
         if self.is_provisioned:
             # A global key may belong to a different provider/account. A named
             # provisioned profile must use its scoped private credential unless
@@ -1172,6 +1177,9 @@ class LLMProfile:
         if self.extra_headers:
             result["extra_headers"] = self.extra_headers
 
+        if self.api_key_invalidated:
+            result["api_key_invalidated"] = True
+
         for field_name in (
             "context_window",
             "organization",
@@ -1264,6 +1272,7 @@ class LLMProfile:
             supports_tools=data.get("supports_tools", True),
             auth_type=data.get("auth_type", ""),
             api_key_from_env=data.get("api_key_from_env", False),
+            api_key_invalidated=data.get("api_key_invalidated", False),
             is_provisioned=data.get("is_provisioned", False),
             context_window=data.get("context_window"),
             organization=data.get("organization"),
@@ -1916,6 +1925,7 @@ class ProfileManager:
                 existing.api_key = tokens.access_token
                 existing.extra_headers = extra_headers
                 existing.auth_type = "oauth"
+                existing.api_key_invalidated = False
                 # Ensure provider and base_url stay correct for OAuth
                 existing.provider = existing.provider or "openai_responses"
                 existing.base_url = existing.base_url or CODEX_API_BASE_URL
@@ -2610,6 +2620,8 @@ class ProfileManager:
                     "timeout": profile.timeout,
                     "description": profile.description,
                 }
+                if profile.api_key_invalidated:
+                    profile_dict["api_key_invalidated"] = True
                 if profile.max_tokens is not None:
                     profile_dict["max_tokens"] = profile.max_tokens
 
@@ -3325,14 +3337,14 @@ class ProfileManager:
 
         profile = self._profiles[original_name]
         target_provider = provider if provider is not None else profile.provider
-        if command is not None and target_provider != "acp":
+        if command is not None and target_provider.lower() != "acp":
             raise ValueError("command is only valid for ACP profiles")
         if command is not None and (
             not command
             or any(not isinstance(item, str) or not item.strip() for item in command)
         ):
             raise ValueError("ACP command must be a non-empty list of strings")
-        if env is not None and target_provider != "acp":
+        if env is not None and target_provider.lower() != "acp":
             raise ValueError("env is only valid for ACP profiles")
         if profile.is_provisioned and (
             (new_name is not None and new_name != original_name)
@@ -3363,6 +3375,19 @@ class ProfileManager:
             if refusal:
                 raise ValueError(refusal)
 
+        destination_changed = (
+            (provider is not None and provider.lower() != profile.provider.lower())
+            or (base_url is not None and base_url != profile.base_url)
+        )
+        if destination_changed:
+            # A credential belongs to the provider and endpoint it was entered
+            # for. Keep profile-scoped env values from becoming valid again
+            # after this edit is saved and the profile is loaded from disk.
+            profile.api_key = ""
+            profile.api_key_invalidated = True
+            if profile.auth_type == "oauth":
+                profile.auth_type = ""
+
         # Update fields if provided
         if base_url is not None:
             profile.base_url = base_url
@@ -3370,17 +3395,13 @@ class ProfileManager:
             profile.model = model
         if api_key is not None:
             profile.api_key = api_key
+            if api_key.strip():
+                profile.api_key_invalidated = False
         if temperature is not None:
             profile.temperature = temperature
         if max_tokens is not None:
             profile.max_tokens = max_tokens
         if provider is not None:
-            if provider.lower() != profile.provider.lower():
-                # A key or OAuth access token belongs to the provider it was
-                # entered for. Never carry it to a different provider kind.
-                profile.api_key = ""
-                if profile.auth_type == "oauth":
-                    profile.auth_type = ""
             profile.provider = provider
         if supports_tools is not None:
             profile.supports_tools = supports_tools
