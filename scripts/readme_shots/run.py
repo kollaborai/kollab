@@ -150,7 +150,7 @@ def script_story(
                                       reduced_motion="reduce", record_video_dir=str(video_dir),
                                       record_video_size={"width": 1280, "height": 800})
         context.add_init_script(
-            "if (location.origin !== 'null') window.localStorage.setItem('kollab.session-panel', 'closed');"
+            "if (location.origin !== 'null') window.localStorage.setItem('kollab.session-panel', 'open');"
             "if (location.origin !== 'null') window.localStorage.setItem("
             "'kollab.setup-guide.v1', JSON.stringify({step: 'done', dismissed: true}));"
             "if (location.origin !== 'null') window.localStorage.setItem("
