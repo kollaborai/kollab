@@ -217,11 +217,12 @@ def capture(out: Path, port: int) -> None:
                 file.first.click(timeout=20000)
                 page.wait_for_timeout(800)
             elif tab == "terminal":
-                new_terminal = page.get_by_role("button", name="New terminal", exact=True)
-                if not new_terminal.count():
-                    raise RuntimeError("terminal view cannot open a terminal")
-                new_terminal.last.click()
-                page.wait_for_timeout(1500)
+                if not page.get_by_role("tab", name=re.compile(r"^Terminal 1")).count():
+                    new_terminal = page.get_by_role("button", name="New terminal", exact=True)
+                    if not new_terminal.count():
+                        raise RuntimeError("terminal view cannot open a terminal")
+                    new_terminal.last.click()
+                page.get_by_text(re.compile(r"Ran 5 tests")).first.wait_for(state="visible", timeout=20000)
             dismiss_notices(page)
             save(page, output / f"{stem}.png", deny)
         context.close()
