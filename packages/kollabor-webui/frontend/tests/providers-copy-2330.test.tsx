@@ -7,7 +7,12 @@ import type { EngineApi } from "@/api";
 import { Providers } from "@/components/panels/Providers";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const profiles = [{ name: "OpenAI connection", provider: "openai", model: "gpt-4.1" }];
+const profiles = [
+  { name: "OpenAI connection", provider: "openai", model: "gpt-4.1" },
+  { name: "ChatGPT connection", provider: "openai_responses", model: "gpt-5" },
+  { name: "OpenRouter connection", provider: "openrouter", model: "qwen3" },
+  { name: "Azure connection", provider: "azure_openai", model: "gpt-4.1" },
+];
 const api = {
   listProfiles: vi.fn().mockResolvedValue({ profiles, providers: [] }),
   listLoadouts: vi.fn().mockResolvedValue({ loadouts: [] }),
@@ -45,11 +50,19 @@ afterEach(async () => {
 });
 
 describe("Providers screen copy (#2330)", () => {
-  it("uses the configured provider label in the provider row", async () => {
+  it("uses configured labels for direct providers in provider rows", async () => {
     await render();
-    const providerRow = host.querySelector<HTMLButtonElement>('button[aria-label="OpenAI connection"]');
+    const labels = [
+      ["OpenAI connection", "OpenAI API"],
+      ["ChatGPT connection", "ChatGPT"],
+      ["OpenRouter connection", "OpenRouter"],
+      ["Azure connection", "Azure OpenAI"],
+    ];
 
-    expect(providerRow?.textContent).toContain("OpenAI API");
+    for (const [name, label] of labels) {
+      const providerRow = host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+      expect(providerRow?.textContent).toContain(label);
+    }
   });
 
   it("uses a count-free model search placeholder", async () => {
