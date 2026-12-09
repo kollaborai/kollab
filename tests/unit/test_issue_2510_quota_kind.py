@@ -96,3 +96,23 @@ def test_429_rate_limits_remain_retryable(error_body):
     assert isinstance(exc, RateLimitError)
     assert _kind(exc) == "rate"
     assert structured_error_info(exc).retryable is True
+
+
+def test_quota_code_survives_goal_image_diagnostics():
+    """An image goal request keeps the quota code, so it is not retried as a rate limit."""
+    from kollabor_ai.goal_image_scope import (
+        goal_image_diagnostics_scope,
+        goal_image_request_scope,
+        goal_image_scope,
+    )
+    from kollabor_ai.providers.errors import map_http_status_error
+
+    body = {"error": {"message": "You exceeded your current quota.", "code": "insufficient_quota"}}
+    queue, api = object(), object()
+    with goal_image_scope([{"type": "image"}], queue, api):
+        with goal_image_request_scope(queue), goal_image_diagnostics_scope(api):
+            exc = map_http_status_error(RuntimeError("429"), "custom", 429, {}, response_body=body)
+            info = structured_error_info(exc)
+    assert isinstance(exc, RateLimitError)
+    assert info.error_code == "insufficient_quota"
+    assert info.retryable is False
