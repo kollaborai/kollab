@@ -109,6 +109,16 @@ def test_home_presence_is_preserved_when_socket_root_is_absent(tmp_path):
     assert cleanup_test_hub(home, project, socket_root) is False
 
 
+def test_global_hub_presence_is_preserved_when_socket_root_is_absent(tmp_path):
+    home, project, socket_root, _ = layout(tmp_path)
+    presence = home / ".kollab" / "hub" / "presence"
+    presence.mkdir(parents=True)
+    (presence / "agent.json").write_text(
+        json.dumps({"socket_path": "/tmp/kollabor-hub/agent.sock"})
+    )
+    assert cleanup_test_hub(home, project, socket_root) is False
+
+
 def test_home_without_hub_state_can_be_discarded(tmp_path):
     home, project, socket_root, _ = layout(tmp_path)
     assert cleanup_test_hub(home, project, socket_root) is True
