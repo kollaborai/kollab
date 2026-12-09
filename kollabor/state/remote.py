@@ -830,6 +830,28 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Ask the daemon to close one live MCP connection for this session."""
+        from kollabor_rpc import RpcMethodNotFound
+
+        logger.debug("state rpc: disconnect_mcp_server name=%r", name)
+        try:
+            result = await self._rpc.call(
+                "state.disconnect_mcp_server", {"name": name}, timeout=self._timeout
+            )
+        except RpcMethodNotFound as e:
+            raise ValueError(
+                "this agent is too old to disconnect an individual MCP server; "
+                "restart it and try again"
+            ) from e
+        if not isinstance(result, dict):
+            raise TypeError(
+                f"state.disconnect_mcp_server expected dict, got {type(result).__name__}"
+            )
+        if result.get("error"):
+            _raise_for_error(result)
+        return McpSnapshot.from_dict(result)
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Ask the daemon for an MCP server's status dict.
 

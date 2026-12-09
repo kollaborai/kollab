@@ -607,6 +607,10 @@ class StateService(Protocol):
         """
         ...
 
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Close this daemon's live connection without changing saved settings."""
+        ...
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Test connection to an MCP server and return its status.
 

@@ -1117,6 +1117,39 @@ class MCPIntegration:
             "cancelled": cancelled,
         }
 
+    async def disconnect_server(self, server_name: str) -> int:
+        """Close one live MCP server and remove its tools from this integration."""
+        connection = self.server_connections.get(server_name)
+        if connection is None:
+            raise ValueError(f"MCP server {server_name!r} is not connected to this session")
+
+        await connection.close()
+        self.server_connections.pop(server_name, None)
+        self._active_connections.discard(connection)
+        server_config = getattr(self, "mcp_servers", {}).get(server_name)
+        if isinstance(server_config, dict):
+            self.session_servers[server_name] = {**server_config, "enabled": False}
+        removed_tools = [
+            tool_name
+            for tool_name, tool_info in self.tool_registry.items()
+            if isinstance(tool_info, dict) and tool_info.get("server") == server_name
+        ]
+        for tool_name in removed_tools:
+            self.tool_registry.pop(tool_name, None)
+
+        if self.event_bus:
+            try:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_DISCONNECT,
+                    {"server_name": server_name, "name": server_name},
+                    source="mcp_integration",
+                )
+            except Exception as exc:
+                logger.warning("MCP disconnect hook failed for %s: %s", server_name, exc)
+
+        await self._refresh_native_tools_after_reload()
+        return len(removed_tools)
+
     async def _refresh_native_tools_after_reload(self) -> None:
         """Refresh the native tool schema snapshot after MCP state changes.
 

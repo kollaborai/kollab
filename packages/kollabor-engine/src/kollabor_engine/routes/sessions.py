@@ -1893,7 +1893,7 @@ async def connect_server(session_id: str, server_name: str):
 
 @router.post("/{session_id}/mcp/{server_name}/disconnect")
 async def disconnect_server(session_id: str, server_name: str):
-    """Disable an MCP server for a session's daemon."""
+    """Disconnect an MCP server from a session's daemon."""
     registry = get_session_registry()
     session = registry.get(session_id)
 
@@ -1907,9 +1907,14 @@ async def disconnect_server(session_id: str, server_name: str):
             raise HTTPException(
                 status_code=404, detail=f"No such MCP server '{server_name}'"
             )
+        if not server.connected:
+            raise HTTPException(
+                status_code=409,
+                detail=f"MCP server '{server_name}' is not connected to this session",
+            )
 
         tools_removed = server.tool_count
-        await session.state.disable_mcp_server(server_name)
+        await session.state.disconnect_mcp_server(server_name)
         session.mcp_server_names = [
             name for name in session.mcp_server_names or [] if name != server_name
         ]
