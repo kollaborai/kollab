@@ -1676,6 +1676,8 @@ class ResumeConversationPlugin:
                             response_text = ""
                         else:
                             response_text = str(response)
+                        if response_text is None:
+                            response_text = ""
                         batch_titles = self._parse_session_titles(
                             response_text, len(batch)
                         )
