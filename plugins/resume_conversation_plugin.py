@@ -873,8 +873,10 @@ class ResumeConversationPlugin:
                 )
 
             # Convert to conversation metadata
+            search_sessions = sessions[:20]
+            titles = await self._generate_session_titles(search_sessions)
             conversations = []
-            for session_data in sessions[:20]:  # Limit search results
+            for session_data, title in zip(search_sessions, titles):
                 # Strip 'session_' prefix if present for compatibility with conversation_manager
                 raw_session_id = session_data.get("session_id", "")
                 session_id = (
@@ -886,7 +888,7 @@ class ResumeConversationPlugin:
                 metadata = ConversationMetadata(
                     file_path=session_data.get("file_path", ""),
                     session_id=session_id,
-                    title=await self._generate_session_title(session_data),
+                    title=title,
                     message_count=session_data.get("message_count", 0),
                     created_time=self._parse_datetime(session_data.get("start_time")),
                     modified_time=self._parse_datetime(session_data.get("end_time")),
