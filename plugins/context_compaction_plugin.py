@@ -4126,8 +4126,12 @@ class ContextCompactionPlugin(BasePlugin):
                     # A job selects a saved Profile (loadout), which carries both
                     # its connection Profile and the model/effort for this chore.
                     profile_data["model"] = loadout.model
+                    if loadout.temperature is not None:
+                        profile_data["temperature"] = loadout.temperature
                     if loadout.effort:
                         profile_data["effort"] = loadout.effort
+                    if loadout.max_tokens is not None:
+                        profile_data["max_tokens"] = loadout.max_tokens
                     candidates.append((label, profile_data, job != "utility"))
                 except Exception:
                     logger.warning(

@@ -1645,8 +1645,12 @@ class ResumeConversationPlugin:
                         continue
                     profile_data = dict(profile.to_dict())
                     profile_data["model"] = loadout.model
+                    if loadout.temperature is not None:
+                        profile_data["temperature"] = loadout.temperature
                     if loadout.effort:
                         profile_data["effort"] = loadout.effort
+                    if loadout.max_tokens is not None:
+                        profile_data["max_tokens"] = loadout.max_tokens
                     candidates.append((job.title(), profile_data))
                 except Exception:
                     self.logger.warning(
