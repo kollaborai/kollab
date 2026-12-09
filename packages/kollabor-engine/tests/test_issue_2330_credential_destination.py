@@ -57,6 +57,9 @@ async def test_endpoint_change_does_not_send_the_saved_key_to_the_new_endpoint(m
         "Saved",
         routes.UpdateProfileRequest(base_url="https://new.example/v1"),
     )
+    profile_data = manager.get_profile("Saved").to_dict()
+    manager = _InMemoryProfileManager()
+    manager.add_profile(LLMProfile.from_dict("Saved", profile_data))
 
     authorization = await _checked_authorization(
         monkeypatch,
@@ -99,6 +102,9 @@ async def test_provider_change_does_not_send_the_profile_environment_key(monkeyp
         "Saved",
         routes.UpdateProfileRequest(provider="openai", model="gpt-test"),
     )
+    profile_data = manager.get_profile("Saved").to_dict()
+    manager = _InMemoryProfileManager()
+    manager.add_profile(LLMProfile.from_dict("Saved", profile_data))
 
     authorization = await _checked_authorization(
         monkeypatch,
