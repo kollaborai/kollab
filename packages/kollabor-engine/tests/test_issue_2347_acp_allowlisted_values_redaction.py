@@ -11,7 +11,8 @@ def test_allowlisted_acp_flag_values_are_hidden_and_restored_on_unchanged_edit()
         "runner",
         "--model",
         "Bearer private-auth-material",
-        "--config-file=/home/alice/.config/acp/private.toml",
+        "--profile",
+        "/home/alice/.config/acp/private.toml",
         "--log-level=info",
     )
     profile = LLMProfile(name="harness", provider="acp", command=command)
@@ -22,8 +23,9 @@ def test_allowlisted_acp_flag_values_are_hidden_and_restored_on_unchanged_edit()
         "runner",
         "--model",
         "••••••••",
-        "--config-file=••••••••",
-        "--log-level=••••••••",
+        "--profile",
+        "••••••••",
+        "--log-level=info",
     ]
     assert _restore_masked_acp_arguments(response["acp_command"], command) == list(
         command
