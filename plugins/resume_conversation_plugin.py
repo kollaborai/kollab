@@ -881,7 +881,13 @@ class ResumeConversationPlugin:
                 )
 
             # Convert to conversation metadata
-            search_sessions = sessions[:20]
+            search_sessions = []
+            for session_data in sessions[:20]:
+                try:
+                    self._fallback_session_title(session_data)
+                except Exception:
+                    continue
+                search_sessions.append(session_data)
             titles = await self._generate_session_titles(search_sessions)
             conversations = []
             for session_data, title in zip(search_sessions, titles):
