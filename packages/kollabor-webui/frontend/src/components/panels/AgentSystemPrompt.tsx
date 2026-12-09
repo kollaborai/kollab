@@ -192,7 +192,7 @@ export function AgentSystemPrompt({ api, agent, workspace, onAgentTypeTab }: {
           })}
         </div>
       </section> : <p className="text-sm">No Agent Type. Choose one in <button type="button" className="text-highlight hover:underline" onClick={() => onAgentTypeTab("agent-type")}>Agent Type</button>.</p>}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1"><span className="text-muted-foreground text-xs">Changes apply to This Agent.</span><Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save Changes"}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1"><span className="text-muted-foreground text-xs">Changes apply to this agent.</span><Button type="button" size="sm" disabled={saving} onClick={() => void save()}>{saving ? "Saving…" : "Save Changes"}</Button></div>
       {toast ? <div role="status" className="bg-popover fixed bottom-4 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm shadow-lg">{toast}</div> : null}
     </div></TooltipProvider>
   );
