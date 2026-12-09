@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from kollabor_ai.loadout_manager import Loadout
 from plugins.context_compaction_plugin import ContextCompactionPlugin
+from plugins.resume_conversation_plugin import ResumeConversationPlugin
 
 
 class _Config:
@@ -145,3 +146,49 @@ class TestUtilityJobForCompaction(IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "summary text")
         self.assertEqual([profile["model"] for profile in profiles], ["fast-model"])
+
+
+class TestUtilityJobForSessionTitles(IsolatedAsyncioTestCase):
+    async def test_session_title_uses_utility_profile_when_set(self):
+        from kollabor_ai.providers.registry import ProviderRegistry
+
+        plugin = ResumeConversationPlugin()
+        plugin.config = _Config(
+            {
+                "kollabor.llm.jobs": {
+                    "default": {"use": "Default Profile"},
+                    "utility": {"use": "Utility Profile"},
+                }
+            }
+        )
+        profiles = {
+            name: _Profile(name) for name in ("Default Profile", "Utility Profile")
+        }
+        plugin.llm_service = SimpleNamespace(
+            profile_manager=SimpleNamespace(
+                get_profile=profiles.get, get_active_profile=lambda: None
+            )
+        )
+        provider = SimpleNamespace(
+            call=AsyncMock(return_value="Utility generated title")
+        )
+        with patch(
+            "kollabor_ai.loadout_manager.LoadoutManager.get",
+            side_effect=lambda _manager, name: Loadout(
+                name=name, provider_profile=name, model=name
+            ),
+        ), patch(
+            "kollabor_ai.providers.registry.create_config_from_profile",
+            side_effect=lambda profile: SimpleNamespace(model=profile["model"]),
+        ), patch.object(
+            ProviderRegistry, "get_provider", new=AsyncMock(return_value=provider)
+        ):
+            title = await plugin._generate_session_title(
+                {
+                    "topics": ["utility model title"],
+                    "working_directory": "/tmp/repo",
+                }
+            )
+
+        self.assertEqual(title, "Utility generated title")
+        self.assertEqual(provider.call.await_args.kwargs["messages"][0]["role"], "user")
