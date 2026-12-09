@@ -1317,6 +1317,7 @@ class LocalStateService(StateService):
         try:
             connections = getattr(mcp_integration, "server_connections", None) or {}
             server_configs = getattr(mcp_integration, "mcp_servers", None) or {}
+            session_servers = getattr(mcp_integration, "session_servers", None) or {}
             tool_registry = getattr(mcp_integration, "tool_registry", None) or {}
 
             # Build per-server tool name lists in a single pass instead of
@@ -1332,7 +1333,7 @@ class LocalStateService(StateService):
 
             servers: list[McpServerInfo] = []
             connected_count = 0
-            server_names = dict.fromkeys([*server_configs, *connections])
+            server_names = dict.fromkeys([*session_servers, *connections])
             for name in server_names:
                 conn = connections.get(name)
                 config = server_configs.get(name, {})
