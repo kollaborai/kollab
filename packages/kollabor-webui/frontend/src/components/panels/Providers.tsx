@@ -10,7 +10,7 @@ import { HoverHelp } from "@/components/ui/hover-help";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { AddProviderDialog } from "./AddProviderDialog";
+import { AddProviderDialog, DEFAULTS } from "./AddProviderDialog";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
 
 type JobState = "Use" | "Fallback" | "off";
@@ -53,7 +53,7 @@ const providerLabel = (profile: Profile) => {
   if (isHarness(profile)) return "Harness";
   if (isCustom(profile)) return "Custom Endpoint";
   const provider = profile.provider || "Direct Connection";
-  return `${provider.slice(0, 1).toUpperCase()}${provider.slice(1)} API`;
+  return DEFAULTS[provider.toLowerCase()] ?? `${provider.slice(0, 1).toUpperCase()}${provider.slice(1)} API`;
 };
 const countModels = (profile: Profile, choices: ModelChoice[]) =>
   new Set(choices.filter((choice) => choice.profile === profile.name).map((choice) => choice.model || profile.model || "").filter(Boolean)).size;
@@ -351,7 +351,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
               const visibleModels = models.filter((model) => model.toLocaleLowerCase().includes(modelSearch.trim().toLocaleLowerCase()));
               return <div className="space-y-2" aria-label="Models">
                 <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
-                <div className="flex items-center gap-3"><Input aria-label="Search models" className="pointer-coarse:min-h-11" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder={`Search ${models.length} models`} /><div className="flex shrink-0 gap-3"><Button type="button" size="sm" variant="ghost" disabled>All On</Button><Button type="button" size="sm" variant="ghost" disabled>All Off</Button></div></div>
+                <div className="flex items-center gap-3"><Input aria-label="Search models" className="pointer-coarse:min-h-11" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models" /><div className="flex shrink-0 gap-3"><Button type="button" size="sm" variant="ghost" disabled>All On</Button><Button type="button" size="sm" variant="ghost" disabled>All Off</Button></div></div>
                 {models.length ? <div data-model-catalog className="max-h-64 overflow-y-auto rounded-lg bg-input/30 px-3 max-sm:max-h-none max-sm:overflow-visible">{visibleModels.map((model) => <div key={model} data-model-row className="flex min-h-11 items-center justify-between gap-3 border-b last:border-b-0">
                   <span className="truncate font-mono text-sm">{model}</span><Switch aria-label={`Model visibility unavailable ${model}`} checked disabled onCheckedChange={() => {}} />
                 </div>)}</div> : <p className="text-muted-foreground text-sm">No known models yet.</p>}

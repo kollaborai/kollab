@@ -37,10 +37,10 @@ const CHOICES: ProviderChoice[] = [
   { id: "azure", label: "Azure OpenAI", subtitle: "Your Azure deployment", kind: "key", provider: "azure_openai", connectionDescription: "Direct Connection · Kollab runs the model on its own engine." },
   { id: "custom", label: "Custom Endpoint", subtitle: "OpenAI or Anthropic format", kind: "custom", provider: "custom", connectionDescription: "Custom Endpoint · Any server that speaks the OpenAI or Anthropic API." },
 ];
-const DEFAULTS: Record<string, string> = {
+export const DEFAULTS: Record<string, string> = {
   "claude-code": "Claude Code", codex: "Codex", acp: "Local ACP Command", anthropic: "Anthropic API",
   openai: "OpenAI API", openai_responses: "ChatGPT", openrouter: "OpenRouter", gemini: "Gemini API",
-  azure: "Azure OpenAI", custom: "Local Models",
+  azure: "Azure OpenAI", azure_openai: "Azure OpenAI", custom: "Local Models",
 };
 const HARNESS_CHOICES: Array<ProviderChoice | (typeof NOT_BUILT)[number]> = [
   ...CHOICES.filter((item) => item.kind === "harness" && item.id !== "acp"),
