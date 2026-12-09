@@ -3,10 +3,10 @@
 from types import SimpleNamespace
 
 import pytest
+from kollabor_engine.routes.sessions import _find_server
 
 from kollabor.state.local import LocalStateService
 from kollabor_agent.mcp_integration import MCPIntegration
-from kollabor_engine.routes.sessions import _find_server
 
 
 @pytest.mark.asyncio
