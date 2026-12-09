@@ -55,6 +55,7 @@ import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentMcpServers, AgentPlugins } from "./AgentMcpServers";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTypeAssignment } from "./AgentTypeAssignment";
+import { AgentSystemPrompt } from "./AgentSystemPrompt";
 import { AgentTools } from "./AgentTools";
 import { AgentTypes } from "./AgentTypes";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
@@ -864,8 +865,8 @@ export function PanelHost({
   const hasToolTarget = !!session.agent && !!session.workspace;
   const hasAgentTypeTarget = !!session.agent && !!session.workspace;
   const agentAreas = appearance
-    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget))
-    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget));
+    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget) && (area.id !== "system-prompt" || hasAgentTypeTarget))
+    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget) && (area.id !== "system-prompt" || hasAgentTypeTarget));
   const shownAgentTab = agentTab === "appearance" && !appearance
     ? "session"
     : agentTab === "tools" && !hasToolTarget
@@ -873,6 +874,8 @@ export function PanelHost({
     : agentTab === "skills" && !hasSkillTarget
       ? "session"
       : agentTab === "agent-type" && !hasAgentTypeTarget
+        ? "session"
+      : agentTab === "system-prompt" && !hasAgentTypeTarget
         ? "session"
       : agentTab;
   const agentContent = (
@@ -899,6 +902,10 @@ export function PanelHost({
       ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
           <AgentTypeAssignment api={api} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
+        </div>
+      ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
+        <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
+          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>

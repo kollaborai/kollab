@@ -30,7 +30,7 @@ it("loads available catalogs when creating a blank Agent Type (#2050)", async ()
     await click("New Agent Type");
     expect(api.listTools).toHaveBeenCalledTimes(1);
     expect(api.listSkills).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain("openai");
+    expect(host.textContent).toContain("OpenAI");
     await click("Selected Tools");
     expect(host.textContent).toContain("shell");
     expect(host.textContent).toContain("review");
