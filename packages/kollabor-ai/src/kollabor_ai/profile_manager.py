@@ -3375,10 +3375,23 @@ class ProfileManager:
             if refusal:
                 raise ValueError(refusal)
 
-        destination_changed = (
-            (provider is not None and provider.lower() != profile.provider.lower())
-            or (base_url is not None and base_url != profile.base_url)
+        provider_changed = (
+            provider is not None and provider.lower() != profile.provider.lower()
         )
+        base_url_changed = False
+        if base_url is not None:
+            default_base_url = {
+                "anthropic": "https://api.anthropic.com/v1",
+                "openai": "https://api.openai.com/v1",
+                "openrouter": "https://openrouter.ai/api/v1",
+                "gemini": "https://generativelanguage.googleapis.com",
+            }.get(target_provider.lower(), "")
+            current_base_url = (
+                profile.base_url or default_base_url
+            ).strip().rstrip("/")
+            updated_base_url = (base_url or default_base_url).strip().rstrip("/")
+            base_url_changed = current_base_url != updated_base_url
+        destination_changed = provider_changed or base_url_changed
         if destination_changed:
             # A credential belongs to the provider and endpoint it was entered
             # for. Keep profile-scoped env values from becoming valid again
