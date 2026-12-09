@@ -459,7 +459,7 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
+              "aui-thread-viewport-footer safe-bottom bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
               isEmpty
                 ? "mb-auto"
                 : "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",

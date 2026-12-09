@@ -11,8 +11,26 @@
   border-top: var(--safe-top) solid transparent;
 }
 
+.safe-sides {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+
+.safe-bottom {
+  padding-bottom: calc(1rem + var(--safe-bottom));
+}
+
+@media (min-width: 768px) {
+  .safe-bottom {
+    padding-bottom: calc(1.5rem + var(--safe-bottom));
+  }
+}
+
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -189,6 +207,16 @@
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
 
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+/* iOS Safari zooms focused editable controls below 16px. Keep every touch
+   input at that threshold, including controls in sheets and smaller panels. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: 16px !important;
+  }
+}
 
 /* A hidden action bar renders no children; it must not reserve a blank row. */
 [data-slot="aui_assistant-message-footer"]:empty {
@@ -223,10 +251,16 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
   transition: transform 220ms ease-out !important;
 }
 
-/* iOS Safari zooms focused editable controls below 16px on narrow viewports.
-   Keep the composer readable on touch devices while preserving the denser
-   pointer-fine desktop treatment above. */
+/* iOS Safari zooms focused editable controls below 16px. Keep controls at
+   that threshold on narrow viewports as well as coarse pointers. */
 @media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: 16px !important;
+  }
+
   /* Compact the phone's right-hand session menu, including its context row. */
   [data-session-controls-sheet] .session-panel-row {
     min-height: 44px;

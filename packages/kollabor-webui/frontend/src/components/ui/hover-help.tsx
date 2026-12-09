@@ -48,7 +48,7 @@ export function HoverHelp({
               setPinned(true);
               setOpen(true);
             }}
-            className="text-muted-foreground relative shrink-0 opacity-0 transition-opacity group-hover/help:opacity-100 group-focus-within/help:opacity-100 [@media(pointer:coarse)]:opacity-100 after:absolute after:-inset-3 after:content-['']"
+            className="text-muted-foreground relative shrink-0 opacity-0 transition-opacity group-hover/help:opacity-100 group-focus-within/help:opacity-100 pointer-coarse:min-h-11 pointer-coarse:min-w-11 [@media(pointer:coarse)]:opacity-100 after:absolute after:-inset-3 after:content-['']"
           >
             <InfoCircleFilled aria-hidden="true" className="size-3" />
           </button>
