@@ -62,7 +62,7 @@ set_color_support(ColorSupport.EXTENDED)
 - `/help` - Show available commands
 - `/setup` (aliases: `/onboard`, `/wizard`) - Add Provider wizard (Provider → Name → Connect); ChatGPT sign-in delegates to `/login`.
 - `/providers` - Picker for configured provider connections, details, edit and removal.
-- `/profiles` (alias: `/llm`) - Profile picker with Default, Voice and Utility job marks; Utility runs conversation compaction summaries. `/profiles <name>` activates a Profile, `/profiles new` creates one, and `default` / `fallback` update the Default job.
+- `/profiles` (alias: `/llm`) - Profile picker with Default, Voice and Utility job marks; Utility runs conversation compaction summaries and generates session titles. `/profiles <name>` activates a Profile, `/profiles new` creates one, and `default` / `fallback` update the Default job.
 - `/save` - Save conversation (transcript|markdown|jsonl|clipboard|both|local)
 - `/model` (aliases: `/mod`, `/m`) - Fullscreen model picker for the active provider (list|search|set|effort). The list is seeded from `bundles/data/models.json` (retired entries filtered) and merged with the provider's live catalog when one exists. `/model effort [level]` shows or sets reasoning effort — see `docs/features/reasoning-effort.md`.
 

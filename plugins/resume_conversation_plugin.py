@@ -750,7 +750,7 @@ class ResumeConversationPlugin:
                     metadata = ConversationMetadata(
                         file_path=session_data.get("file_path", ""),
                         session_id=session_id,
-                        title=self._generate_session_title(session_data),
+                        title=await self._generate_session_title(session_data),
                         message_count=message_count,
                         created_time=self._parse_datetime(
                             session_data.get("start_time")
@@ -868,7 +868,7 @@ class ResumeConversationPlugin:
                 metadata = ConversationMetadata(
                     file_path=session_data.get("file_path", ""),
                     session_id=session_id,
-                    title=self._generate_session_title(session_data),
+                    title=await self._generate_session_title(session_data),
                     message_count=session_data.get("message_count", 0),
                     created_time=self._parse_datetime(session_data.get("start_time")),
                     modified_time=self._parse_datetime(session_data.get("end_time")),
@@ -1571,8 +1571,8 @@ class ResumeConversationPlugin:
             ],
         }
 
-    def _generate_session_title(self, session_data: Dict) -> str:
-        """Generate a descriptive title for a session.
+    async def _generate_session_title(self, session_data: Dict) -> str:
+        """Generate a descriptive title with the Utility job's Profile.
 
         Args:
             session_data: Session data
@@ -1590,12 +1590,100 @@ class ResumeConversationPlugin:
             else "Unknown Project"
         )
 
-        # Use topic if available, otherwise use generic title
+        # Preserve a useful local title if no saved Profile can serve the chore.
         if topics:
             main_topic = topics[0].replace("_", " ").title()
-            return f"{main_topic} - {project_name}"
+            fallback_title = f"{main_topic} - {project_name}"
         else:
-            return f"Conversation - {project_name}"
+            fallback_title = f"Conversation - {project_name}"
+
+        profile_manager = getattr(self.llm_service, "profile_manager", None)
+        if not self.config or profile_manager is None:
+            return fallback_title
+
+        try:
+            from kollabor_ai.jobs import get_jobs
+            from kollabor_ai.jobs import resolve as resolve_job
+            from kollabor_ai.providers.registry import (
+                ProviderRegistry,
+                create_config_from_profile,
+            )
+
+            utility_is_set = bool(get_jobs(self.config)["utility"].use)
+            jobs = (
+                (("utility", False), ("utility", True), ("default", False))
+                if utility_is_set
+                else (("default", False),)
+            )
+            candidates = []
+            for job, fallback in jobs:
+                try:
+                    loadout = resolve_job(
+                        self.config, profile_manager, job, fallback=fallback
+                    )
+                    if loadout is None:
+                        continue
+                    profile = profile_manager.get_profile(loadout.provider_profile)
+                    if profile is None:
+                        continue
+                    profile_data = dict(profile.to_dict())
+                    profile_data["model"] = loadout.model
+                    if loadout.effort:
+                        profile_data["effort"] = loadout.effort
+                    candidates.append((job.title(), profile_data))
+                except Exception:
+                    self.logger.warning(
+                        "Could not load the %s session title Profile",
+                        job.title(),
+                        exc_info=True,
+                    )
+
+            previews = session_data.get("preview_messages", [])
+            preview_text = "\n".join(
+                str(item.get("content", ""))
+                for item in previews[:4]
+                if isinstance(item, dict) and item.get("content")
+            )
+            title_messages = [
+                {
+                    "role": "user",
+                    "content": (
+                        "Give this conversation a short title of at most 8 words. "
+                        "Return only the title.\n"
+                        f"Project: {project_name}\n"
+                        f"Topics: {', '.join(str(topic) for topic in topics[:8])}\n"
+                        f"Messages:\n{preview_text}"
+                    ),
+                }
+            ]
+            for label, profile_data in candidates:
+                try:
+                    provider_config = create_config_from_profile(profile_data)
+                    provider = await ProviderRegistry.get_provider(provider_config)
+                    response = await provider.call(messages=title_messages)
+                    if hasattr(response, "get_text_content"):
+                        title = response.get_text_content()
+                    elif isinstance(response, str):
+                        title = response
+                    elif response is None:
+                        title = ""
+                    else:
+                        title = str(response)
+                    title = " ".join(str(title).strip().split()).strip('"\'')
+                    if title:
+                        return title[:120]
+                except Exception:
+                    self.logger.warning(
+                        "%s session title Profile failed; trying the next Profile",
+                        label,
+                        exc_info=True,
+                    )
+        except Exception:
+            self.logger.warning(
+                "Could not generate a session title with the Utility job",
+                exc_info=True,
+            )
+        return fallback_title
 
     def _generate_file_id(self, session_id: str) -> str:
         """Generate short file ID for display.

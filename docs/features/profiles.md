@@ -8,9 +8,11 @@ status: active
 
 Profiles are named LLM configurations that define how you connect to AI providers. Each profile specifies the provider, model, API key, and parameters like temperature and max tokens.
 
-The Utility job runs conversation compaction summaries on its selected Profile. If Utility is
-unset, summaries use the Default job's Profile. If a configured Utility Profile cannot load or
-its call fails, Kollab tries Utility's fallback Profile and then the Default Profile.
+The Utility job runs conversation compaction summaries and generates session titles on its
+selected Profile. If Utility is unset, both chores use the Default job's Profile. If a
+configured Utility Profile cannot load or its call fails, Kollab tries Utility's fallback
+Profile and then the Default Profile. The resume view keeps its deterministic local title if
+no job Profile can serve the request.
 A `plugins.context_compaction.summarization_profile` set in config still comes first. The
 fast-model settings (`kollabor.llm.fast_model`, `plugins.context_compaction.summarization_model`)
 change the summary model only when Utility is unset; a chosen Utility Profile keeps its own model.
