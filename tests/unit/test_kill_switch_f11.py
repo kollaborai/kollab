@@ -219,10 +219,12 @@ def test_tool_shells_are_recorded_pruned_capped_and_published(monkeypatch):
     se.record_tool_shell(dead.pid, time.time())  # F15a: real starts, or the reuse check drops the row
     live = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
     try:
-        se.record_tool_shell(live.pid, time.time())
+        started = time.time()
+        monkeypatch.setattr(se, "_pid_starts", lambda _pids: {live.pid: started})
+        se.record_tool_shell(live.pid, started)
         assert [e[0] for e in se.TOOL_SHELLS] == [live.pid] and calls == [1, 1]  # the dead shell's group is gone
         for _ in range(100):
-            se.record_tool_shell(live.pid, time.time())
+            se.record_tool_shell(live.pid, started)
         assert len(se.TOOL_SHELLS) == se.MAX_TOOL_SHELLS
         me = AgentRuntime(name="lapis", identity="lapis", agent_id="a1").to_presence_dict()
         assert me["tool_shells"][-1][0] == live.pid and me["tool_shells"][-1][2] == os.getpid()

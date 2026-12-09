@@ -22,6 +22,7 @@ import anyio
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
 from pydantic import BaseModel, Field, StrictBool, StrictStr
 from sse_starlette.sse import EventSourceResponse  # type: ignore[import-not-found]
+from starlette.background import BackgroundTask
 
 from kollabor.state.remote import ReloadNeededError
 from kollabor.user_input_source import UserInputSource
@@ -531,6 +532,9 @@ async def send_message(
         session.unsubscribe(queue)
         logger.error("send_message failed for %s: %s", session_id, e)
         raise HTTPException(status_code=502, detail=f"daemon unreachable: {e}")
+    except BaseException:
+        session.unsubscribe(queue)
+        raise
 
     if read_context and read_context.revoked:
         session.unsubscribe(queue)
@@ -623,7 +627,11 @@ async def send_message(
         headers["X-Kollab-Goal-Request"] = str(accepted["goal_request_id"])
     if reply_id:
         headers["X-Kollab-Goal-Reply"] = str(reply_id)
-    return EventSourceResponse(event_generator(), headers=headers)
+    return EventSourceResponse(
+        event_generator(),
+        headers=headers,
+        background=BackgroundTask(session.unsubscribe, queue),
+    )
 
 
 @router.get("/{session_id}/events")
