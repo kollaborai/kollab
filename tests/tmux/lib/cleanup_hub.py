@@ -49,6 +49,9 @@ def cleanup_test_hub(home: Path, project_root: Path, socket_root: Path) -> bool:
     # explicitly selected a different project. Do not parse or enumerate records.
     if _directory_exists(home / ".kollab" / "projects") is not False:
         return False
+    # Global-mode Hub records live outside the project-scoped state tree too.
+    if _directory_exists(home / ".kollab" / "hub") is not False:
+        return False
     socket_dir = socket_root / project_socket_key(project_root)
     return _directory_exists(socket_dir) is False
 
