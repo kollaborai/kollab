@@ -81,11 +81,15 @@ def test_first_run_global_config_does_not_copy_project_config(
         encoding="utf-8",
     )
 
-    ConfigService(config_path, None, fast_mode=True)
+    service = ConfigService(config_path, None, fast_mode=True)
 
     written = config_path.read_text(encoding="utf-8")
     assert "project-only" not in written
     assert "fake-project-key" not in written
+    assert service.get("kollabor.llm.profiles.project-only") == {
+        "provider": "openai",
+        "api_key": "fake-project-key",
+    }
 
 
 def test_first_run_local_config_does_not_copy_global_config(
@@ -114,8 +118,12 @@ def test_first_run_local_config_does_not_copy_global_config(
         encoding="utf-8",
     )
 
-    ConfigService(config_path, None, fast_mode=True)
+    service = ConfigService(config_path, None, fast_mode=True)
 
     written = config_path.read_text(encoding="utf-8")
     assert "global-only" not in written
     assert "fake-global-key" not in written
+    assert service.get("kollabor.llm.profiles.global-only") == {
+        "provider": "openai",
+        "api_key": "fake-global-key",
+    }
