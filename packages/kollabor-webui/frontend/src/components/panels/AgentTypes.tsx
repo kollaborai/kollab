@@ -98,7 +98,7 @@ export function AgentTypeFields({ draft, onChange, providers, tools, skills, bef
     {beforeSections}
     <section className="grid gap-3 pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">System Prompt Sections</h2><p className="text-muted-foreground mt-1 text-xs">Shared sections included in this agent type.</p></div><div className="flex flex-wrap items-center gap-2"><span className="text-muted-foreground text-xs">Provider</span><div className={segmentedTrack} role="group" aria-label="Prompt provider variant">{["all", ...sectionProviders].map((provider) => <Button key={provider} type="button" variant="ghost" size="sm" aria-pressed={providerVariant === provider} onClick={() => setProviderVariant(provider)} className={segmentedItem(providerVariant === provider, "pointer-coarse:min-h-11 pointer-coarse:min-w-11")}>{provider === "all" ? "All Providers" : providerLabel(provider)}</Button>)}</div></div></div>
-      {orderedSections.length ? <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">{orderedSections.map((section, index) => {
+      {orderedSections.length ? <div className="flex flex-col rounded-xl bg-foreground/[0.035] p-1">{orderedSections.map((section, index) => {
         const enabled = draft.enabled_sections.includes(section.id); const editing = sectionEdit?.id === section.id;
         const displayedText = providerVariant === "all" ? section.text : section.provider_variants.find((variant) => normalizeProvider(variant.provider) === providerVariant)?.text ?? "";
         return <div key={section.id} className={agentTypeSectionRowClassName}>
@@ -251,7 +251,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         </div>
       ) : null}
       {loading ? <div className="flex justify-center py-6"><MetaballLoader size={16} aria-hidden="true" /></div> : types.length ? types.map((item) => (
-        <button key={item.slug} type="button" onClick={() => void loadType(item.slug)} className="bg-white/[0.035] hover:bg-white/[0.06] flex min-w-0 flex-col items-start gap-1 rounded-xl p-4 text-left">
+        <button key={item.slug} type="button" onClick={() => void loadType(item.slug)} className="bg-foreground/[0.035] hover:bg-foreground/[0.06] flex min-w-0 flex-col items-start gap-1 rounded-xl p-4 text-left">
           <span className="text-sm font-semibold">{item.name}</span>
           <span className="text-muted-foreground text-sm leading-relaxed">{item.description}</span>
           <span className="text-muted-foreground text-xs">{agentCount(item.agents)}</span>
