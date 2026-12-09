@@ -128,7 +128,7 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
     await render();
     await click("New Agent Type");
     await click("Add Section");
-    expect(host.textContent).toContain("openai");
+    expect(host.textContent).toContain("OpenAI");
   });
 
   it("saves the whole edited type with the base version", async () => {
@@ -155,17 +155,17 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
     expect(host.querySelector('button[aria-label="Move Review Style down"]')).toBeTruthy();
     expect(host.textContent).not.toContain("Provider Variants");
     expect(host.textContent).toContain("All Providers");
-    expect(host.textContent).toContain("anthropic");
-    expect(host.textContent).toContain("openai");
-    expect(host.textContent).toContain("ollama");
-    expect(host.textContent).not.toContain("gemini");
+    expect(host.textContent).toContain("Anthropic");
+    expect(host.textContent).toContain("OpenAI");
+    expect(host.textContent).toContain("Ollama");
+    expect(host.textContent).not.toContain("Gemini");
   });
 
   it("saves an edited body as the selected provider variant", async () => {
     api.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "main", provider: "openai" }], providers: [] });
     await render();
     await click("Reviewer");
-    await click("openai");
+    await click("OpenAI");
     await clickLabel("Edit Review Style");
     await change("Edit Review Style", "OpenAI specific review instructions.");
     await click("Save Section");
@@ -179,7 +179,7 @@ describe("Settings Agent Types area (#1676/#2050)", () => {
   it("drops an emptied provider variant from the saved type", async () => {
     await render();
     await click("Reviewer");
-    await click("ollama");
+    await click("Ollama");
     await clickLabel("Edit Review Style");
     await change("Edit Review Style", "");
     await click("Save Section");
