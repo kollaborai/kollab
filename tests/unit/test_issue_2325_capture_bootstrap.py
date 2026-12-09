@@ -58,11 +58,12 @@ def test_startup_response_preserves_the_actual_checkout_story(tmp_path):
 def test_story_submits_the_prompt_through_the_visible_composer():
     runner_source = (ROOT / 'scripts/readme_shots/run.py').read_text(encoding='utf-8')
     tree = ast.parse(runner_source)
-    story = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'script_story')
-    source = ast.unparse(story)
-    assert "get_by_role('textbox', name='Message input')" in source
-    assert 'composer.fill(STORY)' in source
-    assert "composer.press('Enter')" in source
+    functions = {node.name: ast.unparse(node) for node in tree.body if isinstance(node, ast.FunctionDef)}
+    assert "get_by_role('textbox', name='Message input')" in functions['script_story']
+    assert 'type_story(' in functions['script_story']
+    # The prompt is typed into the visible composer (#2490), then sent.
+    assert 'composer.press_sequentially(STORY' in functions['type_story']
+    assert "composer.press('Enter')" in functions['type_story']
 
 
 def test_capture_keeps_edit_fallback_collapsed_and_frames_phone_review():
