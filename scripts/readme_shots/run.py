@@ -203,6 +203,8 @@ def script_story(
                 "agents did not all come online and settle before the story prompt"
             )
         # Submit the prompt in the real composer so the video shows the user action.
+        # Startup notices precede the story and would crowd the recording.
+        page.add_style_tag(content='[data-slot="kollab_online-notice"] { display: none !important; }')
         check_text(page, deny_pattern())
         story_started = time.monotonic() - video_started
         composer = page.get_by_role("textbox", name="Message input")
@@ -234,8 +236,6 @@ def script_story(
                 request_cards = page.get_by_role("button", name=re.compile(r"^Hub Message"))
                 if request_cards.count() < 2:
                     raise RuntimeError("Koordinator chat is missing the scripted Lapis request card")
-                request_cards.last.click()
-                page.wait_for_timeout(300)
                 check_text(page, deny_pattern())
                 video = page.video
                 context.close()
