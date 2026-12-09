@@ -1,5 +1,6 @@
 """Resume conversation plugin for session management."""
 
+import json
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -727,6 +728,20 @@ class ResumeConversationPlugin:
 
             # Get sessions from conversation logger
             sessions = self.conversation_logger.list_sessions()
+            title_sessions = []
+            for session_data in sessions:
+                if len(title_sessions) >= limit:
+                    break
+                if isinstance(session_data, dict) and session_data.get(
+                    "message_count", 0
+                ) > 2:
+                    title_sessions.append(session_data)
+            titles_by_session = dict(
+                zip(
+                    (id(session) for session in title_sessions),
+                    await self._generate_session_titles(title_sessions),
+                )
+            )
 
             for session_data in sessions:
                 # Stop if we have enough conversations
@@ -750,7 +765,10 @@ class ResumeConversationPlugin:
                     metadata = ConversationMetadata(
                         file_path=session_data.get("file_path", ""),
                         session_id=session_id,
-                        title=await self._generate_session_title(session_data),
+                        title=titles_by_session.get(
+                            id(session_data),
+                            self._fallback_session_title(session_data),
+                        ),
                         message_count=message_count,
                         created_time=self._parse_datetime(
                             session_data.get("start_time")
@@ -1571,35 +1589,32 @@ class ResumeConversationPlugin:
             ],
         }
 
-    async def _generate_session_title(self, session_data: Dict) -> str:
-        """Generate a descriptive title with the Utility job's Profile.
-
-        Args:
-            session_data: Session data
-
-        Returns:
-            Generated title
-        """
+    def _fallback_session_title(self, session_data: Dict) -> str:
         topics = session_data.get("topics", [])
         working_dir = session_data.get("working_directory", "unknown")
-
-        # Extract project name from working directory
         project_name = (
             working_dir.split("/")[-1]
             if working_dir != "unknown"
             else "Unknown Project"
         )
-
-        # Preserve a useful local title if no saved Profile can serve the chore.
         if topics:
             main_topic = topics[0].replace("_", " ").title()
-            fallback_title = f"{main_topic} - {project_name}"
-        else:
-            fallback_title = f"Conversation - {project_name}"
+            return f"{main_topic} - {project_name}"
+        return f"Conversation - {project_name}"
+
+    async def _generate_session_title(self, session_data: Dict) -> str:
+        """Generate a descriptive title with the Utility job's Profile."""
+        return (await self._generate_session_titles([session_data]))[0]
+
+    async def _generate_session_titles(self, sessions: List[Dict]) -> List[str]:
+        """Generate titles in small batches to keep resume browsing responsive."""
+        titles = [self._fallback_session_title(session) for session in sessions]
+        if not sessions:
+            return titles
 
         profile_manager = getattr(self.llm_service, "profile_manager", None)
         if not self.config or profile_manager is None:
-            return fallback_title
+            return titles
 
         try:
             from kollabor_ai.jobs import get_jobs
@@ -1638,52 +1653,88 @@ class ResumeConversationPlugin:
                         exc_info=True,
                     )
 
-            previews = session_data.get("preview_messages", [])
-            preview_text = "\n".join(
-                str(item.get("content", ""))
-                for item in previews[:4]
-                if isinstance(item, dict) and item.get("content")
-            )
-            title_messages = [
-                {
-                    "role": "user",
-                    "content": (
-                        "Give this conversation a short title of at most 8 words. "
-                        "Return only the title.\n"
-                        f"Project: {project_name}\n"
-                        f"Topics: {', '.join(str(topic) for topic in topics[:8])}\n"
-                        f"Messages:\n{preview_text}"
-                    ),
-                }
-            ]
-            for label, profile_data in candidates:
-                try:
-                    provider_config = create_config_from_profile(profile_data)
-                    provider = await ProviderRegistry.get_provider(provider_config)
-                    response = await provider.call(messages=title_messages)
-                    if hasattr(response, "get_text_content"):
-                        title = response.get_text_content()
-                    elif isinstance(response, str):
-                        title = response
-                    elif response is None:
-                        title = ""
-                    else:
-                        title = str(response)
-                    title = " ".join(str(title).strip().split()).strip('"\'')
-                    if title:
-                        return title[:120]
-                except Exception:
-                    self.logger.warning(
-                        "%s session title Profile failed; trying the next Profile",
-                        label,
-                        exc_info=True,
-                    )
+            for start in range(0, len(sessions), 10):
+                batch = sessions[start : start + 10]
+                title_messages = [
+                    {
+                        "role": "user",
+                        "content": self._session_title_prompt(batch),
+                    }
+                ]
+                for label, profile_data in candidates:
+                    try:
+                        provider_config = create_config_from_profile(profile_data)
+                        provider = await ProviderRegistry.get_provider(provider_config)
+                        response = await provider.call(messages=title_messages)
+                        if hasattr(response, "get_text_content"):
+                            response_text = response.get_text_content()
+                        elif isinstance(response, str):
+                            response_text = response
+                        elif response is None:
+                            response_text = ""
+                        else:
+                            response_text = str(response)
+                        batch_titles = self._parse_session_titles(
+                            response_text, len(batch)
+                        )
+                        if batch_titles is not None:
+                            titles[start : start + len(batch)] = batch_titles
+                            break
+                    except Exception:
+                        self.logger.warning(
+                            "%s session title Profile failed; trying the next Profile",
+                            label,
+                            exc_info=True,
+                        )
         except Exception:
             self.logger.warning(
                 "Could not generate a session title with the Utility job",
                 exc_info=True,
             )
-        return fallback_title
+        return titles
+
+    def _session_title_prompt(self, sessions: List[Dict]) -> str:
+        entries = []
+        for index, session_data in enumerate(sessions, start=1):
+            topics = session_data.get("topics", [])
+            working_dir = session_data.get("working_directory", "unknown")
+            project_name = (
+                working_dir.split("/")[-1]
+                if working_dir != "unknown"
+                else "Unknown Project"
+            )
+            previews = session_data.get("preview_messages", [])
+            preview_text = "\n".join(
+                str(item.get("content", ""))[:500]
+                for item in previews[:4]
+                if isinstance(item, dict) and item.get("content")
+            )
+            entries.append(
+                f"{index}. Project: {project_name}\n"
+                f"Topics: {', '.join(str(topic) for topic in topics[:8])}\n"
+                f"Messages: {preview_text}"
+            )
+        return (
+            f"Give each of these {len(sessions)} conversations a short title of at most 8 words. "
+            "Return only a JSON array of strings, one title per conversation in order.\n\n"
+            + "\n\n".join(entries)
+        )
+
+    @staticmethod
+    def _parse_session_titles(response: str, expected: int) -> Optional[List[str]]:
+        if expected == 1:
+            title = " ".join(str(response).strip().split()).strip('"\'')
+            return [title[:120]] if title else None
+        try:
+            parsed = json.loads(response)
+        except (TypeError, json.JSONDecodeError):
+            return None
+        if not isinstance(parsed, list) or len(parsed) != expected:
+            return None
+        titles = [" ".join(str(title).strip().split()).strip('"\'') for title in parsed]
+        if any(not title for title in titles):
+            return None
+        return [title[:120] for title in titles]
 
     def _generate_file_id(self, session_id: str) -> str:
         """Generate short file ID for display.
