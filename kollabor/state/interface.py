@@ -607,6 +607,14 @@ class StateService(Protocol):
         """
         ...
 
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Hot-unload a configured MCP server from this daemon only.
+
+        Leaves saved settings unchanged and removes the server's tools from the
+        live session. Raises ValueError if the server is not configured.
+        """
+        ...
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Test connection to an MCP server and return its status.
 
