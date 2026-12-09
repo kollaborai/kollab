@@ -1722,13 +1722,14 @@ class ResumeConversationPlugin:
 
     @staticmethod
     def _parse_session_titles(response: str, expected: int) -> Optional[List[str]]:
-        if expected == 1:
-            title = " ".join(str(response).strip().split()).strip('"\'')
-            return [title[:120]] if title else None
         try:
             parsed = json.loads(response)
         except (TypeError, json.JSONDecodeError):
-            return None
+            if expected != 1 or str(response).lstrip().startswith(("[", "{")):
+                return None
+            parsed = [response]
+        if expected == 1 and isinstance(parsed, str):
+            parsed = [parsed]
         if not isinstance(parsed, list) or len(parsed) != expected:
             return None
         titles = [" ".join(str(title).strip().split()).strip('"\'') for title in parsed]
