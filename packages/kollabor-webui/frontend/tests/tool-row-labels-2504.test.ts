@@ -18,4 +18,8 @@ describe("tool row labels for issue 2504", () => {
     expect(humanizeToolName("web-search")).toBe("Web Search");
     expect(humanizeToolName("file_read")).toBe("Read File");
   });
+
+  it("uses a fallback for empty tool names", () => {
+    expect(humanizeToolName("")).toBe("Tool");
+  });
 });
