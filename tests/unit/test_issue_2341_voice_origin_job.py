@@ -1,13 +1,18 @@
 """Dictated chat request failures belong to the Default job (#2341)."""
 
-from tests.unit.llm.test_queue_processor import TestQueueProcessor as _QueueFixture
+from kollabor_events import EventType
+from tests.unit.llm.test_queue_processor import TestQueueProcessor as _BaseQueueFixture
 from tests.unit.llm.voice_admission_helpers import (
     make_voice_origin_context,
     revoke_voice_admission_context,
 )
-from kollabor_events import EventType
 
-_QueueFixture.__test__ = False
+
+class _QueueFixture(_BaseQueueFixture):
+    __test__ = False
+
+
+del _BaseQueueFixture
 
 
 def test_voice_origin_chat_request_error_is_tagged_as_default_job():

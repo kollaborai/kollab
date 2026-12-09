@@ -226,9 +226,7 @@ class ModelFallbackPlugin(BasePlugin):
         if job == "voice":
             self._say(
                 f"{failing} {REASONS[kind]}. Automatic switching is disabled. "
-                f"Set Voice to Profile '{loadout.name}' with one PUT /jobs request "
-                f'(\u007b"voice": \u007b"use": "{loadout.name}"\u007d\u007d), '
-                "then send your message again.",
+                f"Switch Voice with /profiles voice {loadout.name}, then speak again.",
                 reason=kind, failed_model=failing, loadout=loadout.name,
             )
             return

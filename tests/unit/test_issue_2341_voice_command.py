@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from kollabor.commands.system_commands.handlers.loadout import LoadoutCommandHandler
-from kollabor_events.models import SlashCommand
 from kollabor_ai.jobs import get_jobs
+from kollabor_events.models import SlashCommand
 
 
 class Config:

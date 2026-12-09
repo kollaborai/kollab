@@ -62,8 +62,7 @@ async def test_voice_failure_offers_voice_profile_without_switching(monkeypatch,
     assert len(notices) == 1
     notice = notices[0]["message"]
     assert "codex-loadout" in notice
-    assert "Set Voice to Profile 'codex-loadout'" in notice
-    assert "PUT /jobs request" in notice
+    assert "Switch Voice with /profiles voice codex-loadout, then speak again." in notice
     assert "Automatic switching is disabled" in notice
     assert "/llm" not in notice
     assert profiles.active == "glm"
