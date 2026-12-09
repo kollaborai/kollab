@@ -8,7 +8,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_FILE = REPO_ROOT / ".github" / "workflows" / "pr-gates-dod.yml"
 
 
-def test_dod_workflow_checks_out_the_commit_that_loaded_the_workflow() -> None:
+def test_dod_workflow_checks_out_a_trusted_ref() -> None:
     workflow = yaml.load(WORKFLOW_FILE.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     checkout = next(
         step
@@ -16,4 +16,7 @@ def test_dod_workflow_checks_out_the_commit_that_loaded_the_workflow() -> None:
         if step.get("uses", "").startswith("actions/checkout@")
     )
 
-    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert checkout["with"]["ref"] == (
+        "${{ github.event_name == 'workflow_dispatch' "
+        "&& github.event.repository.default_branch || github.sha }}"
+    )
