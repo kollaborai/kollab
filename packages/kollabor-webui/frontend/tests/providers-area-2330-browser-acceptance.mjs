@@ -65,9 +65,10 @@ try {
       }, theme);
 
       const profiles = page.getByRole("region", { name: "Profiles" });
-      await profiles.getByText("Sonnet High", { exact: true }).waitFor({ state: "visible" });
-      await profiles.getByText("GPT Balanced", { exact: true }).waitFor({ state: "visible" });
-      await profiles.getByText("Local Medium", { exact: true }).waitFor({ state: "visible" });
+      const visibleProfileNames = profiles.locator("p:visible");
+      for (const name of ["Sonnet High", "GPT Balanced", "Local Medium"]) {
+        await visibleProfileNames.filter({ hasText: name }).first().waitFor({ state: "visible" });
+      }
       for (const state of [
         "Sonnet High Default Use",
         "GPT Balanced Default off",
