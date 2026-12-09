@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from kollabor_engine import auth, server
 from kollabor_engine.daemon_pool import REMOTE_STATE_TIMEOUT_SECONDS
-from kollabor_engine.routes import stream
+from kollabor_engine.routes import sidebar, stream
 
 from kollabor.state.chat_stream import ChatStreamService, register_chat_stream_handlers
 from kollabor_rpc import RpcRequest, RpcServer
@@ -90,6 +90,7 @@ class _Session:
 def _install_client(monkeypatch, *, bypass_auth: bool):
     registry = {"s1": _Session()}
     monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(sidebar, "get_session_registry", lambda: registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     if bypass_auth:
         monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")

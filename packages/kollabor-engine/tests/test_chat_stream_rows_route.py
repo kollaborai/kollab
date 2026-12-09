@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from kollabor_engine import server
-from kollabor_engine.routes import stream
+from kollabor_engine.routes import sidebar, stream
 
 
 def _row(row_id: str, seq: int) -> dict:
@@ -49,6 +49,7 @@ class _Session:
 def _install_client(monkeypatch, *, bypass_auth: bool, responses=None):
     registry = {"s1": _Session(responses)}
     monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(sidebar, "get_session_registry", lambda: registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     if bypass_auth:
         monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
