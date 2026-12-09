@@ -328,6 +328,10 @@ General-purpose coding assistant with standard capabilities. Other bundled perso
 
 ### 1. Create Agent Directory
 
+Agent names are single directory names. Do not include `/`, `\`, `.` or `..` as
+names; agent creation rejects path separators and the special `.` and `..` names
+so files stay inside `.kollab/agents/`.
+
 ```bash
 mkdir -p .kollab/agents/my-agent
 ```
