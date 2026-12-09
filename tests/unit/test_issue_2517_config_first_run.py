@@ -53,3 +53,69 @@ def test_first_run_does_not_rewrite_local_config(
         if path != config_path
     )
     assert config_path in after
+
+
+def test_first_run_global_config_does_not_copy_project_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    config_path = home / ".kollab" / "config.json"
+    local_config = project / ".kollab" / "config.json"
+    local_config.parent.mkdir(parents=True)
+    project.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(project)
+    local_config.write_text(
+        json.dumps(
+            {
+                "kollabor": {
+                    "llm": {
+                        "profiles": {
+                            "project-only": {"provider": "openai", "api_key": "sk-project-secret"}
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ConfigService(config_path, None, fast_mode=True)
+
+    written = config_path.read_text(encoding="utf-8")
+    assert "project-only" not in written
+    assert "sk-project-secret" not in written
+
+
+def test_first_run_local_config_does_not_copy_global_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    config_path = project / ".kollab" / "config.json"
+    global_config = home / ".kollab" / "config.json"
+    global_config.parent.mkdir(parents=True)
+    project.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(project)
+    global_config.write_text(
+        json.dumps(
+            {
+                "kollabor": {
+                    "llm": {
+                        "profiles": {
+                            "global-only": {"provider": "openai", "api_key": "sk-global-secret"}
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ConfigService(config_path, None, fast_mode=True)
+
+    written = config_path.read_text(encoding="utf-8")
+    assert "global-only" not in written
+    assert "sk-global-secret" not in written
