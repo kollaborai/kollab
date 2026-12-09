@@ -172,14 +172,16 @@ class TestUtilityJobForSessionTitles(IsolatedAsyncioTestCase):
         provider = SimpleNamespace(
             call=AsyncMock(return_value="Utility generated title")
         )
+        configured_models = []
         with patch(
             "kollabor_ai.loadout_manager.LoadoutManager.get",
-            side_effect=lambda _manager, name: Loadout(
+            new=lambda _manager, name: Loadout(
                 name=name, provider_profile=name, model=name
             ),
         ), patch(
             "kollabor_ai.providers.registry.create_config_from_profile",
-            side_effect=lambda profile: SimpleNamespace(model=profile["model"]),
+            side_effect=lambda profile: configured_models.append(profile["model"])
+            or SimpleNamespace(model=profile["model"]),
         ), patch.object(
             ProviderRegistry, "get_provider", new=AsyncMock(return_value=provider)
         ):
@@ -191,4 +193,39 @@ class TestUtilityJobForSessionTitles(IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(title, "Utility generated title")
+        self.assertEqual(configured_models, ["Utility Profile"])
         self.assertEqual(provider.call.await_args.kwargs["messages"][0]["role"], "user")
+
+    async def test_session_title_uses_default_profile_when_utility_is_unset(self):
+        from kollabor_ai.providers.registry import ProviderRegistry
+
+        plugin = ResumeConversationPlugin()
+        plugin.config = _Config(
+            {"kollabor.llm.jobs": {"default": {"use": "Default Profile"}}}
+        )
+        profiles = {"Default Profile": _Profile("Default Profile")}
+        plugin.llm_service = SimpleNamespace(
+            profile_manager=SimpleNamespace(
+                get_profile=profiles.get, get_active_profile=lambda: None
+            )
+        )
+        provider = SimpleNamespace(call=AsyncMock(return_value="Default title"))
+        configured_models = []
+        with patch(
+            "kollabor_ai.loadout_manager.LoadoutManager.get",
+            new=lambda _manager, name: Loadout(
+                name=name, provider_profile=name, model=name
+            ),
+        ), patch(
+            "kollabor_ai.providers.registry.create_config_from_profile",
+            side_effect=lambda profile: configured_models.append(profile["model"])
+            or SimpleNamespace(model=profile["model"]),
+        ), patch.object(
+            ProviderRegistry, "get_provider", new=AsyncMock(return_value=provider)
+        ):
+            title = await plugin._generate_session_title(
+                {"topics": ["default title"], "working_directory": "/tmp/repo"}
+            )
+
+        self.assertEqual(title, "Default title")
+        self.assertEqual(configured_models, ["Default Profile"])
