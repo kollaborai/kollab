@@ -129,11 +129,12 @@ agents (paid model calls) and write conversation logs and vault entries there.
   Graceful shutdown handles its own sockets. The subsequent filesystem check
   is read-only: it never deletes shared Hub sockets, presence records, or runtime
   directories, even if a record claims its PID is absent. Presence records cannot
-  prove socket ownership. A remaining project directory under `HOME/.kollab/projects`
-  or the project's hashed socket directory (including an empty one) preserves
-  `HOME` for diagnosis. Symlinks in any path component, non-directory components,
-  or unreadable paths also preserve `HOME`. Only a HOME without project state
-  and without its shared runtime directory is automatically deleted.
+  prove socket ownership. Presence of `HOME/.kollab/projects` or
+  `HOME/.kollab/hub`, or the project's hashed socket directory (including an
+  empty one), preserves `HOME` for diagnosis. Symlinks in any path component,
+  non-directory components, or unreadable paths also preserve `HOME`. Only a
+  HOME without project-scoped or global-mode Hub state and without its shared
+  runtime directory is automatically deleted.
   The warning prints the retained HOME. After inspecting its evidence and
   independently establishing that no process owns its runtime resources, remove
   that run's leftover state manually; automatic shared-state pruning is outside
