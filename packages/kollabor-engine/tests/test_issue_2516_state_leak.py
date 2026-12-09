@@ -3,7 +3,7 @@
 import importlib
 import sys
 
-from kollabor_engine import server
+from kollabor_engine import routes, server
 
 
 def test_chat_stream_test_does_not_leave_sidebar_registry_replaced(monkeypatch):
@@ -27,3 +27,19 @@ def test_chat_stream_test_does_not_leave_sidebar_registry_replaced(monkeypatch):
         if original_sidebar is not None:
             sys.modules[sidebar_name] = original_sidebar
             routes.sidebar = original_attr
+
+
+def test_route_modules_are_imported_before_tests_can_patch_the_registry():
+    import pkgutil
+
+    route_names = {
+        f"{routes.__name__}.{module.name}"
+        for module in pkgutil.iter_modules(routes.__path__)
+    }
+    missing = sorted(route_names - sys.modules.keys())
+    assert not missing, f"route modules were not preloaded: {missing}"
+
+    for name in sorted(route_names):
+        module = sys.modules[name]
+        if hasattr(module, "get_session_registry"):
+            assert module.get_session_registry is server.get_session_registry, name
