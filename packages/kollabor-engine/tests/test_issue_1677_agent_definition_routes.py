@@ -95,8 +95,22 @@ async def test_bundled_prompt_write_copies_to_global_without_editing_bundle(clie
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["global", "project"])
-async def test_definition_copy_keeps_bundled_base_prompt_renderable(client, scope):
+async def test_definition_copy_keeps_bundled_base_prompt_renderable(
+    client, scope, monkeypatch
+):
     from kollabor_agent.agent_manager import AgentManager
+    from kollabor_ai.prompt_renderer import PromptRenderer
+
+    # This test checks that the copied definition still resolves its
+    # `<trender type="include">` of the bundled base prompt. The base prompt also
+    # runs live shell probes (git log, k8s/docker detection, ...) with a 5 s
+    # timeout; on a loaded CI runner one of them can time out and inject a
+    # "[trender error: command timed out" line that has nothing to do with the
+    # include (#2185). Stub the probes so only include resolution is asserted;
+    # include errors come from a separate path and still fail the assertion.
+    monkeypatch.setattr(
+        PromptRenderer, "_execute_command", lambda self, command: "stubbed output"
+    )
 
     payload = {"description": "Updated research agent", "scope": scope}
     if scope == "project":
