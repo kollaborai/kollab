@@ -1,0 +1,14 @@
+{
+ "settings-desktop-dark": false,
+ "settings-desktop-light": false,
+ "settings-tablet-dark": false,
+ "settings-tablet-light": false,
+ "settings-phone-dark": false,
+ "settings-phone-light": false,
+ "home-desktop-dark": false,
+ "home-desktop-light": false,
+ "home-tablet-dark": false,
+ "home-tablet-light": false,
+ "home-phone-dark": false,
+ "home-phone-light": false
+}
