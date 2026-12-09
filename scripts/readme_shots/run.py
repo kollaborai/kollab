@@ -159,6 +159,7 @@ def script_story(
         page = context.new_page()
         video_started = time.monotonic()
         page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded", timeout=60000)
+        page.add_style_tag(content='[data-slot="kollab_online-notice"] { display: none !important; }')
         page.wait_for_timeout(2000)
         guide_state = page.evaluate("window.localStorage.getItem('kollab.setup-guide.v1')")
         print(f"story setup guide state {guide_state}", flush=True)
@@ -204,7 +205,6 @@ def script_story(
             )
         # Submit the prompt in the real composer so the video shows the user action.
         # Startup notices precede the story and would crowd the recording.
-        page.add_style_tag(content='[data-slot="kollab_online-notice"] { display: none !important; }')
         check_text(page, deny_pattern())
         story_started = time.monotonic() - video_started
         composer = page.get_by_role("textbox", name="Message input")
