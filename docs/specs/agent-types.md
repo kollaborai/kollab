@@ -119,7 +119,7 @@ Definition saves through `PUT /agents/bundles/{name}/definition` recompose match
 
 ### Phase C — agent System Prompt tab
 
-- Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`, `AgentSystemPrompt.tsx`, `PanelHost.tsx`, and `AgentTypes.tsx`, plus `packages/kollabor-webui/frontend/tests/agent-type-prompt-2050.test.tsx`.
+- Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`, `AgentSystemPrompt.tsx`, `PanelHost.tsx`, and `AgentTypes.tsx`, plus `packages/kollabor-webui/frontend/tests/agent-system-prompt-2139.test.tsx`.
 - Red first: that named web test.
 - Built: Agent Settings now shows the System Prompt tab between Session and Agent Type. It loads and saves the Role Prompt and per-agent section selection through the existing routes, shows ordered shared sections with effective provider variants, supports editing shared section text with stale-version recovery, and links back to the Agent Type tab. Phase B builds against landed Phase A routes; Phase C builds against landed Phase A and #1677 routes.
 
