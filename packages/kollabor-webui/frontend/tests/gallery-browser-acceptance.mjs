@@ -183,6 +183,35 @@ async function openSessionPage(browser, baseUrl, options = {}, width = 0) {
   return { ...shell, fixtures };
 }
 
+// The chat can still be laying out or scrolling when a thumbnail first
+// appears, so a message row (or the sticky shell header on a narrow screen)
+// may sit over it for a moment (#2530). Wait on the page until the thumbnail
+// is the topmost element at its centre, scrolling the chat with the wheel
+// (like a user, which also releases follow-the-bottom) while it is not; only
+// then click. Playwright's click still checks it is stable and hit-testable.
+async function clickUnobstructed(page, locator) {
+  const target = locator.first();
+  const probe = (element) => {
+    const box = element.getBoundingClientRect();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const top = document.elementFromPoint(cx, cy);
+    const clear = box.width > 0 && box.height > 0 && top !== null && element.contains(top);
+    return { clear, cx, cy, height: innerHeight, covering: top ? `${top.tagName} ${String(top.className).slice(0, 60)}` : "nothing" };
+  };
+  const end = Date.now() + 20_000;
+  let state = await target.evaluate(probe);
+  while (!state.clear) {
+    if (Date.now() > end) throw new Error(`thumbnail stayed covered by ${state.covering}`);
+    // Move the thumbnail toward the middle of the view.
+    await page.mouse.move(Math.max(state.cx, 1), state.height / 2);
+    await page.mouse.wheel(0, state.cy < state.height / 2 ? -120 : 120);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    state = await target.evaluate(probe);
+  }
+  await target.click();
+}
+
 async function verifyViewer(shell) {
   const { page } = shell;
   const thumbs = page.getByRole("button", { name: "Open image" });
@@ -191,7 +220,7 @@ async function verifyViewer(shell) {
   assert.equal(await waitForThumbnails(page), 3, "expected three sent-image thumbnails");
   await assertNoRawTokens(page);
 
-  await thumbs.first().click();
+  await clickUnobstructed(page, thumbs.first());
   const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
   await viewer.waitFor({ state: "visible" });
   const image = viewer.locator("img");
@@ -220,7 +249,7 @@ async function verifyStaleSessionViewer(shell, width) {
   const imageBSrc = await imageBThumb.getAttribute("src");
   assert.ok(imageBSrc, "image B should be visibly loaded in its thumbnail");
 
-  await thumbs.nth(1).click();
+  await clickUnobstructed(page, thumbs.nth(1));
   const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
   await viewer.waitFor({ state: "visible" });
   const displayed = viewer.locator("img");
@@ -254,7 +283,7 @@ async function verifyFailedSessionMediaList(shell) {
   const imageBThumb = thumbs.nth(1).locator("img");
   await imageBThumb.evaluate((element) => element.decode());
   const imageBSrc = await imageBThumb.getAttribute("src");
-  await thumbs.nth(1).click();
+  await clickUnobstructed(page, thumbs.nth(1));
   const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
   await viewer.waitFor({ state: "visible" });
   const displayed = viewer.locator("img");
