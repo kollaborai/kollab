@@ -107,3 +107,41 @@ class TestUtilityJobForCompaction(IsolatedAsyncioTestCase):
             ["Utility Profile", "Utility Fallback"],
         )
 
+
+    async def test_explicit_compaction_profile_still_wins(self):
+        plugin = self._plugin(utility="Utility Profile")
+        plugin._profile_manager.get_profile = {
+            name: _Profile(name)
+            for name in ("Default Profile", "Utility Profile", "Compaction Profile")
+        }.get
+        plugin.config.values["plugins.context_compaction.summarization_profile"] = (
+            "Compaction Profile"
+        )
+        plugin._call_provider_with_retry = AsyncMock(return_value="summary text")
+
+        result, profiles = await self._call(plugin, AsyncMock(return_value=object()))
+
+        self.assertEqual(result, "summary text")
+        self.assertEqual(
+            [profile["model"] for profile in profiles], ["Compaction Profile"]
+        )
+
+    async def test_fast_model_does_not_replace_the_utility_model(self):
+        plugin = self._plugin(utility="Utility Profile")
+        plugin.config.values["kollabor.llm.fast_model"] = "fast-model"
+        plugin._call_provider_with_retry = AsyncMock(return_value="summary text")
+
+        result, profiles = await self._call(plugin, AsyncMock(return_value=object()))
+
+        self.assertEqual(result, "summary text")
+        self.assertEqual([profile["model"] for profile in profiles], ["Utility Profile"])
+
+    async def test_fast_model_still_applies_when_utility_is_unset(self):
+        plugin = self._plugin()
+        plugin.config.values["kollabor.llm.fast_model"] = "fast-model"
+        plugin._call_provider_with_retry = AsyncMock(return_value="summary text")
+
+        result, profiles = await self._call(plugin, AsyncMock(return_value=object()))
+
+        self.assertEqual(result, "summary text")
+        self.assertEqual([profile["model"] for profile in profiles], ["fast-model"])
