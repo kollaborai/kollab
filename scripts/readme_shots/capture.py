@@ -122,14 +122,15 @@ def open_in_editor(page: Page, name: str, marker: str) -> None:
 
 
 def warm_workspace_views(page: Page) -> None:
-    """Open the Code Editor, Git and Terminal views once, then return to the chat.
+    """Open the Code Editor and Git views once, then return to the chat.
 
     Each view shows a loading screen the first time it opens. The demo video does
     this before the part it keeps, so the closing tour opens them at once. No file
     is opened here: the editor keeps open tabs, and a reopened file shows its
-    cached buffer.
+    cached buffer. The Terminal view is left out: opening it starts a terminal,
+    which would run the tests before the fix and print absolute paths.
     """
-    for tab, _ in WORKSPACE_VIEWS:
+    for tab in ("code", "git"):
         page.locator(f'[data-testid="{tab}-tab"]:visible').first.click(timeout=20000)
         page.wait_for_timeout(1500)
     page.locator('[data-testid="chat-tab"]:visible').first.click(timeout=20000)
