@@ -246,7 +246,11 @@ def script_story(
                 # Show the fixed file, its diff and the passing tests, as the stills do.
                 page.get_by_role("group", name="Session view").wait_for(state="visible", timeout=10000)
                 for tab, _ in WORKSPACE_VIEWS:
+                    opened = time.monotonic() - video_started
                     show_workspace_view(page, tab)
+                    if tab == "code":
+                        # Keep the click on Code Editor, cut the empty editor while it loads checkout.py.
+                        raw_frames.append((opened + 0.5, time.monotonic() - video_started))
                     check_text(page, deny_pattern())
                     page.wait_for_timeout(1800)
                 video = page.video

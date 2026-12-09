@@ -123,7 +123,9 @@ def show_workspace_view(page: Page, tab: str) -> None:
         search.fill("checkout.py")
         file = dialog.get_by_role("button", name=re.compile(r"checkout\.py"))
         file.first.click(timeout=20000)
-        page.wait_for_timeout(800)
+        # The editor loads before it draws the file; return once the code is on screen.
+        page.get_by_text(re.compile(r"COUPONS")).first.wait_for(state="visible", timeout=20000)
+        page.wait_for_timeout(300)
     elif tab == "terminal":
         if not page.get_by_role("tab", name=re.compile(r"^Terminal 1")).count():
             new_terminal = page.get_by_role("button", name="New terminal", exact=True)

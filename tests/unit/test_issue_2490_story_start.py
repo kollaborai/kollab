@@ -59,3 +59,11 @@ def test_quiet_lead_in_then_prompt_typed(monkeypatch):
     typed = [event for event in events if event[0] == "type"]
     assert typed and typed[0][1] == runner.STORY and typed[0][2] > 0
     assert events[-1] == ("press", "Enter")
+
+
+def test_code_editor_loading_is_cut_from_the_video():
+    capture = (ROOT / "scripts/readme_shots/capture.py").read_text(encoding="utf-8")
+    story = (ROOT / "scripts/readme_shots/run.py").read_text(encoding="utf-8")
+    # The tour waits for checkout.py's code, and the video skips the empty editor before it.
+    assert 'get_by_text(re.compile(r"COUPONS")).first.wait_for(state="visible"' in capture
+    assert "raw_frames.append((opened + 0.5, time.monotonic() - video_started))" in story
