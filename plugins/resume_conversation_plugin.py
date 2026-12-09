@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import datetime
+from pathlib import PureWindowsPath
 from typing import Any, Dict, List, Optional
 
 from kollabor_ai.session_naming import strip_session_decorations
@@ -1602,7 +1603,7 @@ class ResumeConversationPlugin:
         topics = session_data.get("topics", [])
         working_dir = session_data.get("working_directory", "unknown")
         project_name = (
-            working_dir.split("/")[-1]
+            PureWindowsPath(working_dir).name
             if working_dir != "unknown"
             else "Unknown Project"
         )
@@ -1714,7 +1715,7 @@ class ResumeConversationPlugin:
             topics = session_data.get("topics", [])
             working_dir = session_data.get("working_directory", "unknown")
             project_name = (
-                working_dir.split("/")[-1]
+                PureWindowsPath(working_dir).name
                 if working_dir != "unknown"
                 else "Unknown Project"
             )
