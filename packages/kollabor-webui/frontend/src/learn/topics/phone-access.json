@@ -50,6 +50,10 @@
           "action": "Do not approve. Cancel the request and create a new invitation on the computer."
         },
         {
+          "symptom": "The installed phone app keeps reconnecting or its link was removed",
+          "action": "First check that Kollab is running on the computer. To link again, create a fresh invitation in Settings → PhoneLink on the computer, then tap Scan QR Code in the phone app's reconnect message. Compare the pairing code and fingerprint before approving on the computer. This button is available in the installed phone app, not an ordinary browser."
+        },
+        {
           "symptom": "Phone history does not load or an older link is stale",
           "action": "Use the history retry control. If the session cursor is stale, reopen the conversation to load the latest page and continue scrolling for older history."
         }

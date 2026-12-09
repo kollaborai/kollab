@@ -501,11 +501,16 @@ async def test_explicit_stop_finishes_assistant_and_event_stream(engine_stream):
     probe = engine_stream
     observer = await _start(probe.packet, f"/sessions/{probe.session.session_id}/events")
     assistant = await _assistant(probe)
+    assistant_prefix = await _read_until(
+        probe.packet, assistant, b"fixture-stream-token"
+    )
     assert probe.session.inputs == ["disposable fixture"]
     assert len(probe.session.queues) == 2
     stop = await _start(probe.packet, f"/sessions/{probe.session.session_id}/cancel", {})
     assert json.loads(await _drain(probe.packet, stop))["ok"] is True
-    assert b"fixture-stream-token" in await _drain(probe.packet, assistant)
+    assert b"fixture-stream-token" in assistant_prefix + await _drain(
+        probe.packet, assistant
+    )
     # /events follows the session across turns: read up to turn_complete, then leave.
     assert b"turn_complete" in await _read_until(probe.packet, observer, b"turn_complete")
     await probe.packet(op="cancel", id=observer)

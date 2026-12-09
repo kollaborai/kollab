@@ -64,7 +64,7 @@ import { AppSidebar } from "@/components/shell/AppSidebar";
 import { networkOf, prepareRemoteOpen, targetsOn } from "@/components/shell/agent-network";
 import { AgentVersionNotice, agentVersionNotice, versionNoticeKey } from "@/components/shell/AgentVersionNotice";
 import type { DaemonNoticeProps } from "@/components/code/DaemonNotice";
-import { liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
+import { agentSettingsAreas, liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
 import { PanelHost } from "@/components/panels/PanelHost";
 import { WaiterChat } from "@/components/shell/WaiterChat";
 import { panelHostMount } from "@/components/panels/panel-model";
@@ -91,7 +91,8 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import {
-  EngineApi,
+  engineApi,
+  type EngineApi,
   ApiError,
   type AgentBundleEntry,
   type AgentNetwork,
@@ -154,7 +155,7 @@ function waitForRetry(signal: AbortSignal, delayMs: number, timerRef: { current:
   });
 }
 
-const api = new EngineApi();
+const api = engineApi;
 
 /** True while this browser has no engaged guided-setup record: a first run,
  * or a record stuck at an undismissed welcome (older builds wrote that on
@@ -996,6 +997,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [dismissedVersionNotices, setDismissedVersionNotices] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
+    if (__KOLLAB_STORE_BUILD__) return;
     let active = true;
     void api.checkForUpdate().then((result) => {
       if (active) setUpdateInfo(result);
@@ -1509,7 +1511,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     ? { ...activeSession, ...selectedSettingsSession, session_id: agentSettingsFor ?? selectedSettingsSession.session_id }
     : selectedSettingsSession || undefined;
   const settingsAgent = settingsSession ? liveAgentOf(settingsSession, liveAgents) : undefined;
-  const settingsHub = settingsSession?.identity ? {
+  const settingsAreas = settingsSession
+    ? agentSettingsAreas(settingsSession, settingsAgent)
+    : { appearance: false, hub: false };
+  const settingsHub = settingsSession?.identity && settingsAreas.hub ? {
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
       const result = await api.setSessionHub(settingsSession.session_id, enabled);
@@ -1517,7 +1522,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       await refreshAgentPool();
     },
   } : undefined;
-  const settingsAppearance = settingsSession?.identity && settingsAgent ? {
+  const settingsAppearance = settingsSession?.identity && settingsAreas.appearance ? {
     agents,
     focus: {
       gem: settingsSession.identity,
@@ -1564,21 +1569,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
+  const pluginHostActions = useRef({ returnToChat, selectSession });
+  pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => startPluginRuntime(api), []);
-  useEffect(() =>
-    setPluginHost({
-      // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
-      openView: (key) => {
-        returnToChat();
-        setSessionView(key);
-      },
-      openSession: (sessionId) => {
-        returnToChat();
-        void selectSession(sessionId);
-      },
-    }),
+  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
+  useEffect(
+    () =>
+      setPluginHost({
+        // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
+        openView: (key) => {
+          pluginHostActions.current.returnToChat();
+          setSessionView(key);
+        },
+        openSession: (sessionId) => {
+          pluginHostActions.current.returnToChat();
+          void pluginHostActions.current.selectSession(sessionId);
+        },
+      }),
+    [],
   );
 
   return (
@@ -1786,7 +1795,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {updateStatus || desktopUpdateProgress ? (
+          {!__KOLLAB_STORE_BUILD__ && (updateStatus || desktopUpdateProgress) ? (
             <NoticeBar
               urgent={desktopUpdateProgress?.stage === "failed"}
               detail={

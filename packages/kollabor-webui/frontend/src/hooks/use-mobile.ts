@@ -19,6 +19,7 @@ export function useIsMobile(breakpoint = MOBILE_BREAKPOINT) {
   )
 
   React.useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
     const mql = window.matchMedia(`(max-width: ${breakpoint - 1}px)`)
     const onChange = () => setIsMobile(mql.matches)
     mql.addEventListener("change", onChange)

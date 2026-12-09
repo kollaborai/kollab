@@ -38,14 +38,15 @@ import { isChatStreamToolOutputPreviewMarker, type ChatStreamToolOutputPreviewMa
 
 import {
   CHAT_STREAM_TOOL_OUTPUT_CHUNK_SIZE,
-  EngineApi,
+  engineApi,
+  type EngineApi,
   type ChatStreamToolOutputChunk,
   type ChatStreamToolOutputType,
 } from "@/api";
 
 const ANIMATION_DURATION = 200;
 
-const historyOutputApi = new EngineApi();
+const historyOutputApi = engineApi;
 
 /** Full tool outputs already loaded once, keyed by sessionId + "\u0000" + reference. */
 const historyOutputCache = new Map<string, unknown>();
@@ -90,7 +91,7 @@ async function fetchHistoryOutput(
   return load;
 }
 
-const chatStreamToolOutputApi = new EngineApi();
+const chatStreamToolOutputApi = engineApi;
 const chatStreamToolOutputCache = new Map<string, string>();
 const CHAT_STREAM_TOOL_OUTPUT_CACHE_LIMIT = 5;
 const pendingChatStreamToolOutputs = new Map<string, Promise<string>>();

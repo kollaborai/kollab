@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "node scripts/build.mjs",
+    "build:store": "node scripts/build-store.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -30,11 +31,14 @@
     "test:e2e:chat-send-retry": "node tests/acceptance/chat-send-retry.browser.mjs",
     "test:e2e:composer-clear": "node tests/acceptance/composer-clear-1617.browser.mjs",
     "test:e2e:composer-touch-slot": "node tests/acceptance/composer-touch-slot-1908.browser.mjs",
+    "test:e2e:chat-follow": "node tests/acceptance/chat-follow-2035.browser.mjs",
+    "test:e2e:failed-turn-label": "node tests/acceptance/failed-turn-label-2043.browser.mjs",
+    "test:e2e:failed-turn-error": "node tests/acceptance/failed-turn-error-2040.browser.mjs",
     "test:e2e:chat-stream-failure": "node tests/acceptance/chat-stream-failure.browser.mjs",
     "test:e2e:live-pending-input": "node tests/acceptance/live-pending-input.browser.mjs",
     "test:e2e:turn-settle": "node tests/acceptance/turn-settle.browser.mjs",
     "test:e2e:plugins": "node tests/acceptance/plugins.browser.mjs",
-    "test:e2e:runner": "node --test tests/browser-acceptance-runner.test.mjs tests/inventory-webui-controls.test.mjs tests/inventory-webui-controls-910.test.mjs tests/webui-workflow-inventory.test.mjs tests/workflow-inventory-regen-2205.test.mjs tests/recovered-chat-row-inventory-910.test.mjs tests/summary-control-inventory-910.test.mjs tests/native-disclosure-inventory-910.test.mjs tests/primitive-control-inventory-910.test.mjs tests/custom-primitive-control-inventory-910.test.mjs tests/custom-element-control-inventory-910.test.mjs",
+    "test:e2e:runner": "node --test tests/browser-acceptance-runner.test.mjs tests/issue-2008-browser-temp-cleanup.test.mjs tests/inventory-webui-controls.test.mjs tests/inventory-webui-controls-910.test.mjs tests/webui-workflow-inventory.test.mjs tests/workflow-inventory-regen-2205.test.mjs tests/recovered-chat-row-inventory-910.test.mjs tests/summary-control-inventory-910.test.mjs tests/native-disclosure-inventory-910.test.mjs tests/primitive-control-inventory-910.test.mjs tests/custom-primitive-control-inventory-910.test.mjs tests/custom-element-control-inventory-910.test.mjs tests/dompurify-2291.test.mjs",
     "test:e2e:parallel": "node scripts/browser-acceptance-runner.mjs",
     "inventory:controls": "node scripts/inventory-webui-controls.mjs",
     "inventory:workflow": "node scripts/regen-workflow-inventory.mjs",
@@ -89,7 +93,7 @@
     "vitest": "^5.1.2"
   },
   "overrides": {
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "zod": "4.6.6"
   }
 }
