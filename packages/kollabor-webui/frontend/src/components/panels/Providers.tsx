@@ -414,7 +414,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             </div>
           </div>
         ) : <p className="text-muted-foreground py-2 text-sm">No Profiles yet.</p>}
-        <p className="text-muted-foreground text-xs">Utility job: Not built yet. Nothing uses it today.</p>
+        <p className="text-muted-foreground text-xs">Utility: session titles and other short chores.</p>
       </section>
 
       {draft ? <Dialog open onOpenChange={(open) => { if (!open) { setDraft(null); setError(""); } }}>
