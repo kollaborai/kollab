@@ -1316,6 +1316,8 @@ class LocalStateService(StateService):
             return McpSnapshot()
         try:
             connections = getattr(mcp_integration, "server_connections", None) or {}
+            server_configs = getattr(mcp_integration, "mcp_servers", None) or {}
+            session_servers = getattr(mcp_integration, "session_servers", None) or {}
             tool_registry = getattr(mcp_integration, "tool_registry", None) or {}
 
             # Build per-server tool name lists in a single pass instead of
@@ -1331,15 +1333,20 @@ class LocalStateService(StateService):
 
             servers: list[McpServerInfo] = []
             connected_count = 0
-            for name, conn in connections.items():
-                is_initialized = bool(getattr(conn, "initialized", False))
+            # The chat's own servers (its session overlay) stay listed after a
+            # disconnect, so the session panel shows them and Connect finds them.
+            server_names = dict.fromkeys([*session_servers, *connections])
+            for name in server_names:
+                conn = connections.get(name)
+                config = server_configs.get(name, {})
+                is_initialized = bool(conn and getattr(conn, "initialized", False))
                 if is_initialized:
                     connected_count += 1
                 tool_names = sorted(tools_by_server.get(str(name), []))
                 servers.append(
                     McpServerInfo(
                         name=str(name),
-                        enabled=True,
+                        enabled=bool(config.get("enabled", True)),
                         connected=is_initialized,
                         tool_count=len(tool_names),
                         tools=tool_names,
@@ -1347,7 +1354,7 @@ class LocalStateService(StateService):
                 )
 
             return McpSnapshot(
-                total_servers=len(connections),
+                total_servers=len(server_names),
                 total_tools=len(tool_registry),
                 connected_servers=connected_count,
                 servers=servers,
