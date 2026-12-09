@@ -229,3 +229,11 @@ class TestUtilityJobForSessionTitles(IsolatedAsyncioTestCase):
 
         self.assertEqual(title, "Default title")
         self.assertEqual(configured_models, ["Default Profile"])
+
+    def test_single_session_title_parses_json_array_response(self):
+        self.assertEqual(
+            ResumeConversationPlugin._parse_session_titles(
+                '["A useful title"]', expected=1
+            ),
+            ["A useful title"],
+        )
