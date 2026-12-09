@@ -171,9 +171,11 @@ secrets. Harness environment values show masked, as today.
 - The web Providers area is its own component on engine routes (like Agent Types), because
   the two-column layout and job cells do not fit the form, picker and wizard panel kinds. The
   terminal keeps panels: Providers and Profiles are picker panels, Add Provider is a wizard.
-- Utility ships with its first real use (session titles and other short chores now sent to the
-  Default model). If no such chore exists, Utility waits for that lane instead of shipping as a
-  setting nothing reads.
+- Utility's first real uses are conversation compaction summaries and session titles. Both use
+  the Utility Profile, fall back to its fallback Profile and then Default if a configured
+  Utility Profile cannot load or its call fails, and use Default directly when Utility is
+  unset. If no job Profile can serve a title, the resume view keeps its deterministic local
+  title.
 
 ## Build plan
 
