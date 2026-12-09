@@ -187,17 +187,41 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Check site GitHub App configuration
+        id: site-app-config
+        env:
+          APP_CLIENT_ID: ${{ vars.SITE_RELEASE_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.SITE_RELEASE_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -n "$APP_CLIENT_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::Site GitHub App is not configured; scheduled reconciliation must discover this release.'
+          fi
+      - name: Create a dispatch-only GitHub App token
+        id: site-app
+        if: steps.site-app-config.outputs.configured == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.SITE_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SITE_RELEASE_APP_PRIVATE_KEY }}
+          owner: kollaborai
+          repositories: kollabor.ai
+          permission-contents: write
       - name: Notify the site of the published source
         env:
-          GH_TOKEN: ${{ secrets.SITE_RELEASE_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.site-app.outputs.token }}
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
-            echo '::warning::Site dispatch token is not configured; the site reconciliation job must discover this release.'
-            echo 'Site dispatch was not configured; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::warning::Site dispatch token is unavailable; the site reconciliation job must discover this release.'
+            echo 'Site dispatch token was unavailable; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           payload=$(jq -n --arg tag "$RELEASE_TAG" --arg sha "$SOURCE_SHA" \
