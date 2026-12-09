@@ -350,6 +350,22 @@ _ACP_KEY_PREFIXES = (
 )
 
 
+def _looks_like_sensitive_acp_value(value: str) -> bool:
+    normalized = value.strip().lower()
+    return (
+        normalized.startswith(("bearer ", "basic "))
+        or any(prefix in normalized for prefix in _ACP_KEY_PREFIXES)
+        or any(term in normalized for term in _ACP_SECRET_FLAG_TERMS)
+        or normalized.startswith(("/", "~/", "\\\\"))
+        or (
+            len(normalized) >= 3
+            and normalized[0].isalpha()
+            and normalized[1] == ":"
+            and normalized[2] in ("/", "\\")
+        )
+    )
+
+
 def _is_masked_acp_flag(flag: str) -> bool:
     return flag in _ACP_MASKED_FLAGS or any(
         term in flag for term in _ACP_SECRET_FLAG_TERMS
@@ -383,13 +399,10 @@ def _redacted_acp_command(command: Any) -> list[str]:
             or normalized_flag not in _ACP_SAFE_VALUE_FLAGS
         )
         if separator:
-            value = _value.lower()
-            looks_like_key = any(
-                value.startswith(prefix) for prefix in _ACP_KEY_PREFIXES
-            )
+            sensitive_value = _looks_like_sensitive_acp_value(_value)
             redacted.append(
                 f"{flag}={_REDACTED_ACP_ARGUMENT}"
-                if masked_flag or looks_like_key
+                if masked_flag or sensitive_value
                 else argument
             )
             index += 1
@@ -405,16 +418,15 @@ def _redacted_acp_command(command: Any) -> list[str]:
         if normalized_flag in _ACP_BOOLEAN_FLAGS:
             continue
         if index < len(arguments) and (
-            not arguments[index].startswith("-") or masked_flag
+            not arguments[index].startswith("-")
+            or masked_flag
+            or _looks_like_sensitive_acp_value(arguments[index])
         ):
             value = arguments[index]
-            lowered = value.lower()
-            looks_like_key = any(
-                lowered.startswith(prefix) for prefix in _ACP_KEY_PREFIXES
-            )
+            sensitive_value = _looks_like_sensitive_acp_value(value)
             redacted.append(
                 _REDACTED_ACP_ARGUMENT
-                if masked_flag or looks_like_key
+                if masked_flag or sensitive_value
                 else value
             )
             index += 1
