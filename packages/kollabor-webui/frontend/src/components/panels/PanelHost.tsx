@@ -54,6 +54,7 @@ import { PluginsSettings } from "@/plugins/settings";
 import { SessionSettings } from "./SessionSettings";
 import type { StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
+import { AgentMcpServers, AgentPlugins } from "./AgentMcpServers";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTypeAssignment } from "./AgentTypeAssignment";
 import { AgentTools } from "./AgentTools";
@@ -953,6 +954,14 @@ export function PanelHost({
       ) : shownAgentTab === "skills" && hasSkillTarget ? (
         <div role="tabpanel" aria-label="Skills" className="flex min-h-0 flex-1 flex-col">
           <AgentSkills api={api} agent={session.agent!} workspace={session.workspace!} />
+        </div>
+      ) : shownAgentTab === "mcp-servers" ? (
+        <div role="tabpanel" aria-label="MCP Servers" className="flex min-h-0 flex-1 flex-col">
+          <AgentMcpServers api={api} sessionId={sessionId} />
+        </div>
+      ) : shownAgentTab === "plugins" ? (
+        <div role="tabpanel" aria-label="Plugins" className="flex min-h-0 flex-1 flex-col">
+          <AgentPlugins />
         </div>
       ) : shownAgentTab === "agent-type" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
