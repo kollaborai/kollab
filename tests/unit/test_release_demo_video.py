@@ -14,7 +14,7 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
-@pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='ffmpeg and ffprobe required')
+@pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe') or not shutil.which('tesseract'), reason='ffmpeg, ffprobe and tesseract required')
 def test_video_encoding_trims_and_records_hashes(tmp_path):
     pytest.importorskip('PIL')
     raw = tmp_path / 'raw.webm'

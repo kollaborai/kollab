@@ -257,7 +257,8 @@ def script_story(
 
 def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tuple[float, float]] | None = None) -> None:
     """Encode the recorded demo as browser-compatible video and a matching poster."""
-    from PIL import Image
+    import io
+    from PIL import Image, ImageOps
 
     if not raw.is_file() or raw.stat().st_size == 0:
         raise RuntimeError("story recording is missing or empty")
@@ -265,6 +266,20 @@ def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tupl
     offset = max(0, start - 1)
     common = ["ffmpeg", "-v", "error", "-y", "-ss", f"{offset:.3f}", "-i", str(raw), "-an"]
     intervals = [(max(0, lo - offset), max(0, hi - offset)) for lo, hi in (raw_frames or []) if hi > offset]
+    # Inspect the recording itself as well as the DOM: some tool text is painted
+    # between DOM polls. The scratch frames never become release artifacts.
+    with tempfile.TemporaryDirectory(dir=raw.parent) as scratch:
+        frames = Path(scratch)
+        subprocess.run(common + ["-vf", "fps=2", str(frames / "%05d.png")], check=True)
+        for index, frame in enumerate(sorted(frames.glob("*.png"))):
+            with Image.open(frame) as image:
+                buffer = io.BytesIO()
+                ImageOps.invert(image.convert("RGB")).save(buffer, format="PNG")
+            text = subprocess.run(["tesseract", "stdin", "stdout"], input=buffer.getvalue(),
+                                  capture_output=True, check=True).stdout.decode("utf-8", errors="replace")
+            if re.search(r"<\s*(?:terminal|hub_msg)\b", text, re.I):
+                at = (index + 0.5) / 2
+                intervals.append((max(0, at - 0.75), at + 0.75))
     if intervals:
         cuts = "+".join(f"between(t,{lo:.3f},{hi:.3f})" for lo, hi in intervals)
         common += ["-vf", f"select='not({cuts})',setpts=N/FRAME_RATE/TB"]
