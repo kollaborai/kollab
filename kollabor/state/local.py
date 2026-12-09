@@ -3376,6 +3376,15 @@ class LocalStateService(StateService):
         logger.info(f"MCP server {name!r} disabled via state_service")
         return await self.get_mcp_state()
 
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Disconnect an MCP server from this daemon without saving settings."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        await integration.disconnect_mcp_server(name)
+        logger.info("MCP server %r disconnected for this session", name)
+        return await self.get_mcp_state()
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Return live status for an MCP server.
 

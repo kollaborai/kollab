@@ -830,6 +830,20 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Ask the daemon to disconnect an MCP server for this session."""
+        logger.debug("state rpc: disconnect_mcp_server name=%r", name)
+        result = await self._rpc.call(
+            "state.disconnect_mcp_server", {"name": name}, timeout=self._timeout
+        )
+        if not isinstance(result, dict):
+            raise TypeError(
+                f"state.disconnect_mcp_server expected dict, got {type(result).__name__}"
+            )
+        if "error" in result and result.get("error"):
+            _raise_for_error(result)
+        return McpSnapshot.from_dict(result)
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Ask the daemon for an MCP server's status dict.
 
