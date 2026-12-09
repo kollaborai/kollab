@@ -75,7 +75,4 @@ async def test_malformed_topic_does_not_hide_valid_search_results():
 
     assert result.success
     sessions = result.ui_config.modal_config["sections"][0]["sessions"]
-    assert [session["metadata"]["session_id"] for session in sessions] == [
-        "bad",
-        "good",
-    ]
+    assert [session["metadata"]["session_id"] for session in sessions] == ["good"]
