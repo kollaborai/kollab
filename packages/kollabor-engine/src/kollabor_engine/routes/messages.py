@@ -498,7 +498,7 @@ async def send_message(
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     # Subscribe before submitting so no event can land in the gap.
@@ -652,7 +652,7 @@ async def stream_events(session_id: str, request: Request = None):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     queue = _subscribe(session, _request_read_context(request))
@@ -1753,7 +1753,7 @@ async def assistant_transport(
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     input_source = UserInputSource.WEBUI.value if request is not None else None

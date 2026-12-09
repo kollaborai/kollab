@@ -242,7 +242,9 @@ async def _engine_lifespan(app: FastAPI):
                 from .hub_bridge import HubBridge
 
                 try:
-                    discovered = HubBridge().discover_sessions(use_cache=False)
+                    discovered = await asyncio.to_thread(
+                        HubBridge().discover_sessions, use_cache=False
+                    )
                 except Exception:
                     # The manifest is independently sufficient to verify each
                     # local PID/socket tuple if presence is temporarily offline.
