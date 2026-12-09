@@ -55,7 +55,7 @@ describe("Prompts and PhoneLink match the settings design (#2038, round 5)", () 
     expect(host.querySelector<HTMLTextAreaElement>('[data-testid="section-content"]')?.placeholder).toBe(
       "Pick a section to read or edit it.",
     );
-    expect(host.querySelector('[data-testid="prompts-editor"]')?.className).toContain("lg:bg-white/[0.03]");
+    expect(host.querySelector('[data-testid="prompts-editor"]')?.className).toContain("lg:bg-foreground/[0.03]");
 
     expect(host.querySelector('[data-testid="prompts-target-select"]')).toBeNull();
     expect(host.querySelector<HTMLInputElement>('input[placeholder="Search libraries and roles…"]')).toBeTruthy();
