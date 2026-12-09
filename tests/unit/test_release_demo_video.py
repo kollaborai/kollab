@@ -28,3 +28,6 @@ def test_video_encoding_trims_and_records_hashes(tmp_path):
         assert entry['sha256'] == hashlib.sha256(data).hexdigest()
     duration = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', str(tmp_path / 'app-demo.mp4')], text=True))
     assert 1 < duration < 2.5
+    runner.encode_story_video(raw, tmp_path, 0.0, [(1.0, 2.0)])
+    trimmed = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', str(tmp_path / 'app-demo.mp4')], text=True))
+    assert 1 < trimmed < 2.5

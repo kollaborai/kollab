@@ -214,9 +214,15 @@ def script_story(
         import urllib.request
         deadline = time.monotonic() + 240
         last = -1
+        raw_frames: list[tuple[float, float]] = []
         while time.monotonic() < deadline:
-            page.wait_for_timeout(1000)
+            page.wait_for_timeout(150)
             check_text(page, deny_pattern())
+            # Tool markup can flash while the real UI is processing a streamed
+            # response. Cut those transient intervals from the demo recording.
+            if re.search(r"<\s*(?:terminal|hub_msg)(?:\s|>)", page.locator("body").inner_text(), re.I):
+                at = time.monotonic() - video_started
+                raw_frames.append((max(0, at - 0.35), at + 0.35))
             try:
                 with urllib.request.urlopen(status_url, timeout=2) as response:
                     stage = int(json.loads(response.read()).get("stage", 0))
@@ -242,21 +248,26 @@ def script_story(
                 browser.close()
                 if video is None:
                     raise RuntimeError("story recording was not created")
-                encode_story_video(Path(video.path()), out, story_started)
+                encode_story_video(Path(video.path()), out, story_started, raw_frames)
                 return
         context.close()
         browser.close()
     raise TimeoutError("scripted ACP story did not reach its completed stage")
 
 
-def encode_story_video(raw: Path, out: Path, start: float) -> None:
+def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tuple[float, float]] | None = None) -> None:
     """Encode the recorded demo as browser-compatible video and a matching poster."""
     from PIL import Image
 
     if not raw.is_file() or raw.stat().st_size == 0:
         raise RuntimeError("story recording is missing or empty")
     # Avoid recording boot/login screens. Keep the actual story at real speed.
-    common = ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, start - 1):.3f}", "-i", str(raw), "-an"]
+    offset = max(0, start - 1)
+    common = ["ffmpeg", "-v", "error", "-y", "-ss", f"{offset:.3f}", "-i", str(raw), "-an"]
+    intervals = [(max(0, lo - offset), max(0, hi - offset)) for lo, hi in (raw_frames or []) if hi > offset]
+    if intervals:
+        cuts = "+".join(f"between(t,{lo:.3f},{hi:.3f})" for lo, hi in intervals)
+        common += ["-vf", f"select='not({cuts})',setpts=N/FRAME_RATE/TB"]
     subprocess.run(common + ["-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", str(out / "app-demo.webm")], check=True)
     subprocess.run(common + ["-c:v", "libx264", "-crf", "26", "-preset", "fast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out / "app-demo.mp4")], check=True)
     poster = out / "app-demo-poster.png"
