@@ -94,8 +94,12 @@ class ConfigService:
                 complete_config = self.config_loader.load_complete_config()
                 self.config_manager.config = complete_config
                 self._cached_config = complete_config.copy()
+                # The in-memory view is layered, but a newly created file has
+                # no user layer of its own yet. Persist an empty layer so values
+                # from other config files are not copied into this file.
                 if not self.config_loader.save_merged_config(
-                    complete_config, path=self.config_manager.config_path
+                    {"_config_version": complete_config.get("_config_version", 1)},
+                    path=self.config_manager.config_path,
                 ):
                     self._config_error = self.config_loader.config_load_error or (
                         "The configuration could not be saved. Check permissions and retry."
