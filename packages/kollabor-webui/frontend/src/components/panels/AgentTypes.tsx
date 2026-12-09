@@ -212,7 +212,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         </div>
       ) : null}
       {loading ? <div className="flex justify-center py-6"><MetaballLoader size={16} aria-hidden="true" /></div> : types.length ? types.map((item) => (
-        <button key={item.slug} type="button" onClick={() => void loadType(item.slug)} className="bg-white/[0.035] hover:bg-white/[0.06] flex min-w-0 flex-col items-start gap-1 rounded-xl p-4 text-left">
+        <button key={item.slug} type="button" onClick={() => void loadType(item.slug)} className="bg-foreground/[0.035] hover:bg-foreground/[0.06] flex min-w-0 flex-col items-start gap-1 rounded-xl p-4 text-left">
           <span className="text-sm font-semibold">{item.name}</span>
           <span className="text-muted-foreground text-sm leading-relaxed">{item.description}</span>
           <span className="text-muted-foreground text-xs">{agentCount(item.agents)}</span>
@@ -246,12 +246,12 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">System Prompt Sections</h2><p className="text-muted-foreground mt-1 text-xs">Shared sections included in this agent type.</p></div>
           <div className={segmentedTrack} role="group" aria-label="Prompt provider variant">{["all", ...sectionProviders].map((provider) => <Button key={provider} type="button" variant="ghost" size="sm" aria-pressed={providerVariant === provider} onClick={() => setProviderVariant(provider)} className={segmentedItem(providerVariant === provider)}>{provider === "all" ? "All Providers" : provider}</Button>)}</div>
         </div>
-        {orderedSections.length ? <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
+        {orderedSections.length ? <div className="flex flex-col rounded-xl bg-foreground/[0.035] p-1">
           {orderedSections.map((section, index) => {
             const selectedSection = draft.enabled_sections.includes(section.id);
             const editing = sectionEdit?.id === section.id;
             const displayedText = providerVariant === "all" ? section.text : section.provider_variants.find((variant) => normalizeProvider(variant.provider) === providerVariant)?.text ?? "";
-            return <div key={section.id} className="flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-white/[0.04]">
+            return <div key={section.id} className="flex min-w-0 items-start gap-3 rounded-lg px-2.5 py-2.5 hover:bg-foreground/[0.04]">
               <button type="button" aria-pressed={selectedSection} aria-label={`${selectedSection ? "Remove" : "Add"} ${section.title}`} onClick={() => toggleSection(section.id)} className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl"><MagicStarFilled aria-hidden="true" className={cn("size-9 transition-colors", onOffIcon(selectedSection))} /></button>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">

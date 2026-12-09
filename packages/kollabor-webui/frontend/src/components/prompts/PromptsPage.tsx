@@ -625,8 +625,8 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "library", name: l.name })}
                   className={cn(
-                    "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
-                    current && "bg-white/[0.1] hover:bg-white/[0.1]",
+                    "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    current && "bg-foreground/[0.1] hover:bg-foreground/[0.1]",
                   )}
                 >
                   <span className="flex items-center gap-2 text-sm font-medium">
@@ -651,8 +651,8 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "role", name: r })}
                   className={cn(
-                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
-                    current && "text-foreground bg-white/[0.1] font-medium hover:bg-white/[0.1]",
+                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    current && "text-foreground bg-foreground/[0.1] font-medium hover:bg-foreground/[0.1]",
                   )}
                 >
                   {bundleName(r)}
@@ -722,7 +722,7 @@ export function PromptsView(props: {
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
             <InlineCreate label="New section" placeholder="tool-workflow" busy={busy} onCreate={(key) => props.onAddSection(key)} />
           )}
-          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-white/[0.05] px-2.5">
+          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5">
             <SearchNormal1Filled className="size-4" />
             <input
               type="search"
@@ -773,7 +773,7 @@ export function PromptsView(props: {
                         data-key={row.key}
                         className={cn(
                           "flex min-h-11 items-center gap-1 rounded-lg pr-1 lg:min-h-9",
-                          current && "bg-white/[0.1]",
+                          current && "bg-foreground/[0.1]",
                         )}
                       >
                         {isRole && (
@@ -904,7 +904,7 @@ function SectionEditor(
       aria-label="Section editor"
       data-testid="prompts-editor"
       className={cn(
-        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:min-w-[360px] lg:flex-1 lg:rounded-xl lg:bg-white/[0.03] lg:px-5",
+        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:min-w-[360px] lg:flex-1 lg:rounded-xl lg:bg-foreground/[0.03] lg:px-5",
         props.editorExpanded
           ? "lg:static lg:flex lg:w-auto lg:flex-1"
           : props.editorOpen

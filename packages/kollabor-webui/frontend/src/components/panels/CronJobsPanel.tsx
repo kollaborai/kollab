@@ -79,7 +79,7 @@ export function CronJobsBody({ view }: { view: HubCronJobsView }) {
   if (!view.jobs.length) {
     const partial = view.agents_unavailable.length > 0 || errorAgents.length > 0;
     return (
-      <div className="text-muted-foreground rounded-xl bg-white/[0.035] px-3.5 py-3 text-sm">
+      <div className="text-muted-foreground rounded-xl bg-foreground/[0.035] px-3.5 py-3 text-sm">
         <ErrorAlerts errors={errorAgents} />
         <p className="text-foreground font-medium">
           {partial ? "No jobs reported by responding agents" : "No scheduled jobs"}
