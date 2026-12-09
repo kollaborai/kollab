@@ -26,10 +26,4 @@ def test_unknown_credential_flag_values_are_redacted_from_profile_response():
     response = _redacted_profile_dict(profile)
 
     assert all(secret not in str(response) for secret in secrets), response
-    assert response["acp_command"] == [
-        "runner",
-        "--client-assertion=••••••••",
-        "--jwt",
-        "••••••••",
-        "--private-key=••••••••",
-    ]
+    assert response["acp_command"] == ["••••••••"]

@@ -19,14 +19,7 @@ def test_allowlisted_acp_flag_values_are_hidden_and_restored_on_unchanged_edit()
 
     response = _redacted_profile_dict(profile)
 
-    assert response["acp_command"] == [
-        "runner",
-        "--model",
-        "••••••••",
-        "--profile",
-        "••••••••",
-        "--log-level=info",
-    ]
+    assert response["acp_command"] == ["••••••••"]
     assert _restore_masked_acp_arguments(response["acp_command"], command) == list(
         command
     )

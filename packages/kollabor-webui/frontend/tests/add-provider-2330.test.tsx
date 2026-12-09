@@ -506,33 +506,32 @@ describe("Add Provider dialog (#2330)", () => {
     expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "offline-model" } });
   });
 
-  it("shows the returned ACP command and arguments in provider details", async () => {
+  it("shows a saved command marker instead of exposing launch inputs", async () => {
     api.listProfiles.mockResolvedValue({ profiles: [
-      { name: "Codex Work", provider: "acp", acp_command: ["codex-acp", "--profile", "work", "--token", "••••••••"] },
+      { name: "Harness", provider: "acp", acp_command: ["••••••••"] },
     ], providers: [] });
     await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
     await act(async () => {});
-    await click("Codex Work");
-    expect(host.textContent).toContain("codex-acp");
-    expect(host.textContent).toContain("--profile");
-    expect(host.textContent).toContain("work");
+    await click("Harness");
     expect(host.textContent).toContain("••••••••");
-    expect(host.textContent).not.toContain("Not Shown");
+    expect(host.textContent).toContain("Command and arguments stay private");
   });
 
-  it("edits a local ACP command with its returned argument list", async () => {
+  it("replaces a saved ACP command and its arguments in full", async () => {
     api.listProfiles.mockResolvedValue({ profiles: [
-      { name: "Runner", provider: "acp", acp_command: ["runner", "--mode", "stable", "--token", "••••••••"], acp_adapter: "runner" },
+      { name: "Runner", provider: "acp", acp_command: ["••••••••"], acp_adapter: "ACP adapter configured" },
     ], providers: [] });
     await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
     await act(async () => {});
     await click("Runner");
     await click("Edit");
     await click("Next");
-    await fill("Arguments", "--mode review --token ••••••••");
+    expect(host.textContent).toContain("Replace the command and all arguments to change them.");
+    await fill("Command", "runner");
+    await fill("Arguments", "--mode review");
     await click("Save Provider");
     expect(api.updateProfile).toHaveBeenCalledWith("Runner", {
-      command: ["runner", "--mode", "review", "--token", "••••••••"],
+      command: ["runner", "--mode", "review"],
     });
   });
 

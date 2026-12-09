@@ -15,5 +15,5 @@ def test_config_file_argument_path_is_redacted_from_profile_response():
 
     response = _redacted_profile_dict(profile)
 
-    assert response["acp_command"] == ["runner", "--config-file", "••••••••"]
+    assert response["acp_command"] == ["••••••••"]
     assert private_path not in str(response)

@@ -69,17 +69,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
 
     assert response.status_code == 201, response.text
     created = response.json()
-    assert created["acp_command"] == [
-        "codex-acp",
-        "--profile",
-        "••••••••",
-        "--prefix",
-        "••••••••",
-        "--token",
-        "••••••••",
-        "--api-key=••••••••",
-        "••••••••",
-    ]
+    assert created["acp_command"] == ["••••••••"]
     assert "command" not in created
     assert created["env_keys"] == ["CODEX_HOME"]
     assert "env" not in created
@@ -100,7 +90,7 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
         assert secret_env not in returned.text
         assert "inline-key-must-not-leak" not in returned.text
         assert "sk-live-key-must-not-leak" not in returned.text
-    assert read_response.json()["acp_command"][2] == "••••••••"
+    assert read_response.json()["acp_command"] == ["••••••••"]
     assert "command" not in read_response.json()
     assert read_response.json()["env_keys"] == ["CODEX_HOME"]
     assert "env" not in read_response.json()
@@ -109,30 +99,18 @@ async def test_acp_command_and_env_round_trip_without_returning_secrets(api):
     )
     assert "env" not in harness_row
     assert "command" not in harness_row
-    assert harness_row["acp_command"][2] == "••••••••"
+    assert harness_row["acp_command"] == ["••••••••"]
 
     update = await client.put(
         "/profiles/harness",
         json={
-            "command": [
-                "codex-acp",
-                "--profile",
-                "review",
-                "--token",
-                "••••••••",
-            ]
+            "command": created["acp_command"]
         },
     )
     assert update.status_code == 200, update.text
-    assert update.json()["acp_command"] == [
-        "codex-acp",
-        "--profile",
-        "••••••••",
-        "--token",
-        "••••••••",
-    ]
+    assert update.json()["acp_command"] == ["••••••••"]
     assert "command" not in update.json()
-    assert manager.get_profile("harness").command[4] == secret_argument
+    assert manager.get_profile("harness").command[6] == secret_argument
     assert manager.get_profile("harness").env == {"CODEX_HOME": secret_env}
 
     add_variable = await client.put(
@@ -213,7 +191,7 @@ async def test_copying_an_acp_profile_keeps_its_command_and_environment(api):
     )
 
     assert copied.status_code == 201, copied.text
-    assert copied.json()["acp_command"] == ["runner", "--profile", "••••••••"]
+    assert copied.json()["acp_command"] == ["••••••••"]
     assert "command" not in copied.json()
     assert copied.json()["env_keys"] == ["RUNNER_HOME"]
     assert manager.get_profile("copied-harness").env == {"RUNNER_HOME": "private-path"}

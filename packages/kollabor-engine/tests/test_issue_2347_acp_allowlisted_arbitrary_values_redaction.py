@@ -14,12 +14,7 @@ def test_arbitrary_values_for_previously_allowlisted_flags_are_hidden_and_restor
 
     response = _redacted_profile_dict(profile)
 
-    assert response["acp_command"] == [
-        "runner",
-        "--model",
-        "••••••••",
-        "--profile=••••••••",
-    ]
+    assert response["acp_command"] == ["••••••••"]
     assert "violet-rail-5029" not in str(response)
     assert "personal" not in str(response)
     assert _restore_masked_acp_arguments(response["acp_command"], command) == list(

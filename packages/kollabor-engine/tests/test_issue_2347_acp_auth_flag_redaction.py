@@ -15,5 +15,5 @@ def test_authorization_flag_value_is_redacted_from_profile_response():
 
     response = _redacted_profile_dict(profile)
 
-    assert response["acp_command"] == ["runner", "--authorization=••••••••"]
+    assert response["acp_command"] == ["••••••••"]
     assert secret not in str(response)

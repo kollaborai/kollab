@@ -15,7 +15,7 @@ def test_dash_prefixed_credential_value_is_redacted_and_restored():
 
     response = _redacted_profile_dict(profile)
 
-    assert response["acp_command"] == ["runner", "--private-key", "••••••••"]
+    assert response["acp_command"] == ["••••••••"]
     assert secret not in str(response)
     assert _restore_masked_acp_arguments(response["acp_command"], command) == list(
         command
