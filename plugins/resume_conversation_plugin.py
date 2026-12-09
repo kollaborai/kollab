@@ -732,9 +732,12 @@ class ResumeConversationPlugin:
             for session_data in sessions:
                 if len(title_sessions) >= limit:
                     break
-                if isinstance(session_data, dict) and session_data.get(
-                    "message_count", 0
-                ) > 2:
+                message_count = (
+                    session_data.get("message_count", 0)
+                    if isinstance(session_data, dict)
+                    else 0
+                )
+                if isinstance(message_count, int) and message_count > 2:
                     title_sessions.append(session_data)
             titles_by_session = dict(
                 zip(
