@@ -15,7 +15,8 @@ Profile and then the Default Profile. The resume view keeps its deterministic lo
 no job Profile can serve the request.
 A `plugins.context_compaction.summarization_profile` set in config still comes first. The
 fast-model settings (`kollabor.llm.fast_model`, `plugins.context_compaction.summarization_model`)
-change the summary model only when Utility is unset; a chosen Utility Profile keeps its own model.
+apply to that explicit Profile and to Default summary paths; a selected Utility Profile keeps
+its own model.
 
 In Manage Profiles, **Test Connection** checks ACP profiles by starting the configured adapter, creating a session, and sending a short prompt. Its result reports whether that prompt completed; missing adapters, unsupported protocol, authentication requirements, and timeouts receive safe, actionable messages.
 
