@@ -51,18 +51,15 @@ async function openTransport(page: URL, directory: string | null) {
 
   const urls: string[] = [];
   const sent: Record<string, unknown>[] = [];
-  const inbound: Record<string, unknown>[] = [];
   let registered!: () => void;
   const registrationSent = new Promise<void>((resolve) => { registered = resolve; });
-  let socket: FakeSocket | undefined;
   class FakeSocket {
     onmessage: ((event: { data: string }) => void) | null = null;
-    onclose: (() => void) | null = null;
+    onclose: ((event: CloseEvent) => void) | null = null;
     onerror: (() => void) | null = null;
     readyState = 1;
 
     constructor(url: string) {
-      socket = this;
       urls.push(url);
       queueMicrotask(() => this.frame({ type: "challenge", protocol: PROTOCOL, origin: ORIGIN, nonce: NONCE }));
     }
@@ -79,7 +76,6 @@ async function openTransport(page: URL, directory: string | null) {
     }
 
     private frame(frame: Record<string, unknown>) {
-      inbound.push(frame);
       this.onmessage?.({ data: JSON.stringify(frame) });
     }
   }
@@ -88,7 +84,7 @@ async function openTransport(page: URL, directory: string | null) {
   const connection = transport.connect();
   void connection.catch(() => undefined);
   await Promise.race([registrationSent, connection]);
-  return { transport, urls, sent, publicKey: pair.publicKey, socket, connection, inbound };
+  return { transport, urls, sent, publicKey: pair.publicKey, connection };
 }
 
 describe("store PhoneLink uses its saved relay origin (#2552)", () => {
