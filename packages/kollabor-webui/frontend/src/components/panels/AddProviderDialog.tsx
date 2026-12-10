@@ -272,9 +272,22 @@ export function AddProviderDialog({
       }
       setStatus("Provider saved");
       let models: Array<{ model: string }> = [];
+      const waitsForFirstHarnessProfile = !profile && profiles.length === 0 && choice.kind === "harness";
       try {
-        const choices = await api.listModelChoices("", true);
-        models = choices.choices.filter((item) => item.profile === saved);
+        let discoveryMore = false;
+        do {
+          const choices = await api.listModelChoices("", true);
+          models = choices.choices.filter((item) => item.profile === saved);
+          discoveryMore = Boolean(choices.discovery?.[saved]?.more);
+          if (!models.length && discoveryMore && waitsForFirstHarnessProfile) {
+            setStatus("Provider saved. Waiting for its model catalog...");
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
+          }
+        } while (
+          !models.length
+          && discoveryMore
+          && waitsForFirstHarnessProfile
+        );
       } catch {
         setStatus("Provider saved. Model discovery is unavailable; using the selected model.");
       }
