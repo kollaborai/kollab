@@ -485,6 +485,7 @@ function RuntimeShell({
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
+                    active={shown === "code" || shown === "git"}
                     agentIsCurrent={agentIsCurrent}
                     daemonNotice={daemonNotice}
                     mode={shown === "git" ? "git" : "code"} />
