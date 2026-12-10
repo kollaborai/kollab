@@ -33,7 +33,7 @@ beforeEach(() => {
     putJobs: vi.fn().mockResolvedValue({}), updateProfile: vi.fn(), panelAction: vi.fn(),
   };
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 async function click(label: string) {
   const target = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim().includes(label));
@@ -55,8 +55,12 @@ it("creates and defaults the first Profile when an ACP catalog finishes loading 
     api={api as unknown as EngineApi} profiles={[]} open onOpenChange={() => {}} onSaved={() => {}}
   />));
   await click("Codex"); await click("Next"); await fill("Name", "Runner"); await click("Next");
+  vi.useFakeTimers();
   await fill("Command", "runner"); await click("Add Provider");
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  await act(async () => {});
 
+  expect(api.listModelChoices).toHaveBeenCalledTimes(2);
   expect(api.createLoadout).toHaveBeenCalledWith({ name: "gpt-next", provider_profile: "Runner", model: "gpt-next" });
   expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "gpt-next" } });
 });
