@@ -1134,7 +1134,11 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
         raise web.HTTPBadRequest(
             text="credentials and parameters are not accepted in the URL"
         )
-    if phone and request.headers.get("Origin") != state.config.origin:
+    if phone and request.headers.get("Origin") not in {
+        state.config.origin,
+        "tauri://localhost",
+        "http://tauri.localhost",
+    }:
         raise web.HTTPForbidden(text="PhoneLink requires the directory's own browser origin")
     if not phone and "Origin" in request.headers:
         raise web.HTTPForbidden(text="browser Origin headers are not accepted")
