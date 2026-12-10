@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-10
+
+### Fixed
+- The mobile store app now connects to the relay saved in its invite (#2552).
+- Agent creation rejects names that could write outside the agents directory (#2543).
+- Web UI tool rows preserve shell commands and harness titles as written (#2504).
+- The Web UI keeps its composer, touch controls and terminal polling usable on phones (#2162).
+- Git and Code views pause background requests when hidden, and Git history loads only when opened (#2100).
+- Stopping a plugin service while it is starting no longer briefly shows it as running again (#1602).
+
 ## [0.29.0] - 2026-12-09
 
 ### Added
