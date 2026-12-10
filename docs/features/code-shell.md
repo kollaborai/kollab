@@ -13,6 +13,10 @@ Terminal output is pushed over the attached daemon stream, so an idle terminal m
 are owned by the app lifecycle and end promptly when their request, session, or app closes.
 Direct terminal WebSocket connections complete their handshake before the socket's auth message is checked.
 
+The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
+requests pause while the view or browser tab is hidden. Requests run one at a time and are cancelled when the view is
+hidden or closed. Git history loads when the Log tab is opened.
+
 Large workspaces keep the same expandable file tree. Folder contents load when a folder opens, and long folders can be
 continued with **Load more**.
 
