@@ -2,9 +2,10 @@
  * Branch dropdown for the git panel: list, create, switch, check out a remote branch and delete
  * local branches in the chat's folder. Ported from mentiko's components/editor/branch-selector.tsx.
  */
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { ArrowDownFilled, ImportFilled, Hierarchy2Filled as GitBranchIcon, TrashFilled, CloseCircleFilled } from "@aliimam/icons";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
+import { useSequentialPoll } from "@/hooks/use-sequential-poll";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -34,6 +35,7 @@ import type {
 
 interface BranchSelectorProps {
   sessionId: string;
+  active?: boolean;
   /** Absolute path of the chat's folder (the workspace the git panel works in). */
   workspace: string;
   /** Called after a branch switch succeeds. */
@@ -67,7 +69,7 @@ function validateBranchName(name: string): string | null {
   return null;
 }
 
-export function BranchSelector({ sessionId, workspace, onBranchSwitch }: BranchSelectorProps) {
+export function BranchSelector({ sessionId, workspace, active = true, onBranchSwitch }: BranchSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [branches, setBranches] = useState<GitBranch[]>([]);
   const [currentBranch, setCurrentBranch] = useState("");
@@ -77,6 +79,7 @@ export function BranchSelector({ sessionId, workspace, onBranchSwitch }: BranchS
   const [createInput, setCreateInput] = useState("");
   const [createValidationError, setCreateValidationError] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<DeleteTarget | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   const localBranches = branches.filter((b) => !b.isRemote);
   const remoteBranches = branches.filter((b) => b.isRemote);
@@ -86,11 +89,12 @@ export function BranchSelector({ sessionId, workspace, onBranchSwitch }: BranchS
 
   // POST /api/git (codeFetch maps it to the engine's /code/git), with the folder as `workspace`.
   const gitPost = useCallback(
-    async <T,>(action: string, payload: Record<string, unknown>): Promise<T> => {
+    async <T,>(action: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> => {
       const res = await codeFetch("/api/git", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspace, action, ...payload }),
+        signal,
       }, { sessionId, root: workspace });
       const body: unknown = await res.json().catch(() => null);
       if (!res.ok) {
@@ -101,17 +105,23 @@ export function BranchSelector({ sessionId, workspace, onBranchSwitch }: BranchS
     [sessionId, workspace]
   );
 
-  const refreshBranches = useCallback(async () => {
+  const refreshBranches = useCallback(async (signal?: AbortSignal) => {
     try {
-      setLoading(true);
-      const result = await gitPost<GitBranchListResult>("list_branches", {});
-      setBranches(result.branches);
-      setCurrentBranch(result.current);
-      setError(null);
+      if (!signal?.aborted) setLoading(true);
+      const result = await gitPost<GitBranchListResult>("list_branches", {}, signal);
+      if (!signal?.aborted) {
+        setBranches(result.branches);
+        setCurrentBranch(result.current);
+        setError(null);
+        setHasLoaded(true);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load branches");
+      if (!signal?.aborted) {
+        setError(e instanceof Error ? e.message : "Failed to load branches");
+        setHasLoaded(true);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [gitPost]);
 
@@ -213,25 +223,12 @@ export function BranchSelector({ sessionId, workspace, onBranchSwitch }: BranchS
     }
   };
 
-  // Load the current branch on mount; otherwise the header label stays on "loading…".
-  useEffect(() => {
-    refreshBranches();
-  }, [refreshBranches]);
-
-  useEffect(() => {
-    if (isOpen && branches.length === 0) {
-      refreshBranches();
-    }
-  }, [isOpen, branches.length, refreshBranches]);
-
-  // While the menu is open, re-read the branches every 10 s in case another tool changed them.
-  useEffect(() => {
-    if (!isOpen) return;
-    const interval = setInterval(() => {
-      refreshBranches();
-    }, 10000);
-    return () => clearInterval(interval);
-  }, [isOpen, refreshBranches]);
+  // Fetch once while active, then refresh only while the branch menu is open.
+  useSequentialPoll({
+    active: active && !actionLoading && (!hasLoaded || isOpen),
+    intervalMs: isOpen ? 10000 : null,
+    poll: refreshBranches,
+  });
 
   return (
     <>
