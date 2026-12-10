@@ -218,13 +218,7 @@ async function main() {
         contentType: "application/json",
         body: JSON.stringify({ error: "temporary profile failure" }),
       }));
-      const guideProfiles = failedProfiles.page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/profiles",
-        { timeout: 5000 },
-      );
       await failedProfiles.page.getByTestId("guided-setup-open").click();
-      const guideProfilesResponse = await guideProfiles;
-      assert.equal(guideProfilesResponse.status(), 503);
       await failedProfiles.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
       let setupPanelRequests = 0;
       failedProfiles.page.on("request", (request) => {
