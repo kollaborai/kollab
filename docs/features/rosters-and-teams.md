@@ -47,6 +47,7 @@ fills in its **Type**. The sidebar's **Agents** button shows every roster and te
 launches a team into a folder (**Launch Team**). Rows, the chat header and the settings
 call a persona by its display name.
 Long names wrap in the Agents list on narrow screens so the full label stays readable.
+In a team roster, a lead's “Lead” label appears beside the name without repeating below it.
 
 Gem birth appearance uses lowercase ASCII slug names, matching the engine's
 identity contract. Appearance keys for another folder or device can include

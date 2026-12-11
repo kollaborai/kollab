@@ -67,6 +67,8 @@ function PersonaRow({
   // A role that only repeats the name (an inline team seat) adds nothing under it.
   const named = seat?.role || persona.role;
   const role = named === persona.display_name ? "" : named;
+  const duplicateLeadRole = lead && named.trim().toLowerCase() === "lead";
+  const subtitle = duplicateLeadRole ? "" : role || persona.personality || titleCase(persona.caste);
   const bundle = bundleName(seat?.agent || persona.agent);
   const prompt = persona.prompt.trim();
   return (
@@ -94,7 +96,7 @@ function PersonaRow({
             {persona.display_name}
             {lead ? <span className="text-muted-foreground text-xs font-normal"> · Lead</span> : null}
           </span>
-          <span className="text-muted-foreground truncate text-xs">{role || persona.personality || titleCase(persona.caste)}</span>
+          <span className="text-muted-foreground truncate text-xs">{subtitle}</span>
         </span>
         <span className="text-muted-foreground hidden shrink-0 text-xs sm:inline">{bundle}</span>
         <ArrowDownFilled className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-180")} />
