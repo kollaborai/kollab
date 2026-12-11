@@ -1,0 +1,97 @@
+"""Launching one agent by Profile name resolves its provider and overrides."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from kollabor_engine.routes import sessions
+
+
+def _request():
+    from starlette.requests import Request
+
+    return Request({"type": "http", "method": "POST", "path": "/sessions", "headers": [], "query_string": b""})
+
+
+@pytest.fixture
+def launch_services(monkeypatch):
+    from kollabor_engine import server
+    import kollabor_ai
+
+    calls = []
+    registry = {}
+
+    class ProfileManager:
+        active_profile_name = "provider-default"
+
+        def __init__(self, local_folder=None):
+            pass
+
+        def get_profile(self, name):
+            return SimpleNamespace(name=name, provider="openai", model="base-model") if name in {"provider-default", "provider"} else None
+
+    class LoadoutManager:
+        def __init__(self, profile_manager, config=None):
+            pass
+
+        def get(self, name):
+            if name == "Luna Max":
+                return SimpleNamespace(name=name, provider_profile="provider", model="gpt-test", effort="high")
+            return None
+
+    class State:
+        async def set_active_profile(self, name, *, model=None, effort=None):
+            calls.append((name, model, effort))
+            return SimpleNamespace(name=name, model=model, effort=effort, provider="openai")
+
+    class Session:
+        def __init__(self, **kwargs):
+            self.session_id = kwargs["session_id"]
+            self.profile = kwargs["profile"]
+            self.state = State()
+            registry[self.session_id] = self
+
+        async def initialize(self):
+            pass
+
+        def to_dict(self):
+            return {"session_id": self.session_id, "profile": self.profile.name}
+
+    monkeypatch.setattr(kollabor_ai, "ProfileManager", ProfileManager)
+    monkeypatch.setattr(sessions, "LoadoutManager", LoadoutManager, raising=False)
+    monkeypatch.setattr(sessions, "_get_config", lambda: object(), raising=False)
+    monkeypatch.setattr(sessions, "EngineSession", Session)
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    return calls, registry
+
+
+@pytest.mark.asyncio
+async def test_post_sessions_profile_name_applies_provider_model_and_effort(launch_services):
+    calls, _registry = launch_services
+
+    result = await sessions.create_session(sessions.CreateSessionRequest(profile="Luna Max"), _request())
+
+    assert result["profile"] == "provider"
+    assert calls == [("provider", "gpt-test", "high")]
+
+
+@pytest.mark.asyncio
+async def test_post_sessions_still_accepts_provider_connection_name(launch_services):
+    calls, _registry = launch_services
+
+    result = await sessions.create_session(sessions.CreateSessionRequest(profile="provider"), _request())
+
+    assert result["profile"] == "provider"
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_post_sessions_unknown_profile_stays_not_found(launch_services):
+    with pytest.raises(HTTPException) as raised:
+        await sessions.create_session(sessions.CreateSessionRequest(profile="missing"), _request())
+
+    assert raised.value.status_code == 404
+    assert raised.value.detail == "Profile 'missing' not found"
