@@ -9,7 +9,9 @@ export function headshotSignature(p: GemProps): string {
     hairKnobs, furKnobs, auras, sparkles, auraColor } = p;
   // "auto" draws the season of the day, so a new season is a new look (no pumpkin in December).
   const dressed = !season || season === "auto" ? seasonFor() : season;
-  return JSON.stringify({ gem, caste, color, face, hat, season: dressed, cut, hair, hairColor,
+  // An installed hat counts by its shapes too: a reinstalled package with new shapes is a new look.
+  const hatPart = p.hatPart ? [p.hatPart.id, p.hatPart.visual] : undefined;
+  return JSON.stringify({ gem, caste, color, face, hat, hatPart, season: dressed, cut, hair, hairColor,
     fur, furColor, hairKnobs, furKnobs, auras, sparkles, auraColor });
 }
 

@@ -149,6 +149,10 @@ then `idle`. Loops play until the state changes; one-shots hold their last pose;
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
 instances at 30 fps each; rows, chips and tiles use stills.
 
+Gem headwear (#2632) draws in the gem renderer's hat phase, fitted like a built-in hat: `perch` sits on hair or fur,
+`press` flattens the coat under it. An installed hat replaces the picked, born and seasonal hat; an offline gem goes
+bare-headed. Picking a built-in hat, Born or Auto clears the installed one.
+
 ## Configuration
 The library folder is the only setting: it is `mascots/` inside the engine's config directory (`~/.kollab`). Caps
 are fixed in code because they are the safety boundary.

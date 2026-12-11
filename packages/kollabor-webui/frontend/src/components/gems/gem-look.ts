@@ -371,6 +371,17 @@ export function resolveGemLook(
  * A copy of `appearance` with `patch` applied to one gem's picks. An undefined
  * value removes that pick, and a gem left with no picks drops out.
  */
+/** A gem hat pick (#2632): a built-in hat in `patch`, or an installed hat's id, which clears the other. */
+export function gemHatPick(look: GemLook, patch: Partial<GemLook>, installed: string | null): Partial<GemLook> {
+  const parts = { ...look.partsByCharacter };
+  const own = { ...parts["kollab.gem"] };
+  if (installed) own.headwear = installed;
+  else delete own.headwear;
+  if (Object.keys(own).length) parts["kollab.gem"] = own;
+  else delete parts["kollab.gem"];
+  return { ...(installed ? { hat: undefined } : patch), partsByCharacter: Object.keys(parts).length ? parts : undefined };
+}
+
 export function withLook(appearance: GemAppearance, name: string, patch: Partial<GemLook>): GemAppearance {
   const next: Record<string, unknown> = { ...appearance.gems?.[name] };
   for (const [key, value] of Object.entries(patch)) {

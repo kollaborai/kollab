@@ -49,7 +49,7 @@ import {
   type EyeStyle,
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
-import { resolveGemLook, withLook } from "./gem-look";
+import { gemHatPick, resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
 type Rgb = [number, number, number];
@@ -230,6 +230,10 @@ function StudioBody({
     const parts = target.partsByCharacter ?? {};
     set({ partsByCharacter: { ...parts, [characterId]: { ...parts[characterId], [slot]: id } } });
   };
+  // Installed gem hats (#2632) save as the built-in gem's headwear part; one replaces the built-in hat.
+  const gemHats = selection?.avatar.kind === "gem" ? (selection.compatibleParts.headwear ?? []) : [];
+  const gemHat = target.partsByCharacter?.["kollab.gem"]?.headwear ?? null;
+  const pickHat = (patch: Partial<GemLook>, installed: string | null) => set(gemHatPick(target, patch, installed));
   const born = resolveGemLook({ born: draft.born, crew: draft.crew }, key, GEM_LOOK_VOCABULARY);
   const bornHat = HAT_STYLES.find((hat) => hat.id === born.bornHat)?.label;
   const baseColor = current?.color ?? (isPoolGem(current?.name) ? undefined : born.bornColor);
@@ -527,10 +531,10 @@ function StudioBody({
                 <TabsContent value="hat" className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                   <div className="flex flex-col gap-3">
                     <div className="flex flex-wrap gap-1.5">
-                      <Chip active={!target.hat} onClick={() => set({ hat: undefined })}>
+                      <Chip active={!gemHat && !target.hat} onClick={() => pickHat({ hat: undefined }, null)}>
                         Born
                       </Chip>
-                      <Chip active={target.hat === "auto"} onClick={() => set({ hat: "auto" })}>
+                      <Chip active={!gemHat && target.hat === "auto"} onClick={() => pickHat({ hat: "auto" }, null)}>
                         Auto
                       </Chip>
                     </div>
@@ -542,13 +546,25 @@ function StudioBody({
                         <p className="text-muted-foreground text-[0.6875rem] font-medium">{group}</p>
                         <div className="flex flex-wrap gap-1.5">
                           {HAT_STYLES.filter((hat) => hat.group === group).map((hat) => (
-                            <Chip key={hat.id} active={target.hat === hat.id} onClick={() => set({ hat: hat.id })}>
+                            <Chip key={hat.id} active={!gemHat && target.hat === hat.id} onClick={() => pickHat({ hat: hat.id }, null)}>
                               {hat.label}
                             </Chip>
                           ))}
                         </div>
                       </div>
                     ))}
+                    {gemHats.length ? (
+                      <div className="flex flex-col gap-1.5">
+                        <p className="text-muted-foreground text-[0.6875rem] font-medium">Installed</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {gemHats.map((part) => (
+                            <Chip key={String(part.id)} active={gemHat === part.id} onClick={() => pickHat({}, String(part.id))}>
+                              {String(part.label)}
+                            </Chip>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </TabsContent>
 
