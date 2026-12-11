@@ -1,29 +1,26 @@
-// Run after `npm run build:store` with:
+// Run with:
 //   node tests/phonelink-store-app-module-2557-browser-proof.mjs [screenshot-directory]
 // CHROME_PATH selects Chromium; KOLLAB_PHONE_PROOF_NO_SHOTS=1 validates the scene without saving a screenshot.
-// It runs the real store loader source with a connected transport, then mounts the generated store app bundle.
+// It builds the app into temporary storage, then runs the real store loader source with a connected transport.
 import assert from "node:assert/strict";
-import { access, mkdir, readFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { build, createServer } from "vite";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(frontendRoot, "../../..");
 const mobileRoot = path.join(repoRoot, "desktop/mobile");
-const appRoot = path.join(mobileRoot, "dist/phonelink/app");
+const appRoot = await mkdtemp(path.join(tmpdir(), "kollab-phone-app-module-2557-app-"));
 const loaderHtmlPath = path.join(frontendRoot, "src/phonelink/loader/index.html");
 const screenshotDir = path.resolve(
-  process.argv[2] ?? path.join(frontendRoot, "dist/phonelink-store-module-2557-proof"),
+  process.argv[2] ?? await mkdtemp(path.join(tmpdir(), "kollab-phone-app-module-2557-shots-")),
 );
 const captureScreenshots = process.env.KOLLAB_PHONE_PROOF_NO_SHOTS !== "1";
 const appUrlPrefix = "/dist/phonelink/app/";
-
-for (const asset of ["phone-app.js", "phone-app.css"]) {
-  await access(path.join(appRoot, asset));
-}
 
 const virtualPrefix = "\0phonelink-store-app-module-2557-proof:";
 const changelogModule = `${virtualPrefix}canonical-changelog`;
@@ -131,19 +128,44 @@ const proofPlugin = {
   },
 };
 
-const server = await createServer({
-  configFile: false,
-  root: frontendRoot,
-  logLevel: "error",
-  plugins: [proofPlugin],
-  define: { __KOLLAB_STORE_BUILD__: "true" },
-  resolve: { alias: { "@": path.join(frontendRoot, "src") } },
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
-});
+let server;
 let browser;
 
 try {
+  const previousStoreBuild = process.env.KOLLAB_STORE_BUILD;
+  const previousPhoneOut = process.env.KOLLAB_PHONE_OUT;
+  try {
+    process.env.KOLLAB_STORE_BUILD = "1";
+    process.env.KOLLAB_PHONE_OUT = appRoot;
+    await build({ root: frontendRoot, mode: "phone-app" });
+  } finally {
+    if (previousStoreBuild === undefined) delete process.env.KOLLAB_STORE_BUILD;
+    else process.env.KOLLAB_STORE_BUILD = previousStoreBuild;
+    if (previousPhoneOut === undefined) delete process.env.KOLLAB_PHONE_OUT;
+    else process.env.KOLLAB_PHONE_OUT = previousPhoneOut;
+  }
+
+  const generatedAssets = await readdir(appRoot);
+  const cssName = generatedAssets.find((name) => name.endsWith(".css"));
+  assert.ok(cssName, "The generated phone app did not include its stylesheet");
+  if (cssName !== "phone-app.css") {
+    await copyFile(path.join(appRoot, cssName), path.join(appRoot, "phone-app.css"));
+  }
+  for (const asset of ["phone-app.js", "phone-app.css"]) {
+    await access(path.join(appRoot, asset));
+  }
+
+  server = await createServer({
+    configFile: false,
+    root: frontendRoot,
+    logLevel: "error",
+    plugins: [proofPlugin],
+    define: { __KOLLAB_STORE_BUILD__: "true" },
+    resolve: { alias: { "@": path.join(frontendRoot, "src") } },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
+  });
+
   if (captureScreenshots) await mkdir(screenshotDir, { recursive: true });
   await server.listen();
   const address = server.httpServer?.address();
@@ -214,5 +236,6 @@ try {
   }
 } finally {
   await browser?.close();
-  await server.close();
+  await server?.close();
+  await rm(appRoot, { recursive: true, force: true });
 }
