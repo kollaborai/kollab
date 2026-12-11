@@ -16,6 +16,10 @@ vi.mock("@/components/ui/dialog", async () => {
   };
 });
 
+vi.mock("@/components/agents/Avatar", () => ({
+  Avatar: () => null,
+}));
+
 const alice = {
   name: "alice",
   display_name: "Alice",
