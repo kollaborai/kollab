@@ -96,6 +96,11 @@ def _parse_json(data: bytes, field: str) -> Any:
         _fail("invalid_json", field)
     if _depth(value) > MAX_JSON_DEPTH:
         _fail("too_deep", field)
+    try:
+        # A lone surrogate ("\\ud800") parses, but no UTF-8 response can carry it.
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        _fail("invalid_json", field)
     return value
 
 
@@ -567,7 +572,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     component_bytes = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
     type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
     total_accessor_values = 0
-    for accessor in accessors:
+    scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
+    for accessor_index, accessor in enumerate(accessors):
         if not isinstance(accessor, dict) or set(accessor) - {
             "bufferView",
             "byteOffset",
@@ -639,11 +645,15 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             view = views[accessor["bufferView"]]
             stride = view.get("byteStride", 4 * type_width[data_type])
             start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            low, high = math.inf, -math.inf
             for sample in range(count):
                 for component in range(type_width[data_type]):
                     value = struct.unpack_from("<f", bin_chunk, start + sample * stride + component * 4)[0]
                     if not math.isfinite(value):
                         _fail("invalid_binary_number", "visual.model")
+                    low, high = min(low, value), max(high, value)
+            if data_type == "SCALAR" and "sparse" not in accessor:
+                scalar_ranges[accessor_index] = (low, high)
     for image in gltf.get("images", []):
         if (
             "uri" in image
@@ -676,10 +686,11 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     meshes = gltf.get("meshes", [])
     if not isinstance(meshes, list) or len(meshes) > 128:
         _fail("invalid_mesh", "visual.model")
-    triangle_count = 0
+    mesh_triangles: list[int] = []
     for mesh in meshes:
         if not isinstance(mesh, dict) or not isinstance(mesh.get("primitives"), list):
             _fail("invalid_mesh", "visual.model")
+        mesh_triangles.append(0)
         for primitive in mesh["primitives"]:
             if not isinstance(primitive, dict) or set(primitive) - {
                 "attributes", "indices", "material", "mode", "targets", "extensions", "extras"
@@ -702,9 +713,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             if mode not in {4, 5, 6}:
                 _fail("invalid_primitive_mode", "visual.model")
             triangles = max(0, element_count - (2 if mode in {5, 6} else 0))
-            triangle_count += triangles // (1 if mode in {5, 6} else 3)
-    if triangle_count > 50_000:
-        _fail("too_many_triangles", "visual.model")
+            mesh_triangles[-1] += triangles // (1 if mode in {5, 6} else 3)
     skins = gltf.get("skins", [])
     if not isinstance(skins, list) or len(skins) > 16:
         _fail("invalid_skin", "visual.model")
@@ -815,7 +824,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             time_accessor = accessors[input_index]
             if not isinstance(time_accessor.get("min"), list) or not isinstance(time_accessor.get("max"), list):
                 _fail("invalid_animation", "visual.model")
-            if time_accessor["min"][0] < 0 or time_accessor["max"][0] > 20:
+            if input_index not in scalar_ranges:  # keyframe times live in the binary chunk, not sparse
+                _fail("invalid_animation", "visual.model")
+            first, last = scalar_ranges[input_index]
+            if min(first, time_accessor["min"][0]) < 0 or max(last, time_accessor["max"][0]) > 20:
                 _fail("animation_too_long", "visual.model")
             animation_samples += accessors[output_index]["count"]
     if animation_samples > 20_000:
@@ -873,6 +885,9 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         for child in node.get("children", []):
             if type(child) is not int or child < 0 or child >= len(nodes):
                 _fail("invalid_node", "visual.model")
+    # Every node that names a mesh draws it again, so the budget counts drawn copies.
+    if sum(mesh_triangles[node["mesh"]] for node in nodes if "mesh" in node) > 50_000:
+        _fail("too_many_triangles", "visual.model")
     edges = [node.get("children", []) for node in nodes]
     visiting: set[int] = set()
     visited: set[int] = set()
@@ -1125,7 +1140,10 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
         if not directory.exists():
             continue
         try:
-            names = sorted(os.listdir(directory))
+            names = sorted(_list_marker_dir(directory, containment_root))
+        except MascotValidationError as exc:
+            errors.append({"file": dirname, "code": exc.code, "field": exc.field})
+            continue
         except OSError:
             errors.append({"file": dirname, "code": "unreadable_directory", "field": dirname})
             continue
@@ -1211,6 +1229,28 @@ def _safe_read_marker_dir(directory: Path, root: Path) -> None:
         return
     if not stat.S_ISDIR(info.st_mode) or _is_reparse(info) or root not in directory.parents:
         _fail("unsafe_path", "directory")
+
+
+def _list_marker_dir(directory: Path, root: Path) -> list[str]:
+    """List a catalog folder through descriptors that refuse links, so a swap after the check lists nothing."""
+    if os.listdir not in os.supports_fd or os.open not in os.supports_dir_fd:
+        return os.listdir(directory)  # ponytail: Windows lists by path; its reparse check above is the guard
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(root, flags)
+    try:
+        for component in directory.relative_to(root).parts:
+            try:
+                next_fd = os.open(component, flags, dir_fd=fd)
+            except OSError:
+                _fail("unsafe_path", "directory")
+            os.close(fd)
+            fd = next_fd
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+            _fail("unsafe_path", "directory")
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
 
 
 def _catalog_directories(root: Path) -> list[tuple[str, Path, str, Path]]:

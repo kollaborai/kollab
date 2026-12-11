@@ -135,8 +135,9 @@ Regular files only, no symlinks or reparse points along the path (the library fo
 through opened handles that never wait on a pipe, with size checks on the bytes used. Every glTF activity names a
 clip. PNG posters and textures are read chunk by chunk with checksums through IEND. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
-URIs, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles, nodes, joints,
-clips and keyframes. One invalid entry never hides the valid ones.
+URIs, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
+node that draws a mesh), nodes, joints, clips and keyframes (times read from the binary data, not the declared
+bounds). Strings that cannot be written as UTF-8 make the file invalid. One invalid entry never hides the valid ones.
 
 ### Appearance (#2629)
 `AvatarSpec` gains `{kind: "mascot", id}`. `gems[lookKey]` gains `partsByCharacter` (character ID to slot to item
