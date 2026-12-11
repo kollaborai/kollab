@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import type { EngineApi } from "@/api";
 import { FieldRenderer, serializeDraft, type Draft } from "@/components/panels/FieldRenderer";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { inPhoneApp } from "@/utils/page-route";
@@ -104,6 +105,74 @@ export function pluginInventoryOmissionSummary(entry: Pick<PluginEntry, "omitted
     .filter(([count]) => count > 0)
     .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);
   return details.length ? `Inventory omitted: ${details.join(", ")}.` : null;
+}
+
+type SecretRow = { name: string; saved: boolean };
+
+/** Granted secrets for one plugin: Saved or Not Saved, and a hidden field to save one (#2590). The value never comes back. */
+export function PluginSecrets({ api, id, onSaved }: { api: Pick<EngineApi, "json">; id: string; onSaved: (name: string) => Promise<void> }) {
+  const [rows, setRows] = useState<SecretRow[] | null>(null);
+  const [editing, setEditing] = useState<Record<string, boolean>>({});
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const listed = await api.json<SecretRow[]>(`${pathFor(id)}/secrets`);
+      setRows(Array.isArray(listed) ? listed.filter((row) => typeof row?.name === "string") : []);
+    } catch (caught) {
+      logPluginFailure(id, "settings secrets list failed", caught);
+      setRows([]);
+    }
+  }, [api, id]);
+  useEffect(() => { void load(); }, [load]);
+  if (!rows?.length) return null;
+  const save = async (name: string) => {
+    setBusy(name);
+    setError(null);
+    try {
+      await api.json(`${pathFor(id)}/secrets/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: values[name] ?? "" }),
+      });
+      setValues((current) => ({ ...current, [name]: "" }));
+      setEditing((current) => ({ ...current, [name]: false }));
+      await load();
+      await onSaved(name);
+    } catch (caught) {
+      logPluginFailure(id, "settings secret save failed", caught);
+      setError(`Cannot save ${name}; check that the secret store is open and try again`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div>
+      <h3 className="text-sm font-semibold">Secrets</h3>
+      {rows.map((row) => {
+        const open = !row.saved || editing[row.name];
+        const fieldId = `plugin-secret-${id}-${row.name}`;
+        return (
+          <div key={row.name} className="flex min-w-0 flex-wrap items-center gap-2 py-1 text-sm">
+            <label htmlFor={open ? fieldId : undefined} className="font-mono">{row.name}</label>
+            <span className={cn("font-mono text-xs", row.saved ? "text-muted-foreground" : "text-amber-500")}>{row.saved ? "Saved" : "Not Saved"}</span>
+            {open ? (
+              <form className="flex min-w-0 flex-1 basis-56 gap-1" onSubmit={(event) => { event.preventDefault(); void save(row.name); }}>
+                <Input id={fieldId} type="password" autoComplete="new-password" spellCheck={false} className="h-8 min-w-0 flex-1" placeholder="Paste value"
+                  value={values[row.name] ?? ""} disabled={busy !== null} onChange={(event) => { const value = event.target.value; setValues((current) => ({ ...current, [row.name]: value })); }} />
+                <Button type="submit" size="xs" className="pointer-coarse:min-h-11" disabled={busy !== null || !(values[row.name] ?? "")}>Save</Button>
+              </form>
+            ) : (
+              <Button type="button" variant="outline" size="xs" className="ml-auto pointer-coarse:min-h-11" aria-label={`Replace ${row.name}`} onClick={() => setEditing((current) => ({ ...current, [row.name]: true }))}>Replace</Button>
+            )}
+          </div>
+        );
+      })}
+      <p className="text-muted-foreground text-xs">Kept in Kollab's secret store for this plugin only and never shown again. Saving starts or restarts the processes that receive it.</p>
+      {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
+    </div>
+  );
 }
 
 function ServiceRow({ service, api, id, now, canControl, enabled, disabled, operationBusy, onBusyChange, onError }: {
@@ -324,6 +393,16 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
               <ServiceRow key={service.name} service={service} api={api} id={entry.id} now={now} canControl={services && !operationBusy} enabled={entry.enabled} disabled={busy} operationBusy={operationBusy} onBusyChange={onBusyChange} onError={setError} />
             ))}
           </div>
+        ) : null}
+        {entry.kind === "installed" && !remote ? (
+          <PluginSecrets api={api} id={entry.id} onSaved={async (name) => {
+            for (const service of entry.services) {
+              if (!entry.enabled || !Array.isArray(service.secrets) || !service.secrets.includes(name)) continue;
+              const base = `${pathFor(entry.id)}/services/${encodeURIComponent(service.name)}`;
+              await api.json(`${base}/${service.state === "running" ? "restart" : "start"}`, { method: "POST" }).catch((caught: unknown) => logPluginFailure(entry.id, "settings process start after secret failed", caught));
+            }
+            await refreshPlugins();
+          }} />
         ) : null}
         {usesCount ? (
           <div>

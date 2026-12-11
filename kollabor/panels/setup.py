@@ -249,6 +249,7 @@ async def create_and_activate_profile(
     name: str | None = None,
     command: tuple[str, ...] = (),
     env: dict[str, str] | None = None,
+    api_key_env: str = "",
 ) -> str:
     """Create a user profile for ``provider`` and make it active; returns its name.
 
@@ -285,6 +286,7 @@ async def create_and_activate_profile(
             base_url=base_url or "",
             model=model,
             api_key=api_key or None,
+            api_key_env=api_key_env,
             provider=provider.provider,
             supports_tools=True,
             description=f"Created via Add Provider ({provider.label.strip()})",
