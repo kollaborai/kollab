@@ -207,6 +207,7 @@ export function loadModelChoices(
   options: {
     retry?: boolean;
     profiles?: readonly Pick<Profile, "name" | "provider" | "choices_fingerprint">[];
+    profilesLoaded?: boolean;
     workspace?: string;
   } = {},
 ): Promise<void> {
@@ -218,8 +219,9 @@ export function loadModelChoices(
         `${provider ?? ""}\u0000${choices_fingerprint ?? ""}`,
       ]),
     );
+    const profilesKnown = options.profilesLoaded ?? nextSignatures.size > 0;
     const previousSignatures = store.profileSignatures;
-    if (previousSignatures) {
+    if (profilesKnown && previousSignatures) {
       const changed = new Set([...previousSignatures.keys(), ...nextSignatures.keys()]);
       for (const name of changed) {
         if (previousSignatures.get(name) === nextSignatures.get(name)) changed.delete(name);
@@ -233,9 +235,7 @@ export function loadModelChoices(
         });
       }
     }
-    // An empty list is ambiguous until the initial profile request settles. Treat it as unknown so a list
-    // arriving while the first choices request runs cannot invalidate every row in that answer.
-    store.profileSignatures = nextSignatures.size ? nextSignatures : null;
+    store.profileSignatures = profilesKnown ? nextSignatures : null;
   }
   if (options.retry) store.retryNext = true;
   if (store.running) return store.running;

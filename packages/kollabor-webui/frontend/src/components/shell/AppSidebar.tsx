@@ -284,7 +284,7 @@ export function AppSidebar({
   const profilesKey = profileChoicesKey(profiles);
   useEffect(() => {
     if (!profilesLoaded) return;
-    void loadModelChoices(api, { profiles });
+    void loadModelChoices(api, { profiles, profilesLoaded });
   }, [api, profilesKey, profilesLoaded]);
   // Every live agent on this computer is a session row (the engine lists them); these are the other computers'.
   // The #158 tree: NETWORKS > DEVICES > WORKSPACES > AGENTS across every network
