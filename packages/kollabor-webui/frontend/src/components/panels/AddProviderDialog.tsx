@@ -37,6 +37,11 @@ const CHOICES: ProviderChoice[] = [
   { id: "azure", label: "Azure OpenAI", subtitle: "Your Azure deployment", kind: "key", provider: "azure_openai", connectionDescription: "Direct Connection · Kollab runs the model on its own engine." },
   { id: "custom", label: "Custom Endpoint", subtitle: "OpenAI or Anthropic format", kind: "custom", provider: "custom", connectionDescription: "Custom Endpoint · Any server that speaks the OpenAI or Anthropic API." },
 ];
+// The setup panel owns the ChatGPT sign-in: its finish action stores the tokens and saves
+// them under this profile name, the one token refresh looks up (#2651).
+const CHATGPT_SETUP_PROVIDER = "OpenAI (sign in with ChatGPT)";
+const CHATGPT_PROFILE = "openai-oauth";
+
 export const DEFAULTS: Record<string, string> = {
   "claude-code": "Claude Code", codex: "Codex", acp: "Local ACP Command", anthropic: "Anthropic API",
   openai: "OpenAI API", openai_responses: "ChatGPT", openrouter: "OpenRouter", gemini: "Gemini API",
@@ -182,7 +187,6 @@ export function AddProviderDialog({
         const context = (result.panel?.context ?? {}) as Record<string, unknown>;
         setOauthContext(context);
         setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
-        if (context.oauth_status === "signed_in") setStatus("Signed In");
       }).catch((reason: unknown) => setError(errorText(reason)));
     }, 1500);
     return () => window.clearTimeout(timer);
@@ -211,7 +215,7 @@ export function AddProviderDialog({
     setBusy(true); setError("");
     try {
       const result = await api.panelAction("", "setup", "oauth_start", {
-        values: { provider: "OpenAI (sign in with ChatGPT)" }, step: "oauth_sign_in",
+        values: { provider: CHATGPT_SETUP_PROVIDER }, step: "oauth_sign_in",
       });
       const context = (result.panel?.context ?? {}) as Record<string, unknown>;
       setOauthContext(context);
@@ -263,6 +267,12 @@ export function AddProviderDialog({
           ...(choice.kind === "harness" ? { command: commandParts, ...(environmentChanged ? { env: environmentValues, env_remove: environmentRemoved } : {}) } : {}),
         };
         await api.updateProfile(profile.name, update);
+      } else if (choice.kind === "signin") {
+        const finished = await api.panelAction("", "setup", "finish", {
+          values: { provider: CHATGPT_SETUP_PROVIDER }, oauth_flow_id: flowId,
+        });
+        if (!finished.ok) { setError(finished.message || "ChatGPT could not be added."); return null; }
+        saved = CHATGPT_PROFILE;
       } else {
         if ((choice.kind === "key" || choice.kind === "custom") && !String(body.model ?? "").trim()) {
           setError("Enter a model name, or check the connection to find models.");
@@ -387,7 +397,7 @@ export function AddProviderDialog({
             <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input ref={commandInputRef} id="provider-command" aria-label="Command" aria-invalid={Boolean(commandError)} className="pointer-coarse:min-h-11" value={command} onChange={(event) => { setCommand(event.target.value); setCommandError(""); }} />{commandError ? <p role="alert" className="text-sm text-destructive">{commandError}</p> : null}</div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" disabled={command.trim() === "••••••••"} className="pointer-coarse:min-h-11" value={args} onChange={(event) => setArgs(event.target.value)} placeholder="None" /></div></div>
             {profile?.provider === "acp" ? <p className="text-xs text-muted-foreground">Saved command and arguments stay private. Leave Command unchanged to keep them. Replace the command and all arguments to change them.</p> : null}
             <div className="w-full space-y-2"><Label>Environment Variables</Label>{environmentRows.map((row, index) => <div key={`${row.name}-${index}`} data-environment-row className="grid w-full grid-cols-1 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">{row.saved ? <><span data-environment-name className="min-w-0 break-all text-sm [overflow-wrap:anywhere] select-text">{row.name}</span><input type="hidden" aria-label={`Environment name ${index + 1}`} value={row.name} readOnly /></> : <Input aria-label={`Environment name ${index + 1}`} className="pointer-coarse:min-h-11" value={row.name} placeholder="Name" onChange={(event) => setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, name: event.target.value } : item))} />}<div className="flex min-w-0 items-center gap-2 sm:contents"><Input aria-label={`Environment value ${index + 1}`} className="min-w-0 flex-1 pointer-coarse:min-h-11" type="password" autoComplete="new-password" value={row.value} placeholder={row.saved ? "••••••••" : "Value"} onChange={(event) => { setEnvironmentChanged(true); setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, value: event.target.value } : item)); }} /><Button type="button" variant="ghost" size="sm" aria-label={`Remove environment variable ${index + 1}`} onClick={() => { setEnvironmentChanged(true); if (row.saved) setEnvironmentRemoved((removed) => [...removed, row.name]); setEnvironmentRows((rows) => rows.filter((_, rowIndex) => rowIndex !== index)); }}>Remove</Button></div></div>)}<Button type="button" variant="secondary" size="sm" onClick={() => { setEnvironmentChanged(true); setEnvironmentRows((rows) => [...rows, { name: "", value: "" }]); }}>Add Variable</Button><p className="text-xs text-muted-foreground">Leave blank to keep the saved values. Values stay on this computer and are never shown again after saving.</p></div>
-          </> : choice.kind === "signin" ? <div className="max-w-[520px] rounded-lg bg-muted/50 p-4"><p className="mb-3 text-sm">Sign in with the ChatGPT account whose plan you want Kollab to use. A browser tab opens; come back here when it says you are done.</p><Button className="pointer-coarse:min-h-11" onClick={() => void startSignIn()} disabled={busy || Boolean(flowId)}>{flowId ? "Waiting for Sign-In" : "Sign In With ChatGPT"}</Button>{oauthContext.user_code ? <p className="mt-2 font-mono text-sm">{String(oauthContext.user_code)}</p> : null}{status ? <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p> : null}{typeof oauthContext.verification_url === "string" ? <a className="block text-sm underline" href={oauthContext.verification_url} target="_blank" rel="noreferrer">Open Sign-In Page</a> : null}</div> : <>
+          </> : choice.kind === "signin" ? <div className="max-w-[520px] rounded-lg bg-muted/50 p-4"><p className="mb-3 text-sm">Sign in with the ChatGPT account whose plan you want Kollab to use. A browser tab opens; come back here when it says you are done.</p><Button className="pointer-coarse:min-h-11" onClick={() => void startSignIn()} disabled={busy || Boolean(flowId)}>{flowId ? (oauthContext.oauth_status === "signed_in" ? "Signed In" : "Waiting for Sign-In") : "Sign In With ChatGPT"}</Button>{oauthContext.user_code ? <p className="mt-2 font-mono text-sm">{String(oauthContext.user_code)}</p> : null}{status ? <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p> : null}{typeof oauthContext.verification_url === "string" ? <a className="block text-sm underline" href={oauthContext.verification_url} target="_blank" rel="noreferrer">Open Sign-In Page</a> : null}</div> : <>
           {choice.kind === "custom" ? <div className="w-full space-y-1"><Label>API Format</Label><div role="group" aria-label="API Format" className="flex gap-4">{(["openai", "anthropic"] as const).map((format) => <button type="button" aria-pressed={apiFormat === format} key={format} onClick={() => setApiFormat(format)} className={`min-h-11 px-2 text-sm pointer-coarse:min-w-11 ${apiFormat === format ? "border-b-2 border-highlight" : "text-muted-foreground"}`}>{format === "openai" ? "OpenAI Format" : "Anthropic Format"}</button>)}</div><p className="text-xs text-muted-foreground">{apiFormat === "openai" ? "OpenAI Format covers LM Studio, Ollama, vLLM and most local servers." : "Anthropic Format works with Anthropic-compatible APIs."}</p></div> : null}
             {choice.kind === "custom" ? <>
               <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-base-url">Base URL</Label><Input id="provider-base-url" aria-label="Base URL" className="pointer-coarse:min-h-11" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://..." /></div>
@@ -414,7 +424,7 @@ export function AddProviderDialog({
       </div>
       <DialogFooter className="shrink-0 flex-col-reverse items-stretch justify-between gap-2 border-t bg-muted/30 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
-        <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
+        <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" && choice.kind !== "signin" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && choice.kind !== "harness" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
           {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>
