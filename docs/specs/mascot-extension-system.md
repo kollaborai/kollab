@@ -47,7 +47,7 @@ Priority score = 5 x 3 x 2 / (5 + 1) = 5.
 Loading: catalog tiles show their poster; the preview shows the poster until the model is ready. Empty: with
 nothing installed, the Installed row is omitted and Get More stays. Failure: a package that fails validation is
 listed under Installed as "<file> couldn't load: <reason>"; a saved pick that is no longer installed shows
-"<name> isn't installed on this engine, so <agent> shows its roster look. Pick another avatar below, or use Get
+"<name> isn't installed on this computer, so <agent> shows its roster look. Pick another avatar below, or use Get
 More to reinstall it."
 
 Remote budget over PhoneLink: one catalog request (`GET /agents/mascots`, a few KiB of JSON) when Appearance

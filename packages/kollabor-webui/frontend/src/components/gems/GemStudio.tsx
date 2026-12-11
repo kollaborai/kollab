@@ -202,9 +202,8 @@ function StudioBody({
   const where = focus?.where;
   const key = useLookKey(current?.name, where);
   const target: GemLook = (key && draft.gems?.[key]) || {};
-  // What it shows now: the user's pick over the roster's. Eyes and hat dress a gem only.
+  // Eyes and hat dress a gem only (dressGem, below).
   const rosterAvatar = pinned?.avatar;
-  const dressGem = isGemAvatar(target.avatar ?? rosterAvatar);
   // Installed characters (#2631): the engine's catalog, read again each time Appearance opens.
   const catalog = useMascotCatalog();
   const refreshCatalog = catalog?.refresh;
@@ -221,6 +220,8 @@ function StudioBody({
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
   // A picked character that is not installed: the agent falls back to its roster look, and the Avatar tab says so.
   const missingCharacter = target.avatar?.kind === "mascot" && !character ? missingName(target.avatar.id) : null;
+  // What it shows now: the user's pick over the roster's; a pick that is not installed shows the roster's.
+  const dressGem = isGemAvatar(missingCharacter ? rosterAvatar : (target.avatar ?? rosterAvatar));
   // Without the gem's activity row and Random Look the stage would shrink; it keeps the gem's height.
   const stageRef = useRef<HTMLElement>(null);
   const [stageHeight, setStageHeight] = useState<number>();
@@ -401,7 +402,7 @@ function StudioBody({
                 </TabsList>
 
                 {focus && current ? (
-                  <TabsContent value="avatar" className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+                  <TabsContent value="avatar" className="p-3 pb-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pb-3">
                     <AvatarPanel
                       agent={current}
                       where={where}
@@ -1074,10 +1075,8 @@ function PosterTile({ entry, load }: { entry: Record<string, unknown>; load?: (e
     };
   }, [entry, load]);
   return (
-    <span className="flex size-11 items-center justify-center">
-      <span className="bg-muted size-[2.2rem] overflow-hidden rounded-[0.484rem]">
-        {url ? <img src={url} alt="" draggable={false} className="size-full object-contain" /> : null}
-      </span>
+    <span className="flex size-11 items-center justify-center overflow-hidden">
+      {url ? <img src={url} alt="" draggable={false} className="size-11 object-contain" /> : null}
     </span>
   );
 }
@@ -1106,7 +1105,7 @@ function AvatarPanel({
   snapshot?: MascotCatalogSnapshot | null;
   /** The installed character this agent shows as now. */
   character?: string | null;
-  /** A picked character this engine does not have. */
+  /** A picked character this computer does not have. */
   missing?: string | null;
   loadPoster?: (entry: Record<string, unknown>) => Promise<Blob>;
   onCharacter?: (id: string) => void;
@@ -1155,7 +1154,7 @@ function AvatarPanel({
         <p role="status" className="flex items-start gap-1.5 text-xs">
           <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
           <span>
-            {missing} isn't installed on this engine, so {agentName(agent.name, agent.display_name)} shows its roster look. Pick
+            {missing} isn't installed on this computer, so {agentName(agent.name, agent.display_name)} shows its roster look. Pick
             another avatar below{appsOpen ? ", or use Get More to reinstall it" : ""}.
           </span>
         </p>
@@ -1201,7 +1200,7 @@ function AvatarPanel({
           {characters.length || snapshot.errors.length ? (
             <HoverHelp
               className="text-muted-foreground text-[0.6875rem] font-medium"
-              text="Characters installed on this engine. Every browser on this engine sees the same set."
+              text="Characters installed on this computer. Every browser connected to it sees the same set."
             >
               <span>Installed</span>
             </HoverHelp>
