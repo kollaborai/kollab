@@ -21,6 +21,16 @@ ROLES = [
     ),
     ("transaction-coordinator", "Transaction Coordinator", "Real Estate", "Contracts Specialist"),
     ("property-manager", "Property Manager", "Real Estate", "Dispute Resolution Specialist"),
+    ("estimator", "Estimator", "Home & Field Services", "Scheduler & Dispatcher"),
+    ("scheduler-dispatcher", "Scheduler & Dispatcher", "Home & Field Services", "Accountant"),
+    ("small-business-advisor", "Small Business Advisor", "Small Business", "Financial Analyst"),
+    ("reputation-manager", "Reputation Manager", "Small Business", "Dispute Resolution Specialist"),
+    (
+        "website-local-seo-manager",
+        "Website & Local SEO Manager",
+        "Small Business",
+        "Reputation Manager",
+    ),
 ]
 
 
