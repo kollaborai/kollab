@@ -260,6 +260,12 @@ async function main() {
           true,
           `no horizontal overflow at ${width}px ${theme}`,
         );
+        if (width === 390) {
+          // On a phone the agent type sits under the member's name, before the Profile label and select.
+          const top = async (locator) => (await locator.boundingBox()).y;
+          const carolType = carolProfile.locator("xpath=..").getByText("Coder", { exact: true });
+          assert.ok(await top(carolType) < await top(carolProfile), `Carol's agent type comes before her Profile at ${width}px`);
+        }
         if (width !== 390) {
           // Member cells follow the column headers: Agent Type, Profile, then Folder, and the Profile fits.
           const left = async (locator) => (await locator.boundingBox()).x;
