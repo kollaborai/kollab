@@ -476,6 +476,12 @@ async def create_session(body: CreateSessionRequest, request: Request):
         # folder-scoped read GET /profiles uses; the engine's own folder only
         # when none was named (#972).
         pm = ProfileManager(local_folder=Path(workspace)) if workspace else ProfileManager()
+        if not effective_profile:
+            # No profile from the caller or the agent: the Profile marked
+            # Default in Settings > Providers, else the active connection.
+            selected_loadout = _default_job_loadout(pm)
+            if selected_loadout is not None:
+                effective_profile = selected_loadout.provider_profile
         effective_profile = effective_profile or pm.active_profile_name
         profile = pm.get_profile(effective_profile)
         if profile is None:
@@ -1237,6 +1243,19 @@ def _live_model(snapshot: Any, fallback: Optional[str] = None) -> Optional[str]:
     if getattr(snapshot, "provider", "") == "acp":
         return model
     return model or fallback
+
+
+def _default_job_loadout(pm: Any) -> Any:
+    """The Default job's Profile record, or None when unset or unresolvable."""
+    try:
+        from kollabor_ai.jobs import resolve
+
+        from .loadouts import _get_config
+
+        return resolve(_get_config(), pm, "default")
+    except Exception as exc:
+        logger.warning("Could not read the Default job Profile: %s", exc)
+        return None
 
 
 async def apply_profile_loadout(session: Any, loadout: Any) -> None:
