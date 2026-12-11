@@ -4,8 +4,6 @@ import { test } from "vitest";
 import { EngineApi } from "../src/api.ts";
 
 const sheet = readFileSync(new URL("../src/components/agents/TeamLaunchSheet.tsx", import.meta.url), "utf8");
-const sidebar = readFileSync(new URL("../src/components/shell/AppSidebar.tsx", import.meta.url), "utf8");
-const modelPicker = readFileSync(new URL("../src/components/shell/ModelPicker.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("../src/api.ts", import.meta.url), "utf8");
 
 test("team launch Profile options come from loadouts and preserve saved values", () => {
@@ -13,11 +11,6 @@ test("team launch Profile options come from loadouts and preserve saved values",
   assert.match(sheet, /entry\.name/);
   assert.match(sheet, /selectedMemberProfile\s*&&\s*!loadouts\.some\(\(entry\)\s*=>\s*entry\.name\s*===\s*selectedMemberProfile\)/);
   assert.match(sheet, /seat\.profile\s*\|\|\s*persona\.profile/);
-});
-
-test("single-agent launch Profile options come from loadouts", () => {
-  assert.match(sidebar, /loadouts/);
-  assert.match(modelPicker, /loadouts\.map\(/);
 });
 
 test("team rows show saved Profiles with an override for every member", () => {

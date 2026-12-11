@@ -1,7 +1,7 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { BookFilled, ArrowDownFilled, EyeFilled, EyeSlashFilled, CategoryFilled, MagicStarFilled, BrushFilled, AddFilled, Setting2Filled, PeopleFilled, UserAddFilled } from "@aliimam/icons";
-import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, Loadout, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
+import type { EngineApi, AgentBundleEntry, AgentNetwork, AgentPoolEntry, LiveAgent, ModelChoice, OfflineAgent, Profile, Session } from "@/api";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { loadModelChoices, profileChoicesKey } from "@/components/shell/model-choices";
 import { AgentPicker, choiceLabel } from "@/components/agents/AgentPicker";
@@ -143,7 +143,6 @@ export function AppSidebar({
   sessions,
   profiles,
   api,
-  loadouts,
   agents,
   liveAgents,
   launchChoices,
@@ -191,7 +190,6 @@ export function AppSidebar({
 }: ComponentProps<typeof Sidebar> & {
   sessions: Session[];
   profiles: Profile[];
-  loadouts: Loadout[];
   /** For the workspace picker's folder lists. */
   api: EngineApi;
   agents: AgentPoolEntry[];
@@ -610,7 +608,6 @@ export function AppSidebar({
                   id="new-session-model"
                   api={api}
                   profiles={profiles}
-                  loadouts={loadouts}
                   value={{ profile: selectedProfile, model: selectedModel, effort: selectedEffort }}
                   onPick={onModelPick}
                   disabled={!profiles.length}

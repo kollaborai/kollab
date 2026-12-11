@@ -1629,7 +1629,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
-          loadouts={loadouts}
           api={api}
           agents={agents}
           liveAgents={liveAgents}

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { ArrowDownFilled, SearchNormal1Filled, Star1Filled, TickCircleFilled } from "@aliimam/icons";
-import type { EngineApi, Loadout, ModelChoice, Profile } from "@/api";
+import type { EngineApi, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { marks } from "@/components/shell/CliBadge";
@@ -61,7 +61,6 @@ export function ModelPicker({
   id,
   api,
   profiles,
-  loadouts = [],
   value,
   onPick,
   disabled,
@@ -75,7 +74,6 @@ export function ModelPicker({
   api: EngineApi;
   /** Shown until the engine's list arrives, or when it can't send one. */
   profiles: readonly Profile[];
-  loadouts?: readonly Loadout[];
   value: Pick<ModelChoice, "profile" | "model" | "effort">;
   onPick: (choice: ModelChoice) => void;
   disabled?: boolean;
@@ -113,24 +111,18 @@ export function ModelPicker({
     search.current?.focus();
   };
 
-  const choices = useMemo<ModelChoice[]>(() => {
-    const current = loaded
-      ? rowsForProfiles(loaded, profiles)
-      : profiles.map((profile) => ({
+  const choices = useMemo<ModelChoice[]>(
+    () =>
+      loaded
+        ? rowsForProfiles(loaded, profiles)
+        : profiles.map((profile) => ({
             profile: profile.name,
             provider: profile.provider || "",
             model: profile.provider === "acp" ? "" : profile.model || "",
             effort: "",
-          }));
-    const known = new Set(current.map(keyOf));
-    const loadoutChoices = loadouts.map((loadout): ModelChoice => ({
-        profile: loadout.name,
-        provider: profiles.find((profile) => profile.name === loadout.provider_profile)?.provider || "",
-        model: loadout.model,
-        effort: loadout.effort,
-      }));
-    return [...current, ...loadoutChoices.filter((choice) => !known.has(keyOf(choice)))];
-  }, [loaded, profiles, loadouts]);
+          })),
+    [loaded, profiles],
+  );
   // One rail entry per profile, in list order.
   const railProfiles = useMemo(() => {
     const seen = new Map<string, string>();
