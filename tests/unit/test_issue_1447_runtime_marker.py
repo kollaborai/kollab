@@ -1,5 +1,8 @@
 """An inherited preparation marker cannot authorize dev isolation (#1447)."""
 
+import os
+from unittest.mock import patch
+
 from kollabor_config import config_utils
 
 
@@ -24,6 +27,7 @@ def test_inherited_marker_does_not_authorize_stable_provider_credentials(
     monkeypatch.setenv("OPENAI_API_KEY", "stable-key")
     monkeypatch.delenv("KOLLAB_DEV_OPENAI_API_KEY", raising=False)
 
-    config_utils.prepare_runtime_environment()
+    with patch.dict(os.environ):
+        config_utils.prepare_runtime_environment()
 
-    assert config_utils.get_provider_env_value("OPENAI_API_KEY") is None
+        assert config_utils.get_provider_env_value("OPENAI_API_KEY") is None
