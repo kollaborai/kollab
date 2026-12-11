@@ -667,6 +667,10 @@ class RelayState:
             client.source_ip, AddressRateBucket()
         )
         address_bucket.connections += 1
+        address_bucket.tokens = min(
+            TOKEN_BUCKET_BURST * address_bucket.connections,
+            address_bucket.tokens + TOKEN_BUCKET_BURST,
+        )
         return None
 
     async def register(
@@ -704,6 +708,11 @@ class RelayState:
                 address_bucket.connections -= 1
                 if address_bucket.connections <= 0:
                     self.address_rate_buckets.pop(client.source_ip, None)
+                else:
+                    address_bucket.tokens = min(
+                        address_bucket.tokens,
+                        TOKEN_BUCKET_BURST * address_bucket.connections,
+                    )
         room_hash, key = client.room_hash, client.key
         if room_hash is not None and key is not None:
             room = self.rooms.get(room_hash)
@@ -1695,9 +1704,11 @@ def _consume_rate_token(
         return False
 
     address_elapsed = max(0.0, now - address_bucket.last_refill)
+    address_capacity = max(1, address_bucket.connections)
     address_bucket.tokens = min(
-        TOKEN_BUCKET_BURST,
-        address_bucket.tokens + address_elapsed * TOKEN_BUCKET_RATE,
+        TOKEN_BUCKET_BURST * address_capacity,
+        address_bucket.tokens
+        + address_elapsed * TOKEN_BUCKET_RATE * address_capacity,
     )
     address_bucket.byte_tokens = min(
         BYTE_BUCKET_BURST,
