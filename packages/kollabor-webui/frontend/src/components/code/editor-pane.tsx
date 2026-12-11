@@ -9,6 +9,7 @@ import type { editor } from "monaco-editor";
 import { Button } from "@/components/ui/button";
 import { EmptyEditorState } from "./empty-editor-state";
 import { saveWorkspaceFile } from "@/components/code/file-save";
+import { openWorkspaceFile } from "@/components/code/open-file";
 import { isDiffTab, isDirty, setBufferSaveNotice, usePane, useEditorStore } from "@/components/code/editor-store";
 import { getFileAccentColor } from "./file-tree";
 import { StatusBar } from "./status-bar";
@@ -146,6 +147,22 @@ function errorMessageOf(payload: unknown, fallback: string): string {
     }
   }
   return fallback;
+}
+
+function markdownTargetPath(href: string | undefined, filePath: string, rootPath: string): string | null {
+  if (!href || href.startsWith("#")) return null;
+  try {
+    const target = new URL(href, `file://${filePath}`);
+    if (target.protocol !== "file:" || target.host) return null;
+    const path = decodeURIComponent(target.pathname);
+    if (path === decodeURIComponent(new URL(`file://${filePath}`).pathname)) return null;
+    const root = rootPath.replace(/\/+$/, "") || "/";
+    const isInWorkspace = root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`);
+    if (!isInWorkspace || !/\.mdx?$/i.test(path)) return null;
+    return path;
+  } catch {
+    return null;
+  }
 }
 
 interface EditorPaneProps {
@@ -336,7 +353,27 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
         {showMarkdownPreview ? (
           <div className="h-full overflow-y-auto">
             <div className="mx-auto max-w-3xl px-8 py-8 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere] [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:break-word] [&_a]:text-highlight [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_pre]:my-3 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:bg-muted [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-5">
-              <Markdown remarkPlugins={[remarkGfm]}>{file.content}</Markdown>
+              <Markdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  a: ({ href, children, ...props }) => (
+                    <a
+                      href={href}
+                      {...props}
+                      onClick={(event) => {
+                        const path = markdownTargetPath(href, file.path, rootPath);
+                        if (!path) return;
+                        event.preventDefault();
+                        void openWorkspaceFile(rootPath, path, { pin: true });
+                      }}
+                    >
+                      {children}
+                    </a>
+                  ),
+                }}
+              >
+                {file.content}
+              </Markdown>
             </div>
           </div>
         ) : (

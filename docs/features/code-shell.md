@@ -2,7 +2,7 @@
 
 The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat. An attached remote session gets its workspace from the remote daemon. While that fact is being read, the panel explains that Code Editor, Git and Terminal are unavailable; they appear after the remote daemon reports its working directory.
 
-- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search.
+- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search. Markdown preview links to workspace `.md` and `.mdx` files open those files in the editor.
 - **Git**: status, stage, commit, branches, stash, log, diff. It sits beside the same editor panes.
 - **Terminal**: a real shell in the session's folder.
 - **Gallery**: the images sent to this agent and the tool outputs its work spilled to disk. See below.
