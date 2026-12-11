@@ -54,6 +54,13 @@ describe("harness sign-in status on Providers rows (#2342)", () => {
     expect(row("Anthropic API").textContent).not.toMatch(/Signed In/);
   });
 
+  it("shows the selected harness's status in its detail too", async () => {
+    await render();
+    expect(host.textContent).toContain("Harness · Signed In · Agent app started over ACP");
+    await act(async () => row("Gemini").click());
+    expect(host.textContent).toContain("Harness · Agent app started over ACP");
+  });
+
   it("reloads the list after Check Connection so the row shows the new status", async () => {
     await render();
     await act(async () => row("Gemini").click());
