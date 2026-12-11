@@ -59,7 +59,7 @@ describe("settings pages match the design files, round 3 (#2038)", () => {
 
     const emptyState = [...host.querySelectorAll("p")].find((node) => node.textContent === "No plugins yet.");
     expect(emptyState?.className).toContain("rounded-xl");
-    expect(emptyState?.className).toContain("bg-white/[0.035]");
+    expect(emptyState?.className).toContain("bg-foreground/[0.035]");
 
     const add = [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Add Plugin");
     expect(add?.dataset.variant).toBe("ghost");
@@ -86,6 +86,6 @@ describe("settings pages match the design files, round 3 (#2038)", () => {
 
     const emptyState = [...host.querySelectorAll("p")].find((node) => node.textContent === "No scheduled jobs");
     expect(emptyState?.parentElement?.className).not.toContain("border");
-    expect(emptyState?.parentElement?.className).toContain("bg-white/[0.035]");
+    expect(emptyState?.parentElement?.className).toContain("bg-foreground/[0.035]");
   });
 });

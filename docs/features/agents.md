@@ -227,7 +227,8 @@ In the Web UI, choose a team in Agents > Teams and open Configure & Launch to
 set the workspace, profile, members, lead, and mission. The sheet previews the
 effective reporting tree and saves choices per team and workspace folder. New
 Session > Launch a Team opens the same sheet with the current workspace and
-profile prefilled.
+profile prefilled. In the effective reporting tree, long member names and roles
+wrap to remain readable on phone-sized screens.
 
 ### system_prompt.md
 
@@ -312,8 +313,8 @@ an encoded form of the project path. Kollab keeps these directories safe:
   (gated by `kollabor.projects.sweep_boot_enabled`, on by default; set it to
   `false` to turn the boot sweep off). Boot never purges the trash: a
   `kollab --cleanup-projects --execute` run purges quarantined content older
-  than `kollabor.projects.retention_days` (default 14), and only if no project
-  with that path has reappeared.
+  than `kollabor.projects.retention_days` (default 14), after rechecking that no
+  project with that path has reappeared since the plan was built.
 - **Manual sweep**: `kollab --cleanup-projects` prints the plan and changes
   nothing. Add `--execute` to apply it; `--retention-days N` overrides
   retention for that run.
@@ -327,6 +328,10 @@ General-purpose coding assistant with standard capabilities. Other bundled perso
 ## Creating Custom Agents
 
 ### 1. Create Agent Directory
+
+Agent names are single directory names. Do not include `/`, `\`, `.` or `..` as
+names; agent creation rejects path separators and the special `.` and `..` names
+so files stay inside `.kollab/agents/`.
 
 ```bash
 mkdir -p .kollab/agents/my-agent
@@ -376,6 +381,9 @@ but does not stop that daemon. This persistence applies only to sessions created
 through the Web UI; terminal/CLI-launched agents keep their existing lifecycle.
 The Web UI restart handover request flushes current metadata when available, but
 crash recovery does not depend on the request.
+If a live assistant stream disconnects while an event is being delivered, its
+handover keeps that event in order so the stream can resume after reconnecting.
+
 After a short-lived socket connection, the engine retries with bounded backoff
 and jitter; a connection that stays healthy for five seconds resets the delay.
 Each attach attempt owns its socket until setup succeeds. Failed attempts and

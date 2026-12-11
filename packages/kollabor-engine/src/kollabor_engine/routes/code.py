@@ -123,7 +123,7 @@ def _is_outdated(exc: BaseException) -> bool:
 
 async def _run(session_id: str, op: str, params: dict[str, Any]) -> JSONResponse:
     """Ask the session's daemon to run ``op`` and pass its answer on unchanged."""
-    session = _live_session(session_id)
+    session = await asyncio.to_thread(_live_session, session_id)
     if isinstance(session, JSONResponse):
         return session
     try:
@@ -447,7 +447,7 @@ def _terminal_closed(
 
 async def _detach_terminal_link(link: str, session_id: str) -> None:
     session = get_session_registry().get(session_id)
-    if session is not None and session.alive:
+    if session is not None and await asyncio.to_thread(lambda: session.alive):
         with contextlib.suppress(Exception):
             await asyncio.wait_for(_ask(session, "terminal.detach", {"link": link}), timeout=5.0)
     if session is not None:
@@ -526,7 +526,7 @@ def _link_session(request: Request, link: str, session_id: str) -> bool:
 
 @router.post("/terminal/links")
 async def terminal_link_open(session_id: str, request: Request) -> JSONResponse:
-    session = _live_session(session_id)
+    session = await asyncio.to_thread(_live_session, session_id)
     if isinstance(session, JSONResponse):
         return session
     await _reap_terminal_links(request)
@@ -543,7 +543,7 @@ async def terminal_link_open(session_id: str, request: Request) -> JSONResponse:
 
 @router.post("/terminal/links/{link}/messages")
 async def terminal_link_messages(session_id: str, link: str, request: Request) -> JSONResponse:
-    session = _live_session(session_id)
+    session = await asyncio.to_thread(_live_session, session_id)
     if isinstance(session, JSONResponse):
         return session
     await _reap_terminal_links(request)
@@ -574,7 +574,7 @@ async def terminal_link_messages(session_id: str, link: str, request: Request) -
 
 @router.post("/terminal/links/{link}/poll")
 async def terminal_link_poll(session_id: str, link: str, request: Request) -> JSONResponse:
-    session = _live_session(session_id)
+    session = await asyncio.to_thread(_live_session, session_id)
     if isinstance(session, JSONResponse):
         return session
     await _reap_terminal_links(request)
@@ -625,7 +625,7 @@ async def terminal_link_poll(session_id: str, link: str, request: Request) -> JS
 
 @router.delete("/terminal/links/{link}")
 async def terminal_link_close(session_id: str, link: str, request: Request) -> JSONResponse:
-    session = _live_session(session_id)
+    session = await asyncio.to_thread(_live_session, session_id)
     if isinstance(session, JSONResponse):
         return session
     await _reap_terminal_links(request)
@@ -664,7 +664,7 @@ async def code_terminal_ws(ws: WebSocket, session_id: str) -> None:
         await ws.close(code=CLOSE_UNAUTHORIZED)
         return
     session = get_session_registry().get(session_id)
-    if session is None or not session.alive:
+    if session is None or not await asyncio.to_thread(lambda: session.alive):
         with contextlib.suppress(WebSocketDisconnect, RuntimeError):
             await ws.send_json({"type": "error", "message": "That session is not running."})
         await ws.close(code=CLOSE_NO_SESSION)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -97,11 +98,11 @@ def _request_data(body: Any) -> dict[str, Any]:
 
 @router.get("")
 async def list_agent_types(workspace: str | None = Query(None)) -> dict[str, Any]:
-    selected_workspace = _workspace(workspace)
-    store = _store()
+    selected_workspace = await asyncio.to_thread(_workspace, workspace)
+    store = await asyncio.to_thread(_store)
     try:
-        types = store.list()
-        counts = _effective_type_counts(selected_workspace)
+        types = await asyncio.to_thread(store.list)
+        counts = await asyncio.to_thread(_effective_type_counts, selected_workspace)
     except HTTPException:
         raise
     except Exception as exc:
@@ -120,14 +121,14 @@ async def create_agent_type(body: Any = Body(...)) -> dict[str, Any]:
     name, description = body.get("name"), body.get("description", "")
     if not isinstance(name, str) or not name.strip() or not isinstance(description, str):
         raise HTTPException(status_code=400, detail="name and description must be strings")
-    store = _store()
+    store = await asyncio.to_thread(_store)
     source: dict[str, Any] | None = None
     if "copy_from" in body:
         copy_from = body["copy_from"]
         if not isinstance(copy_from, str) or not AgentTypeStore.valid_identifier(copy_from):
             raise HTTPException(status_code=400, detail="Invalid copy_from slug")
         try:
-            source = store.get(copy_from)
+            source = await asyncio.to_thread(store.get, copy_from)
         except Exception as exc:
             raise _http_error(exc) from exc
     fields = {
@@ -144,17 +145,20 @@ async def create_agent_type(body: Any = Body(...)) -> dict[str, Any]:
         key: fields.get(key, base[key]) for key in ("section_order", "enabled_sections", "tools", "skills", "sections")
     }
     try:
-        return store.create(name=name, description=description, **data)
+        return await asyncio.to_thread(
+            store.create, name=name, description=description, **data
+        )
     except Exception as exc:
         raise _http_error(exc, invalid_status=400) from exc
 
 
 @router.get("/{slug}")
 async def get_agent_type(slug: str, workspace: str | None = Query(None)) -> dict[str, Any]:
-    _workspace(workspace)
+    await asyncio.to_thread(_workspace, workspace)
     _slug_or_400(slug)
     try:
-        return _store().get(slug)
+        store = await asyncio.to_thread(_store)
+        return await asyncio.to_thread(store.get, slug)
     except FileNotFoundError as exc:
         raise _http_error(exc) from exc
     except Exception as exc:
@@ -166,7 +170,8 @@ async def put_agent_type(slug: str, body: Any = Body(...)) -> dict[str, Any]:
     _slug_or_400(slug)
     body = _request_data(body)
     try:
-        return _store().save(slug, body)
+        store = await asyncio.to_thread(_store)
+        return await asyncio.to_thread(store.save, slug, body)
     except Exception as exc:
         raise _http_error(exc) from exc
 
@@ -175,7 +180,8 @@ async def put_agent_type(slug: str, body: Any = Body(...)) -> dict[str, Any]:
 async def list_agent_type_versions(slug: str) -> dict[str, Any]:
     _slug_or_400(slug)
     try:
-        versions = _store().versions(slug)
+        store = await asyncio.to_thread(_store)
+        versions = await asyncio.to_thread(store.versions, slug)
     except Exception as exc:
         raise _http_error(exc) from exc
     return {"versions": versions, "count": len(versions)}
@@ -191,6 +197,7 @@ async def restore_agent_type_version(slug: str, version: str, body: Any = Body(.
     if not isinstance(base_version, int) or isinstance(base_version, bool) or base_version < 1:
         raise HTTPException(status_code=400, detail="base_version must be a positive integer")
     try:
-        return _store().restore(slug, int(version), base_version)
+        store = await asyncio.to_thread(_store)
+        return await asyncio.to_thread(store.restore, slug, int(version), base_version)
     except Exception as exc:
         raise _http_error(exc, invalid_status=500) from exc

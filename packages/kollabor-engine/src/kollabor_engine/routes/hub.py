@@ -36,13 +36,13 @@ def _schedule_mutation_lock() -> asyncio.Lock:
 _bridge = HubBridge()
 
 
-def _resolve_agent(agent_ref: str) -> tuple[Dict[str, Any] | None, str]:
+async def _resolve_agent(agent_ref: str) -> tuple[Dict[str, Any] | None, str]:
     """Resolve either the stable agent id or the human-facing identity."""
-    agent = _bridge.get_agent(agent_ref)
+    agent = await asyncio.to_thread(_bridge.get_agent, agent_ref)
     if agent is not None:
         return agent, agent_ref
 
-    agent = _bridge.get_agent_by_identity(agent_ref)
+    agent = await asyncio.to_thread(_bridge.get_agent_by_identity, agent_ref)
     if agent is None:
         return None, agent_ref
     return agent, str(agent.get("agent_id") or agent_ref)
@@ -60,14 +60,14 @@ async def list_agents(
     refresh: bool = Query(False, description="Bypass cache, re-read presence"),
 ):
     """List all active hub agents from presence files."""
-    agents = _bridge.get_agents(use_cache=not refresh)
+    agents = await asyncio.to_thread(_bridge.get_agents, use_cache=not refresh)
     return {"agents": agents, "count": len(agents)}
 
 
 @router.get("/agents/{agent_id}")
 async def get_agent(agent_id: str, ping: bool = Query(False)):
     """Get details for a single hub agent."""
-    agent, resolved_id = _resolve_agent(agent_id)
+    agent, resolved_id = await _resolve_agent(agent_id)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
@@ -89,7 +89,7 @@ async def get_agent_output(
     cursor: str | None = Query(None),
 ):
     """Fetch recent output; plain/json are explicit browser formats."""
-    agent, resolved_id = _resolve_agent(agent_id)
+    agent, resolved_id = await _resolve_agent(agent_id)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
@@ -132,7 +132,7 @@ async def get_agent_output(
 @router.get("/agents/{agent_id}/status")
 async def get_agent_status(agent_id: str):
     """Fetch current status from an agent via unix socket."""
-    agent, resolved_id = _resolve_agent(agent_id)
+    agent, resolved_id = await _resolve_agent(agent_id)
     if not agent:
         raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
 
@@ -190,7 +190,7 @@ async def hub_feed():
     """
     from ..sse import serialize
 
-    agents = _bridge.get_agents()
+    agents = await asyncio.to_thread(_bridge.get_agents)
 
     # For now, return initial snapshot as SSE event
     event = {
@@ -227,7 +227,7 @@ async def list_cron_jobs(
     action. An agent that does not answer (offline, socket gone) is
     reported separately and never blocks the others.
     """
-    agents = _bridge.get_agents(use_cache=not refresh)
+    agents = await asyncio.to_thread(_bridge.get_agents, use_cache=not refresh)
     jobs: list = []
     responded: list = []
     unavailable: list = []
@@ -350,7 +350,7 @@ def _checked(row: dict) -> dict:
 
 
 async def _save_schedule_rows(rows: list) -> str:
-    agents = _bridge.get_agents(use_cache=False)
+    agents = await asyncio.to_thread(_bridge.get_agents, use_cache=False)
     if not agents:
         from plugins.hub.device_names import parse_handle
         from plugins.hub.schedules import ScheduleRow, ScheduleStore
@@ -364,7 +364,9 @@ async def _save_schedule_rows(rows: list) -> str:
                     "hub agent is live. Start an agent and try again."
                 ),
             )
-        ScheduleStore(_schedules_dir() / "schedules.json").save(clean)
+        await asyncio.to_thread(
+            lambda: ScheduleStore(_schedules_dir() / "schedules.json").save(clean)
+        )
         return "file"
     replies = await asyncio.gather(
         *[
@@ -396,11 +398,12 @@ async def list_schedules():
     """Every row of schedules.json plus its last run record."""
     from plugins.hub.schedules import RunLog
 
-    runs = RunLog(_schedules_dir() / "schedules-runs.jsonl")
-    rows = _load_schedule_rows()
+    schedules_dir = await asyncio.to_thread(_schedules_dir)
+    runs = await asyncio.to_thread(RunLog, schedules_dir / "schedules-runs.jsonl")
+    rows = await asyncio.to_thread(_load_schedule_rows)
     for row in rows:
-        row["last_run"] = runs.last_run(row["id"])
-    return {"schedules": rows, "file": str(_schedules_dir() / "schedules.json")}
+        row["last_run"] = await asyncio.to_thread(runs.last_run, row["id"])
+    return {"schedules": rows, "file": str(schedules_dir / "schedules.json")}
 
 
 @router.post("/schedules")
@@ -428,10 +431,10 @@ async def create_schedule(body: ScheduleFields):
                 "revision": 1,
             }
         )
-        rows = _mutable_schedule_rows()
+        rows = await asyncio.to_thread(_mutable_schedule_rows)
         rows.append(row)
         via = await _save_schedule_rows(rows)
-        _remember_schedule_rows(rows)
+        await asyncio.to_thread(_remember_schedule_rows, rows)
         return {"schedule": row, "via": via}
 
 
@@ -440,7 +443,7 @@ async def update_schedule(schedule_id: str, body: ScheduleFields):
     async with _schedule_mutation_lock():
         import time
 
-        rows = _mutable_schedule_rows()
+        rows = await asyncio.to_thread(_mutable_schedule_rows)
         for i, old in enumerate(rows):
             if old["id"] == schedule_id:
                 row = _checked(
@@ -453,7 +456,7 @@ async def update_schedule(schedule_id: str, body: ScheduleFields):
                 )
                 rows[i] = row
                 via = await _save_schedule_rows(rows)
-                _remember_schedule_rows(rows)
+                await asyncio.to_thread(_remember_schedule_rows, rows)
                 return {"schedule": row, "via": via}
         raise HTTPException(status_code=404, detail=f"No schedule '{schedule_id}'")
 
@@ -461,10 +464,10 @@ async def update_schedule(schedule_id: str, body: ScheduleFields):
 @router.delete("/schedules/{schedule_id}")
 async def delete_schedule(schedule_id: str):
     async with _schedule_mutation_lock():
-        rows = _mutable_schedule_rows()
+        rows = await asyncio.to_thread(_mutable_schedule_rows)
         kept = [row for row in rows if row["id"] != schedule_id]
         if len(kept) == len(rows):
             raise HTTPException(status_code=404, detail=f"No schedule '{schedule_id}'")
         via = await _save_schedule_rows(kept)
-        _remember_schedule_rows(kept)
+        await asyncio.to_thread(_remember_schedule_rows, kept)
         return {"ok": True, "via": via}

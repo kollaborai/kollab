@@ -631,7 +631,8 @@ def get_tool_result_summary(result: Any, tool_data: Optional[Dict] = None) -> st
             return f"Error: {first_line}"
 
         # For other errors, show truncated error message
-        return f"Error: {result.error[:80]}{'...' if len(result.error) > 80 else ''}"
+        error = result.error or ""
+        return f"Error: {error[:80]}{'...' if len(error) > 80 else ''}"
 
 
 # =============================================================================
@@ -685,7 +686,8 @@ def format_tool_output(result: Any) -> List[str]:
         return format_edit_diff(result)
 
     # Default formatting for other outputs
-    output_lines = result.output.strip().split("\n")
+    output = result.output or ""
+    output_lines = output.strip().split("\n") if output else []
     formatted_lines = []
 
     # Show first 20 lines with indentation, each clamped to the terminal
@@ -726,9 +728,10 @@ def format_edit_diff(result: Any) -> List[str]:
     )  # First few line numbers where edit occurred
 
     formatted_lines = []
+    output = result.output or ""
 
     # Show the first line of output (✅ Replaced...)
-    first_line = result.output.split("\n")[0]
+    first_line = output.split("\n")[0]
     formatted_lines.append(f"    {_clamp_display_line(first_line)}")
 
     # Add pretty diff visualization
@@ -775,7 +778,7 @@ def format_edit_diff(result: Any) -> List[str]:
     formatted_lines.append("")
 
     # Add backup info if present
-    output_lines = result.output.split("\n")
+    output_lines = output.split("\n")
     for line in output_lines[1:]:  # Skip first line (already shown)
         if line.strip():
             formatted_lines.append(f"    {_clamp_display_line(line)}")

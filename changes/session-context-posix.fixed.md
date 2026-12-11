@@ -1,1 +1,0 @@
-- Fix session context checks on Linux so missing tools and Kubernetes configuration are reported correctly (#1677).
