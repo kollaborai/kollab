@@ -100,3 +100,41 @@ async def test_post_sessions_unknown_profile_stays_not_found(launch_services):
 
     assert raised.value.status_code == 404
     assert raised.value.detail == "Profile 'missing' not found"
+
+
+class _JobsConfig:
+    def __init__(self, default_use):
+        self.default_use = default_use
+
+    def get(self, key, default=None):
+        if key == "kollabor.llm.jobs":
+            return {"default": {"use": self.default_use, "fallback": ""}}
+        return default
+
+
+@pytest.mark.asyncio
+async def test_post_sessions_without_profile_starts_on_the_default_job_profile(launch_services, monkeypatch):
+    """The Launch sheet's Default sends no profile; the Profile marked Default must apply."""
+    calls, _registry = launch_services
+    from kollabor_engine.routes import loadouts as loadout_routes
+
+    monkeypatch.setattr(loadout_routes, "_get_config", lambda: _JobsConfig("Luna Max"))
+
+    result = await sessions.create_session(sessions.CreateSessionRequest(), _request())
+
+    assert result["profile"] == "provider"
+    assert calls == [("provider", "gpt-test", "high")]
+
+
+@pytest.mark.asyncio
+async def test_post_sessions_without_profile_or_default_job_uses_the_active_connection(launch_services, monkeypatch):
+    calls, _registry = launch_services
+    from kollabor_engine.routes import loadouts as loadout_routes
+
+    monkeypatch.setattr(loadout_routes, "_get_config", lambda: _JobsConfig(""))
+
+    result = await sessions.create_session(sessions.CreateSessionRequest(), _request())
+
+    assert result["profile"] == "provider-default"
+    assert calls == []
+
