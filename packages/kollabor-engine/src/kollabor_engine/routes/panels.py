@@ -32,13 +32,13 @@ _MAX_PARAM_CHARS = 256
 _MAX_BODY_BYTES = 256 * 1024
 
 
-def _live_session(session_id: str) -> EngineSession:
+async def _live_session(session_id: str) -> EngineSession:
     session = get_session_registry().get(session_id)
     if not session:
         raise HTTPException(
             status_code=404, detail="Session not found", headers=_NO_STORE
         )
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(
             status_code=409, detail="Session daemon is not running", headers=_NO_STORE
         )
@@ -135,7 +135,7 @@ async def _network_owner(
         other
         for other in get_session_registry().values()
         if other is not session
-        and other.alive
+        and await asyncio.to_thread(lambda: other.alive)
         and not getattr(other, "device", "")
         and _folder(other) == _folder(session)
     ]
@@ -189,7 +189,7 @@ async def _computer_networks(session: EngineSession) -> list:
     for other in list(get_session_registry().values()):
         if (
             other is session
-            or not other.alive
+            or not await asyncio.to_thread(lambda: other.alive)
             or getattr(other, "device", "")
             or _folder(other) == here
         ):
@@ -329,7 +329,7 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
 
 @router.get("/{session_id}/panels/{name}")
 async def describe_panel(session_id: str, name: str, request: Request):
-    session = _live_session(session_id)
+    session = await _live_session(session_id)
     try:
         params = _query_params(request)
         target = session
@@ -350,7 +350,7 @@ async def describe_panel(session_id: str, name: str, request: Request):
 
 @router.post("/{session_id}/panels/{name}/actions/{action}")
 async def panel_action(session_id: str, name: str, action: str, request: Request):
-    session = _live_session(session_id)
+    session = await _live_session(session_id)
     try:
         payload = await _json_body(request)
         if name == "connect-join":

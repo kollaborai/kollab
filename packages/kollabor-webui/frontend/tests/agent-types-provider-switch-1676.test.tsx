@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EngineApi } from "@/api";
-import { AgentTypes } from "@/components/panels/AgentTypes";
+import { AgentTypes, providerLabel } from "@/components/panels/AgentTypes";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -48,7 +48,7 @@ describe("Agent Type provider selection (#1676)", () => {
   it("resets to All Providers when a new type has no previous provider choices", async () => {
     await act(async () => root.render(<AgentTypes api={api as unknown as EngineApi} />));
     await click("Reviewer");
-    await click("ollama");
+    await click(providerLabel("ollama"));
     await click("All Agent Types");
     await click("New Agent Type");
 

@@ -47,6 +47,11 @@ source rebuilds, including in editable installs. An invalid selection stops star
 An explicit `--frontend-dist` takes precedence over the environment input.
 Keep these outputs outside the shared checkout's `frontend/dist`.
 
+The WebUI validates an explicitly selected frontend at startup. Hashed files in
+`/assets/` use immutable caching and are gzip-compressed when the client accepts
+it; entry pages are revalidated, and event streams and precompressed assets are
+not gzip-compressed. Installed plugin assets support conditional ETag requests.
+
 The release Binaries workflow compiles one `frontend-dist` artifact for all
 native binaries and the `connection-service` source archive. Desktop stages
 those same native binaries. PyPI publication downloads that frontend artifact
@@ -88,9 +93,11 @@ input; producing it does not update a running public service.
   computers. The engine keeps every agent each network has listed for a month
   (`~/.kollab/engine-network.json`): one that left shows offline with when it
   was last seen, and a network no agent here carries now shows its last
-  roster. Opening one of its agents then first starts the koordinator of that
-  network's folder to carry it. One click opens one as a full chat, through the network, as that
-  computer's trust allows: under `open` (the default) every computer of your
+  roster. The saved roster is replaced as one complete file, so concurrent
+  refreshes never leave a partial JSON roster. Opening one of its agents then
+  starts the koordinator of that network's folder to carry it. One click opens
+  one as a full chat, through the network, as that computer's trust allows:
+  under `open` (the default) every computer of your
   network, under `agents` only the agents it lets this one message, under
   `manual` none.
 
