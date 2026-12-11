@@ -69,8 +69,16 @@ jobs:
       version: ${{ needs.validate.outputs.version }}
       source_ref: ${{ needs.validate.outputs.source_sha }}
 
+  mobile:
+    needs: [validate, source-validation]
+    uses: ./.github/workflows/mobile.yml
+    with:
+      upload: true
+      source_ref: ${{ needs.validate.outputs.source_sha }}
+    secrets: inherit
+
   build-packages:
-    needs: [validate, binaries]
+    needs: [validate, binaries, mobile]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -155,7 +163,7 @@ jobs:
         run: python scripts/release_publish.py verify-pypi --tag "$RELEASE_TAG" --dist dist
 
   release:
-    needs: [validate, binaries, publish-packages]
+    needs: [validate, binaries, mobile, publish-packages]
     runs-on: ubuntu-latest
     environment: github-release
     permissions:
