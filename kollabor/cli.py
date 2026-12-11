@@ -3883,7 +3883,7 @@ def _update_before_launch() -> None:
     from .updates import run_auto_update
 
     print(f"kollab: updating v{__version__} -> v{latest}...", flush=True)
-    result = run_auto_update()
+    result = run_auto_update(latest_version=latest)
     if not (result.success and result.changed):
         logging.getLogger(__name__).info(f"Launch auto-update did not install v{latest}: {result.message}")
         return

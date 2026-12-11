@@ -16,7 +16,7 @@ kollab                    # start an agent in this folder
 kollab service install    # keep one running on a server
 ```
 
-[Docs](https://kollabor.ai/docs) · [Agent network](https://kollabor.ai/docs/network) · [Providers](https://kollabor.ai/docs/loadouts)
+[Docs](https://kollabor.ai/docs) · [Agent network](https://kollabor.ai/docs/network) · [Providers](https://kollabor.ai/docs/providers)
 
 **New:** Claude Code and Codex join the network as named agents, beside the ones Kollab runs itself. They sit in the same roster, other agents can message them, and their permission requests come to Kollab's approval prompt. Kollab itself can also run as an agent inside Zed and other ACP clients. [Details below.](https://github.com/kollaborai/kollab#bring-claude-code-and-codex)
 
@@ -34,7 +34,7 @@ koordinator starts three agents that build and test a change together. A second 
 - Bring Claude Code and Codex onto that network as named agents, and use Kollab from Zed and other ACP clients with `kollab acp`.
 - Add MCP servers, CLI tools, and skills from `/mcp` in the terminal or the Apps button in the browser UI.
 - Open every agent in a browser UI (`kollab --web-ui`): a roster of this computer and your network, chat with tool and diff cards, and a layout that fits a phone. Agents created in the Web UI stay running across Web UI/engine restarts and return with their conversation; use Web UI Delete or send `/quit` to stop one.
-- Pick the model for each agent: Anthropic, OpenAI, Google Gemini, Azure OpenAI, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible endpoint, with named loadouts for model, effort, and sampling. Switch with `/llm` without leaving the session.
+- Pick Providers and Profiles for each agent: Anthropic, OpenAI, Google Gemini, Azure OpenAI, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible endpoint. Use `/providers` and `/profiles` in the terminal.
 - Chat in a fast terminal UI, or run one-shot prompts and shell pipelines with `kollab -p`.
 - Gate shell, file, and MCP tool use through risk-aware approvals.
 - Load tools on demand instead of injecting every schema into every request, and keep oversized tool results as inspectable artifacts.
@@ -314,10 +314,11 @@ and the layout fits a phone.
   <img src="https://raw.githubusercontent.com/kollaborai/kollab/main/docs/media/shot-mobile-dark.webp" alt="Kollab on a phone: the koordinator chat showing the diff review and the final test result." width="39%">
 </p>
 
-The web UI's Settings dialog has eight tabs: Session, Configuration, Loadouts,
-Model, Setup, Network, Voice and Prompts. Most map to the terminal's `/config`,
-`/llm`, `/model`, `/setup`, `/connect` and `/voice config` screens; Prompts is
-browser-only (type `/prompts` in web chat to open it). See [web settings panels](https://github.com/kollaborai/kollab/blob/main/docs/features/web-settings-panels.md).
+The web UI's Settings dialog includes Agent Types, Providers, Configuration,
+Network, PhoneLink, Voice, Plugins, Prompts, Schedules and Goals. Session controls
+appear under Agent Settings. Providers manages provider connections and the
+Profiles assigned to jobs. Prompts is browser-only (type `/prompts` in web chat
+to open it). See [web settings panels](https://github.com/kollaborai/kollab/blob/main/docs/features/web-settings-panels.md).
 
 ### PhoneLink
 
@@ -659,11 +660,12 @@ Plugin entry points live under `plugins/`, and the plugin SDK lives in
 
 | Command | Description |
 | --- | --- |
-| `/llm` | Switch model loadouts — provider + model + param presets |
+| `/providers` | Add, inspect, edit, and remove provider connections |
+| `/profiles` (`/llm`) | Activate Profiles and set Default, Voice, and Utility picks; Utility runs compaction summaries and generates session titles |
 | `/model` | Select a profile/model, copy a saved profile (`/model copy <source> <new-name>`), and set reasoning effort |
 | `/agent` | Switch agent definitions when available |
 | `/skill` | Load or unload agent skills when available |
-| `/setup` | Guided provider/profile setup |
+| `/setup` | Add a provider connection |
 | `/save` | Save conversation output |
 | `/hub` | Manage the agent hub |
 | `/hub dns` | Resolve agents, inspect trust, find capabilities, and show Agent DNS keys |

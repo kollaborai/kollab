@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from kollabor_engine import server
-from kollabor_engine.routes import stream
+from kollabor_engine.routes import sidebar, stream
 
 from kollabor_rpc import RpcMethodNotFound
 
@@ -34,6 +34,7 @@ def test_legacy_daemon_accepts_plain_text_input_via_send_message(monkeypatch):
     session = _Session()
     registry = {"s1": session}
     monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(sidebar, "get_session_registry", lambda: registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
     client = TestClient(server.create_app())
@@ -71,6 +72,7 @@ def test_legacy_daemon_does_not_drop_input_metadata(monkeypatch, extra_input):
     session = _Session()
     registry = {"s1": session}
     monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(sidebar, "get_session_registry", lambda: registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
     client = TestClient(server.create_app())

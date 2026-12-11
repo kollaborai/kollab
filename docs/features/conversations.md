@@ -19,6 +19,9 @@ Every message (user, assistant, system, tool calls) is saved as structured JSONL
 The path is encoded from your working directory. For example, `/Users/dev/myproject` becomes `Users_dev_myproject`.
 
 Each conversation gets a unique session ID and timestamped filename.
+When Kollab lists saved conversations, it skips malformed JSON lines and valid
+JSON values that are not objects, preserving metadata from the other readable
+records in the file.
 
 ## Storage Structure
 
@@ -67,6 +70,12 @@ When history cannot load, the error banner's Retry action has a 44px-high hit ar
 In the Web UI, long assistant and user messages are restored in full when the
 chat reloads. Long tool results keep a preview and load the full result when
 expanded.
+
+When a chat opens, its history can appear from the local conversation log while
+the live agent is still catching up. The engine keeps the full seeded history
+even when a request asks for only the newest rows, and a later authoritative
+refresh replaces the seed. If that refresh confirms the conversation is empty,
+a slower disk read cannot restore older messages afterward.
 
 The Web UI keeps a small browser-side copy of settled chat rows so a reopened
 conversation can appear while its live stream reconnects. Live stream data

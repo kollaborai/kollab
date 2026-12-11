@@ -75,7 +75,7 @@ Each lane builds to these; "Not built yet" labels mark the non-goals above.
 | Data (`kollabor_ai`) | `LLMProfile` (connection + model), `Loadout` (preset), three job keys | Same records; UI words Provider and Profile; one `kollabor.llm.jobs` block |
 | Engine routes | `/profiles` (connections) | plus `/loadouts` CRUD and `/jobs` |
 | Web Settings | Loadouts, Model, Setup areas | one Providers area (custom component), Add Provider dialog |
-| Terminal | `/llm`, `/loadout`, `/ld`, `/model`, `/setup` panels | `/providers`, `/profiles` (alias `/llm`), `/setup` opens Add Provider; no "loadout" in any label |
+| Terminal | `/llm`, `/model`, `/setup` panels | `/providers`, `/profiles` (alias `/llm`), `/setup` opens Add Provider; `/loadout` and `/ld` removed; no "loadout" in any label |
 | Launch | one Profile for the whole launch | a Profile per member (web and terminal) |
 | CLI | `--profile` resolves profiles then loadouts | unchanged flag; help text says Profile |
 | Fallback plugin | suggests `plugins.model_fallback.loadout` | suggests the failing job's fallback |
@@ -106,6 +106,26 @@ Engine routes (same auth as `/profiles`):
 - `GET /loadouts`, `POST /loadouts`, `PUT /loadouts/{name}`, `DELETE /loadouts/{name}`
 - `GET /jobs` -> `{"default": {"use", "fallback"}, "voice": {...}, "utility": {...}}`
 - `PUT /jobs` with any subset; 400 names the field when a Profile does not exist
+
+Web provider management (#2330, #2347) uses the existing `/profiles` routes.
+ACP `command` and `env` are write-only launch inputs. All profile responses
+return `acp_command: ["••••••••"]` when a command is configured, or `[]` otherwise;
+they never serialize any executable, option name, or argument value. The adapter
+label is a fixed known adapter label or "ACP adapter configured". Only environment
+variable names are returned. No argument parser decides which saved input is safe.
+
+An unchanged whole-command marker on update preserves the stored command exactly.
+To change it, supply the complete executable and argument list; partial masked
+edits are refused with 422. Creation requires a real command. Connection checks
+can resolve the marker using `profile_name` only for a saved ACP profile, merging
+saved environment values with explicit overrides without returning either.
+The web editor disables Arguments while the saved command marker is present and
+explains how to replace it. Reading and partially editing saved commands is cut
+from this lane because arbitrary launch syntax cannot identify private values.
+
+Direct-provider checks reuse a resolved saved key only for the same provider kind
+and endpoint. A changed kind or endpoint requires an explicitly supplied key.
+The Profiles table serializes rapid job-cell transitions against the latest state.
 
 Migration, once, at config load: when `kollabor.llm.jobs` is missing, build it from
 `kollabor.llm.default_loadout`, `plugins.model_fallback.loadout` and
@@ -151,9 +171,11 @@ secrets. Harness environment values show masked, as today.
 - The web Providers area is its own component on engine routes (like Agent Types), because
   the two-column layout and job cells do not fit the form, picker and wizard panel kinds. The
   terminal keeps panels: Providers and Profiles are picker panels, Add Provider is a wizard.
-- Utility ships with its first real use (session titles and other short chores now sent to the
-  Default model). If no such chore exists, Utility waits for that lane instead of shipping as a
-  setting nothing reads.
+- Utility's first real uses are conversation compaction summaries and session titles. Both use
+  the Utility Profile, fall back to its fallback Profile and then Default if a configured
+  Utility Profile cannot load or its call fails, and use Default directly when Utility is
+  unset. If no job Profile can serve a title, the resume view keeps its deterministic local
+  title.
 
 ## Build plan
 
@@ -162,8 +184,10 @@ draft PR, its own issue, tests red first.
 
 1. **Core** (`kollabor_ai.jobs`, migration, engine `/loadouts` and `/jobs`, readers of the three
    old keys, fallback plugin per job). Python only. Lands first; everything else needs it.
-2. **Web Providers** (Settings area, Add Provider dialog, Profiles table; Loadouts, Model and
-   Setup areas removed from the menu). Frontend only.
+2. **Web Providers and ACP profile API** (Settings area, Add Provider dialog, Profiles table;
+   Loadouts, Model and Setup areas removed from the menu). The engine `/profiles` routes accept
+   ACP commands and environment values on create/update, and return only a whole-command
+   marker and environment variable names. Stored launch inputs remain private.
 3. **Terminal** (`/providers`, `/profiles`, `/setup` as Add Provider, labels, `/loadout` and
    `/ld` removed). `kollabor/panels`, `kollabor/commands`, `plugins/altview`.
 4. **Launch per member** (team and agent launch, web and terminal, hub).

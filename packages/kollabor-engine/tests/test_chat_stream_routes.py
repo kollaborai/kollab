@@ -89,7 +89,7 @@ class _Session:
 
 def _install_client(monkeypatch, *, bypass_auth: bool):
     registry = {"s1": _Session()}
-    monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(server, "_sessions", registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     if bypass_auth:
         monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")

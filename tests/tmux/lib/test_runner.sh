@@ -19,7 +19,6 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 python3 - "$SPEC_PATH" "$REPO_ROOT" <<'PY'
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -37,6 +36,8 @@ from typing import Any
 
 SPEC_PATH = Path(sys.argv[1]).resolve()
 REPO_ROOT = Path(sys.argv[2]).resolve()
+sys.path.insert(0, str(REPO_ROOT / "tests" / "tmux" / "lib"))
+from cleanup_hub import cleanup_test_hub
 
 
 def _load_spec(path: Path) -> dict[str, Any]:
@@ -136,7 +137,6 @@ STARTED = False
 REAL_HOME = CONFIG.get("real_home") is True
 FIRST_RUN = CONFIG.get("first_run") is True
 HOME_ENV = re.compile(r"(?<![A-Za-z0-9_])HOME=")
-SOCKET_DIR_ROOT = "/tmp/kollabor-hub/"
 TEST_HOME: Path | None = None
 RUN_ENV: dict[str, str] = {"KOLLAB_NO_KEYRING": "1", "KOLLAB_PICKER_WARM": "0"}
 # Variables of the developer's shell a spec must not inherit: the web UI would
@@ -253,30 +253,11 @@ def _remove_home() -> None:
     if TEST_HOME is None:
         return
     _stop_home_processes()
-    # A daemon killed hard leaves its socket file behind. Its presence record
-    # names it; drop that file and the (now empty) project directory.
-    for record in TEST_HOME.glob(".kollab/**/presence/*.json"):
-        try:
-            sock = json.loads(record.read_text(encoding="utf-8")).get("socket_path")
-            if isinstance(sock, str) and sock.startswith(SOCKET_DIR_ROOT):
-                Path(sock).unlink(missing_ok=True)
-                Path(sock).parent.rmdir()
-        except (OSError, ValueError):
-            pass
-    # A daemon that exited cleanly removed its socket but not the directory,
-    # keyed by a hash of the project data folder's name. Only the throwaway
-    # project's folder counts (its name holds the unique HOME name; one named
-    # after the checkout would be the live agents' key), and rmdir only takes
-    # an empty directory.
-    for project in TEST_HOME.glob(".kollab/projects/*"):
-        if TEST_HOME.name not in project.name:
-            continue
-        key = hashlib.sha256(project.name.encode()).hexdigest()[:12]
-        try:
-            Path(SOCKET_DIR_ROOT, key).rmdir()
-        except OSError:
-            pass
-    shutil.rmtree(TEST_HOME, ignore_errors=True)
+    # Shutdown owns socket removal. The read-only check preserves leftover state.
+    if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", Path("/tmp/kollabor-hub")):
+        shutil.rmtree(TEST_HOME, ignore_errors=True)
+    else:
+        print(f"[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: {TEST_HOME}")
 
 
 def _tmux(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:

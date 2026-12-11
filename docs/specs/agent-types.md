@@ -114,14 +114,14 @@ Definition saves through `PUT /agents/bundles/{name}/definition` recompose match
 ### Phase B — Settings Agent Types area and Agent Type tab
 
 - Settings Agent Types area (#1676): `packages/kollabor-webui/frontend/src/components/panels/AgentTypes.tsx` provides the Settings list, create flow, editor, and version restore. It edits name, description, ordered sections and provider variants, tools, and skills; saves the complete type with `base_version`; and preserves edits on a `409` until reload. The area is first in app Settings and is also available in sessionless Settings. `packages/kollabor-webui/frontend/tests/agent-types-2050.test.tsx` covers these flows and their loading, error, and conflict states. This area does not assign a type to an agent.
-- Agent Settings type tab (remaining Phase B scope): `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx` supports assignment, create-copy for one agent, and apply-to-all. Cover it in `packages/kollabor-webui/frontend/tests/agent-type-assignment-2050.test.tsx` with red-first tests. No mock sample data ships.
+- Agent Settings > Agent Type tab (#2050): `packages/kollabor-webui/frontend/src/components/panels/AgentTypeAssignment.tsx`, opened from `AgentSettings.tsx`, lists the shared types with how many agents use each and opens the agent's type (or the first type) in the shared editor from `AgentTypes.tsx`. Opening a type never assigns it; Use For {agent} assigns it through the agent definition route and offers Undo. Create Agent Type makes a blank type and assigns it. Save Agent Type either creates a copy for this agent or applies the edit to every agent using the type, with `base_version` and Undo. After every assignment change the tab re-reads the type list, so the counts come from the engine. A stored type that no longer exists shows a message above the list. There is no unassign control; the API client still accepts `type: null`. Tests: `packages/kollabor-webui/frontend/tests/agent-type-assignment-2050.test.tsx`.
 - Phase B is complete when both the Settings area and Agent Settings type tab are implemented with their route-backed behavior and focused tests.
 
 ### Phase C — agent System Prompt tab
 
-- Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx` and `packages/kollabor-webui/frontend/src/api.ts`, plus `packages/kollabor-webui/frontend/tests/agent-type-prompt-2050.test.tsx`.
+- Files: `packages/kollabor-webui/frontend/src/components/panels/AgentSettings.tsx`, `AgentSystemPrompt.tsx`, `PanelHost.tsx`, and `AgentTypes.tsx`, plus `packages/kollabor-webui/frontend/tests/agent-system-prompt-2139.test.tsx`.
 - Red first: that named web test.
-- Done when the tab shows the #1677 Role Prompt and ordered type sections, supports per-agent Add/Remove including selecting none, saves through the existing prompt and definition routes, and clearly reflects effective provider variants. Phase B builds against landed Phase A routes; Phase C builds against landed Phase A and #1677 routes.
+- Built: Agent Settings now shows the System Prompt tab between Session and Agent Type. It loads and saves the Role Prompt and per-agent section selection through the existing routes, shows ordered shared sections with effective provider variants, supports editing shared section text with stale-version recovery, and links back to the Agent Type tab. Phase B builds against landed Phase A routes; Phase C builds against landed Phase A and #1677 routes.
 
 ## Docs and changelog fragment
 

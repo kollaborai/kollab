@@ -312,8 +312,8 @@ an encoded form of the project path. Kollab keeps these directories safe:
   (gated by `kollabor.projects.sweep_boot_enabled`, on by default; set it to
   `false` to turn the boot sweep off). Boot never purges the trash: a
   `kollab --cleanup-projects --execute` run purges quarantined content older
-  than `kollabor.projects.retention_days` (default 14), and only if no project
-  with that path has reappeared.
+  than `kollabor.projects.retention_days` (default 14), after rechecking that no
+  project with that path has reappeared since the plan was built.
 - **Manual sweep**: `kollab --cleanup-projects` prints the plan and changes
   nothing. Add `--execute` to apply it; `--retention-days N` overrides
   retention for that run.
@@ -327,6 +327,10 @@ General-purpose coding assistant with standard capabilities. Other bundled perso
 ## Creating Custom Agents
 
 ### 1. Create Agent Directory
+
+Agent names are single directory names. Do not include `/`, `\`, `.` or `..` as
+names; agent creation rejects path separators and the special `.` and `..` names
+so files stay inside `.kollab/agents/`.
 
 ```bash
 mkdir -p .kollab/agents/my-agent

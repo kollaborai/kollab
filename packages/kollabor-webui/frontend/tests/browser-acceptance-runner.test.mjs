@@ -325,6 +325,7 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs" },
     { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
     { name: "agent-sidebar", script: "tests/agent-sidebar-glyph-browser-acceptance.mjs" },
+    { name: "agent-settings-mcp", script: "tests/agent-settings-mcp-2129-browser-acceptance.mjs" },
     { name: "sidebar-footer", script: "tests/sidebar-footer-touch-target-browser-acceptance.mjs" },
     { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
     { name: "remote-chat-lifecycle", script: "tests/remote-chat-lifecycle-browser-acceptance.mjs" },
@@ -335,7 +336,9 @@ test("the browser suite list is pinned and every suite script exists", () => {
     { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
     { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
     { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
+    { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
     { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
+    { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
   ];
   assert.deepEqual(
     browserSuites.map(({ name, script }) => ({ name, script })),

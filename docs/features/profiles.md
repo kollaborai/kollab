@@ -8,6 +8,16 @@ status: active
 
 Profiles are named LLM configurations that define how you connect to AI providers. Each profile specifies the provider, model, API key, and parameters like temperature and max tokens.
 
+The Utility job runs conversation compaction summaries and generates session titles on its
+selected Profile. If Utility is unset, both chores use the Default job's Profile. If a
+configured Utility Profile cannot load or its call fails, Kollab tries Utility's fallback
+Profile and then the Default Profile. The resume view keeps its deterministic local title if
+no job Profile can serve the request.
+A `plugins.context_compaction.summarization_profile` set in config still comes first. The
+fast-model settings (`kollabor.llm.fast_model`, `plugins.context_compaction.summarization_model`)
+apply to that explicit Profile and to Default summary paths; a selected Utility Profile keeps
+its own model.
+
 In Manage Profiles, **Test Connection** checks ACP profiles by starting the configured adapter, creating a session, and sending a short prompt. Its result reports whether that prompt completed; missing adapters, unsupported protocol, authentication requirements, and timeouts receive safe, actionable messages.
 
 When a running session's model or effort is overridden by an environment variable, the Web UI reports the variable name with the effective value. If the returned value differs without a reported environment override, the UI identifies the mismatch without guessing its cause.
@@ -533,6 +543,12 @@ Each provider has unique configuration options. See [providers.md](../providers.
   environment variable names may be shown without their values. State snapshots
   and CLI summaries use the same safe endpoint label. Profile copies still
   preserve all stored runtime settings server-side.
+- The profile API treats ACP commands as write-only. `acp_command` is a single
+  masked marker for a configured command, including its arguments. Saving that
+  marker unchanged preserves the exact stored command; editing requires the
+  complete replacement executable and arguments. The web editor explains this
+  and disables Arguments until Command is replaced. Connection checks with a
+  saved profile reference resolve its command and environment on the engine.
 - When an endpoint contains hidden URL data, editing it displays the safe URL.
   Saving other fields without changing the endpoint preserves its stored value.
   Use the explicit replace control to remove hidden credentials/query/fragment.

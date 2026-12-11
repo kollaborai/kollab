@@ -98,7 +98,7 @@ export function KollabLogo({
       <canvas
         ref={canvasRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-[-40%] h-[180%] w-[180%]"
+        className={cn("pointer-events-none absolute inset-[-40%] h-[180%] w-[180%]", !live && "invisible")}
       />
     </span>
   );

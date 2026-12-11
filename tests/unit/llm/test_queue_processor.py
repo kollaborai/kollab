@@ -896,7 +896,7 @@ class TestQueueProcessor(unittest.TestCase):
             [call.args[0]["type"] for call in tap.publish.call_args_list],
         )
 
-    def test_voice_failure_marks_the_llm_error_as_the_voice_job(self):
+    def test_voice_origin_chat_failure_marks_the_llm_error_as_the_default_job(self):
         self.streaming_handler.call_llm.side_effect = RuntimeError("Usage limit reached.")
         origin = make_voice_origin_context(turn_id="voice-error")
 
@@ -913,7 +913,7 @@ class TestQueueProcessor(unittest.TestCase):
             for call in self.event_bus.emit_with_hooks.await_args_list
             if call.args[0] is EventType.LLM_REQUEST_ERROR
         )
-        self.assertEqual(error_call.args[1]["job"], "voice")
+        self.assertEqual(error_call.args[1]["job"], "default")
 
     def test_a_hook_that_switched_the_model_has_the_failed_turn_ask_once_more(self):
         # The model fallback (#548) switches inside the failed turn, so the

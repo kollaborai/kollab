@@ -14,7 +14,9 @@ import logging
 import os
 import re
 import stat
+import subprocess
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, AsyncIterator, Collection, Dict, List, Optional, Sequence, Tuple
 
@@ -71,14 +73,11 @@ def _pid_alive(pid: Any) -> bool:
     return True
 
 
-def _current_project_root() -> Path:
-    """Resolve the workspace root using Hub's project-scope precedence."""
-    override = os.environ.get("KOLLAB_PROJECT_ROOT", "").strip()
+@lru_cache(maxsize=16)
+def _resolve_project_root(override: str, cwd: str) -> Path:
+    """Resolve a project root once for each runtime project context."""
     if override:
         return Path(override).expanduser().resolve()
-
-    import subprocess
-
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
@@ -88,7 +87,14 @@ def _current_project_root() -> Path:
             return Path(result.stdout.strip()).resolve()
     except Exception:
         pass
-    return Path.cwd().resolve()
+    return Path(cwd).resolve()
+
+
+def _current_project_root() -> Path:
+    """Resolve the workspace root using Hub's project-scope precedence."""
+    return _resolve_project_root(
+        os.environ.get("KOLLAB_PROJECT_ROOT", "").strip(), os.getcwd()
+    )
 
 
 def _project_scoped() -> bool:
@@ -109,9 +115,8 @@ def _private_runtime_directory(path: Path) -> bool:
     )
 
 
-def _current_project_presence_dir() -> Optional[Path]:
+def _current_project_presence_dir(project_root: Path) -> Optional[Path]:
     """Return the current shared POSIX or per-user Windows presence dir."""
-    project_root = _current_project_root()
     if os.name != "nt":
         root = hub_socket_root()
         if not _private_runtime_directory(root):
@@ -126,9 +131,9 @@ def _current_project_presence_dir() -> Optional[Path]:
     return None
 
 
-def _legacy_current_project_presence_dir() -> Optional[Path]:
+def _legacy_current_project_presence_dir(project_root: Path) -> Optional[Path]:
     """Return current HOME's pre-shared-root records, when still present."""
-    for project_dir in get_project_data_dir_candidates(_current_project_root()):
+    for project_dir in get_project_data_dir_candidates(project_root):
         directory = project_dir / "hub" / "presence"
         if directory.is_dir():
             return directory
@@ -143,12 +148,13 @@ def _find_presence_dirs() -> List[Path]:
     were already running before the shared location was introduced.
     """
     dirs: List[Path] = []
+    project_root = _current_project_root()
 
-    current = _current_project_presence_dir()
+    current = _current_project_presence_dir(project_root)
     if current is not None:
         dirs.append(current)
 
-    legacy_current = _legacy_current_project_presence_dir()
+    legacy_current = _legacy_current_project_presence_dir(project_root)
     if legacy_current is not None and legacy_current not in dirs:
         dirs.append(legacy_current)
 
@@ -348,12 +354,12 @@ class HubBridge:
         # and it can outlive the agent: a successor with the same identity binds the same identity-named
         # socket path, even with the same pid when the process re-execs in place (#566). The agent id is
         # per process image, so only a fresh read tells whether this id still holds the socket.
-        agent_data = self._fresh_agent(agent_id)
+        agent_data = await asyncio.to_thread(self._fresh_agent, agent_id)
         sock_path = self._socket_path_for_agent(agent_data) if agent_data is not None else None
         if agent_data is None:
             logger.debug(f"No presence data for agent {agent_id}")
             return None
-        if sock_path is None or not sock_path.exists():
+        if sock_path is None or not await asyncio.to_thread(sock_path.exists):
             logger.debug(f"Socket not found for {agent_id}: {sock_path}")
             return None
 
@@ -370,15 +376,17 @@ class HubBridge:
         # A cached record can predate its socket: an agent's first record has none (#555). It is read
         # again by its own id, and a name the cache lacks is refused: a name repeats across folders,
         # so a fresh lookup by name could find another folder's agent (#556).
-        agent_data = self.get_agent_by_identity(identity)
+        agent_data = await asyncio.to_thread(self.get_agent_by_identity, identity)
         if agent_data is None:
             logger.debug(f"No presence data for identity {identity}")
             return None
         sock_path = self._socket_path_for_agent(agent_data)
-        if sock_path is None or not sock_path.exists():
-            agent_data = self._fresh_agent(str(agent_data.get("agent_id") or ""))
+        if sock_path is None or not await asyncio.to_thread(sock_path.exists):
+            agent_data = await asyncio.to_thread(
+                self._fresh_agent, str(agent_data.get("agent_id") or "")
+            )
             sock_path = self._socket_path_for_agent(agent_data) if agent_data is not None else None
-        if sock_path is None or not sock_path.exists():
+        if sock_path is None or not await asyncio.to_thread(sock_path.exists):
             logger.debug(f"Socket not found for identity {identity}: {sock_path}")
             return None
 
@@ -480,7 +488,10 @@ class HubBridge:
         import uuid
 
         # The recipient wakes for a message to its identity: find its record as query_socket does (#556).
-        agent_data = self.get_agent(target_agent_id) or self._fresh_agent(target_agent_id)
+        agent_data = await asyncio.to_thread(
+            lambda: self.get_agent(target_agent_id)
+            or self._fresh_agent(target_agent_id)
+        )
         target_identity = agent_data.get("identity", target_agent_id) if agent_data else target_agent_id
 
         resp = await self.query_socket(
@@ -554,7 +565,7 @@ async def network_daemons(
     """
     from plugins.hub.messenger import AgentMessenger
 
-    home = os.path.realpath(os.getcwd())
+    home = await asyncio.to_thread(lambda: os.path.realpath(os.getcwd()))
     discovered = (
         list(sessions)
         if sessions is not None
@@ -565,7 +576,19 @@ async def network_daemons(
         for row in discovered
         if row.get("session_id") not in skip and row.get("daemon_pid") not in skip
     ]
-    rows.sort(key=lambda row: not row.get("workspace") or os.path.realpath(row["workspace"]) != home)
+    async def workspace_root(row: Dict[str, Any]) -> Optional[str]:
+        workspace = row.get("workspace")
+        if not workspace:
+            return None
+        return await asyncio.to_thread(os.path.realpath, workspace)
+
+    roots = await asyncio.gather(*(workspace_root(row) for row in rows))
+    rows = [
+        row
+        for _root, row in sorted(
+            zip(roots, rows), key=lambda pair: pair[0] != home
+        )
+    ]
     asks = [
         asyncio.ensure_future(AgentMessenger.request_network_status(row["socket_path"], timeout=3)) for row in rows
     ]
