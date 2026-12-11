@@ -275,13 +275,13 @@ export function TeamLaunchSheet({
                 <li
                   key={row.member.persona.name}
                   style={row.depth ? { paddingLeft: `${row.depth * 1.25}rem` } : undefined}
-                  className="flex min-w-0 items-center gap-2 py-1"
+                  className="flex min-w-0 flex-col py-1"
                 >
-                  <span className="truncate text-xs font-medium">
+                  <span className="min-w-0 break-words text-xs font-medium">
                     {row.member.persona.display_name}
                     {row.lead ? <span className="text-muted-foreground font-normal"> · Lead</span> : null}
                   </span>
-                  <span className="text-muted-foreground min-w-0 truncate text-xs">
+                  <span className="text-muted-foreground min-w-0 break-words text-xs">
                     {row.member.role || bundleName(row.member.agent)}
                   </span>
                 </li>
