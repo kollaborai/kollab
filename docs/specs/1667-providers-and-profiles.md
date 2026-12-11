@@ -150,7 +150,8 @@ secrets. Harness environment values show masked, as today.
 3. Default hits a rate limit: the chat shows the notice with the Default fallback's name and a
    switch action; nothing switches until it is chosen.
 4. Delete a Profile used as Voice fallback: the cell clears; Voice keeps its Use.
-5. Launch a team: the lead gets Opus Max, the members Haiku Fast; each member runs its own.
+5. Launch a team in the web UI or terminal: choose one Profile for the lead and another for
+   the members; each session uses that Profile's provider connection, model and effort.
 6. Terminal: `/profiles` lists the same table with job marks; the same picks change both UIs.
 
 ## Failure modes
@@ -201,7 +202,9 @@ inventory, which each regenerates.
 Lane 1: unit tests for `jobs` (get, set, resolve, delete cascade), migration (each old key, a
 missing Profile, an existing jobs block left alone), the four routes, and the fallback plugin
 choosing the failing job's fallback. Lanes 2 and 4: vitest for each table and dialog state,
-screenshots at 1280, 820 and 390 in both themes. Lane 3: a tmux spec per panel.
+screenshots at 1280, 820 and 390 in both themes. Lane 4 also tests that a team's chosen Profile
+activates its provider connection, model and effort in that member's session. Lane 3: a tmux spec
+per panel.
 
 ## Measuring success
 

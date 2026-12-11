@@ -103,6 +103,7 @@ import {
   DEFAULT_SLASH_COMMANDS,
   errorText,
   isAgentTooOld,
+  type Loadout,
   type ModelChoice,
   type Profile,
   type SlashCommand,
@@ -574,6 +575,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
   // kollabor.updates.restart_agents, as GET /agents last said it.
@@ -762,6 +764,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
     } catch {
       // Keep last known profiles if unavailable.
+    }
+    try {
+      const result = await api.listLoadouts();
+      setLoadouts((current) => reuseIfEqual(current, result.loadouts || []));
+    } catch {
+      // Keep last known loadouts if unavailable.
     }
   }, []);
 
@@ -1195,14 +1203,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setBusyMessage("Connecting to kollab…");
       await api.loadConfig();
       const folder = workspacePathRef.current.trim();
-      const [result, profileResult, agentResult] = await Promise.all([
+      const [result, profileResult, loadoutResult, agentResult] = await Promise.all([
         loadSessions(),
         api.listProfiles(folder).catch(() => ({ profiles: [], active: undefined, default_loadout: undefined })),
+        api.listLoadouts().catch(() => ({ loadouts: [], count: 0 })),
         refreshAgentPool(false),
       ]);
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
       // New Session starts on the default loadout when there is one, else the active profile's own model.
@@ -1696,7 +1706,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onOpenChange={setAgentsOpen}
           workspace={workspacePath.trim()}
           profile={selectedProfile}
-          profiles={profiles}
+          loadouts={loadouts}
           initialTab={agentLibraryInitialTab}
           onLaunched={() => {
             void loadSessions();
