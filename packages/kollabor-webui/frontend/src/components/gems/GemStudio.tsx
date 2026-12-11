@@ -1167,7 +1167,7 @@ function AvatarPanel({
   return (
     <div className="flex flex-col gap-3">
       {missing ? (
-        <p role="status" className="flex items-start gap-1.5 text-xs">
+        <p role="status" className="flex items-start gap-1.5 text-xs text-pretty">
           <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
           <span>
             {missing} isn't installed on this computer, so {agentName(agent.name, agent.display_name)} shows its roster look. Pick

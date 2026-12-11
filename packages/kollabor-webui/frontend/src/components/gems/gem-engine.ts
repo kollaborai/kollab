@@ -40,7 +40,7 @@ import { drawn } from "./gem-look";
 import { drawGemCrownPart, isGemCrownPart, type GemCrownPart } from "./gem-parts";
 import { HOLDS, LEAVE, drawHeld, drawKeyHands, drawProps, handsTaken } from "./gem-props";
 import { MODE_OF, ROUTINES, plainLook, rotate, type Rotation, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
-import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
+import { GEM_PAD, gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
 import {
   BLINK,
   DANCE,
@@ -82,7 +82,8 @@ import {
  * seated on the body every frame, so they turn, squash and breathe with it.
  */
 
-export const GEM_PAD = 1.6;
+// GEM_PAD lives in gem-specs.ts so avatars can size their canvas without loading three.js.
+export { GEM_PAD };
 
 /**
  * The gem is drawn FIT of its layout box and SINK (a fraction of the box) lower
