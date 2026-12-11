@@ -15,8 +15,8 @@
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "captions.vtt": {
-          "bytes": 293,
-          "sha256": "e4c0604ccb9cd0b008d4ec9a5ad779f1c05b4075fe6bdfdb97cde2c4bc9b7f73"
+          "bytes": 387,
+          "sha256": "de21d9dba3777a6ae0ef1253b45e79757d218a6841b869eee10ad813b6a60707"
         },
         "knocks.webp": {
           "bytes": 14364,
@@ -27,22 +27,15 @@
           "sha256": "d5392e3c8a21839a700581f692ac33ed38e653e0662ff9efa8f35025eaec415f"
         },
         "walkthrough.mp4": {
-          "bytes": 233202,
-          "sha256": "e024d90152dccbfb82ac92772d1aa9bc4e699b2dc4ffc16302220c818a26f192"
+          "bytes": 133671,
+          "sha256": "f624b5f67fd835d615dcac47616aa5c8ac20c0bcfd25d49b480fbdf7d6f9334c"
         }
       },
       "video": {
         "duration_seconds": 12.958333,
         "width": 1280,
         "height": 800,
-        "playback_speed": 2,
-        "public_trim_start_seconds": 2.0,
-        "public_trim_reason": "first 2 seconds showed the Session tab with build and version rows; captions retimed by -2.0 s",
-        "source_capture_video_sha256": "8e524ec1f9e29b1b5fa0218b6db0125975f4beb60094e697adbf5ad615c3adcd",
-        "recipe_sha256": "951e1d272a47c9653e40bea4d0ec21800c6748b42afa81fdaedcd53bdaa4c37c",
-        "recorder_sha256": "8a0fa3a1f450774e6c22478414e9b8a6d6347a43b015cc91bf2f79fee832c174",
-        "fixed_viewport": true,
-        "cropping_after_recording": true
+        "playback_speed": 1
       },
       "source_sha": "5d6c013cee4e90ecb541d311f234629ea2bd3a39"
     },
