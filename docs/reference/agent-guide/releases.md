@@ -13,6 +13,15 @@ Files reading version: `kollabor/application.py`, `kollabor/cli.py`, `kollabor_c
 To prepare a release version, update the root and workspace metadata, frontend
 and desktop versions together, then run `scripts/check_version_parity.py`.
 
+### PhoneLink API compatibility
+
+The computer supports the latest three PhoneLink app API versions. Bump the
+engine's `api_version` when a phone route change is breaking, then set
+`min_client_api` to the oldest API still supported (for API `N`,
+`max(1, N - 2)`). The phone app sets its own `api_version` and
+`min_host_api`; optional behavior is available only when the computer lists it
+in `features`.
+
 Build provenance is separate from the release version. Python wheel/binary
 builds embed the exact source branch and full HEAD SHA in `kollabor._build_info`;
 Vite embeds the same identity in the WebUI and signed PhoneLink bundle. The CLI
@@ -28,9 +37,11 @@ a dedicated writer worktree and DRAFT PR, with the three required CI checks
 (`ci/security-scan`, `ci/standards-check`, `ci/tests`). Keep the integration
 checkout source-read-only.
 
-1. In a worktree branch `release/X.Y.Z` from current `origin/main`, bump every
-   package version and inter-package constraint to `X.Y.Z`, update `uv.lock`,
-   run `python scripts/changelog.py build` to fold `changes/` into
+1. In a worktree branch `release/X.Y.Z` from current `origin/main`, review
+   PhoneLink route changes and bump `api_version` for any breaking change;
+   verify `min_client_api` still keeps the latest three app API versions
+   supported. Then bump every package version and inter-package constraint to
+   `X.Y.Z`, update `uv.lock`, run `python scripts/changelog.py build` to fold `changes/` into
    `[Unreleased]`, and move `[Unreleased]` entries into matching byte-identical
    changelogs.
 2. Commit by explicit paths, push normally, and open a DRAFT release PR.
