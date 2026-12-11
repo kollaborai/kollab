@@ -171,7 +171,7 @@ export type PluginApi = {
   notice(spec: NoticeSpec): () => void;
   /** Its own engine routes under `/plugins/{id}/api/`, with the page's auth, through `/engine` when remote. */
   api: {
-    get<T = unknown>(path: string): Promise<T>;
+    get<T = unknown>(path: string, signal?: AbortSignal): Promise<T>;
     post<T = unknown>(path: string, body?: unknown): Promise<T>;
     put<T = unknown>(path: string, body?: unknown): Promise<T>;
     delete<T = unknown>(path: string): Promise<T>;

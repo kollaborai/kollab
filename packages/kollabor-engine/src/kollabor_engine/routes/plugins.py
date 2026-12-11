@@ -335,10 +335,72 @@ def _engine_context(plugin_id: str, hub: PluginEventHub):
         _validate_plugin_event(context.manifest, "notice", payload)
         return hub.publish(None, "notice", payload)
 
-    return PluginContext(
+    built = PluginContext(
         plugin_id, root, context.data, context.manifest, grants=granted,
         publish=publish, notify=notify, heartbeat=hub.heartbeat, local_guard=_local_guard,
     )
+    built.agents = type(built.agents)(_AgentRunner(built))
+    return built
+
+
+class _AgentRunner:
+    """ctx.agents inside the engine; the routes below use it too."""
+
+    def __init__(self, context):
+        self.context = context
+
+    async def start(self, request: dict) -> dict:
+        from ..plugin_agent_runs import start_run
+
+        today = datetime.now().astimezone().date().isoformat()
+        used = _ingest_plugin_usage(self.context.data / "run", today)
+        return await start_run(self.context, request, used_today=used)
+
+    def get(self, run_id: str) -> dict:
+        from ..plugin_agent_runs import get_run
+
+        return get_run(self.context, run_id)
+
+    def cancel(self, run_id: str) -> dict:
+        from ..plugin_agent_runs import cancel_run
+
+        return cancel_run(self.context, run_id)
+
+
+def _refusal(exc: Exception) -> HTTPException:
+    from kollabor_plugins.agent_runs import Refused
+
+    if isinstance(exc, Refused):
+        return HTTPException(status_code=exc.status, detail=str(exc))
+    logger.warning("plugin agent run request failed: %s", type(exc).__name__)
+    return HTTPException(status_code=409, detail="Invalid plugin run data")
+
+
+@router.post("/{plugin_id}/agents")
+async def start_plugin_agent(request: Request, plugin_id: str, body: dict):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return await context.agents.run(**body)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
+
+
+@router.get("/{plugin_id}/agents/{run_id}")
+def get_plugin_agent(request: Request, plugin_id: str, run_id: str):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return context.agents.get(run_id)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
+
+
+@router.delete("/{plugin_id}/agents/{run_id}")
+def cancel_plugin_agent(request: Request, plugin_id: str, run_id: str):
+    context = _engine_context(plugin_id, request.app.state.plugin_events)
+    try:
+        return context.agents.cancel(run_id)
+    except (OSError, ValueError) as exc:
+        raise _refusal(exc) from exc
 
 
 
@@ -418,6 +480,44 @@ def put_plugin_settings(
 
 
 
+def _secret_home(plugin_id: str) -> Path:
+    if _package_context(plugin_id) is None or plugin_id.endswith("@dev"):
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return Path.home() / ".kollab"
+
+
+@router.get("/{plugin_id}/secrets")
+def get_plugin_secrets(plugin_id: str):
+    """Granted secret names and whether each is saved; never a value (#2590)."""
+    from kollabor_ai.profile_manager import _keyring_get
+    from kollabor_plugins.packages import secret_key
+    from kollabor_plugins.services import granted_secret_names
+
+    home = _secret_home(plugin_id)
+    try:
+        names = granted_secret_names(home, plugin_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Plugin is not approved") from exc
+    return [{"name": name, "saved": _keyring_get(secret_key(plugin_id, name)) is not None} for name in names]
+
+
+@router.put("/{plugin_id}/secrets/{name}")
+def put_plugin_secret(request: Request, plugin_id: str, name: str, body: dict[str, Any]):
+    """Save one granted secret into the plugin's own slot; the reply never carries it (#2590)."""
+    from kollabor_plugins.services import store_secret
+
+    home = _secret_home(plugin_id)
+    value = body.get("value")
+    if not isinstance(value, str):
+        raise HTTPException(status_code=422, detail="value must be text")
+    try:
+        store_secret(home, plugin_id, name, value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    request.app.state.plugin_events.publish_change()
+    return {"name": name, "saved": True}
+
+
 def _service_context(plugin_id: str, service_name: str):
     from kollabor_plugins.packages import _SERVICE
 
@@ -453,7 +553,7 @@ async def plugin_service_action(request: Request, plugin_id: str, service_name: 
 
 def _redaction_values(context) -> list[str]:
     from kollabor_ai.profile_manager import _keyring_get
-    from kollabor_plugins.packages import _read_registry
+    from kollabor_plugins.packages import _read_registry, secret_key
 
     home = Path.home() / ".kollab"
     registry = _read_registry(home / "plugins.json")
@@ -468,7 +568,7 @@ def _redaction_values(context) -> list[str]:
     for grant in grants:
         if grant.startswith("secret:"):
             try:
-                value = _keyring_get(grant.removeprefix("secret:"))
+                value = _keyring_get(secret_key(context.id, grant.removeprefix("secret:")))
             except Exception as exc:
                 raise ValueError("Cannot safely load log redactions") from exc
             if isinstance(value, str) and value:
@@ -764,6 +864,10 @@ def _daily_usage(run: Path, date: str) -> dict:
 
 
 def _reconcile_finished_runs(run: Path) -> None:
+    from kollabor_config.plugin_runs import spawning
+
+    from ..daemon_pool import _pid_matches_start_time
+
     with locked_file(run / "runs.json.lock", private=True):
         state = _read_usage_json(run / "runs.json", {"runs": []})
     rows = state.get("runs")
@@ -780,7 +884,10 @@ def _reconcile_finished_runs(run: Path) -> None:
             if not isinstance(run_id, str) or not run_id or run_id in seen:
                 raise ValueError("Invalid or duplicate plugin run id")
             seen.add(run_id)
-            if status == "running":
+            # A cancelled run's daemon may still report tokens: count it once it is gone.
+            pid = row.get("pid")
+            alive = pid and _pid_matches_start_time(pid, row.get("started_at"))
+            if status == "running" or spawning(row) or alive:
                 continue
             if status not in {"done", "timeout", "capped", "failed", "cancelled"}:
                 raise ValueError("Invalid plugin run status")
@@ -1231,56 +1338,54 @@ class PluginDispatcher:
         from kollabor_plugins.services import redact_log
 
         async with self._condition:
-            if self._closing:
-                raise HTTPException(status_code=503, detail="Plugin dispatcher is shutting down")
-            if plugin_id in self._changing:
-                raise HTTPException(status_code=409, detail="Plugin is being updated")
-            if "--no-plugins" in sys.argv[1:]:
-                raise HTTPException(status_code=404, detail="Plugins are disabled")
-            try:
-                context = _engine_context(plugin_id, self.hub)
-                context.token = self.tokens.mint(context)
-                registry = _read_registry(Path.home() / ".kollab" / "plugins.json")
-                if not plugin_id.endswith("@dev") and plugin_id in registry["dev"]:
-                    raise HTTPException(status_code=404, detail="Plugin is shadowed")
-                entrypoint = context.manifest.get("engine")
-                if entrypoint is None:
-                    raise HTTPException(status_code=404, detail="Plugin has no engine entry")
-                if plugin_id.endswith("@dev"):
-                    revision = files_sha256(context.root)
-                else:
-                    revision = registry["plugins"][plugin_id]["files_sha256"]
-            except HTTPException as exc:
-                await self._retire(plugin_id)
-                if exc.status_code in {403, 404}:
-                    self.errors.pop(plugin_id, None)
-                    raise HTTPException(status_code=404, detail="Plugin is unavailable") from exc
-                raise
-            except (OSError, ValueError, KeyError) as exc:
-                await self._retire(plugin_id)
-                raise HTTPException(status_code=409, detail="Plugin approval or files changed") from exc
-            loaded = self._loaded.get(plugin_id)
-            if loaded is not None and loaded.revision != revision:
-                await self._retire(plugin_id)
-                loaded = None
-            while self._retired.get(plugin_id):
-                await self._condition.wait()
+            while True:
                 if self._closing:
                     raise HTTPException(status_code=503, detail="Plugin dispatcher is shutting down")
                 if plugin_id in self._changing:
                     raise HTTPException(status_code=409, detail="Plugin is being updated")
-            if loaded is None:
+                if "--no-plugins" in sys.argv[1:]:
+                    raise HTTPException(status_code=404, detail="Plugins are disabled")
                 try:
-                    loaded = await self._load(context, revision, entrypoint)
-                except Exception as exc:
-                    message = redact_log(str(exc).strip())[:500] or type(exc).__name__
-                    self.errors[plugin_id] = message
-                    logger.warning("Plugin %s engine failed to load: %s", plugin_id, message)
-                    raise HTTPException(status_code=503, detail="Plugin engine failed to load") from exc
-                self._loaded[plugin_id] = loaded
-            self.errors.pop(plugin_id, None)
-            loaded.active += 1
-            return loaded
+                    context = _engine_context(plugin_id, self.hub)
+                    context.token = self.tokens.mint(context)
+                    registry = _read_registry(Path.home() / ".kollab" / "plugins.json")
+                    if not plugin_id.endswith("@dev") and plugin_id in registry["dev"]:
+                        raise HTTPException(status_code=404, detail="Plugin is shadowed")
+                    entrypoint = context.manifest.get("engine")
+                    if entrypoint is None:
+                        raise HTTPException(status_code=404, detail="Plugin has no engine entry")
+                    if plugin_id.endswith("@dev"):
+                        revision = files_sha256(context.root)
+                    else:
+                        revision = registry["plugins"][plugin_id]["files_sha256"]
+                except HTTPException as exc:
+                    await self._retire(plugin_id)
+                    if exc.status_code in {403, 404}:
+                        self.errors.pop(plugin_id, None)
+                        raise HTTPException(status_code=404, detail="Plugin is unavailable") from exc
+                    raise
+                except (OSError, ValueError, KeyError) as exc:
+                    await self._retire(plugin_id)
+                    raise HTTPException(status_code=409, detail="Plugin approval or files changed") from exc
+                loaded = self._loaded.get(plugin_id)
+                if loaded is not None and loaded.revision != revision:
+                    await self._retire(plugin_id)
+                    loaded = None
+                if self._retired.get(plugin_id):
+                    await self._condition.wait()
+                    continue
+                if loaded is None:
+                    try:
+                        loaded = await self._load(context, revision, entrypoint)
+                    except Exception as exc:
+                        message = redact_log(str(exc).strip())[:500] or type(exc).__name__
+                        self.errors[plugin_id] = message
+                        logger.warning("Plugin %s engine failed to load: %s", plugin_id, message)
+                        raise HTTPException(status_code=503, detail="Plugin engine failed to load") from exc
+                    self._loaded[plugin_id] = loaded
+                self.errors.pop(plugin_id, None)
+                loaded.active += 1
+                return loaded
 
     async def _release(self, plugin_id: str, loaded: _LoadedPlugin) -> None:
         async with self._condition:
@@ -1381,7 +1486,10 @@ class PluginDispatcher:
             else:
                 await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
             return
-        remote = any(k.lower() == b"x-kollab-plugin-remote" and v == b"1" for k, v in scope.get("headers", []))
+        remote = any(
+            k.lower() == b"x-kollab-plugin-remote" and v.strip() == b"1"
+            for k, v in scope.get("headers", [])
+        )
         token = _remote_plugin_request.set(scope["type"] if remote else None)
         try:
             await loaded.app(scope, receive, send)

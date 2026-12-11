@@ -6,8 +6,9 @@ return handling, and Web UI integration are present in the shared checkout.
 The pinned qualification results cover adapter-specific runs, not every ACP
 command or version. Claude adapter 0.89.0 resumed its original vendor session
 after a same-host stop and restart with Claude CLI 2.1.302; the run does not
-establish cross-device continuity. Gemini's missing-auth and clean-close rows
-pass, while supported-auth positive rows remain open. The dated evidence and
+establish cross-device continuity. The recorded Gemini CLI missing-auth and
+clean-close rows pass; they do not qualify Antigravity CLI (#2163), whose
+supported-auth positive rows remain open. The dated evidence and
 implementation inventory are in
 [`acp-bridge-phase1.md`](acp-bridge-phase1.md).
 
@@ -83,19 +84,20 @@ and its ACP adapter. These pinned versions are the qualification targets. The
 model, tool, permission, cancel, steering, resume and missing-login gates.
 Codex adapter 2.5.0 has a focused live multi-tool usage check, but its full
 qualification matrix had not been run in the evidence snapshot through
-2026-10-18. A Gemini run with configured consumer Google authentication was
-rejected; separate empty-auth startup and clean-close checks preserve `-32000`
-and the missing-API-key reason. These results do not establish Gemini support
-policy, and supported-auth positive model gates remain open. Full qualification
-requires section 9's live runs for these versions and any later update.
+2026-10-18. A Gemini CLI (since replaced by Antigravity CLI, #2163) run with
+configured consumer Google authentication was rejected; separate empty-auth
+startup and clean-close checks preserve `-32000` and the missing-API-key reason.
+These Gemini CLI results do not qualify Antigravity CLI, and supported-auth
+positive model gates remain open. Full qualification requires section 9's live
+runs for these versions and any later update.
 
 | Profile | Log in with | ACP adapter |
 |---|---|---|
 | `claude-code` | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save @agentclientprotocol/claude-agent-acp@0.89.0` |
 | `codex-cli` | `npm install -g @openai/codex`, then `codex login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/codex-2.5.0 --no-save @agentclientprotocol/codex-acp@2.5.0` |
 
-Gemini CLI is not a built-in profile: Google retired it on June 18, 2026. A
-user-defined ACP profile can still run any ACP command.
+Antigravity CLI is not a built-in profile. A user-defined ACP profile can run
+its ACP server with `agy acp`; positive Antigravity support remains unqualified.
 
 The two ship as profiles in `kollabor.llm.profiles`. `/llm` lists them under
 "ACP agents", and one whose adapter is missing on this device shows its install
@@ -668,9 +670,10 @@ separate in the checkpoint.
 Gemini CLI 0.63.0's missing-login row passes on the exact runner bytes committed
 in `741e1a8d`: `initialize` succeeds, `session/new` returns `-32000` with
 `Gemini API key is missing or not configured.`, and close leaves an empty queue,
-processing false and no owned process/connection/worker. The positive Gemini
-model rows still require supported authentication. The checkpoint retains the
-initial unsupported-flag setup, the later anonymous statistics traffic and the
+processing false and no owned process/connection/worker. This recorded Gemini CLI
+result does not qualify Antigravity CLI; its positive model rows still require
+supported authentication. The checkpoint retains the initial unsupported-flag
+setup, the later anonymous statistics traffic and the
 final private statistics-off run's passive-observer limits separately.
 
 Clients: Zed first (initialize, a prompt, a permission, a cancel, attach).
@@ -694,7 +697,7 @@ reply after both frames arrived. The same configured Z.AI route returned two
 actual HTTP 200 responses. Its controller's observer assertion remained red;
 independent offline validation qualifies the saved output and exact correlation
 without another model call. Earlier user B/B2 and restored histories were not
-rerun or vindicated. Gemini's supported-auth positive rows remain open. Existing
+rerun or vindicated. Antigravity's supported-auth positive rows remain open. Existing
 CLI/backend and controlled SDK browser evidence are separate from the fresh
 real-provider Web UI/interactive terminal walkthroughs below.
 Fresh actual `ad53626e` browser and attached-terminal checks now pass Claude
@@ -716,7 +719,7 @@ metadata and thinking fields remain intact. The two native Hub system blocks
 regenerated as expected. In this 2026-10-14 refresh, Codex vendor IDs were
 retained and Claude vendor IDs rotated; this observation was later scoped by
 the 2026-10-18 same-host Claude resume run documented in the phase-one evidence.
-It does not establish cross-device Claude continuity. In the recorded Gemini
+It does not establish cross-device Claude continuity. In the recorded Gemini CLI
 run, supported-auth positive rows remained open because no API key was
 configured and that test project's Vertex API was disabled. This is a dated
 test limitation, not a statement of current provider policy. No installation

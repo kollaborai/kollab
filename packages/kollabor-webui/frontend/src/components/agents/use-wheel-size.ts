@@ -15,7 +15,7 @@ export function wheelSize(size: number, deltaY: number, base: number, maxScale =
 }
 
 /**
- * A mascot gem the pointer can resize: hover it and scroll up to grow it, down to shrink it back. The size is
+ * A mascot gem the pointer can resize: hover and scroll, or swipe on touch, up to grow and down to shrink. The size is
  * kept per spot in localStorage, and every mascot of the spot follows it (the sidebar's rows grow together).
  * At either limit the wheel scrolls the page or list as usual, and a trackpad pinch (ctrl+wheel) stays the
  * browser's zoom. Returns the size to draw the gem at and a ref for the element the pointer hovers.
@@ -46,11 +46,9 @@ export function useWheelSize<T extends HTMLElement>(spot: string, base: number, 
   }, [key, base, maxScale]);
   useEffect(() => {
     if (!element) return;
-    const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey) return;
-      const next = wheelSize(current.current, event.deltaY * (event.deltaMode === 1 ? LINE : 1), base, maxScale);
-      if (next === current.current) return;
-      event.preventDefault();
+    const resize = (deltaY: number) => {
+      const next = wheelSize(current.current, deltaY, base, maxScale);
+      if (next === current.current) return false;
       current.current = next;
       try {
         globalThis.localStorage?.setItem(key, String(Math.round(next)));
@@ -58,9 +56,45 @@ export function useWheelSize<T extends HTMLElement>(spot: string, base: number, 
         // A failed write should not prevent this page's mascots from resizing together.
       }
       window.dispatchEvent(new CustomEvent(SIZE_EVENT, { detail: { key, size: next } }));
+      return true;
     };
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      if (resize(event.deltaY * (event.deltaMode === 1 ? LINE : 1))) event.preventDefault();
+    };
+    let touch: { id: number; x: number; y: number; active: boolean } | null = null;
+    const onTouchStart = (event: TouchEvent) => {
+      const finger = event.touches[0];
+      touch = event.touches.length === 1 && finger
+        ? { id: finger.identifier, x: finger.clientX, y: finger.clientY, active: false }
+        : null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (!touch || event.touches.length !== 1 || !event.cancelable) { touch = null; return; }
+      const finger = event.touches[0];
+      if (!finger || finger.identifier !== touch.id) { touch = null; return; }
+      const dy = finger.clientY - touch.y;
+      if (!touch.active) {
+        if (Math.max(Math.abs(dy), Math.abs(finger.clientX - touch.x)) < 5) return;
+        if (Math.abs(finger.clientX - touch.x) >= Math.abs(dy)) { touch = null; return; }
+        touch.active = true;
+      }
+      touch.y = finger.clientY;
+      if (resize(dy)) event.preventDefault();
+    };
+    const onTouchEnd = () => { touch = null; };
     element.addEventListener("wheel", onWheel, { passive: false });
-    return () => element.removeEventListener("wheel", onWheel);
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: false });
+    element.addEventListener("touchend", onTouchEnd);
+    element.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("touchend", onTouchEnd);
+      element.removeEventListener("touchcancel", onTouchEnd);
+    };
   }, [element, base, maxScale, key]);
   return [Math.round(size), setElement] as const;
 }

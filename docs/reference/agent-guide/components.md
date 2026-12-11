@@ -28,7 +28,7 @@ this page holds the reference for one area. Read it before you change that area.
 - `streaming_handler.py` - Streaming response handling
 - `session_manager.py` - Session lifecycle
 - `status_service.py` - LLM status reporting
-- `acp_discovery.py` - Model and effort discovery for the ACP harnesses behind the web UI's model picker: a bounded, isolated probe per profile, learned once in the background when the engine starts (`warm_in_background`) and kept in memory (`known_outcomes`), so `GET /profiles/choices` never waits for a harness; `KOLLAB_PICKER_WARM=0` brings back probing on request (#953). Doc `docs/features/loadouts.md`
+- `acp_discovery.py` - Model and effort discovery for ACP harnesses behind the Web UI's model picker: a bounded, isolated probe per Profile, learned once in the background when the engine starts (`warm_in_background`) and kept in memory (`known_outcomes`), so the model choices request never waits for a harness; `KOLLAB_PICKER_WARM=0` brings back probing on request (#953). See `docs/features/providers.md`.
 - `voice_aside.py` - Words said while a turn runs get a Quick Model answer at once, on its own provider; the turn keeps going, and a spoken stop ends it (#388)
 - `permissions/` - Tool permission system
   - `hook.py` - Event bus integration at SECURITY priority (approval modes, risk assessment, response handling)
@@ -63,6 +63,15 @@ metadata path component by component with `O_NOFOLLOW` (`_nofollow_directory`,
 the call too. Platforms without descriptor-relative traversal refuse it, as the
 workspace search in `file_operations_executor.py` does. Keep the action allowlist
 and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
+
+### Engine daemon transports (`kollabor_engine`)
+
+`daemon_pool.py` keeps a connection attempt's socket local until handshake and
+RPC/state setup succeed. Only its reader task may transfer an established
+transport to a reconnect; every terminal reader exit closes RPC and the socket.
+Close is irreversible, including during an in-flight attach. Detach failure or
+cancellation still releases the transport. Reconnect delays use capped doubling,
+and launcher reaping uses bounded waits with terminate/kill escalation.
 
 ### Terminal UI Package (`kollabor_tui`)
 
@@ -120,7 +129,7 @@ Daemon-owned screens the web UI renders as Settings tabs (spec `docs/specs/webui
 - **Registry**: each `kollabor.panels.<module>` exports `PANELS: dict[str, Panel]`; a name's first dash segment is its module (`connect-join` lives in `connect.py`). Lookup is lazy (`get_panel`, `require_panel`, `list_panels`) and a missing module or name is "unknown panel" (404), never an import crash. `COMMAND_PANELS` maps slash commands to panels; `PANEL_LOCATIONS` holds the "Settings → Tab" label a web command answers with.
 - **Secrets**: build fields with `make_field(...)` (a secret keeps `is_set`, never its value; labels and managed paths are not editable). The one secret rule is `kollabor_config.secrets.is_secret_path`. Never log a payload: it can hold secrets and join codes.
 - **Add a panel**: `kollabor/panels/<name>.py` with a `Panel` class and `PANELS = {Cls.name: Cls()}`; add the slash command to `COMMAND_PANELS` and a label to `PANEL_LOCATIONS`; keep action bodies to the payload contract in the spec's "deviations" section (row actions declare `payload_key`); add the tab in `packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx`.
-- **Network panels** (`connect`, `connect-*`): one daemon per folder runs the network and the others describe it read-only (`read_only: true`). The engine (`routes/panels.py:_network_owner`) sends a read-only chat's network panel calls and actions to the live session in the same folder that runs it.
+- **Network panels** (`connect`, `connect-*`): one daemon per folder runs the network and the others describe it read-only (`read_only: true`). The engine (`routes/panels.py:_network_owner`) sends a read-only chat's network panel calls and actions to the live session in the same folder that runs it. Shared handlers choose browser-safe guidance from the WebUI request's input source; terminal sessions retain CLI wording.
 - **Web commands**: a web-originated slash command that opens a fullscreen view (`AltViewStackManager.push`, `FullScreenManager.launch_plugin`) records the attempt in the `unavailable_attempts` ContextVar and raises `AltViewUnavailable`; `LocalStateService._run_web_slash_command` answers with one line and the turn ends. Pipe mode and `--detached` refuse the same way.
 
 ### Engine routes and folders

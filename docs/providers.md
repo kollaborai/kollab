@@ -30,6 +30,10 @@ Provider command line tools that honor `HOME` get separate sessions under
 `HOME`; those credentials are outside Kollab's isolation boundary and must be
 configured separately.
 
+For adding provider connections and choosing model Profiles for app jobs, see
+[Providers and Profiles](features/providers.md). This page describes the
+provider-specific endpoints and configuration fields.
+
 ## Anthropic (Claude)
 
 Native support for all Claude models.

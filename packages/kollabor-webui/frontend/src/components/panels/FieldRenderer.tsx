@@ -332,10 +332,10 @@ export function FieldRenderer({
     return (
       <FieldShell id={id} field={field} dirty={dirty} error={error}>
         {options.length <= 12 && longChoices(field, options) ? (
-          <div className="flex max-w-xl flex-col rounded-xl bg-white/[0.035] p-1" role="group" aria-label={field.label}>
+          <div className="flex max-w-xl flex-col rounded-xl bg-foreground/[0.035] p-1" role="group" aria-label={field.label}>
             {options.map((option) => (
               <button key={option || EMPTY_OPTION} type="button" disabled={disabled} aria-pressed={selected(option)} onClick={() => choose(option)}
-                className={cn("text-muted-foreground hover:text-foreground flex min-h-8 items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", selected(option) && "text-foreground bg-white/[0.1] font-medium hover:bg-white/[0.1]") }>
+                className={cn("text-muted-foreground hover:text-foreground flex min-h-8 items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", selected(option) && "text-foreground bg-foreground/[0.1] font-medium hover:bg-foreground/[0.1]") }>
                 <span className="flex min-w-0 items-center gap-2.5">
                   {/provider/i.test(`${field.path} ${field.label}`) ? <ProviderMark label={optionLabel(field, option) || option} on={selected(option)} /> : null}
                   <span className="min-w-0">{optionLabel(field, option) || "(default)"}</span>

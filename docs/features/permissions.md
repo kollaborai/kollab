@@ -76,6 +76,11 @@ When confirmation is needed, an inline prompt appears:
 approve? [o]nce/[s]ession/[p]roject/[d]eny/[ESC] cancel
 ```
 
+In the Web UI, an unanswered approval stays available above the composer. A message
+submitted while it is pending waits in the composer; it is sent when the approval is
+answered. On a phone, the pinned card offers **Deny** and **Deny and Send** so the
+queued message can be sent with a denial.
+
 ### Response Keys
 
 | Key | Action | Scope |

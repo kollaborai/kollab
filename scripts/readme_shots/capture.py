@@ -74,7 +74,7 @@ def align_thread_card(card: Locator) -> None:
         }'''
     )
     print(
-        "ACP viewport alignment "
+        "Thread viewport alignment "
         f"offset={position['offset']:.1f}px scrollTop={position['scrollTop']:.1f}px "
         f"maxScroll={position['maxScroll']:.1f}px",
         flush=True,
@@ -104,7 +104,60 @@ def dismiss_notices(page: Page) -> None:
                    if dismiss.nth(index).is_visible()]
         if not visible:
             return
-        visible[0].click(timeout=3000)
+        visible[0].click(timeout=10000)
+
+
+WORKSPACE_VIEWS = (("code", "shot-code-dark"), ("git", "shot-git-dark"), ("terminal", "shot-terminal-dark"))
+
+
+def open_in_editor(page: Page, name: str, marker: str) -> None:
+    """Quick-open a demo file and return once its code is drawn (marker is a regex from the file)."""
+    page.keyboard.press("Meta+p")
+    dialog = page.get_by_role("dialog", name="Quick open")
+    dialog.get_by_role("textbox", name="Search files").fill(name)
+    # Match the file name as a whole word, so cart.py never picks test_cart.py.
+    dialog.get_by_role("button", name=re.compile(rf"(^|\W){re.escape(name)}")).first.click(timeout=20000)
+    page.get_by_text(re.compile(marker)).first.wait_for(state="visible", timeout=20000)
+    page.wait_for_timeout(300)
+
+
+def warm_workspace_views(page: Page) -> None:
+    """Open the Code Editor and Git views once, then return to the chat.
+
+    Each view shows a loading screen the first time it opens. The demo video does
+    this before the part it keeps, so the closing tour opens them at once. No file
+    is opened here: the editor keeps open tabs, and a reopened file shows its
+    cached buffer. The Terminal view is left out: opening it starts a terminal,
+    which would run the tests before the fix and print absolute paths.
+    """
+    for tab in ("code", "git"):
+        page.locator(f'[data-testid="{tab}-tab"]:visible').first.click(timeout=20000)
+        page.wait_for_timeout(1500)
+    page.locator('[data-testid="chat-tab"]:visible').first.click(timeout=20000)
+    page.get_by_role("textbox", name="Message input").wait_for(state="visible", timeout=20000)
+
+
+def show_workspace_view(page: Page, tab: str) -> None:
+    """Open the Code Editor on checkout.py, the Git view, or a terminal that ran the tests."""
+    # The folded rail and the docked panel both carry these buttons, and which one is
+    # shown depends on the current view; either opens the same view.
+    page.locator(f'[data-testid="{tab}-tab"]:visible').first.click(timeout=20000)
+    if tab == "code":
+        # Open the file as soon as the editor view is drawn, so the video holds no empty editor.
+        page.get_by_text("select a file to open").or_(page.locator(".monaco-editor")).first.wait_for(
+            state="visible", timeout=20000
+        )
+        page.wait_for_timeout(400)
+        open_in_editor(page, "checkout.py", r"COUPONS")
+        return
+    page.wait_for_timeout(1500)
+    if tab == "terminal":
+        if not page.get_by_role("tab", name=re.compile(r"^Terminal 1")).count():
+            new_terminal = page.get_by_role("button", name="New terminal", exact=True)
+            if not new_terminal.count():
+                raise RuntimeError("terminal view cannot open a terminal")
+            new_terminal.last.click()
+        page.get_by_text(re.compile(r"Ran 5 tests")).first.wait_for(state="visible", timeout=20000)
 
 
 def capture(out: Path, port: int) -> None:
@@ -127,7 +180,7 @@ def capture(out: Path, port: int) -> None:
                                           reduced_motion="reduce")
             context.add_init_script(
                 "if (location.origin !== 'null') {"
-                "window.localStorage.setItem('kollab.session-panel', 'closed');"
+                "window.localStorage.setItem('kollab.session-panel', 'open');"
                 "window.localStorage.setItem('kollab.setup-guide.v1', "
                 "JSON.stringify({step: 'done', dismissed: true}));"
                 "window.localStorage.setItem('kollab.whats-new.v1', "
@@ -148,6 +201,7 @@ def capture(out: Path, port: int) -> None:
         composer.wait_for(state="visible", timeout=20000)
         if not (composer.get_attribute("placeholder") or "").startswith("Message Koordinator"):
             raise RuntimeError("hero composer is not scoped to Koordinator")
+        page.get_by_role("group", name="Session view").wait_for(state="visible", timeout=10000)
         composer.fill(
             "Nice. Commit it with a clear message,\n"
             "then open a PR against main.\n\n"
@@ -190,12 +244,23 @@ def capture(out: Path, port: int) -> None:
         ).count()
         if not diff_visible:
             print("ACP edit diff metadata is not rendered in the expanded tool card", flush=True)
+            # A collapsed card is still an actual UI state. Do not present the
+            # fallback raw JSON as if it were the intended before/after view.
+            checkout_tools.last.click()
+            page.wait_for_timeout(300)
         dismiss_notices(page)
         save(page, output / "shot-acp-dark.png", deny)
 
         page.keyboard.press("Escape")
         save(page, output / "shot-roster-dark.png", deny,
              clip={"x": 0, "y": 0, "width": 320, "height": 800})
+
+        # Show the workspace tools with the expanded session controls visible.
+        page.get_by_role("button", name=re.compile(r"^Koordinator(?:\s|$)", re.I)).first.click(timeout=20000)
+        for tab, stem in WORKSPACE_VIEWS:
+            show_workspace_view(page, tab)
+            dismiss_notices(page)
+            save(page, output / f"{stem}.png", deny)
         context.close()
 
         context, mobile = open_page(390, 844, 3, True)
@@ -209,6 +274,11 @@ def capture(out: Path, port: int) -> None:
             koordinator.first.click()
             mobile.wait_for_timeout(400)
         dismiss_notices(mobile)
+        review = mobile.get_by_text("Reviewed the diff:", exact=False).last
+        if not review.count():
+            raise RuntimeError("phone chat has no scripted review to frame")
+        align_thread_card(review)
+        mobile.wait_for_timeout(300)
         save(mobile, output / "shot-mobile-dark.png", deny)
         context.close()
         browser.close()
@@ -227,7 +297,10 @@ def convert_and_gate(out: Path, version: str, commit: str) -> None:
                "shot-acp-dark": ("png/shot-acp-dark.png", (2560, 1600)),
                "shot-apps-dark": ("png/shot-apps-dark.png", (2560, 1600)),
                "shot-mobile-dark": ("png/shot-mobile-dark.png", (1170, 2532)),
-               "shot-roster-dark": ("png/shot-roster-dark.png", None)}
+               "shot-roster-dark": ("png/shot-roster-dark.png", None),
+               "shot-code-dark": ("png/shot-code-dark.png", (2560, 1600)),
+               "shot-git-dark": ("png/shot-git-dark.png", (2560, 1600)),
+               "shot-terminal-dark": ("png/shot-terminal-dark.png", (2560, 1600))}
     try:
         from PIL import Image
     except ImportError:

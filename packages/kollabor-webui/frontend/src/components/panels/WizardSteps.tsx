@@ -165,7 +165,7 @@ export function WizardSteps({
           ))}
         </div>
       </div>
-      <footer className="bg-white/[0.025] flex shrink-0 flex-col-reverse gap-2 px-4 py-3 sm:flex-row sm:justify-end sm:px-6">
+      <footer className="bg-foreground/[0.025] flex shrink-0 flex-col-reverse gap-2 px-4 py-3 sm:flex-row sm:justify-end sm:px-6">
         {index > 0 ? (
           <Button
             type="button"

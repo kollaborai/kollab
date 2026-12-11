@@ -1306,6 +1306,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pr", type=int, help="pull request number")
     parser.add_argument("--head-sha", help="expected PR head SHA (checked when supplied)")
     parser.add_argument(
+        "--event-name",
+        default="pull_request_target",
+        help="GitHub event that triggered this run (only issue_comment treats a moved head as neutral)",
+    )
+    parser.add_argument(
         "--post", action="store_true", help="post one check run with the verdict"
     )
     args = parser.parse_args(argv)
@@ -1327,6 +1332,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.post and args.head_sha and data.head_sha != args.head_sha:
             raise RuntimeError("event head differs from collected PR head; failing closed")
     except (ConfigError, RuntimeError, KeyError, ValueError) as exc:
+        if (
+            args.event_name == "issue_comment"
+            and isinstance(exc, RuntimeError)
+            and str(exc) == "PR head changed while collecting facts; failing closed"
+        ):
+            print("pr-gates DoD: PR head changed during issue_comment; skipping stale verdict.")
+            return 0
         print(f"pr-gates DoD: error: {_redact(str(exc))}", file=sys.stderr)
         return 2
 

@@ -42,16 +42,19 @@ Profile names are case-insensitive but typically use uppercase for consistency.
 
 ### Managing Profiles Interactively
 
-Provider connections are created with `/setup`; day-to-day switching happens
-through `/llm` (model loadouts — see [features/loadouts.md](features/loadouts.md)):
+Manage provider connections with `/providers` or add one with `/setup`. Use
+`/profiles` to choose Profiles and set the Default, Voice, and Utility jobs; see
+[Providers and Profiles](features/providers.md):
 
 ```
-/llm                             # Browse and switch loadouts
-/llm <name>                      # Activate a loadout by name
-/llm new                         # Create a loadout (pre-filled form)
+/providers                       # Browse provider connections
+/profiles                        # Browse and choose Profiles
+/setup                           # Add a provider connection
 ```
 
-Profiles are stored in `config.json` under the `kollabor.llm.profiles` key.
+Provider connections are stored in `config.json` under
+`kollabor.llm.profiles`. Job selections are stored under
+`kollabor.llm.jobs`.
 
 ## Config File Locations
 
@@ -100,6 +103,7 @@ Kollab uses a layered configuration system. Settings are loaded and merged in th
 ```
 
 Default location for user-wide settings. Created automatically on first run.
+Creating a missing config file writes to that requested path, even when the current project already has a local config.
 
 Config files are written whole (a temporary file renamed over the old one, mode
 `0600`), so kollab windows started together never read half a file. A file kollab
@@ -112,7 +116,7 @@ repair it as a JSON object or restore a valid backup, then reload before saving.
 If another process changes a config file after it was loaded, saving is refused;
 reload before retrying so the other writer's changes are preserved. Backups keep
 the original bytes and file mode, and a new backup does not overwrite an older
-one.
+one. Reloading a valid empty object (`{}`) clears that layer's in-memory settings.
 
 ### Project Config
 
@@ -256,7 +260,8 @@ as the new version with the same arguments, so nothing running is interrupted.
 The release comes from the startup check above (cached for
 `check_interval_hours`), so a release found during a session installs in the
 background and runs from the next launch. A failed install leaves the launch on
-the current version and shows why. Only the window you launch installs:
+the current version and reports that the known newer release remains available.
+Only the window you launch installs:
 detached agents and `kollab service` daemons just report the new release.
 
 ### Nightly builds

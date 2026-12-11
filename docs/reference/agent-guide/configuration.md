@@ -47,6 +47,7 @@ ACP profiles may set `session_mode` to an advertised adapter mode to override th
 - Local (`L`): Saves to `.kollab/config.json` in cwd (project-specific overrides)
 - Global (`G`): Saves to `~/.kollab/config.json` (user-wide settings)
 - Only overrides (diff from defaults) are persisted, not the full config tree
+- Creating a missing global or local config writes only that layer; other layers still apply in memory but are not copied into the new file
 - **Reload:** `ConfigService` polls the config files' mtimes once a second on the event loop (no watchdog) and reloads, notifying callbacks, when another process saved. Its own writes refresh the stored mtimes, so a save is not reloaded twice.
 
 ### Dynamic System Prompts with `<trender>` Tags

@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const streamMocks = vi.hoisted(() => ({ getChatStreamContent: vi.fn(), getChatStreamToolOutput: vi.fn() }));
 vi.mock("@/api", () => ({
   CHAT_STREAM_TOOL_OUTPUT_CHUNK_SIZE: 32768,
+  engineApi: {
+    getChatStreamContent: streamMocks.getChatStreamContent,
+    getChatStreamToolOutput: streamMocks.getChatStreamToolOutput,
+  },
   EngineApi: class {
     getChatStreamContent = streamMocks.getChatStreamContent;
     getChatStreamToolOutput = streamMocks.getChatStreamToolOutput;

@@ -309,6 +309,9 @@ KOLLAB_ENGINE_BYPASS_AUTH=1   # never in production
 Set only in tests or trusted single-user dev loops. Never expose an
 auth-bypassed engine to a network interface.
 
+The engine rejects empty and non-ASCII bearer tokens. Generated engine tokens
+are written atomically with owner-only file permissions.
+
 
 ## Hub bridge (Telegram)
 
