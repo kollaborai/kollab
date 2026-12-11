@@ -70,8 +70,7 @@ missing-pick notice uses `role="status"`; reduced motion always uses stills.
 
 ## What people see
 Labels: "Installed", "Get More", "Or ask <agent> to design one with you.", "None", "<hat> fits <owner> only.",
-"No installed hat fits <owner> yet.", the missing-pick notice above, and the conflict message "Appearance changed
-in another window. Review and save again."
+"No installed hat fits <owner> yet.", and the missing-pick notice above.
 
 Approved picker screens (prototype on sample data, 2026-12-06): `docs/specs/mascot-extension-system/`.
 
@@ -143,7 +142,8 @@ PUT returns 409 `appearance_conflict`, a new reference that does not resolve ret
 saved reference whose files are gone round-trips unchanged. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
-Three.js renders glTF characters on the gem renderer's WebGL context (one avatar context per page). Activities
+Three.js renders glTF characters on one WebGL context that every character on the page shares (the gem renderer
+keeps its own). Activities
 map through `activity.ts`: exact activity, then `working` for typing, reading, searching, messaging and tasking,
 then `idle`. Loops play until the state changes; one-shots hold their last pose; 150 ms cross-fades in 3D. Live
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
@@ -168,9 +168,10 @@ reads.
 - If they pick Clay Walker and then the gem again, then the gem's own hat choices come back unchanged.
 - If a saved character is deleted from the library, then the agent shows its roster look and Appearance names
   the missing item; reinstalling the same ID restores it without saving again.
-- If two windows save different slots, then the second reapplies only its slot; if they save the same slot, the
-  second keeps its draft and shows the conflict message.
-- If WebGL is unavailable or reduced motion is on, then every custom avatar uses its still at the same size.
+- If two windows save, then the second saves only the fields it changed on top of what the first saved; if both
+  changed the same field, the later save wins.
+- If reduced motion is on, or the view is not the active one (a sidebar row), then a character holds still on one
+  drawn frame that wears its parts; if WebGL is unavailable, it shows its poster at the same size.
 
 ## Failure modes
 1. Unreadable or invalid manifest: listed in `errors` by basename; the other items still load.

@@ -15,10 +15,10 @@ import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
 import { useGemAppearance, useGemLook, useLookKey } from "@/components/gems/gem-appearance";
 import { projectMascotHostSelection } from "@/components/mascots/catalog-projection";
 import { mountMascotHost } from "@/components/mascots/host";
-import type { MascotHostHandle } from "@/components/mascots/types";
+import type { MascotAssetLoader, MascotHostHandle } from "@/components/mascots/types";
 import { cn } from "@/lib/utils";
 import { imageSource, initialsOf, inkFor, isGemAvatar, mascotActivityFor, tileColor } from "./avatar-model";
-import { MascotCatalogProvider, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot, type ResolvedMascotSelection } from "./mascot-catalog";
+import { MascotCatalogChangedError, MascotCatalogProvider, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot, type ResolvedMascotSelection } from "./mascot-catalog";
 import { useWheelSize } from "./use-wheel-size";
 
 export type AvatarProps = GemAvatarProps & {
@@ -264,6 +264,9 @@ function CharacterCanvas({
       }),
     [api, snapshot, selection, state, live, activity, size, reducedMotion, animationPriority],
   );
+  // The host keeps the loader it was mounted with; each projection only allows its own picks, so route to the latest.
+  const loadAssetRef = useRef(projected?.loadAsset);
+  loadAssetRef.current = projected?.loadAsset;
   useLayoutEffect(() => {
     if (!projected) {
       hostRef.current?.dispose();
@@ -274,7 +277,13 @@ function CharacterCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (hostRef.current) hostRef.current.update(projected.input);
-    else hostRef.current = mountMascotHost(canvas, projected.input, projected.loadAsset, undefined, (available) => setUnavailable(!available));
+    else {
+      const loadAsset: MascotAssetLoader = (manifest, role) => {
+        const latest = loadAssetRef.current;
+        return latest ? latest(manifest, role) : Promise.reject(new MascotCatalogChangedError());
+      };
+      hostRef.current = mountMascotHost(canvas, projected.input, loadAsset, undefined, (available) => setUnavailable(!available));
+    }
   }, [projected]);
   useLayoutEffect(
     () => () => {

@@ -220,7 +220,7 @@ function StudioBody({
   const characterLabel = typeof character?.label === "string" ? character.label : "";
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
   // A picked character that is not installed: the agent falls back to its roster look, and the Avatar tab says so.
-  const missingCharacter = target.avatar?.kind === "mascot" && !character ? target.avatar.id : null;
+  const missingCharacter = target.avatar?.kind === "mascot" && !character ? missingName(target.avatar.id) : null;
   // Without the gem's activity row and Random Look the stage would shrink; it keeps the gem's height.
   const stageRef = useRef<HTMLElement>(null);
   const [stageHeight, setStageHeight] = useState<number>();
@@ -1045,6 +1045,12 @@ function fitsLabel(snapshot: MascotCatalogSnapshot, part: Record<string, unknown
       && Object.values(item.slots).some((slot) => isRecord(slot) && slot.profile === part.profile))
     .map((item) => String(item.label));
   return owners.length ? owners.join(", ") : "a character that isn't installed";
+}
+
+/** A character that is gone has no label left: "local.clay-walker" reads as Clay Walker. */
+function missingName(id: string): string {
+  const name = id.slice(id.indexOf(".") + 1).split(/[-_]+/).filter(Boolean);
+  return name.length ? name.map((word) => word[0].toUpperCase() + word.slice(1)).join(" ") : id;
 }
 
 /** An installed character's poster in the 44 px slot the other avatar tiles use. */
