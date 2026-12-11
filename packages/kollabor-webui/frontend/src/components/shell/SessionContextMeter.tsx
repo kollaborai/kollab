@@ -153,7 +153,7 @@ function ContextCard({
       setThreshold(rollback);
       setScope(scope);
       const detail = error instanceof Error ? error.message : String(error);
-      setResult(detail.replace(/\bloadouts?\b/gi, (term) => term.toLowerCase() === "loadouts" ? "Profiles" : "Profile"));
+      setResult(detail);
     } finally {
       savePending.current = false;
     }

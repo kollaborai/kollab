@@ -174,7 +174,7 @@ def provider_removal_prompt(
         "any other key or action cancels."
     )
     if dependent_loadouts:
-        prompt += " Saved loadouts using it: " + ", ".join(dependent_loadouts) + "."
+        prompt += " Saved Profiles using it: " + ", ".join(dependent_loadouts) + "."
     return profiles, prompt
 
 
@@ -254,7 +254,7 @@ def build_sections(manager: Any, profile_manager: Any) -> List[Tuple[str, List[A
     configured (the failure that hid OpenRouter's empty registry for a release).
     """
     if manager is None:
-        return [("Loadouts", [])]
+        return [("Profiles", [])]
     try:
         loadouts = list(manager.list_loadouts())
     except Exception as exc:
@@ -262,7 +262,7 @@ def build_sections(manager: Any, profile_manager: Any) -> List[Tuple[str, List[A
         loadouts = []
     implicit = [entry for entry in loadouts if entry.implicit]
     sections: List[Tuple[str, List[Any]]] = [
-        ("Loadouts", [entry for entry in loadouts if not entry.implicit])
+        ("Profiles", [entry for entry in loadouts if not entry.implicit])
     ]
     try:
         profiles = list(manager.provider_profiles() or [])
@@ -311,7 +311,7 @@ def empty_note(
 ) -> str:
     """Placeholder line for a section with no rows."""
     if not title.startswith("Models"):
-        return "No saved loadouts — press N to create one from any model."
+        return "No saved Profiles — press N to create one from any model."
     if loading:
         return "fetching catalog…"
     return f"no models — catalog unavailable, {retry}"
@@ -339,7 +339,7 @@ _ROW_ACTIONS = [
     {"id": "remove_provider", "label": "Remove Provider", "confirm": True, "payload_key": "name"},
 ]
 _TOOLBAR_ACTIONS = [
-    {"id": "new", "label": "New Loadout"},
+    {"id": "new", "label": "New Profile"},
     {"id": "refresh", "label": "Refresh Catalog"},
 ]
 
@@ -347,7 +347,7 @@ _TOOLBAR_ACTIONS = [
 def _manager(ctx: Any) -> Any:
     pm = getattr(ctx, "_profile_manager", None)
     if pm is None:
-        raise PanelError("loadouts are unavailable: no profile manager", status=503)
+        raise PanelError("Profiles are unavailable: no provider is configured", status=503)
     from kollabor_ai.loadout_manager import LoadoutManager
 
     return LoadoutManager(pm, config=getattr(ctx._llm_service, "config", None))
@@ -378,7 +378,7 @@ def _fallback_controls(ctx: Any, manager: Any) -> list:
     return [make_field(
         "fallback", "dropdown", "Fallback Model", action="fallback",
         value=choice or "off", options=list(labels), option_labels=labels,
-        help="Loadout suggested after a usage limit or expired login. "
+        help="Profile suggested after a usage limit or expired login. "
         "Automatic switching is disabled; select it explicitly before sending again. Saved for this agent.",
     )]
 
@@ -388,7 +388,7 @@ def _find(manager: Any, name: str) -> Any:
         raise PanelError("name is required", errors={"name": "Name is required."})
     loadout = manager.get(name) or manager.resolve(name)[0]
     if loadout is None:
-        raise PanelError(f"unknown loadout '{name}'", status=404)
+        raise PanelError(f"unknown Profile '{name}'", status=404)
     return loadout
 
 
@@ -460,8 +460,8 @@ def _form(ctx: Any, manager: Any, base: Any, mode: str, style: str) -> dict:
     return {
         "panel": "llm",
         "kind": "form",
-        "title": "Edit Loadout" if mode == "edit" else "New Loadout",
-        "sections": [{"id": "s0", "title": "Loadout", "fields": fields}],
+        "title": "Edit Profile" if mode == "edit" else "New Profile",
+        "sections": [{"id": "s0", "title": "Profile", "fields": fields}],
         "actions": [{"id": "save", "label": "Save and Use"}],
         "context": {
             "mode": mode,
@@ -606,7 +606,7 @@ class LlmPanel:
         return {
             "panel": self.name,
             "kind": self.kind,
-            "title": "Loadouts",
+            "title": "Profiles",
             "scope_note": SCOPE_NOTE,
             "rows": rows,
             "row_actions": _ROW_ACTIONS,
@@ -651,7 +651,7 @@ class LlmPanel:
             else:
                 target = plugin.resolve(value)
                 if target is None:
-                    raise PanelError(f"No loadout named '{value}'.", errors={"fallback": "Choose one from the list."})
+                    raise PanelError(f"No Profile named '{value}'.", errors={"fallback": "Choose one from the list."})
                 saved, label = plugin.set_choice(target.name), target.name
             if not saved:
                 return error_result("Could not save the fallback setting.")
@@ -766,7 +766,7 @@ class LlmPanel:
                 name, provider_profile=base.provider_profile, model=model, **values
             )
         if not saved:
-            return error_result(f"Could not save loadout '{name}'.")
+            return error_result(f"Could not save Profile '{name}'.")
         activated = None
         try:
             activated = await _activate(manager, ctx, manager.get(name))

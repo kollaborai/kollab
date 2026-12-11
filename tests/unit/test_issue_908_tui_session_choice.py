@@ -12,7 +12,7 @@ def test_terminal_filter_matches_words_across_profile_model_and_effort():
     view = LoadoutListAltView()
     view._sections = [
         (
-            "Loadouts",
+            "Profiles",
             [
                 SimpleNamespace(
                     name="gpt-6-luna · max",
@@ -58,7 +58,7 @@ async def test_fullscreen_picker_renders_and_navigates_at_terminal_sizes(size):
     view._renderer = _Renderer(size)
     view._view_sections = [
         (
-            "Loadouts",
+            "Profiles",
             [
                 SimpleNamespace(
                     name="gpt-6-luna · max",

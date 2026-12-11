@@ -58,7 +58,7 @@ class UnknownLLMError(ValueError):
             if suggestions
             else " Run /llm to list them."
         )
-        super().__init__(f"--llm {name!r} is not a profile or loadout.{hint}")
+        super().__init__(f"--llm {name!r} is not a Provider or Profile.{hint}")
 
 
 class ApplicationCleanupIncompleteError(RuntimeError):

@@ -91,7 +91,7 @@ async def test_llm_describe_groups_current_default_and_empty_providers(llm_ctx):
     panel = await LLM.describe(llm_ctx, {})
     json.dumps(panel)
     rows = {r["id"]: r for r in panel["rows"]}
-    assert rows["mine"]["group"] == "Loadouts" and rows["mine"]["badges"] == ["default"]
+    assert rows["mine"]["group"] == "Profiles" and rows["mine"]["badges"] == ["default"]
     assert rows["claude-x"]["group"] == "Models — Anthropic" and rows["claude-x"]["current"]
     assert not rows["gpt-y"]["current"]
     assert [g["group"] for g in panel["empty_groups"]] == ["Models — OpenRouter"]
