@@ -447,8 +447,11 @@ class LiveKitRuntime:
         def ask() -> bool:
             try:
                 with _NO_PROXY.open(request, timeout=1) as response:
+                    payload = json.loads(response.read())
                     return response.status == 200 and isinstance(
-                        json.loads(response.read()).get("rooms"), list
+                        payload, dict
+                    ) and isinstance(
+                        payload.get("rooms"), list
                     )
             except (OSError, ValueError, urllib.error.URLError):
                 return False
