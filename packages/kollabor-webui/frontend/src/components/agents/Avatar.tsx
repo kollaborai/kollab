@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { AvatarSpec, EngineApi } from "@/api";
 import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
+import { GEM_PAD } from "@/components/gems/gem-engine";
 import { useGemAppearance, useGemLook, useLookKey } from "@/components/gems/gem-appearance";
 import { projectMascotHostSelection } from "@/components/mascots/catalog-projection";
 import { mountMascotHost } from "@/components/mascots/host";
@@ -255,7 +256,7 @@ function CharacterCanvas({
     () =>
       projectMascotHostSelection(api, snapshot, selection, {
         activity: mascotActivityFor(state, live, activity),
-        viewport: { width: size, height: size, devicePixelRatio: typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2) },
+        viewport: { width: size * GEM_PAD, height: size * GEM_PAD, devicePixelRatio: typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2) },
         presentation: {
           live: live !== false && animationPriority === "active",
           reducedMotion,
@@ -297,6 +298,7 @@ function CharacterCanvas({
   const name = selection.avatar.kind === "mascot" ? selection.avatar.id : "";
   const rgb = tileColor(color, name);
   const tile = size * 0.8;
+  const overhang = ((GEM_PAD - 1) / 2) * size;
   return (
     <span
       {...a11y}
@@ -313,7 +315,13 @@ function CharacterCanvas({
           {initialsOf(displayName ?? label, name)}
         </span>
       ) : null}
-      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 block size-full" />
+      {/* Drawn GEM_PAD times the box, overhanging it as a gem does, so a character matches the gems beside it. */}
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute block"
+        style={{ left: rem(-overhang), top: rem(-overhang), width: rem(size * GEM_PAD), height: rem(size * GEM_PAD) }}
+      />
     </span>
   );
 }
