@@ -152,7 +152,8 @@ function ContextCard({
       thresholdRef.current = rollback;
       setThreshold(rollback);
       setScope(scope);
-      setResult(error instanceof Error ? error.message : String(error));
+      const detail = error instanceof Error ? error.message : String(error);
+      setResult(detail.replace(/\bloadouts?\b/gi, (term) => term.toLowerCase() === "loadouts" ? "Profiles" : "Profile"));
     } finally {
       savePending.current = false;
     }
@@ -327,7 +328,7 @@ function ContextCard({
           ? heldAtLimit
             ? `Automatic: held at the ${formatTokens(hardLimit)} limit`
             : "Automatic: 75% of the window"
-          : `Threshold source: ${context.threshold_source ?? "unavailable"}`}
+          : `Threshold source: ${context.threshold_source === "loadout" ? "Profile" : context.threshold_source ?? "unavailable"}`}
         {automatic ? <span className="sr-only"> automatic</span> : null}
       </p>
       {showControls ? (
@@ -369,7 +370,7 @@ function ContextCard({
                 void commitThreshold(thresholdRef.current, "loadout");
               }}
             >
-              Loadout
+              Profile
             </Button>
           </div>
           <Button

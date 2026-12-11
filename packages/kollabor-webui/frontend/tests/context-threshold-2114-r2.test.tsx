@@ -141,13 +141,13 @@ describe("context threshold round 2 (#2114)", () => {
     const thisAgent = [...host.querySelectorAll("button")].find(
       (item) => item.textContent === "This Agent",
     );
-    const loadout = [...host.querySelectorAll("button")].find(
-      (item) => item.textContent === "Loadout",
+    const profile = [...host.querySelectorAll("button")].find(
+      (item) => item.textContent === "Profile",
     );
     const reset = [...host.querySelectorAll("button")].find((item) =>
       item.textContent?.includes("Reset To Automatic"),
     );
-    for (const button of [thisAgent, loadout]) {
+    for (const button of [thisAgent, profile]) {
       expect(button?.className).toContain("min-h-6");
       expect(button?.className).toContain("px-2");
       expect(button?.className).toContain("text-[10px]");
