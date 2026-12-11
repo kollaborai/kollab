@@ -35,7 +35,7 @@ const vite = await createServer({
     },
   },
   cacheDir: path.join(tmpdir(), "kollab-providers-area-2330-vite"),
-  optimizeDeps: { noDiscovery: true, include: [] },
+  optimizeDeps: { entries: ["tests/providers-area-2330.fixture.tsx"] },
   base: "./",
   clearScreen: false,
   logLevel: "error",
@@ -101,8 +101,13 @@ try {
 
   if (outputDir) await mkdir(path.resolve(outputDir), { recursive: true });
   await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=populated`, {
-    waitUntil: "domcontentloaded",
+    waitUntil: "commit",
   });
+  await page.waitForFunction(
+    () => typeof window.setProvidersProofState === "function",
+    null,
+    { timeout: 90_000 },
+  );
   for (const theme of themes) {
     for (const width of widths) {
       const height = width === 390 ? 844 : width === 820 ? 1000 : 900;
