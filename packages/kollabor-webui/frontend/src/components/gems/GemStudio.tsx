@@ -331,12 +331,13 @@ function StudioBody({
                 season="auto"
                 follow
                 animationPriority="active"
-                size={character ? (phone ? 150 : 210) : phone ? 120 : 150}
+                size={phone ? 120 : 150}
                 label={name}
               />
             ) : null}
-            {/* A routine's props (a yo-yo, a laptop) reach past the gem by its canvas overhang; the name starts below it. gap-4 gives 1rem of it. */}
-            <div className="text-center" style={character ? undefined : { marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
+            {/* Gems and characters both draw past their box by the canvas overhang (a gem's routine props, a character's
+                feet); the name starts below it. gap-4 gives 1rem of it. */}
+            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{character ? characterLabel : titleCase(current?.caste || "")}</p>
             </div>
