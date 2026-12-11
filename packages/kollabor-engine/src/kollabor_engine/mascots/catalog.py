@@ -15,6 +15,7 @@ import re
 import stat
 import struct
 import threading
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,7 +91,8 @@ def _parse_json(data: bytes, field: str) -> Any:
         value = json.loads(text, object_pairs_hook=_object, parse_constant=lambda _: _fail("invalid_number", field))
     except MascotValidationError:
         raise
-    except UnicodeDecodeError, json.JSONDecodeError:
+    except UnicodeDecodeError, ValueError:
+        # ValueError covers JSONDecodeError and the integer digit limit (a 5,000-digit number).
         _fail("invalid_json", field)
     if _depth(value) > MAX_JSON_DEPTH:
         _fail("too_deep", field)
@@ -440,7 +442,7 @@ def _validate_manifest(
         if visual["format"] == "gltf":
             for activity, row in visual["activities"].items():
                 clip = row.get("clip")
-                if activity == "idle" and not clip:
+                if not clip:
                     _fail("missing_clip", f"visual.activities.{activity}.clip")
                 if clip and clip not in model_info["clips"]:
                     _fail("missing_clip", f"visual.activities.{activity}.clip")
@@ -929,6 +931,30 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     }
 
 
+def _check_png_chunks(data: bytes) -> None:
+    """Every chunk is whole with a matching CRC, image data is present, and IEND is reached.
+
+    Bytes after IEND are allowed: GLB buffer views pad embedded textures to four bytes.
+    """
+    cursor = 8
+    has_data = False
+    while cursor + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, cursor)
+        end = cursor + 12 + length
+        if end > len(data):
+            _fail("invalid_poster", "poster")
+        if zlib.crc32(data[cursor + 4 : end - 4]) != struct.unpack_from(">I", data, end - 4)[0]:
+            _fail("invalid_poster", "poster")
+        if kind == b"IDAT":
+            has_data = True
+        if kind == b"IEND":
+            if not has_data:
+                _fail("invalid_poster", "poster")
+            return
+        cursor = end
+    _fail("invalid_poster", "poster")
+
+
 def validate_poster(data: bytes, filename: str) -> str:
     """Check poster signature and dimensions before a client allocates a bitmap."""
     if len(data) > MAX_POSTER_BYTES:
@@ -937,6 +963,9 @@ def validate_poster(data: bytes, filename: str) -> str:
         if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
             _fail("invalid_poster", "poster")
         width, height = struct.unpack_from(">II", data, 16)
+        if not (1 <= width <= 512 and 1 <= height <= 512):
+            _fail("poster_dimensions", "poster")
+        _check_png_chunks(data)
         mime = "image/png"
     else:
         if len(data) < 4 or data[:2] != b"\xff\xd8":
@@ -1035,7 +1064,8 @@ def _safe_read(path: Path, root: Path, limit: int) -> bytes:
             if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
                 _fail("unsafe_path", "asset")
         try:
-            fd = os.open(rel.parts[-1], flags | nofollow, dir_fd=current_fd)
+            # O_NONBLOCK: a FIFO named like a manifest opens at once and fails the regular-file check below.
+            fd = os.open(rel.parts[-1], flags | nofollow | getattr(os, "O_NONBLOCK", 0), dir_fd=current_fd)
         except FileNotFoundError:
             _fail("missing_asset", "asset")
         try:
@@ -1072,7 +1102,8 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
     errors: list[dict[str, str]] = []
     candidates: list[tuple[str, Path, str, Path]] = []
     try:
-        if _is_reparse(root.lstat()) or not root.is_dir():
+        root_info = root.lstat()
+        if stat.S_ISLNK(root_info.st_mode) or _is_reparse(root_info) or not stat.S_ISDIR(root_info.st_mode):
             return MascotCatalog(
                 hashlib.sha256(b"").hexdigest(), (), ({"file": "mascots", "code": "unsafe_path", "field": "root"},), {}
             )
@@ -1166,6 +1197,9 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
         ):
             errors.append({"file": filename[:128], "code": "invalid_manifest", "field": "schema"})
     items.sort(key=lambda item: item["id"])
+    # Diagnostics count too: a package that starts or stops failing is a catalog change.
+    for error in errors[:MAX_ENTRIES]:
+        revision_parts.append(json.dumps(error, sort_keys=True).encode())
     revision = hashlib.sha256(b"\n".join(revision_parts)).hexdigest()
     return MascotCatalog(revision, tuple(items), tuple(errors[:MAX_ENTRIES]), assets, contracts)
 

@@ -122,7 +122,8 @@ The examples in `bundles/mascots/examples/` are the reference packages and pass 
 ### Engine routes (`packages/kollabor-engine/src/kollabor_engine/routes/agents.py`)
 - `GET /agents/mascots` → `{catalogRevision, items, errors}`. Each item is the normalized manifest plus `source`
   (`local` or `bundled`), `revision` (SHA-256 of the manifest and its asset bytes) and `assets` (role → URL).
-  Each error is `{file, code, field}` with a basename, never a full path.
+  Each error is `{file, code, field}` with a basename, never a full path. `catalogRevision` covers the items
+  and the errors, so a package that starts or stops failing changes it.
 - `GET /agents/mascots/{id}/{revision}/{role}` → the validated bytes of `model` or `poster` from the snapshot
   that listed them, with `X-Content-Type-Options: nosniff` and private caching. A revision that is no longer
   current returns 404; the client refreshes the catalog at most once and retries.
@@ -130,8 +131,9 @@ The examples in `bundles/mascots/examples/` are the reference packages and pass 
   a manifest.
 
 ### Validation (`packages/kollabor-engine/src/kollabor_engine/mascots/catalog.py`)
-Regular files only, no symlinks or reparse points along the path, read through opened handles with size checks
-on the bytes used. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
+Regular files only, no symlinks or reparse points along the path (the library folder itself included), read
+through opened handles that never wait on a pipe, with size checks on the bytes used. Every glTF activity names a
+clip. PNG posters and textures are read chunk by chunk with checksums through IEND. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
 URIs, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles, nodes, joints,
 clips and keyframes. One invalid entry never hides the valid ones.
