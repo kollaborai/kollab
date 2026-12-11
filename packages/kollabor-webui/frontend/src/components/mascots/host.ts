@@ -111,6 +111,8 @@ export function mountMascotHost(
   const anchors: Record<string, AnchorPose> = {};
   const anchorActivity = { value: null as string | null };
   let visible = typeof IntersectionObserver === "undefined";
+  // A still (a row, reduced motion) is one drawn frame of the model with its parts; set once it is on the canvas.
+  let stillDrawn = false;
 
   const load = async (revision: number) => {
     liveAbort?.abort();
@@ -131,20 +133,34 @@ export function mountMascotHost(
       }
     }
     const visual = input.appearance.character.visual;
-    if (visible && visual.format === "gltf" && input.presentation.live && !input.presentation.reducedMotion
-      && !(input.activity === "offline" && !visual.activities.offline)) {
+    const moving = input.presentation.live && !input.presentation.reducedMotion;
+    // An offline agent without an offline clip stops moving; its still is the idle frame (the row greys it).
+    if (visible && visual.format === "gltf" && !(moving && input.activity === "offline" && !visual.activities.offline)) {
+      // Stills wait behind every moving instance for a slot, draw one frame and give it back.
       const mounted = await mountThreeMascot(canvas, input.appearance.character, input.appearance.parts, input.activity, loadAsset, performance.now(), backend, {
-        priority: input.presentation.priority,
+        priority: moving ? input.presentation.priority : -1,
         signal: attempt.signal,
       });
       if (dead || revision !== generation) {
         mounted?.dispose();
         return;
       }
-      if (mounted) {
+      if (mounted && moving) {
         renderer?.dispose();
         renderer = mounted;
         onAvailabilityChange?.(true);
+      } else if (mounted) {
+        // The poster shows no parts; the model's first frame does, so a picked hat shows in every row.
+        try {
+          mounted.draw(performance.now(), 0);
+          stillDrawn = true;
+          onAvailabilityChange?.(true);
+        } catch {
+          drawPoster(ctx, canvas, poster);
+          if (!poster) onAvailabilityChange?.(false);
+        } finally {
+          mounted.dispose();
+        }
       } else if (!poster && !attempt.signal.aborted) {
         onAvailabilityChange?.(false);
       }
@@ -202,7 +218,7 @@ export function mountMascotHost(
     view.visible = visible;
     if (visible) {
       lease.scheduler.requestFrame();
-      if (!renderer && input.presentation.live && !input.presentation.reducedMotion) void load(++generation);
+      if (!renderer && !stillDrawn) void load(++generation);
     }
   });
   observer?.observe(canvas);
@@ -229,6 +245,7 @@ export function mountMascotHost(
         liveAbort?.abort();
         renderer?.dispose();
         renderer = null;
+        stillDrawn = false;
         const revision = ++generation;
         if (old.appearance.character.id !== next.appearance.character.id
           || old.appearance.character.revision !== next.appearance.character.revision) {
@@ -237,7 +254,7 @@ export function mountMascotHost(
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.clearRect(0, 0, canvas.width, canvas.height);
         } else drawPoster(ctx, canvas, poster);
-        if (next.presentation.live && !next.presentation.reducedMotion && visible) void load(revision);
+        if (visible) void load(revision);
       }
       if (old.activity !== next.activity && next.activity === "offline"
         && next.appearance.character.visual.format === "gltf" && !next.appearance.character.visual.activities.offline) {
@@ -247,9 +264,10 @@ export function mountMascotHost(
       }
       if (old.activity === "offline" && next.activity !== "offline" && !renderer
         && next.presentation.live && !next.presentation.reducedMotion && visible) void load(++generation);
-      if (old.appearance.parts !== next.appearance.parts && next.presentation.live && !next.presentation.reducedMotion && visible) {
+      if (old.appearance.parts !== next.appearance.parts && visible) {
         renderer?.dispose();
         renderer = null;
+        stillDrawn = false;
         void load(++generation);
       }
       lease.scheduler.requestFrame();
