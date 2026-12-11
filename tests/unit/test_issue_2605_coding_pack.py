@@ -1,0 +1,160 @@
+"""Preserve bundled prompt sections while moving coding rules into a pack (#2605)."""
+
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from kollabor_ai.prompt_renderer import PromptRenderer
+from kollabor_ai.prompt_sections import INCLUDE_RE, PromptSectionWalker
+
+BUNDLES = Path(__file__).resolve().parents[2] / "bundles" / "agents"
+AGENTS = sorted(p.name for p in BUNDLES.iterdir() if (p / "system_prompt.md").is_file())
+BASE = BUNDLES / "_base" / "base_prompt.md"
+SECTIONS = BUNDLES / "_base" / "sections"
+PACK = BUNDLES / "_base" / "packs" / "engineering.md"
+BASELINE = Path(__file__).with_suffix(".json")
+CODING_SECTIONS = [
+    "protocols/code-review.md",
+    "meta/thoroughness-mandate.md",
+    "practices/engineering-discipline.md",
+    "practices/testing.md",
+    "practices/debugging.md",
+    "practices/dependencies.md",
+    "practices/security.md",
+    "practices/performance.md",
+]
+
+
+@pytest.fixture(autouse=True)
+def scratch_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    for name in ("OVERRIDES", "LIBRARIES", "ROLES"):
+        monkeypatch.delenv(f"KOLLAB_PROMPT_{name}_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def avoid_tokenizer_downloads(monkeypatch):
+    monkeypatch.setattr("kollabor_ai.prompt_sections.count_tokens", lambda _text: 0)
+
+
+def _inline_content(role):
+    """Match the walker's top-level inline sections, including their order."""
+    prompt = (BUNDLES / role / "system_prompt.md").read_text(encoding="utf-8")
+    pos = 0
+    for match in INCLUDE_RE.finditer(prompt):
+        inline = prompt[pos : match.start()].strip()
+        if len(inline) >= 20:
+            yield inline
+        pos = match.end()
+    tail = prompt[pos:].strip()
+    if len(tail) >= 20:
+        yield tail
+
+
+def _section_hashes(role):
+    """Hash section text and the base's non-include text, not include wiring."""
+    inline = iter(_inline_content(role))
+    hashes = []
+    for section in PromptSectionWalker().walk(role):
+        if section.source_path is None:
+            content = next(inline)
+        else:
+            path = Path(section.source_path)
+            if path == PACK:
+                # Its include targets are checked separately; it has no prompt text.
+                continue
+            content = path.read_text(encoding="utf-8")
+            if path == BASE:
+                # The wrapper's include tags move; its own prompt text must not.
+                content = "".join(
+                    line
+                    for line in content.splitlines(keepends=True)
+                    if not INCLUDE_RE.fullmatch(line.strip())
+                )
+        hashes.append(hashlib.sha256(content.encode("utf-8")).hexdigest())
+    return sorted(hashes)
+
+
+def _write_baseline():
+    """Generate the fixture on the unchanged issue base, outside pytest/CI."""
+    with (
+        tempfile.TemporaryDirectory(prefix="kollab-2605-baseline-") as tmp,
+        patch("kollabor_ai.prompt_sections.count_tokens", return_value=0),
+    ):
+        os.environ["HOME"] = os.environ["USERPROFILE"] = tmp
+        for name in ("OVERRIDES", "LIBRARIES", "ROLES"):
+            os.environ.pop(f"KOLLAB_PROMPT_{name}_DIR", None)
+        os.chdir(tmp)
+        baseline = {role: _section_hashes(role) for role in AGENTS}
+        BASELINE.write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {BASELINE} for {len(baseline)} roles")
+
+
+def test_baseline_covers_every_role():
+    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    assert sorted(baseline) == AGENTS
+
+
+@pytest.mark.parametrize("role", AGENTS)
+def test_section_contents_match_the_issue_base(role):
+    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    assert _section_hashes(role) == baseline[role]
+
+
+@pytest.mark.parametrize("role", AGENTS)
+def test_coding_sections_follow_output_formatting_in_order(role):
+    sources = []
+    for section in PromptSectionWalker().walk(role):
+        if section.source_path is not None:
+            source = Path(section.source_path)
+            if source.is_relative_to(SECTIONS):
+                sources.append(source.relative_to(SECTIONS).as_posix())
+    output_index = sources.index("meta/output-formatting.md")
+    assert sources[output_index + 1 : output_index + 1 + len(CODING_SECTIONS)] == (
+        CODING_SECTIONS
+    )
+
+
+@pytest.mark.parametrize("role", AGENTS)
+def test_coding_sections_render_once(role):
+    role_dir = BUNDLES / role
+    prompt = (role_dir / "system_prompt.md").read_text(encoding="utf-8")
+    rendered = PromptRenderer(
+        base_path=role_dir, prompt_bundle=role, skip_volatile=True
+    ).render(prompt)
+    for path in CODING_SECTIONS:
+        content = (SECTIONS / path).read_text(encoding="utf-8")
+        assert rendered.count(content) == 1, path
+
+
+def test_base_and_engineering_pack_include_the_expected_sections():
+    base_includes = INCLUDE_RE.findall(BASE.read_text(encoding="utf-8"))
+    assert not set(base_includes).intersection(f"sections/{p}" for p in CODING_SECTIONS)
+    assert PACK.is_file(), "the engineering pack must exist"
+    pack_text = PACK.read_text(encoding="utf-8")
+    assert pack_text.splitlines() == [
+        f'<trender type="include" path="../sections/{path}" />'
+        for path in CODING_SECTIONS
+    ]
+
+
+@pytest.mark.parametrize("role", AGENTS)
+def test_role_includes_engineering_immediately_after_the_base(role):
+    lines = (BUNDLES / role / "system_prompt.md").read_text(encoding="utf-8").splitlines()
+    base = '<trender type="include" path="../_base/base_prompt.md" />'
+    if base in lines:
+        index = lines.index(base)
+        assert lines[index + 1 : index + 2] == [
+            '<trender type="include" path="../_base/packs/engineering.md" />'
+        ]
+
+
+if __name__ == "__main__" and os.environ.get("KOLLAB_GENERATE_2605_BASELINE") == "1":
+    _write_baseline()
