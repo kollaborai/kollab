@@ -1,6 +1,6 @@
 import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Draggable, Droppable, type DraggableProvided, type DraggableStateSnapshot } from "@hello-pangea/dnd";
-import { EyeOff, MoreHorizontal, SlidersHorizontal, Trash2 } from "lucide-react";
+import { EyeSlashFilled, MoreFilled, Setting4Filled, TrashFilled } from "@aliimam/icons";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuAction, SidebarMenuItem } from "@/components/ui/sidebar";
@@ -180,8 +180,8 @@ function AgentSidebarItem({ name, children, onHide, onProperties, onDelete, drag
     transition: "transform " + duration + " cubic-bezier(0.2, 0.8, 0.2, 1), opacity " + (reducedMotion ? "1ms" : "100ms 120ms") + " ease-out",
   } : provided.draggableProps.style;
   const items = [
-    ...(onProperties ? [{ label: "Properties", Icon: SlidersHorizontal, onSelect: onProperties }] : []),
-    { label: "Hide Agent", Icon: EyeOff, onSelect: onHide },
+    ...(onProperties ? [{ label: "Agent Settings", Icon: Setting4Filled, onSelect: onProperties }] : []),
+    { label: "Hide Agent", Icon: EyeSlashFilled, onSelect: onHide },
   ];
   return (
     <ContextMenu>
@@ -210,14 +210,14 @@ function AgentSidebarItem({ name, children, onHide, onProperties, onDelete, drag
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <SidebarMenuAction showOnHover aria-label={`Actions for ${name}`}>
-                <MoreHorizontal />
+                <MoreFilled />
               </SidebarMenuAction>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               {items.map(({ label, Icon, onSelect }) => (
                 <DropdownMenuItem key={label} onSelect={onSelect}><Icon />{label}</DropdownMenuItem>
               ))}
-              {onDelete ? <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" disabled={busy} onSelect={onDelete}><Trash2 />Delete Session</DropdownMenuItem></> : null}
+              {onDelete ? <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" disabled={busy} onSelect={onDelete}><TrashFilled />Delete Session</DropdownMenuItem></> : null}
             </DropdownMenuContent>
           </DropdownMenu>
         </SidebarMenuItem>
@@ -226,7 +226,7 @@ function AgentSidebarItem({ name, children, onHide, onProperties, onDelete, drag
         {items.map(({ label, Icon, onSelect }) => (
           <ContextMenuItem key={label} onSelect={onSelect}><Icon />{label}</ContextMenuItem>
         ))}
-        {onDelete ? <><ContextMenuSeparator /><ContextMenuItem variant="destructive" disabled={busy} onSelect={onDelete}><Trash2 />Delete Session</ContextMenuItem></> : null}
+        {onDelete ? <><ContextMenuSeparator /><ContextMenuItem variant="destructive" disabled={busy} onSelect={onDelete}><TrashFilled />Delete Session</ContextMenuItem></> : null}
       </ContextMenuContent>
     </ContextMenu>
   );

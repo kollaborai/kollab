@@ -2336,7 +2336,8 @@ async def test_remote_directory_does_not_retry_generic_transport_failure(bridges
 
     left.secure_transport.request = unreachable_peer
 
-    await left._rpc_directory({"peer": right.commands.client.public_key})
+    with pytest.raises(RelayError, match="secure conversation transport failed"):
+        await left._rpc_directory({"peer": right.commands.client.public_key})
 
     assert requests == [{"agent_type": True}]
 

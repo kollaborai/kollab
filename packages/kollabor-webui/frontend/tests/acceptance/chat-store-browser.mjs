@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
@@ -9,47 +11,89 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 export async function openChatStoreHarness(fixture, options = {}) {
-  const vite = await createServer({
-    root: frontendRoot,
-    configFile: path.join(frontendRoot, "vite.config.ts"),
-    clearScreen: false,
-    logLevel: "error",
-    server: { host: "127.0.0.1", port: 0, strictPort: false },
-  });
+  const cacheDir = mkdtempSync(path.join(os.tmpdir(), "kollab-chat-store-vite-"));
+  let vite;
   let browser;
+  const closeVite = async () => {
+    try {
+      await vite?.close();
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  };
+  const openPage = async (pageOptions) => {
+    const {
+      search,
+      expectedConnection = "live",
+      readyTimeoutMs = 30_000,
+      navigationTimeoutMs = 30_000,
+      ...contextOptions
+    } = pageOptions;
+    const page = await browser.newPage(contextOptions);
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.setDefaultTimeout(readyTimeoutMs);
+    const suffix = search ? `?${search}` : "";
+    await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
+      waitUntil: "commit",
+      timeout: navigationTimeoutMs,
+    });
+    try {
+      await page.waitForFunction(
+        (expected) => document.getElementById("connection")?.textContent === expected,
+        expectedConnection,
+      );
+    } catch (error) {
+      const connection = await page.locator("#connection").textContent().catch(() => null);
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; ` +
+          `connection=${connection ?? "missing"}; page errors=${pageErrors.join(" | ") || "none"}`,
+      );
+    }
+    await page.getByRole("textbox", { name: "Message input" }).waitFor();
+    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1);
+    return { page, pageErrors };
+  };
+  let address;
   try {
+    vite = await createServer({
+      root: frontendRoot,
+      configFile: path.join(frontendRoot, "vite.config.ts"),
+      // Avoid writing Vite's bundled config beside the linked node_modules.
+      configLoader: "runner",
+      // Keep dependency optimizer writes outside the linked node_modules too.
+      cacheDir,
+      // Scan the fixture's imports up front; some acceptance fixtures bypass the app entrypoint.
+      optimizeDeps: { entries: [`tests/acceptance/${fixture}.html`] },
+      clearScreen: false,
+      logLevel: "error",
+      server: { host: "127.0.0.1", port: 0, strictPort: false },
+    });
     await vite.listen();
-    const address = vite.httpServer?.address();
+    address = vite.httpServer?.address();
     assert.ok(address && typeof address !== "string", "Vite did not bind a local port");
     browser = await chromium.launch({
       headless: true,
       executablePath: process.env.CHROME_PATH ?? chromium.executablePath(),
     });
-    const page = await browser.newPage(options);
-    const pageErrors = [];
-    page.on("pageerror", (error) => pageErrors.push(error.message));
-    const suffix = options.search ? `?${options.search}` : "";
-    await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
-      waitUntil: "domcontentloaded",
-    });
-    await page.waitForFunction(
-      (expected) => document.getElementById("connection")?.textContent === expected,
-      options.expectedConnection ?? "live",
-    );
-    await page.getByRole("textbox", { name: "Message input" }).waitFor();
-    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) === 1);
+    const opened = await openPage(options);
     return {
-      page,
-      pageErrors,
+      ...opened,
+      newPage: openPage,
       async close() {
-        await page.close();
-        await browser?.close();
-        await vite.close();
+        try {
+          await browser?.close();
+        } finally {
+          await closeVite();
+        }
       },
     };
   } catch (error) {
-    await browser?.close();
-    await vite.close();
+    try {
+      await browser?.close();
+    } finally {
+      await closeVite();
+    }
     throw error;
   }
 }

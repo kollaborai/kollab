@@ -307,7 +307,7 @@ def test_native_profile_still_creates_and_resumes_goals(goal_runtime):
 
 
 def _goal_stopped_by_time_limit(runtime):
-    record = runtime.service.create_goal("conversation-1", "objective", "/repo")
+    record = runtime.service.create_goal("conversation-1", "objective", "/repo", auto_time_limit_s=7200)
     runtime.store.update_fields(
         record.goal_id,
         record.record_version,

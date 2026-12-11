@@ -37,20 +37,38 @@ class _Settings:
 
 
 class _Secrets:
-    def __init__(self, grants):
+    def __init__(self, grants, plugin_id=""):
         self.grants = frozenset(grants)
+        self.plugin_id = plugin_id
 
     def get(self, name):
         if not isinstance(name, str) or f"secret:{name}" not in self.grants:
             raise PermissionError("Plugin does not have this secret grant")
         from kollabor_ai.profile_manager import _keyring_get
 
-        return _keyring_get(name)
+        from .packages import secret_key
+
+        return _keyring_get(secret_key(self.plugin_id, name))
 
 
 class _Agents:
-    async def run(self, *args, **kwargs):
-        raise NotImplementedError("Plugin agent runs are not available until step 4")
+    def __init__(self, runner):
+        self._runner = runner
+
+    def _require(self):
+        if self._runner is None:
+            raise RuntimeError("Plugin agent runs need the engine")
+        return self._runner
+
+    async def run(self, **request):
+        """Start an agent run; returns {run_id, session_id} at once."""
+        return await self._require().start(request)
+
+    def get(self, run_id):
+        return self._require().get(run_id)
+
+    def cancel(self, run_id):
+        return self._require().cancel(run_id)
 
 
 class _Events:
@@ -92,6 +110,7 @@ class PluginContext:
         heartbeat: Callable | None = None,
         local_guard: Callable | None = None,
         token: str | None = None,
+        agent_runner=None,
     ):
         if not _valid_data_id(plugin_id):
             raise ValueError("Invalid plugin id")
@@ -101,10 +120,10 @@ class PluginContext:
         self.manifest = manifest
         self.token = token
         self.settings = _Settings(self)
-        self.secrets = _Secrets(grants)
+        self.secrets = _Secrets(grants, plugin_id)
         self.events = _Events(plugin_id, publish)
         self.services = _Services(self)
-        self.agents = _Agents()
+        self.agents = _Agents(agent_runner)
         self._notify = notify
         self._heartbeat = heartbeat
         self._local_guard = local_guard

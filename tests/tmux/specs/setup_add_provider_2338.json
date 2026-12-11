@@ -1,0 +1,27 @@
+{
+  "name": "setup-add-provider-2338",
+  "description": "Add Provider saves a direct connection, creates its first Profile and sets Default.",
+  "config": {
+    "command": "bash -lc 'R=$(pwd); HOME=\"$HOME\" OPENAI_API_KEY=sk-test-dummy KOLLAB_NO_KEYRING=1 PYTHONPATH=\"$R/packages/kollabor-agent/src:$R/packages/kollabor-ai/src:$R/packages/kollabor-config/src:$R/packages/kollabor-engine/src:$R/packages/kollabor-events/src:$R/packages/kollabor-plugins/src:$R/packages/kollabor-rpc/src:$R/packages/kollabor-tui/src:$R/packages/kollabor-voice/src:$R/packages/kollabor-webui/src:$R\" /home/almazan/dev/kollab/.venv/bin/python \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 3,
+    "show_captures": false,
+    "term_width": 120,
+    "term_height": 40
+  },
+  "steps": [
+    { "action": "start_app" },
+    { "action": "wait_for", "pattern": "Ready mic off", "timeout": 30, "description": "app ready" },
+    { "action": "slash_command", "command": "setup" },
+    { "action": "wait_for", "pattern": "Add Provider", "timeout": 15 },
+    { "action": "enter" },
+    { "action": "wait_for", "pattern": "Name", "timeout": 8 },
+    { "action": "enter" },
+    { "action": "wait_for", "pattern": "API key", "timeout": 8 },
+    { "action": "send_keys", "keys": "sk-test-dummy-key" },
+    { "action": "enter" },
+    { "action": "wait_for", "pattern": "Model", "timeout": 8 },
+    { "action": "enter" },
+    { "action": "wait_for", "pattern": "Provider 'anthropic' is connected and ready", "timeout": 15 },
+    { "action": "assert_not_contains", "pattern": "loadout" }
+  ]
+}

@@ -47,6 +47,21 @@ class GoalCommandHandler(BaseCommandHandler):
     def _daemon_id(self) -> str:
         return f"{socket.gethostname()}:{os.getpid()}"
 
+    def _goal_profile_name(self) -> Optional[str]:
+        """Return the active profile identity without persisting profile data."""
+        try:
+            profile_manager = self.event_bus.get_service("profile_manager")
+            profile = (
+                profile_manager.get_active_profile()
+                if profile_manager is not None
+                else None
+            )
+            return getattr(profile, "name", None) or getattr(
+                profile_manager, "active_profile_name", None
+            )
+        except Exception:
+            return None
+
     @property
     def service(self):
         """GoalService via the event bus registry, or a local fallback."""
@@ -120,7 +135,7 @@ class GoalCommandHandler(BaseCommandHandler):
             aliases=["goals"],
             icon="[GOAL]",
             subcommands=[
-                SubcommandInfo("", "<objective>", "Create a goal and start"),
+                SubcommandInfo("", "[--budget N] [--turns N] [--time N] [--] <objective>", "Create a goal and start"),
                 SubcommandInfo("show", "", "Show the active goal in full"),
                 SubcommandInfo("pause", "", "Pause at the next safe boundary"),
                 SubcommandInfo(
@@ -153,41 +168,58 @@ class GoalCommandHandler(BaseCommandHandler):
         return match.group(1).strip() if match else raw.strip()
 
     @staticmethod
-    def _parse_objective(
-        remainder: str,
-    ) -> tuple[Optional[float], Optional[str], Optional[str]]:
-        """Split leading --budget N; honor -- end-of-options.
-
-        Returns (budget, objective, error).
-        """
-        tokens = remainder.split(" ", 1)
-        if tokens and tokens[0] == "--budget":
-            rest = tokens[1] if len(tokens) > 1 else ""
-            value_tokens = rest.split(" ", 1)
-            if not value_tokens or not value_tokens[0]:
-                return None, None, "--budget requires a positive number"
+    def _parse_objective(remainder: str):
+        """Parse leading options, retaining the objective's original text."""
+        options = {}
+        rest = remainder.strip()
+        while rest:
+            parts = rest.split(None, 1)
+            flag = parts[0]
+            tail = parts[1] if len(parts) > 1 else ""
+            if flag == "--":
+                return options, tail.strip() or None, None
+            if not flag.startswith("--"):
+                return options, rest, None
+            if flag not in ("--budget", "--turns", "--time"):
+                return None, None, f"unknown option {flag!r}; use -- to start an objective that begins with --"
+            value_parts = tail.split(None, 1)
+            if not value_parts:
+                return None, None, f"{flag} requires a value"
+            value = value_parts[0]
             try:
-                budget = float(value_tokens[0])
+                if flag == "--budget":
+                    parsed = float(value)
+                    if not (0 <= parsed < float("inf")):
+                        raise ValueError
+                elif flag == "--turns":
+                    parsed = int(value)
+                    if parsed < 0:
+                        raise ValueError
+                else:
+                    match = re.fullmatch(r"(\d+)([mh]?)", value.lower())
+                    if not match:
+                        raise ValueError
+                    parsed = int(match.group(1)) * {"": 1, "m": 60, "h": 3600}[match.group(2)]
             except ValueError:
-                return (
-                    None,
-                    None,
-                    f"--budget requires a number, got {value_tokens[0]!r}",
-                )
-            if budget <= 0:
-                return None, None, "--budget must be positive"
-            objective = value_tokens[1].strip() if len(value_tokens) > 1 else ""
-            return budget, objective or None, None
-        if tokens and tokens[0].startswith("--") and tokens[0] != "--":
-            return (
-                None,
-                None,
-                f"unknown option {tokens[0]!r}; use -- to start an objective that begins with --",
-            )
-        if tokens and tokens[0] == "--":
-            objective = remainder.split(" ", 1)[1].strip() if len(tokens) > 1 else ""
-            return None, objective or None, None
-        return None, remainder or None, None
+                suffix = " of seconds (or m/h)" if flag == "--time" else ""
+                return None, None, f"{flag} requires a non-negative number{suffix}"
+            options[flag] = parsed
+            rest = value_parts[1].strip() if len(value_parts) > 1 else ""
+        return options, None, None
+
+    def _create_limits(self, options):
+        try:
+            config = self.config_manager
+        except (AttributeError, TypeError):
+            config = None
+
+        def value(flag, key):
+            return options[flag] if flag in options else (config.get(key, 0) if config else 0)
+        return (
+            value("--budget", "goals.token_budget") or None,
+            value("--turns", "goals.auto_turn_limit") or 0,
+            value("--time", "goals.auto_time_limit_s") or 0,
+        )
 
     # ------------------------------------------------------------------
     # handler
@@ -327,13 +359,14 @@ class GoalCommandHandler(BaseCommandHandler):
                 message="goal storage unavailable",
                 display_type="error",
             )
-        budget, objective, error = self._parse_objective(remainder)
+        options, objective, error = self._parse_objective(remainder)
         if error:
             return CommandResult(
                 success=False,
                 message=error + self._staged_attachment_notice(request_id),
                 display_type="error",
             )
+        budget, turn_limit, time_limit = self._create_limits(options)
         uid = self._conversation_uid()
         if not uid:
             return CommandResult(
@@ -358,7 +391,10 @@ class GoalCommandHandler(BaseCommandHandler):
                 project_root=self._project_root(),
                 session_id=self._session_id(),
                 token_budget=budget,
+                auto_turn_limit=turn_limit,
+                auto_time_limit_s=time_limit,
                 attachment_request_id=request_id,
+                goal_profile_name=self._goal_profile_name(),
             )
         except GoalAttachmentRequestCommitted as exc:
             return self._committed_request_result(exc.goal_id, remainder)
@@ -399,8 +435,12 @@ class GoalCommandHandler(BaseCommandHandler):
     def _committed_request_result(self, goal_id: str, remainder: str) -> CommandResult:
         record = self.service.store.get(goal_id)
         if remainder:
-            budget, objective, error = self._parse_objective(remainder)
-            if error or objective != record.objective or budget != record.token_budget:
+            options, objective, error = self._parse_objective(remainder)
+            budget, turn_limit, time_limit = self._create_limits(options or {})
+            if (
+                error or objective != record.objective or budget != record.token_budget
+                or turn_limit != record.auto_turn_limit or time_limit != record.auto_time_limit_s
+            ):
                 return CommandResult(
                     success=False, message="attachment request already created a different goal", display_type="error"
                 )
@@ -686,6 +726,10 @@ class GoalCommandHandler(BaseCommandHandler):
             )
         uid = self._conversation_uid()
         record = svc.active(uid) if uid else None
+        if record is None and full and uid:
+            recent = svc.history(uid, limit=1)
+            if recent and any(event.kind.startswith("review_") for event in svc.store.events(recent[0].goal_id)):
+                record = recent[0]
         if record is None:
             return CommandResult(
                 success=True,
@@ -721,12 +765,12 @@ class GoalCommandHandler(BaseCommandHandler):
             ("auto_time_limit", "auto_turn_limit")
         ):
             if (
-                record.time_used_seconds >= record.auto_time_limit_s
+                record.auto_time_limit_s and record.time_used_seconds >= record.auto_time_limit_s
                 and "--time" not in budget_resume_flags
             ):
                 budget_resume_flags.append("--time")
             if (
-                record.turn_count >= record.auto_turn_limit
+                record.auto_turn_limit and record.turn_count >= record.auto_turn_limit
                 and "--turns" not in budget_resume_flags
             ):
                 budget_resume_flags.append("--turns")
@@ -742,16 +786,23 @@ class GoalCommandHandler(BaseCommandHandler):
             "complete": "done",
             "cleared": "cleared",
         }.get(record.status, record.status)
+        time_limit = f"/{record.auto_time_limit_s}s" if record.auto_time_limit_s else ""
         message = (
             f"goal {record.short_id}  {record.status}{declared}{pending}\n"
             f"objective: {objective}\n"
-            f"turns: {record.turn_count}/{record.auto_turn_limit}  "
-            f"elapsed: {int(record.time_used_seconds)}s  tokens: {tokens}\n"
+            f"turns: {record.turn_count}{f'/{record.auto_turn_limit}' if record.auto_turn_limit else ''}  "
+            f"time: {int(record.time_used_seconds)}s{time_limit}  tokens: {tokens}\n"
             f"last: {record.last_reason or '-'}\n"
             f"evidence: {len(record.last_evidence)}  linked tasks: "
             f"{len(record.task_ids)}\n"
             f"next: {nxt}"
         )
+        if full:
+            reviews = [event for event in svc.store.events(record.goal_id, limit=100)
+                       if event.kind in ("review_met", "review_rejected", "review_impossible", "review_skipped")]
+            if reviews and reviews[0].evidence_refs:
+                review = reviews[0].evidence_refs[0]
+                message += f"\nreviewer: {review.get('verdict', 'error')}  model: {review.get('model') or '-'}"
         return CommandResult(
             success=True,
             message=message,

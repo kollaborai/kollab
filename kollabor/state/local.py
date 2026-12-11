@@ -27,7 +27,10 @@ from copy import deepcopy
 from datetime import datetime
 from typing import Any, Callable, List
 
-from kollabor.user_input_source import UserInputSource
+from kollabor.user_input_source import (
+    HUMAN_USER_INPUT_SOURCES,
+    UserInputSource,
+)
 from kollabor_agent.runtime import get_agent_tool_scope
 from kollabor_agent.voice_admission import validate_voice_admission_context
 from kollabor_agent.yes_approval import YesApprovals
@@ -1018,6 +1021,41 @@ class LocalStateService(StateService):
                 error="Context compaction status unavailable",
             )
 
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        """Update the daemon-owned session override or active loadout value."""
+        plugin = self._event_bus.get_service("context_compaction_plugin") if self._event_bus else None
+        if plugin is None:
+            raise ValueError("Context compaction status unavailable")
+        snapshot = await self.get_context_compaction_snapshot()
+        if not snapshot.available:
+            raise ValueError("Context compaction status unavailable")
+        window = snapshot.model_context_window_tokens
+        if not window:
+            raise ValueError("Context window is unknown")
+        if scope == "session":
+            plugin._context_threshold_override_tokens = tokens
+            return await self.get_context_compaction_snapshot()
+        if scope != "loadout":
+            raise ValueError("scope must be session or loadout")
+
+        name = getattr(self._profile_manager, "active_loadout_name", None)
+        active_profile = getattr(self._profile_manager, "active_profile_name", None)
+        if not isinstance(name, str) or not name:
+            raise ValueError("No active loadout")
+        from kollabor_ai.loadout_manager import LoadoutManager
+
+        manager = LoadoutManager(self._profile_manager, config=plugin.config)
+        loadout = manager._explicit_loadouts().get(name)
+        if loadout is None or loadout.provider_profile != active_profile:
+            raise ValueError("No active loadout")
+        value_k = 0 if tokens is None else round(tokens / 1000)
+        if not manager.update(name, compaction_threshold_k=value_k):
+            raise RuntimeError("Loadout threshold save failed")
+        plugin._context_threshold_override_tokens = None
+        return await self.get_context_compaction_snapshot()
+
     async def get_active_profile(self) -> ProfileSnapshot:
         """Return the currently active profile as a snapshot."""
         try:
@@ -1278,6 +1316,8 @@ class LocalStateService(StateService):
             return McpSnapshot()
         try:
             connections = getattr(mcp_integration, "server_connections", None) or {}
+            server_configs = getattr(mcp_integration, "mcp_servers", None) or {}
+            session_servers = getattr(mcp_integration, "session_servers", None) or {}
             tool_registry = getattr(mcp_integration, "tool_registry", None) or {}
 
             # Build per-server tool name lists in a single pass instead of
@@ -1293,15 +1333,20 @@ class LocalStateService(StateService):
 
             servers: list[McpServerInfo] = []
             connected_count = 0
-            for name, conn in connections.items():
-                is_initialized = bool(getattr(conn, "initialized", False))
+            # The chat's own servers (its session overlay) stay listed after a
+            # disconnect, so the session panel shows them and Connect finds them.
+            server_names = dict.fromkeys([*session_servers, *connections])
+            for name in server_names:
+                conn = connections.get(name)
+                config = server_configs.get(name, {})
+                is_initialized = bool(conn and getattr(conn, "initialized", False))
                 if is_initialized:
                     connected_count += 1
                 tool_names = sorted(tools_by_server.get(str(name), []))
                 servers.append(
                     McpServerInfo(
                         name=str(name),
-                        enabled=True,
+                        enabled=bool(config.get("enabled", True)),
                         connected=is_initialized,
                         tool_count=len(tool_names),
                         tools=tool_names,
@@ -1309,7 +1354,7 @@ class LocalStateService(StateService):
                 )
 
             return McpSnapshot(
-                total_servers=len(connections),
+                total_servers=len(server_names),
                 total_tools=len(tool_registry),
                 connected_servers=connected_count,
                 servers=servers,
@@ -1732,6 +1777,17 @@ class LocalStateService(StateService):
     async def code_call(self, op: str, params: dict[str, Any]) -> dict[str, Any]:
         """Files, git and the terminal of this daemon's folder (``kollabor.code_service``)."""
         from kollabor import code_service
+
+        event_bus = getattr(self, "_event_bus", None)
+        if event_bus is not None:
+            try:
+                from kollabor.code_service import terminal
+                from kollabor_tui.display_tap import resolve_tap
+
+                tap = resolve_tap(event_bus)
+                terminal.set_event_publisher(tap.publish if tap is not None else None)
+            except Exception:
+                logger.debug("could not connect terminal output to the attach stream", exc_info=True)
 
         answer = await code_service.call(op, params, settings=self._code_settings())
         if op == "folders" and answer.get("status") == 200:
@@ -2640,6 +2696,21 @@ class LocalStateService(StateService):
 
         return self._agent_to_snapshot(agent, is_active=True)
 
+    async def reload_agent(self, name: str) -> AgentSnapshot:
+        """Reload the active agent's definition without changing its prompt."""
+        if self._agent_manager is None:
+            raise ValueError("agent manager not available")
+        active = self._agent_manager.get_active_agent()
+        if active is None or getattr(active, "name", "") != name:
+            raise ValueError(f"agent is not active: {name!r}")
+
+        self._agent_manager._reload_agent(name)
+        agent = self._agent_manager.get_active_agent()
+        if agent is None:
+            raise ValueError(f"agent not found after reload: {name!r}")
+        self._sync_bundle_scope(agent)
+        return self._agent_to_snapshot(agent, is_active=True)
+
     async def clear_agent(self) -> AgentSnapshot:
         """Clear the active agent and rebuild the system prompt.
 
@@ -3312,6 +3383,15 @@ class LocalStateService(StateService):
         logger.info(f"MCP server {name!r} disabled via state_service")
         return await self.get_mcp_state()
 
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Disconnect an MCP server from this daemon without saving settings."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        await integration.disconnect_mcp_server(name)
+        logger.info("MCP server %r disconnected for this session", name)
+        return await self.get_mcp_state()
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Return live status for an MCP server.
 
@@ -3638,7 +3718,9 @@ class LocalStateService(StateService):
             return "beacon: update the daemon to use /connect"
         return str(await handler(command))
 
-    async def hub_send_msg(self, target: str, content: str) -> str:
+    async def hub_send_msg(
+        self, target: str, content: str, *, input_source: str | None = None
+    ) -> str:
         """Delegate to HubPlugin._handle_msg_command."""
         hub = self._resolve_hub_plugin()
         if hub is None:
@@ -3647,7 +3729,12 @@ class LocalStateService(StateService):
         if fn is None:
             return "hub: msg handler not available"
         try:
-            return str(await fn(f"{target} {content}"))
+            kwargs = (
+                {"input_source": input_source}
+                if input_source is not None
+                else {}
+            )
+            return str(await fn(f"{target} {content}", **kwargs))
         except Exception as e:
             logger.debug(f"hub _handle_msg_command error: {e}")
             return f"hub msg error: {e}"
@@ -3818,6 +3905,7 @@ class LocalStateService(StateService):
         request_id: str | None = None,
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
+        input_source: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -3833,6 +3921,9 @@ class LocalStateService(StateService):
         DisplayTap. Awaiting admission lets the RPC report rejected input
         instead of acknowledging a turn that never entered the pipeline.
         """
+        input_source = str(input_source or UserInputSource.STATE_RPC.value)
+        if input_source not in HUMAN_USER_INPUT_SOURCES:
+            return {"accepted": False, "reason": "invalid_input_source"}
         metadata = message if isinstance(message, dict) else {}
         input_context = origin_context or metadata.get("origin_context")
         claims_voice_origin = (
@@ -3950,7 +4041,9 @@ class LocalStateService(StateService):
             and parser.is_slash_command(text)
         ):
             create_task = getattr(llm, "create_background_task", None)
-            command_coro = self._execute_slash_command(text, parser, executor)
+            command_coro = self._execute_slash_command(
+                text, parser, executor, input_source=input_source
+            )
             if callable(create_task):
                 create_task(command_coro, name="rpc_slash_command")
             else:
@@ -3958,7 +4051,7 @@ class LocalStateService(StateService):
             return {"accepted": True, "reason": "slash command"}
 
         try:
-            submit_kwargs = {"source": UserInputSource.STATE_RPC}
+            submit_kwargs = {"source": UserInputSource(input_source)}
             if request_id is not None or metadata.get("request_id") is not None:
                 submit_kwargs["request_id"] = request_id or metadata["request_id"]
             if thread_id is not None or metadata.get("thread_id") is not None:
@@ -4004,6 +4097,7 @@ class LocalStateService(StateService):
         messages: list[dict[str, Any]],
         *,
         expected_active_request_ids: tuple[str, ...],
+        input_source: str | None = None,
         on_attempt: Callable[[int], None] | None = None,
         on_admission: Callable[[int, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
@@ -4029,6 +4123,7 @@ class LocalStateService(StateService):
                 item.get("content"),
                 request_id=item.get("request_id"),
                 thread_id=item.get("thread_id"),
+                input_source=input_source,
                 force_next_turn=True,
                 _force_gate_held=True,
                 _force_reservation=reservation,
@@ -4552,6 +4647,7 @@ class LocalStateService(StateService):
         private_goal_reply: bool = False, request_id: str | None = None,
         turn_id: str | None = None,
         expected_conversation_uid: str | None = None,
+        input_source: str | None = None,
     ) -> dict[str, Any] | None:
         """Run a parsed slash command and publish its result as a web turn."""
         from kollabor_tui.display_tap import publish_semantic
@@ -4568,6 +4664,8 @@ class LocalStateService(StateService):
             command = parser.parse_command(text)
             if command is None:
                 raise ValueError(f"Could not parse slash command: {text}")
+            if input_source is not None:
+                command._input_source = input_source
             if goal_origin_uid is None:
                 result, output = await self._run_web_slash_command(command, executor)
                 if (

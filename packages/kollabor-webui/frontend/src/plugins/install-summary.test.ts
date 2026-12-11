@@ -122,10 +122,10 @@ describe("declared plugin uses", () => {
     ]);
   });
 
-  it("keeps declared agent permissions visible and says runs are unavailable", () => {
+  it("says declared agents may run without asking when unattended is declared", () => {
     expect(describeUses(["agents", "agents:unattended", "secret:GITHUB_TOKEN"])).toEqual({
       throughKollab: [
-        "Agent runs are not available yet.",
+        "Can start agents that use tools without asking you.",
         "Can request the secret GITHUB_TOKEN through Kollab.",
       ],
       onItsOwn: [],
@@ -133,12 +133,8 @@ describe("declared plugin uses", () => {
     });
   });
 
-  it("keeps either agent permission visible while runs are unavailable", () => {
-    for (const permission of ["agents", "agents:unattended"]) {
-      expect(describeUses([permission]).throughKollab).toEqual([
-        "Agent runs are not available yet.",
-      ]);
-    }
+  it("says plain declared agents ask first", () => {
+    expect(describeUses(["agents"]).throughKollab).toEqual(["Can start agents that ask before using tools."]);
   });
 
   it("lists network, file and other declarations", () => {

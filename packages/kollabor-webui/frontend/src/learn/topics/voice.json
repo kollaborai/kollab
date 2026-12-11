@@ -1,6 +1,6 @@
 {
   "id": "voice",
-  "title": "Voice mode",
+  "title": "Voice Mode",
   "summary": "Use the microphone explicitly, check voice readiness and stop voice when you are done.",
   "workflows": [
     {

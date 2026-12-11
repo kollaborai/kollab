@@ -1,3 +1,4 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { refreshesSessionData } from "./session-refresh-events";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +12,7 @@ import { respondToPermission } from "./permission-respond";
 import { visibleRecoveredPermissionPrompts } from "./permission-preview-state";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "./components/PermissionTool";
 import { VoiceModeProvider } from "./voice-mode";
-import { Loader2, Plus, SlidersHorizontal, Waypoints } from "lucide-react";
+import { RefreshFilled, AddFilled, Setting4Filled, Routing2Filled } from "@aliimam/icons";
 import { Thread } from "./components/Thread";
 import { ComposerKeeper, forgetComposerText } from "./components/assistant-ui/composer-keeper";
 import { WebQueuePanelMount } from "./components/web-queue/WebQueuePanelMount";
@@ -24,11 +25,17 @@ const CodeEditorView = lazy(() =>
 const TerminalView = lazy(() =>
   import("./components/terminal/TerminalView").then((m) => ({ default: m.TerminalView })),
 );
+const LearnDialog = lazy(() =>
+  import("./components/learn/LearnDialog").then((m) => ({ default: m.LearnDialog })),
+);
+const GemStudio = lazy(() =>
+  import("./components/gems/GemStudio").then((m) => ({ default: m.GemStudio })),
+);
 
 function ViewLoading() {
   return (
     <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-xs">
-      <Loader2 className="size-4 animate-spin" />
+      <MetaballLoader size={56} aria-hidden="true" />
       Loading
     </div>
   );
@@ -37,13 +44,12 @@ import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
-import { Avatar, AvatarImageProvider } from "@/components/agents/Avatar";
+import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
 import { GalleryView } from "@/components/media/gallery-view";
 import { MediaImageProvider, MediaSessionProvider, MediaViewerProvider } from "@/components/media/media-view";
 import { AgentLibrary } from "@/components/agents/AgentLibrary";
 import { buildLaunchChoices, keepPick } from "@/components/agents/launch-choices";
 import { GemAppearanceProvider } from "@/components/gems/gem-appearance";
-import { GemStudio, type StudioFocus } from "@/components/gems/GemStudio";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { titleCase } from "@/components/panels/panel-model";
 import type { Activity } from "@/components/gems/gem-face";
@@ -58,7 +64,7 @@ import { AppSidebar } from "@/components/shell/AppSidebar";
 import { networkOf, prepareRemoteOpen, targetsOn } from "@/components/shell/agent-network";
 import { AgentVersionNotice, agentVersionNotice, versionNoticeKey } from "@/components/shell/AgentVersionNotice";
 import type { DaemonNoticeProps } from "@/components/code/DaemonNotice";
-import { liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
+import { agentSettingsAreas, liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
 import { PanelHost } from "@/components/panels/PanelHost";
 import { WaiterChat } from "@/components/shell/WaiterChat";
 import { panelHostMount } from "@/components/panels/panel-model";
@@ -67,7 +73,7 @@ import type {
   PanelOpenRequest,
   SettingsTab,
 } from "@/components/panels/panel-model";
-import { ProfilesDialog } from "@/components/shell/ProfilesDialog";
+import type { AgentSettingsTab } from "@/components/panels/AgentSettings";
 import { SetupGuide } from "@/setup/SetupGuide";
 import {
   STORAGE_KEY,
@@ -83,8 +89,10 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { MobileDrawerHandles } from "@/components/shell/MobileDrawerHandles";
 import {
-  EngineApi,
+  engineApi,
+  type EngineApi,
   ApiError,
   type AgentBundleEntry,
   type AgentNetwork,
@@ -95,6 +103,7 @@ import {
   DEFAULT_SLASH_COMMANDS,
   errorText,
   isAgentTooOld,
+  type Loadout,
   type ModelChoice,
   type Profile,
   type SlashCommand,
@@ -121,10 +130,9 @@ import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
-import { LearnDialog } from "@/components/learn/LearnDialog";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
-import { navigateToLearn } from "@/learn/catalog";
-import { navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
+import { navigateToLearn } from "@/learn/navigation";
+import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
 import {
@@ -148,7 +156,7 @@ function waitForRetry(signal: AbortSignal, delayMs: number, timerRef: { current:
   });
 }
 
-const api = new EngineApi();
+const api = engineApi;
 
 /** True while this browser has no engaged guided-setup record: a first run,
  * or a record stuck at an undismissed welcome (older builds wrote that on
@@ -407,7 +415,7 @@ function RuntimeShell({
       {/* Below the shared sidebar breakpoint the sidebar and the session panel are sheets. */}
       <ShellHeader className="bg-background flex min-h-12 shrink-0 items-center gap-2 px-3 py-1.5 lg:hidden">
         <SidebarTrigger className="-ml-1 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight" title={sessionLabel}>
+        <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
           {sessionLabel}
         </span>
         <Button
@@ -418,11 +426,11 @@ function RuntimeShell({
           className="h-8 shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11"
           onClick={() => setPanelSheetOpen(true)}
         >
-          <SlidersHorizontal className="size-4" />
+          <Setting4Filled className="size-4" />
           Session
         </Button>
       </ShellHeader>
-      <div className="flex min-h-0 flex-1">
+      <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {session.harness && Boolean(session.acp_plan?.entries?.length) && (
             <details className="bg-muted/30 px-3 py-2 text-xs">
@@ -478,6 +486,7 @@ function RuntimeShell({
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
+                    active={shown === "code" || shown === "git"}
                     agentIsCurrent={agentIsCurrent}
                     daemonNotice={daemonNotice}
                     mode={shown === "git" ? "git" : "code"} />
@@ -492,6 +501,7 @@ function RuntimeShell({
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
+                    pollingEnabled={shown === "terminal"}
                     agentIsCurrent={agentIsCurrent}
                     daemonNotice={daemonNotice}
                   />
@@ -503,6 +513,7 @@ function RuntimeShell({
         <SessionPanel
           api={api}
           session={session}
+          refreshSignal={refreshSignal}
           profiles={profiles}
           pool={targets.agents}
           usage={usageLabel}
@@ -517,13 +528,45 @@ function RuntimeShell({
           sheetOpen={panelSheetOpen}
           onSheetOpenChange={setPanelSheetOpen}
         />
+        <MobileDrawerHandles sessionOpen={panelSheetOpen} onSessionOpenChange={setPanelSheetOpen} />
       </div>
     </>
     </MediaSessionProvider>
   );
 }
 
+type DesktopUpdateProgress = {
+  stage: "checking" | "downloading" | "verifying" | "installing" | "restarting" | "failed" | "cancelled";
+  error?: string | null;
+};
+
+const desktopUpdateStageText: Record<Exclude<DesktopUpdateProgress["stage"], "failed">, string> = {
+  checking: "Checking for an update…",
+  downloading: "Downloading update… Kollab will restart, and agents it started will stop.",
+  verifying: "Verifying update… Kollab will restart, and agents it started will stop.",
+  installing: "Installing update… Kollab will restart, and agents it started will stop.",
+  restarting: "Restarting Kollab… Agents it started have stopped.",
+  cancelled: "",
+};
+
 export default function App({ contained = false }: { contained?: boolean } = {}) {
+  useEffect(() => {
+    if (contained || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    const syncHeight = () => {
+      document.documentElement.style.setProperty("--visual-viewport-height", `${viewport.height}px`);
+      document.documentElement.style.setProperty("--visual-viewport-offset-top", `${viewport.offsetTop}px`);
+    };
+    syncHeight();
+    viewport.addEventListener("resize", syncHeight);
+    viewport.addEventListener("scroll", syncHeight);
+    return () => {
+      viewport.removeEventListener("resize", syncHeight);
+      viewport.removeEventListener("scroll", syncHeight);
+      document.documentElement.style.removeProperty("--visual-viewport-height");
+      document.documentElement.style.removeProperty("--visual-viewport-offset-top");
+    };
+  }, [contained]);
   const [pageRoute, setPageRoute] = useState(() => readMainPageRoute(window.location));
   const learnRoute = pageRoute.kind === "learn" ? pageRoute.learn : null;
   const whatsNewActive = pageRoute.kind === "whats-new";
@@ -532,6 +575,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
   // kollabor.updates.restart_agents, as GET /agents last said it.
@@ -561,9 +605,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
   const [studioOpen, setStudioOpen] = useState(false);
-  // Null: the whole Gem Studio; a gem: that session's Properties.
-  const [studioFocus, setStudioFocus] = useState<StudioFocus | null>(null);
-  const [profilesOpen, setProfilesOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [agentLibraryInitialTab, setAgentLibraryInitialTab] = useState<"rosters" | "teams">("rosters");
@@ -579,6 +620,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // Settings (PanelHost): one open state for the sidebar button, the toolbar
   // button and the composer's /config-style commands.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsMode, setSettingsMode] = useState<"app" | "agent">("app");
+  const [agentSettingsTab, setAgentSettingsTab] = useState<AgentSettingsTab>("session");
+  const [agentSettingsFor, setAgentSettingsFor] = useState<string | null>(null);
+  const [agentSettingsTarget, setAgentSettingsTarget] = useState<Session | null>(null);
 
   useEffect(() => {
     const syncPageRoute = () => {
@@ -586,8 +631,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setPageRoute(nextRoute);
       if (nextRoute.kind !== "chat") {
         setStudioOpen(false);
-        setStudioFocus(null);
-        setProfilesOpen(false);
         setAppsOpen(false);
         setAgentsOpen(false);
         setSetupGuideOpen(false);
@@ -666,6 +709,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [activeActivity, setActiveActivity] = useState<Activity | null>(null);
   // Folded from the open session's events, so a hub-driven turn still animates.
   const eventActivityRef = useRef(NO_LIVE_ACTIVITY);
+  const eventStreamOpenedRef = useRef(false);
   const [eventActivity, setEventActivity] = useState<Activity | null>(null);
 
   const [contextCompactionStatus, setContextCompactionStatus] =
@@ -675,7 +719,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     [activeId, sessions],
   );
   // Where the Settings host lives: a live session, the halt waiter, or sessionless setup.
-  const host = panelHostMount(activeSession, settingsOpen, api.haltFolder);
+  const hostMount = panelHostMount(activeSession, settingsOpen, api.haltFolder);
+  const host = {
+    ...hostMount,
+    key: `${hostMount.key}-${settingsMode === "agent" ? agentSettingsFor ?? activeId ?? "active" : "app"}`,
+  };
   const operationRef = useRef(0);
   // True once a chat is open or being opened, by the person or by the restore on load: the
   // restore never switches away from it, even when startup runs again (a saved edit's Fast Refresh).
@@ -689,13 +737,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const { stamp: stampHidden, sync: syncHidden } = hiddenAgents;
   const { stamp: stampOrder, sync: syncOrder } = sidebarOrder;
   const [sessionGate] = useState(createSessionRefreshGate);
-  const loadSessions = useCallback(async () => {
+  const loadSessions = useCallback(async (signal?: AbortSignal) => {
     const hiddenStamp = stampHidden();
     const orderStamp = stampOrder();
     const isCurrent = sessionGate.startList();
-    const result = await api.listSessions();
+    const result = await api.listSessions(signal);
     const next = result.sessions || [];
-    if (isCurrent()) setSessions((current) => reuseIfEqual(current, next));
+    if (!isCurrent() || signal?.aborted) return next;
+    setSessions((current) => reuseIfEqual(current, next));
     const network = result.network ?? { device: "", remote: [] };
     const offline = result.offline ?? [];
     setNetwork((current) => reuseIfEqual(current, network));
@@ -706,14 +755,23 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       revision: result.order_revision ?? 0,
       warning: result.order_warning ?? null,
     });
-    // keep the profile pickers (sidebar + new-session form + this dialog)
-    // in sync after any CRUD operation
-    api
-      .listProfiles()
-      .then((p) => setProfiles((current) => reuseIfEqual(current, p.profiles || [])))
-      .catch(() => {});
     return next;
   }, [stampHidden, syncHidden, stampOrder, syncOrder, sessionGate]);
+
+  const loadProfiles = useCallback(async () => {
+    try {
+      const p = await api.listProfiles(workspacePathRef.current.trim());
+      setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+    } catch {
+      // Keep last known profiles if unavailable.
+    }
+    try {
+      const result = await api.listLoadouts();
+      setLoadouts((current) => reuseIfEqual(current, result.loadouts || []));
+    } catch {
+      // Keep last known loadouts if unavailable.
+    }
+  }, []);
 
   const applyLaunchPool = useCallback((next: AgentPoolEntry[]) => {
     setLaunchPool((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
@@ -725,22 +783,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSelectedIdentity((current) => keepPick(current, launchChoices));
   }, [launchChoices]);
 
-  const refreshAgentPool = useCallback(async () => {
+  const refreshAgentPool = useCallback(async (includeLaunchPool = true) => {
     try {
       const [result, launch] = await Promise.all([
         api.listAgentPool(true),
-        api.listLaunchPool(workspacePathRef.current.trim()),
+        includeLaunchPool ? api.listLaunchPool(workspacePathRef.current.trim()) : null,
       ]);
       const next = result.agents || [];
       setAgents(next);
       setLiveAgents(result.live || []);
       setRestartAgents(result.restart_agents === true);
-      applyLaunchPool(launch.agents || []);
+      if (launch) applyLaunchPool(launch.agents || []);
       return next;
     } catch {
       setAgents([]);
       setLiveAgents([]);
-      setLaunchPool([]);
+      if (includeLaunchPool) setLaunchPool([]);
       return [];
     }
   }, [applyLaunchPool]);
@@ -780,10 +838,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     const controller = new AbortController();
     const retryTimerRef = { current: null as number | null };
+    let refreshTimer: number | null = null;
     // The trajectory view reloads on refreshSignal, and the session list follows the same events.
-    const refreshAfterEvent = async () => {
+    // Coalesce bursts of SSE events within 200 ms so one turn does not trigger duplicate refreshes (#2055).
+    const runRefreshAfterEvent = async () => {
       try {
-        await loadSessions();
+        await loadSessions(controller.signal);
       } catch {
         // Retry on the next event or polling cycle.
         return;
@@ -791,6 +851,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (controller.signal.aborted) return;
       refreshSignalRef.current += 1;
       setRefreshSignal(refreshSignalRef.current);
+    };
+    const refreshAfterEvent = () => {
+      if (controller.signal.aborted || refreshTimer !== null) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (!controller.signal.aborted) void runRefreshAfterEvent();
+      }, 200);
     };
     const resetEventActivity = () => {
       eventActivityRef.current = NO_LIVE_ACTIVITY;
@@ -820,11 +887,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             // Same-value sets bail out, so a token stream does not re-render App.
             eventActivityRef.current = nextLiveActivity(eventActivityRef.current, event);
             setEventActivity(liveActivity(eventActivityRef.current));
-            if (refreshesSessionData(type)) void refreshAfterEvent();
+            if (refreshesSessionData(type)) refreshAfterEvent();
           }, () => {
-            // A reconnect may have missed the last turn's end.
             resetEventActivity();
-            void refreshAfterEvent();
+            // The boot fetch covers the first open. A reconnect may have missed the last turn's end.
+            if (eventStreamOpenedRef.current) refreshAfterEvent();
+            eventStreamOpenedRef.current = true;
           });
         } catch {
           if (controller.signal.aborted) break;
@@ -837,6 +905,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     void followEvents();
     return () => {
       controller.abort();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
     };
   }, [activeId, loadSessions]);
@@ -844,14 +913,60 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   useEffect(() => {
     const controller = new AbortController();
     const pollTimerRef = { current: null as number | null };
+    let wakeResolver: (() => void) | null = null;
+    const waitWhileHidden = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        const done = () => {
+          document.removeEventListener("visibilitychange", onVisibility);
+          controller.signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const onVisibility = () => {
+          if (document.visibilityState !== "hidden") done();
+        };
+        document.addEventListener("visibilitychange", onVisibility);
+        controller.signal.addEventListener("abort", done, { once: true });
+      });
+    };
+    const waitPollDelay = (delayMs: number) =>
+      new Promise<void>((resolve) => {
+        const finish = () => {
+          if (pollTimerRef.current !== null) {
+            window.clearTimeout(pollTimerRef.current);
+            pollTimerRef.current = null;
+          }
+          if (wakeResolver === finish) wakeResolver = null;
+          controller.signal.removeEventListener("abort", finish);
+          resolve();
+        };
+        wakeResolver = finish;
+        pollTimerRef.current = window.setTimeout(finish, delayMs);
+        controller.signal.addEventListener("abort", finish, { once: true });
+      });
+    const onVisibleWake = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "hidden") {
+        wakeResolver?.();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibleWake);
+    }
     const poll = async () => {
+      // The boot effect already loaded these lists. PhoneLink uses events
+      // for active sessions and a slower fallback for the sidebar.
+      const intervalMs = inPhoneApp(location.pathname) ? 15_000 : 3_000;
+      let delayMs = intervalMs;
+      await waitPollDelay(delayMs);
       while (!controller.signal.aborted) {
+        await waitWhileHidden();
+        if (controller.signal.aborted) break;
         try {
           const watched = activeIdRef.current;
-          const isCurrent = sessionGate.startList();
-          const next = await loadSessions();
+          const next = await loadSessions(controller.signal);
           if (!controller.signal.aborted) {
-            if (isCurrent()) setSessions((current) => reuseIfEqual(current, next));
             // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
             // instead of retrying its streams every second. Only when the open
             // session did not change mid-request, so a new one is never closed.
@@ -861,23 +976,31 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           }
           // Live hub state for the sidebar gems; skip the update when nothing
           // moved so the chat does not re-render every poll.
-          const { agents: pool = [], live: running = [], restart_agents: restartFlag } = await api.listAgentPool(true);
+          const [poolResult, launchResult] = await Promise.all([
+            api.listAgentPool(true, controller.signal),
+            api.listLaunchPool(workspacePathRef.current.trim(), controller.signal),
+          ]);
+          const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
           if (!controller.signal.aborted) {
             setRestartAgents(restartFlag === true);
             setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
             setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
+            applyLaunchPool(launchResult.agents || []);
           }
-          const launch = (await api.listLaunchPool(workspacePathRef.current.trim())).agents || [];
-          if (!controller.signal.aborted) applyLaunchPool(launch);
+          delayMs = intervalMs;
         } catch {
-          // Keep the last known sidebar while the daemon is unavailable.
+          // Keep the last known sidebar while the daemon is unavailable; back off to avoid storms.
+          delayMs = Math.min(delayMs * 2, 30_000);
         }
-        await waitForRetry(controller.signal, 3000, pollTimerRef);
+        await waitPollDelay(delayMs);
       }
     };
     void poll();
     return () => {
       controller.abort();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibleWake);
+      }
       if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
     };
   }, [applyLaunchPool, loadSessions]);
@@ -886,6 +1009,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // hit renamed API fields. Warn instead of failing; reload clears it.
   const [versionMismatch, setVersionMismatch] = useState<{ page: string; pageBuild: string; engine: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<Awaited<ReturnType<EngineApi["checkForUpdate"]>> | null>(null);
+  const [desktopUpdateProgress, setDesktopUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
   const [updateCheckError, setUpdateCheckError] = useState(false);
@@ -899,6 +1023,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [dismissedVersionNotices, setDismissedVersionNotices] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
+    if (__KOLLAB_STORE_BUILD__) return;
     let active = true;
     void api.checkForUpdate().then((result) => {
       if (active) setUpdateInfo(result);
@@ -927,6 +1052,21 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     return () => window.clearTimeout(timer);
   }, [updateInfo?.retry_at]);
 
+  useEffect(() => {
+    const onDesktopUpdateProgress = (event: Event) => {
+      const detail = (event as CustomEvent<DesktopUpdateProgress>).detail;
+      if (detail?.stage === "cancelled") {
+        setDesktopUpdateProgress(null);
+        setUpdateBusy(false);
+      } else if (detail && ["checking", "downloading", "verifying", "installing", "restarting", "failed"].includes(detail.stage)) {
+        setDesktopUpdateProgress(detail);
+        setUpdateBusy(detail.stage !== "failed");
+      }
+    };
+    window.addEventListener("kollab-update-progress", onDesktopUpdateProgress);
+    return () => window.removeEventListener("kollab-update-progress", onDesktopUpdateProgress);
+  }, []);
+
   const retryUpdateCheck = async () => {
     setUpdateCheckBusy(true);
     setUpdateRetryFailed(false);
@@ -948,6 +1088,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const updateRetryBlocked = updateCheckBusy
     || updateRetryWaiting
     || Boolean(updateInfo?.retry_at && Date.now() < updateInfo.retry_at * 1000);
+  const desktopUpdateActive = desktopUpdateProgress !== null && desktopUpdateProgress.stage !== "failed";
   const updateNoticeMessage = updateCheckBusy
     ? "Checking for updates…"
     : updateStatus === "available"
@@ -961,17 +1102,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             : "";
 
   const applyAvailableUpdate = async () => {
+    if (updateBusy || desktopUpdateProgress && desktopUpdateProgress.stage !== "failed") return;
+    setDesktopUpdateProgress(null);
     setUpdateBusy(true);
+    let desktopHandoff = false;
     try {
       const result = await api.applyUpdate();
       const desktop = (window as { kollabDesktop?: { update?: string } }).kollabDesktop;
       // Kollab.app updates whole: inside its window the app installs the update.
-      if (result.method === "app" && desktop?.update) window.location.href = desktop.update;
+      if (result.method === "app" && desktop?.update) {
+        desktopHandoff = true;
+        window.location.href = desktop.update;
+      }
       else if (result.success && result.changed) window.location.reload();
       else window.alert(result.message);
     } catch (error) {
       window.alert(errorText(error));
-    } finally { setUpdateBusy(false); }
+    } finally {
+      if (!desktopHandoff) setUpdateBusy(false);
+    }
   };
 
   // Chats whose stream found an agent older than the chat stream; a new store for the session starts clean.
@@ -1054,14 +1203,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setBusyMessage("Connecting to kollab…");
       await api.loadConfig();
       const folder = workspacePathRef.current.trim();
-      const [result, profileResult, agentResult] = await Promise.all([
+      const [result, profileResult, loadoutResult, agentResult] = await Promise.all([
         loadSessions(),
         api.listProfiles(folder).catch(() => ({ profiles: [], active: undefined, default_loadout: undefined })),
-        refreshAgentPool(),
+        api.listLoadouts().catch(() => ({ loadouts: [], count: 0 })),
+        refreshAgentPool(false),
       ]);
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
       // New Session starts on the default loadout when there is one, else the active profile's own model.
@@ -1221,19 +1372,24 @@ export default function App({ contained = false }: { contained?: boolean } = {})
    * koordinator of that network's folder to carry it first (GET /sessions `network`). */
   const selectRemote = async (handle: string): Promise<boolean> => {
     openedRef.current = true;
+    const operation = ++operationRef.current;
     setOpening({ id: handle });
     try {
       if (await prepareRemoteOpen(api, network, handle, selectedProfile || "default") === "open") {
+        if (operation !== operationRef.current) return false;
         return selectSession(handle);
       }
+      if (operation !== operationRef.current) return false;
       const deadline = Date.now() + 45_000;
       let liveSince = 0;
       while (Date.now() < deadline) {
         const result = await api.listSessions();
+        if (operation !== operationRef.current) return false;
         const now = networkOf(result.network ?? { device: "", remote: [] }, handle);
         const remote = now.live ? now.agents : [];
         if (remote.some((agent) => agent.handle === handle && agent.state !== "offline")) {
           await loadSessions();
+          if (operation !== operationRef.current) return false;
           return selectSession(handle);
         }
         // A carrier that just joined answers before its relay directory arrives (read every
@@ -1243,11 +1399,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         if (now.live && !liveSince) liveSince = Date.now();
         if (liveSince && Date.now() - liveSince > 25_000 && remote.some((agent) => agent.handle === handle)) break;
         await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (operation !== operationRef.current) return false;
       }
       await loadSessions();
+      if (operation !== operationRef.current) return false;
       setOpening({ id: handle, error: `${handle} is not on the network right now.` });
     } catch (reason) {
-      setOpening({ id: handle, error: errorText(reason) });
+      if (operation === operationRef.current) {
+        setOpening({ id: handle, error: errorText(reason) });
+      }
     }
     return false;
   };
@@ -1331,39 +1491,73 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const openSettings = useCallback((request?: PanelOpenRequest) => {
-    setSettingsTab(request?.tab ?? "session");
+    if (request?.tab === "session") {
+      setAgentSettingsFor(activeId || null);
+      setAgentSettingsTarget(activeSession ?? null);
+      setAgentSettingsTab("session");
+      setSettingsMode("agent");
+    } else {
+      setAgentSettingsFor(null);
+      setAgentSettingsTarget(null);
+      setSettingsMode("app");
+      setSettingsTab(request?.tab ?? "configuration");
+    }
     setSettingsIntent(
       request?.intent
         ? { action: request.intent, nonce: ++intentNonceRef.current }
         : null,
     );
     setSettingsOpen(true);
-  }, []);
+  }, [activeId, activeSession]);
 
   const openProperties = (sessionId: string, tab?: "chat") => {
     const session = sessions.find((item) => item.session_id === sessionId);
-    const gem = session?.identity;
-    if (!session || !gem) return;
-    // Presence is the truth for the switch: whether the agent is live, and
-    // whether it is on the mesh.
-    const agent = liveAgentOf(session, liveAgents);
-    setStudioFocus({
-      gem,
-      where: session.device || session.workspace,
-      tab,
-      chat: {
-        session,
-        hub: agent ? !agent.solo : null,
-        setHub: async (enabled) => {
-          const result = await api.setSessionHub(sessionId, enabled);
-          // An engine that predates the switch answers ok and ignores it.
-          if (result.hub !== enabled) throw new Error("Restart kollab --web-ui to use this switch.");
-          await refreshAgentPool();
-        },
-      },
-    });
-    setStudioOpen(true);
+    if (!session?.identity) return;
+    setAgentSettingsFor(sessionId);
+    setAgentSettingsTarget(session);
+    setAgentSettingsTab(tab === "chat" || !liveAgentOf(session, liveAgents) ? "session" : "appearance");
+    setSettingsMode("agent");
+    setSettingsOpen(true);
   };
+
+  const switchSettingsMode = (mode: "app" | "agent") => {
+    setSettingsMode(mode);
+    if (mode === "agent") {
+      setAgentSettingsFor(activeId || null);
+      setAgentSettingsTarget(activeSession ?? null);
+      setAgentSettingsTab("session");
+    } else {
+      setAgentSettingsFor(null);
+      setAgentSettingsTarget(null);
+    }
+  };
+  const selectedSettingsSession = agentSettingsFor
+    ? sessions.find((item) => item.session_id === agentSettingsFor) || agentSettingsTarget
+    : activeSession;
+  // Remote sessions can omit local fields; fill those from the active session while keeping the selected id and identity.
+  const settingsSession = selectedSettingsSession && activeSession
+    ? { ...activeSession, ...selectedSettingsSession, session_id: agentSettingsFor ?? selectedSettingsSession.session_id }
+    : selectedSettingsSession || undefined;
+  const settingsAgent = settingsSession ? liveAgentOf(settingsSession, liveAgents) : undefined;
+  const settingsAreas = settingsSession
+    ? agentSettingsAreas(settingsSession, settingsAgent)
+    : { appearance: false, hub: false };
+  const settingsHub = settingsSession?.identity && settingsAreas.hub ? {
+    on: settingsAgent ? !settingsAgent.solo : null,
+    set: async (enabled: boolean) => {
+      const result = await api.setSessionHub(settingsSession.session_id, enabled);
+      if (result.hub !== enabled) throw new Error("This engine version does not support changing hub membership. The setting was not changed.");
+      await refreshAgentPool();
+    },
+  } : undefined;
+  const settingsAppearance = settingsSession?.identity && settingsAreas.appearance ? {
+    agents,
+    focus: {
+      gem: settingsSession.identity,
+      where: settingsSession.device || settingsSession.workspace,
+      folder: settingsSession.device ? undefined : settingsSession.workspace,
+    },
+  } : undefined;
 
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
@@ -1403,21 +1597,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
+  const pluginHostActions = useRef({ returnToChat, selectSession });
+  pluginHostActions.current = { returnToChat, selectSession };
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
-  useEffect(() => startPluginRuntime(api), []);
-  useEffect(() =>
-    setPluginHost({
-      // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
-      openView: (key) => {
-        returnToChat();
-        setSessionView(key);
-      },
-      openSession: (sessionId) => {
-        returnToChat();
-        void selectSession(sessionId);
-      },
-    }),
+  useEffect(() => __KOLLAB_STORE_BUILD__ ? undefined : startPluginRuntime(api), []);
+  useEffect(
+    () =>
+      setPluginHost({
+        // A plugin tab shows in the chat, so a plugin page that opens one gives way to the chat.
+        openView: (key) => {
+          pluginHostActions.current.returnToChat();
+          setSessionView(key);
+        },
+        openSession: (sessionId) => {
+          pluginHostActions.current.returnToChat();
+          void pluginHostActions.current.selectSession(sessionId);
+        },
+      }),
+    [],
   );
 
   return (
@@ -1425,7 +1623,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
       <MediaViewerProvider>
-      <SidebarProvider className={`bg-muted/40 dark:bg-black ${contained ? "h-full min-h-0" : ""}`}>
+      <SidebarProvider className={`safe-top safe-sides bg-muted/40 dark:bg-black ${contained ? "h-full min-h-0" : "h-[var(--visual-viewport-height,100svh)] min-h-0 translate-y-[var(--visual-viewport-offset-top,0px)]"}`}>
         <AppSidebar
           learnActive={learnRoute !== null}
           whatsNewActive={whatsNewActive}
@@ -1477,10 +1675,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onLearn={() => navigateToLearn()}
           onWhatsNew={navigateToWhatsNew}
           onStudio={() => {
-            setStudioFocus(null);
             setStudioOpen(true);
           }}
-          onManageProfiles={() => setProfilesOpen(true)}
+          onManageProfiles={() => openSettings({ tab: "providers" })}
           onSelectSession={(sessionId) => {
             returnToChat();
             return selectSession(sessionId);
@@ -1500,14 +1697,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onDelete={(id) => void deleteSession(id)}
           onProperties={openProperties}
         />
-        <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} focus={studioFocus} />
+        <Suspense fallback={null}>
+          <GemStudio open={studioOpen} onOpenChange={setStudioOpen} agents={agents} />
+        </Suspense>
         <AgentLibrary
           api={api}
           open={agentsOpen}
           onOpenChange={setAgentsOpen}
           workspace={workspacePath.trim()}
           profile={selectedProfile}
-          profiles={profiles}
+          loadouts={loadouts}
           initialTab={agentLibraryInitialTab}
           onLaunched={() => {
             void loadSessions();
@@ -1535,41 +1734,43 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             sessionId={activeSession.session_id}
             open={appsOpen}
             onOpenChange={setAppsOpen}
-            onChanged={() => void loadSessions()}
+            onChanged={() => {
+              void loadSessions();
+              void loadProfiles();
+            }}
           />
         ) : null}
-        <ProfilesDialog
-          api={api}
-          profiles={profiles}
-          open={profilesOpen}
-          onOpenChange={setProfilesOpen}
-          onSaved={async () => {
-            await loadSessions();
-          }}
-        />
         {host.mount ? (
           <PanelHost
             key={host.key}
             api={api}
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
-            session={host.session ?? { session_id: "", workspace: "" }}
-            displayName={agents.find((agent) => agent.name === activeSession?.identity)?.display_name}
+            session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
+            displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
             profiles={profiles}
             open={settingsOpen}
-            onOpenChange={setSettingsOpen}
+            onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
             tab={settingsTab}
             onTabChange={setSettingsTab}
             intent={settingsIntent}
-            onChanged={() => void loadSessions()}
+            onChanged={() => {
+              void loadSessions();
+              void loadProfiles();
+            }}
             onSessionUpdated={handleSessionUpdated}
-            onManageProfiles={() => setProfilesOpen(true)}
+            mode={settingsMode}
+            onModeChange={switchSettingsMode}
+            agentTab={agentSettingsTab}
+            onAgentTabChange={setAgentSettingsTab}
+            appearance={settingsAppearance}
+            hub={settingsHub}
           />
         ) : null}
-        {learnRoute ? <LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /> : null}
+        {learnRoute ? <Suspense fallback={null}><LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /></Suspense> : null}
         <SidebarInset
           id="app-main-pane"
           tabIndex={-1}
-          className={`${contained ? "h-[calc(100%-1rem)] max-h-[calc(100%-1rem)]" : "h-[calc(100svh-1rem)] max-h-[calc(100svh-1rem)]"} min-h-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
+          className={`${contained ? "h-[calc(100%-1rem)] max-h-[calc(100%-1rem)]" : "h-[calc(var(--visual-viewport-height,100svh)-1rem-var(--safe-top))] max-h-[calc(var(--visual-viewport-height,100svh)-1rem-var(--safe-top))]"} min-h-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
         >
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
@@ -1612,18 +1813,32 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {`Couldn't switch to ${pickLabel(pickFailure.pick)}. ${pickFailure.reason}`}
             </NoticeBar>
           ) : null}
-          {updateStatus ? (
+          {!__KOLLAB_STORE_BUILD__ && (updateStatus || desktopUpdateProgress) ? (
             <NoticeBar
+              urgent={desktopUpdateProgress?.stage === "failed"}
               detail={
-                updateStatus === "disabled"
+                desktopUpdateProgress?.stage === "failed"
+                  ? "Kollab is still available. Retry the update or download it from the release page."
+                  : updateStatus === "disabled"
                   ? "Change kollabor.updates.check_enabled in your Kollab configuration."
                   : updateStatus === "available" && updateInfo?.release
                     ? `Kollab ${updateInfo.release.version} is available.`
                     : undefined
               }
-              actions={updateStatus === "disabled" ? undefined : (
+              actions={desktopUpdateActive ? undefined : desktopUpdateProgress?.stage === "failed" ? (
                 <>
-                  <NoticeAction disabled={updateRetryBlocked} onClick={() => void retryUpdateCheck()}>
+                  {updateInfo?.release ? (
+                    <a className="text-foreground underline underline-offset-2" href={updateInfo.release.url} target="_blank" rel="noreferrer">
+                      Release page
+                    </a>
+                  ) : null}
+                  <NoticeAction disabled={updateBusy} onClick={() => void applyAvailableUpdate()}>
+                    Try update again
+                  </NoticeAction>
+                </>
+              ) : updateStatus === "disabled" ? undefined : (
+                <>
+                  <NoticeAction disabled={updateRetryBlocked || desktopUpdateActive} onClick={() => void retryUpdateCheck()}>
                     {updateCheckBusy ? "Checking…" : updateStatus === "failed" ? "Try Again" : "Check Again"}
                   </NoticeAction>
                   {updateStatus === "available" && updateInfo?.release ? (
@@ -1631,20 +1846,25 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                       <a className="text-foreground underline underline-offset-2" href={updateInfo.release.url} target="_blank" rel="noreferrer">
                         Release notes
                       </a>
-                      <NoticeAction disabled={updateBusy} onClick={() => void applyAvailableUpdate()}>
-                        {updateBusy ? "Updating…" : "Update Now"}
+                      <NoticeAction disabled={updateBusy || desktopUpdateActive} onClick={() => void applyAvailableUpdate()}>
+                        {updateBusy || desktopUpdateActive ? "Updating…" : "Update Now"}
                       </NoticeAction>
                     </>
                   ) : null}
                 </>
               )}
-              onDismiss={() => {
+              onDismiss={desktopUpdateActive ? undefined : () => {
                 setUpdateInfo(null);
                 setUpdateCheckError(false);
                 setUpdateRetryFailed(false);
+                setDesktopUpdateProgress(null);
               }}
             >
-              {updateStatus === "available" ? "A Kollab update is available." : updateNoticeMessage}
+              {desktopUpdateProgress?.stage === "failed"
+                ? `Couldn’t update Kollab. ${desktopUpdateProgress.error ?? "Check the release page and try again."}`
+                  : desktopUpdateProgress?.stage
+                  ? desktopUpdateStageText[desktopUpdateProgress.stage]
+                  : updateStatus === "available" ? "A Kollab update is available." : updateNoticeMessage}
             </NoticeBar>
           ) : null}
           {contextCompactionStatus ? (
@@ -1714,7 +1934,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               {/* The next free gem greets here, as it will once its session starts. */}
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                 {nextGem ? (
-                  <Avatar
+                  <MascotAvatar
+                    spot="greeting"
                     gem={nextGem.name}
                     avatar={nextGem.avatar}
                     displayName={nextGem.display_name}
@@ -1752,7 +1973,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={() => void createSession()}
                     disabled={busy}
                   >
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                    {busy ? <MetaballLoader size={16} aria-hidden="true" /> : <AddFilled className="size-4" />}
                     {busy ? "Starting…" : "Start Session"}
                   </Button>
                   <Button
@@ -1762,7 +1983,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     onClick={openWelcomeGuide}
                     disabled={busy}
                   >
-                    <Waypoints className="size-4" />
+                    <Routing2Filled className="size-4" />
                     Guided setup
                   </Button>
                 </div>

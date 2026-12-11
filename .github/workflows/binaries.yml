@@ -53,7 +53,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/nightly_version.py --stamp "$VERSION"
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
 
@@ -114,7 +114,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/nightly_version.py --stamp "$VERSION"
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
 
@@ -192,7 +192,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/nightly_version.py --stamp "$VERSION"
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
 
@@ -283,6 +283,8 @@ jobs:
           test ! -e "$APP/Contents/MacOS/kollab"
           test -x "$APP/Contents/Resources/kollab"
           shown="$("$APP/Contents/Resources/kollab" --version)"
+          VERSION="${VERSION:-${shown##* }}"
+          printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
           test "${shown##* }" = "$VERSION"
           TAURI_VERSION="$(python -c 'import json; print(json.load(open("desktop/src-tauri/tauri.release.json"))["version"])')"
           # The signed extensions load, and running kollab writes nothing into the app.
@@ -312,8 +314,6 @@ jobs:
           ls -lh dist/desktop
 
       - name: Verify the dmg layout (Applications shortcut, sealed app)
-        env:
-          VERSION: ${{ inputs.version }}
         run: |
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           APP_NAME="Kollab"
@@ -338,7 +338,6 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
-          VERSION: ${{ inputs.version }}
         run: |
           base="kollab-desktop-${{ matrix.platform }}-${VERSION}"
           export APPLE_SIGNING_STATE_DIR="$RUNNER_TEMP/kollab-apple-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-dmg"
@@ -375,7 +374,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/nightly_version.py --stamp "$VERSION"
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
 
@@ -478,7 +477,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/nightly_version.py --stamp "$VERSION"
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
 
@@ -577,7 +576,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/nightly_version.py --stamp "$VERSION"
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
 

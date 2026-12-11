@@ -1,0 +1,70 @@
+import { createRoot } from "react-dom/client";
+
+import type { EngineApi, Jobs, Loadout, ModelChoice, Profile } from "../src/api";
+import { Providers } from "../src/components/panels/Providers";
+import { TooltipProvider } from "../src/components/ui/tooltip";
+import "../src/styles.css";
+
+type FixtureState = "populated" | "empty" | "long";
+
+declare global {
+  interface Window {
+    setProvidersProofState: (state: FixtureState) => void;
+  }
+}
+
+function fixtureApi(state: FixtureState): EngineApi {
+  const empty = state === "empty";
+  const long = state === "long";
+  const anthropicProfileName = long
+    ? "Anthropic API — Regional Research Cluster With Extended Deployment Name"
+    : "Anthropic API";
+  const sonnetProfileName = long
+    ? "Sonnet High — Primary Profile for Production and Batch Inference"
+    : "Sonnet High";
+  const sonnetModelName = long
+    ? "claude-sonnet-5-5-regional-research-extended-context"
+    : "claude-sonnet-5-5";
+
+  const profiles: Profile[] = empty ? [] : [
+    { name: anthropicProfileName, provider: "anthropic", model: sonnetModelName, api_key_set: true },
+    { name: "OpenAI API", provider: "openai", model: "gpt-5.1", api_key_set: true },
+    { name: "Local Models", provider: "openai-compatible", model: "qwen3-32b", base_url: "http://localhost:1234/v1" },
+  ];
+  const loadouts: Loadout[] = empty ? [] : [
+    { name: sonnetProfileName, provider_profile: anthropicProfileName, model: sonnetModelName, effort: "high" },
+    { name: "GPT Balanced", provider_profile: "OpenAI API", model: "gpt-5.1", effort: "medium" },
+    { name: "Local Medium", provider_profile: "Local Models", model: "qwen3-32b", effort: "medium" },
+  ];
+  const jobs: Jobs = {
+    default: { use: empty ? "" : sonnetProfileName, fallback: empty ? "" : "Local Medium" },
+    voice: { use: "", fallback: "" },
+    utility: { use: "", fallback: "" },
+  };
+  const choices: ModelChoice[] = [
+    { profile: anthropicProfileName, provider: "anthropic", model: sonnetModelName, effort: "high" },
+    { profile: "OpenAI API", provider: "openai", model: "gpt-5.1", effort: "medium" },
+    { profile: "Local Models", provider: "openai-compatible", model: "qwen3-32b", effort: "medium" },
+  ];
+
+  return {
+    listProfiles: async () => ({ profiles, providers: [] }),
+    listLoadouts: async () => ({ loadouts, count: loadouts.length }),
+    getJobs: async () => jobs,
+    listModelChoices: async () => ({ choices }),
+  } as unknown as EngineApi;
+}
+
+const root = createRoot(document.getElementById("root")!);
+let renderRevision = 0;
+window.setProvidersProofState = (state) => {
+  root.render(
+    <TooltipProvider key={renderRevision++}><Providers api={fixtureApi(state)} /></TooltipProvider>,
+  );
+};
+
+const requestedState = new URLSearchParams(window.location.search).get("state");
+const initialState: FixtureState = requestedState === "empty" || requestedState === "long"
+  ? requestedState
+  : "populated";
+window.setProvidersProofState(initialState);

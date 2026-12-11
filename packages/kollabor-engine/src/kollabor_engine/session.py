@@ -37,6 +37,7 @@ from .daemon_pool import DaemonHandle, get_daemon_pool
 from .history_provenance import mark_system_initialization
 from .history_store import anchor_digest, read_history_from_disk_async
 from .history_xml_tools import web_history
+from .hub_bridge import HubBridge
 from .session_context import SessionReadContext
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,8 @@ HISTORY_BACKGROUND_REFRESH_TIMEOUT_SECONDS = 30.0
 # after these pauses: the relay can outlast that RPC timeout (~19 s seen live),
 # and the page waits for history_updated rather than asking again.
 HISTORY_UNCONFIRMED_RETRY_DELAYS_SECONDS = (1.0, 2.0, 4.0)
+OUTDATED_AGENT_IDLE_POLL_SECONDS = 0.5
+OUTDATED_AGENT_IDLE_TIMEOUT_SECONDS = 3600.0
 
 
 class HistoryRefreshUnavailable(Exception):
@@ -233,6 +236,9 @@ class EngineSession:
         self._history_lock = asyncio.Lock()
         # Serializes same-session MCP attach snapshot/apply/rollback transactions.
         self._mcp_lock = asyncio.Lock()
+        self._restart_guard = asyncio.Lock()
+        self._restart_task: Optional[asyncio.Task[Dict[str, bool]]] = None
+        self._outdated_restart_pending = False
         # The mirror holds a disk seed the daemon has not replaced yet. A seed
         # is no prefix of the daemon's history (hub messages are logged apart),
         # so a page showing it replaces its thread whole when the daemon answers.
@@ -276,9 +282,16 @@ class EngineSession:
         self._acp_usage_display_turn: tuple[str, int] | None = None
 
         self._pending_permissions: Dict[tuple[str, str], Dict[str, Any]] = {}
+        # None until an event or status request establishes the current turn state.
+        self._turn_in_progress: Optional[bool] = None
+        self._active_turns: set[tuple[str, str]] = set()
+        self._unidentified_active_turns = 0
         self._active_turn_task: Optional[asyncio.Task] = None
+        self._cancel_tasks: set[asyncio.Task] = set()
+        self._turn_completion_tasks: set[asyncio.Task] = set()
         self._event_task: Optional[asyncio.Task] = None
         self._facts_task: Optional[asyncio.Task] = None
+        self._workspace_refresh_after = 0.0
 
     @staticmethod
     def _resolve_workspace(workspace: Optional[str]) -> str:
@@ -296,13 +309,13 @@ class EngineSession:
 
     # === lifecycle ===
 
-    def _notify_persistence_changed(self) -> None:
+    async def _notify_persistence_changed(self) -> None:
         """Persist changed public session metadata without interrupting chat."""
         callback = getattr(self, "on_persistence_changed", None)
         if callback is None:
             return
         try:
-            callback(self)
+            await asyncio.to_thread(callback, self)
         except Exception:
             logger.exception("could not update persisted metadata for session %s", self.session_id)
             # Report the failure, never the underlying path or transport error.
@@ -318,6 +331,7 @@ class EngineSession:
     async def initialize(
         self,
         on_spawned: Optional[Callable[["EngineSession"], Awaitable[None]]] = None,
+        resume_conversation_id: Optional[str] = None,
     ) -> None:
         """Spawn the daemon, persist its owner record, then initialize it.
 
@@ -350,6 +364,7 @@ class EngineSession:
             profile_env=inline_profile_env(self.profile),
             stop_on_owner_exit=self.stop_on_owner_exit,
             webui_owned=self.webui_owned,
+            resume_conversation_id=resume_conversation_id,
         )
         if on_spawned is not None:
             await on_spawned(self)
@@ -400,12 +415,180 @@ class EngineSession:
         )
         await self.refresh_history()
 
+    async def restart_outdated_agent(self) -> Dict[str, bool]:
+        """Coalesce concurrent restart requests for this session."""
+        async with self._restart_guard:
+            task = self._restart_task
+            if task is None or task.done():
+                task = asyncio.create_task(
+                    self._restart_outdated_agent_once(),
+                    name=f"restart-{self.session_id}",
+                )
+                self._restart_task = task
+        return await asyncio.shield(task)
+
+    async def _restart_outdated_agent_once(self) -> Dict[str, bool]:
+        """Stop a pre-restart-RPC agent through Hub and start this session again."""
+        if self._outdated_restart_pending:
+            await self._initialize_outdated_agent()
+            return {"restarting": True, "waiting_for_turn": False}
+        if self.device:
+            raise ValueError(
+                "This agent is on another computer and cannot be restarted by this engine."
+            )
+        daemon = self.daemon
+        if daemon is None or not daemon.identity or not daemon.socket_path:
+            raise ValueError("This agent is not connected to this engine.")
+
+        bridge = HubBridge()
+        presence = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
+        )
+        if not presence:
+            raise ValueError("This agent could not be found in the hub.")
+
+        agent_id = presence.get("agent_id")
+        pid = presence.get("pid")
+        started_at = presence.get("started_at")
+        if (
+            not isinstance(agent_id, str)
+            or not agent_id
+            or agent_id != daemon._daemon_image
+            or type(pid) is not int
+            or pid <= 0
+            or pid != daemon.pid
+        ):
+            raise ValueError("This agent's identity changed before it could be restarted.")
+
+        from plugins.hub.messenger import AgentMessenger
+
+        waiting_for_turn = await self._wait_for_outdated_agent_idle(
+            daemon, AgentMessenger
+        )
+        generation = AgentMessenger.shutdown_generation(agent_id, pid, started_at)
+        if not generation:
+            raise ValueError("This agent's identity could not be confirmed.")
+        current = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
+        )
+        if not current or (
+            current.get("agent_id") != agent_id
+            or current.get("pid") != pid
+            or current.get("started_at") != started_at
+        ):
+            raise ValueError("This agent's identity changed before shutdown.")
+        accepted = await AgentMessenger.signal_shutdown(
+            daemon.socket_path,
+            reason="Restart Agent requested by the web UI",
+            timeout=3.0,
+            generation_check=False,
+            **generation,
+        )
+        if not accepted:
+            raise ValueError("This agent did not accept the restart request.")
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 10.0
+        while await asyncio.to_thread(lambda: daemon.alive) and loop.time() < deadline:
+            await asyncio.sleep(0.1)
+        if await asyncio.to_thread(lambda: daemon.alive):
+            raise ValueError("This agent did not shut down. Try again.")
+
+        current = await asyncio.to_thread(
+            bridge.get_agent_by_identity,
+            daemon.identity,
+            use_cache=False,
+            project=daemon.project or self.workspace,
+        )
+        if current and (
+            current.get("agent_id") != agent_id
+            or current.get("pid") != pid
+            or current.get("started_at") != started_at
+        ):
+            raise ValueError("Another agent with this identity is already running.")
+
+        await self.shutdown()
+        self._borrowed_daemon = False
+        self.external = False
+        self._outdated_restart_pending = True
+        await self._initialize_outdated_agent()
+        return {"restarting": True, "waiting_for_turn": waiting_for_turn}
+
+    async def _initialize_outdated_agent(self) -> None:
+        """Start the confirmed-stopped session and retain a retry after spawn failure."""
+
+        async def persist_spawned(candidate: "EngineSession") -> None:
+            candidate._outdated_restart_pending = False
+            await candidate._notify_persistence_changed()
+
+        try:
+            # initialize() uses DaemonPool.spawn(), the same kollab_argv()-based
+            # launcher used for an Offline row in the sidebar.
+            await self.initialize(
+                on_spawned=persist_spawned,
+                resume_conversation_id=self.conversation_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "session %s stopped its old agent but could not restart it (%s)",
+                self.session_id,
+                type(exc).__name__,
+            )
+            raise ValueError(
+                "The agent stopped, but the engine could not start it again."
+            ) from exc
+
+    async def _outdated_agent_processing(self) -> bool:
+        """Whether the agent is working or has queued work, from its state RPC."""
+        try:
+            snapshot = await self.state.get_processing_state()
+        except Exception as exc:
+            raise ValueError("This agent's turn state could not be confirmed.") from exc
+        return bool(snapshot.is_processing or snapshot.queue_size)
+
+    async def _wait_for_outdated_agent_idle(self, daemon, messenger) -> bool:
+        """Wait for the old daemon's published turn state to settle before shutdown."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + OUTDATED_AGENT_IDLE_TIMEOUT_SECONDS
+        waiting_for_turn = False
+
+        while True:
+            if not await asyncio.to_thread(lambda: daemon.alive):
+                raise ValueError("This agent stopped before its turn could finish.")
+            status = await messenger.request_status(daemon.socket_path, timeout=3.0)
+            state = status.get("state") if isinstance(status, dict) else None
+            state = state.lower() if isinstance(state, str) else None
+
+            if state in {"working", "active"}:
+                busy = True
+            elif state in {"idle", "waiting", "registered"}:
+                busy = self._turn_in_progress is True
+            elif self._turn_in_progress is not None:
+                busy = self._turn_in_progress
+            else:
+                # Old agents answer get_status with state "unknown"; before any
+                # turn event arrives, the agent's own processing state decides.
+                busy = await self._outdated_agent_processing()
+
+            if not busy:
+                return waiting_for_turn
+            waiting_for_turn = True
+            if loop.time() >= deadline:
+                raise ValueError("This agent's turn did not finish. Try again.")
+            await asyncio.sleep(OUTDATED_AGENT_IDLE_POLL_SECONDS)
+
     async def _await_acp_startup(self) -> None:
         """A connected daemon is usable only after its adapter has started."""
         try:
             async with asyncio.timeout(ACP_STARTUP_TIMEOUT_SECONDS):
                 while True:
-                    if not self.alive:
+                    if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
                         raise RuntimeError("ACP daemon closed before startup completed")
                     info = await self.state.get_system_info()
                     status = getattr(info, "startup_state", "")
@@ -469,11 +652,20 @@ class EngineSession:
         # project data directory; never guess by newest mtime.
         session_log = str(found.get("session_log") or "")
         if session_log and not session.device:
-            log_path = Path(session_log).expanduser()
+            def is_valid_session_log() -> bool:
+                log_path = Path(session_log).expanduser()
+                conversations_dir = Path(
+                    session._disk_conversation_dir() or ""
+                ).resolve()
+                return (
+                    log_path.is_file()
+                    and conversations_dir in log_path.resolve().parents
+                )
+
             try:
-                conversations_dir = Path(session._disk_conversation_dir() or "").resolve()
-                if log_path.is_file() and conversations_dir in log_path.resolve().parents:
-                    session.conversation_id = log_path.stem
+                valid_log = await asyncio.to_thread(is_valid_session_log)
+                if valid_log:
+                    session.conversation_id = Path(session_log).stem
             except OSError:
                 pass
         if created_at is not None:
@@ -501,12 +693,12 @@ class EngineSession:
             ):
                 session.conversation_id = conversation_id
         try:
-            session.daemon = await get_daemon_pool().adopt(
+            session.daemon, reused = await get_daemon_pool().adopt(
                 session_id, found, owned=owned, webui_owned=webui_owned
             )
             # An existing pool-owned handle belongs to its original session;
             # this attached view only owns its own subscriptions/tasks.
-            session._borrowed_daemon = session.daemon.launcher is not None
+            session._borrowed_daemon = reused
             # Read in the background so opening a busy agent stays prompt.
             session._facts_task = asyncio.create_task(
                 session._read_agent_facts(), name=f"session-facts-{session_id}"
@@ -529,41 +721,65 @@ class EngineSession:
 
     async def _read_agent_facts(self) -> None:
         """An adopted agent's profile, approval mode and, on another computer, folder."""
-        # Each fact is read independently: one failed read reports a warning
-        # for that fact only, and the others still land. The daemon's private
-        # error details stay in the log, never in a warning string.
-        try:
-            revision = self._profile_revision
-            profile = await self.state.get_active_profile()
-            # A profile-change event can arrive while this initial RPC waits.
-            if revision == self._profile_revision:
-                self.profile = profile
-
-                self._notify_persistence_changed()
-        except Exception as e:
-            logger.debug(
-                "session %s: could not read its profile: %s", self.session_id, e
-            )
-        try:
-            mode = (await self.state.get_permission_state()).approval_mode
-            self.approval_mode = str(mode or "").lower()
-            self.approval_mode_warning = None
-        except Exception as e:
-            self.approval_mode_warning = (
-                "This agent's approval mode could not be read, so it shows as "
-                "unknown. Open the agent again or send it a message to refresh it."
-            )
-            logger.debug(
-                "session %s: could not read its approval mode: %s", self.session_id, e
-            )
-        if self.device:
+        # These facts are independent. In particular, a slow profile or
+        # permission RPC must not hold up the remote daemon's authoritative cwd.
+        async def read_profile() -> None:
             try:
-                # Its folder is on that computer: what its own daemon reports.
-                self.workspace = (await self.state.get_system_info()).cwd or None
+                revision = self._profile_revision
+                profile = await self.state.get_active_profile()
+                # A profile-change event can arrive while this initial RPC waits.
+                if revision == self._profile_revision:
+                    self.profile = profile
+                    await self._notify_persistence_changed()
             except Exception as e:
                 logger.debug(
-                    "session %s: could not read its folder: %s", self.session_id, e
+                    "session %s: could not read its profile: %s", self.session_id, e
                 )
+
+        async def read_approval_mode() -> None:
+            try:
+                mode = (await self.state.get_permission_state()).approval_mode
+                self.approval_mode = str(mode or "").lower()
+                self.approval_mode_warning = None
+            except Exception as e:
+                self.approval_mode_warning = (
+                    "This agent's approval mode could not be read, so it shows as "
+                    "unknown. Open the agent again or send it a message to refresh it."
+                )
+                logger.debug(
+                    "session %s: could not read its approval mode: %s", self.session_id, e
+                )
+
+        reads = [read_profile(), read_approval_mode()]
+        if self.device:
+            reads.append(self._read_remote_workspace())
+        await asyncio.gather(*reads)
+
+    async def _read_remote_workspace(self) -> None:
+        try:
+            # Its folder is on that computer: what its own daemon reports.
+            self.workspace = (await self.state.get_system_info()).cwd or None
+        except Exception as e:
+            logger.debug(
+                "session %s: could not read its folder: %s", self.session_id, e
+            )
+
+    def _schedule_remote_workspace_refresh(self) -> None:
+        """Retry an empty remote folder when an existing session is reopened."""
+        if not self.device or self.workspace:
+            return
+        if self._facts_task is not None and not self._facts_task.done():
+            return
+
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        if now < self._workspace_refresh_after:
+            return
+        self._workspace_refresh_after = now + 2.0
+        self._facts_task = asyncio.create_task(
+            self._read_remote_workspace(),
+            name=f"session-workspace-{self.session_id}",
+        )
 
     async def shutdown(self, *, stop_daemon: bool = True) -> None:
         """Close session tasks and either stop or detach the daemon.
@@ -576,6 +792,8 @@ class EngineSession:
             self._event_task,
             self._history_refresh_task,
             self._active_turn_task,
+            *self._cancel_tasks,
+            *self._turn_completion_tasks,
         )
         for task in tasks:
             if task is None:
@@ -589,6 +807,19 @@ class EngineSession:
         self._event_task = None
         self._history_refresh_task = None
         self._active_turn_task = None
+        self._cancel_tasks.clear()
+        self._turn_completion_tasks.clear()
+        handover_ledger = getattr(
+            self, "_assistant_transport_handover_ledger", None
+        )
+        if isinstance(handover_ledger, dict):
+            for entry in handover_ledger.values():
+                if not isinstance(entry, dict):
+                    continue
+                handle = entry.pop("expiry_handle", None)
+                if handle is not None:
+                    handle.cancel()
+            handover_ledger.clear()
         if not self._borrowed_daemon:
             pool = get_daemon_pool()
             if stop_daemon:
@@ -622,6 +853,19 @@ class EngineSession:
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         if self.daemon is not None:
             self.daemon.unsubscribe(queue)
+
+    def subscribe_terminal(self, link: str, after_seq: int | None = None) -> asyncio.Queue:
+        if self.daemon is None:
+            raise RuntimeError(f"session {self.session_id} has no live daemon")
+        return self.daemon.subscribe_terminal(link, after_seq=after_seq)
+
+    def unsubscribe_terminal(self, link: str, queue: asyncio.Queue) -> None:
+        if self.daemon is not None:
+            self.daemon.unsubscribe_terminal(link, queue)
+
+    def discard_terminal_history(self, link: str) -> None:
+        if self.daemon is not None:
+            self.daemon.discard_terminal_history(link)
 
     # === conversation ===
 
@@ -793,7 +1037,11 @@ class EngineSession:
                     "thinking": getattr(message, "thinking", None),
                 }
             )
-        since = getattr(snapshot, "since", None)
+        since = (
+            snapshot.get("since")
+            if isinstance(snapshot, dict)
+            else getattr(snapshot, "since", None)
+        )
         if since is not None and since > len(held):
             # A tail past what is held cannot be joined; the next refresh
             # sends no anchor and gets all of it.
@@ -804,7 +1052,7 @@ class EngineSession:
             self._history_anchor = ""
             self._history_refresh_failed = True
             return self.history
-        raw_history = (held[:since] if since else []) + received
+        raw_history = (held[:since] if since is not None else []) + received
         uid_changed = bool(previous_uid and current_uid and previous_uid != current_uid)
         display_history = raw_history
         native_session_id = (
@@ -815,7 +1063,7 @@ class EngineSession:
         if native_session_id and not getattr(self, "conversation_id", ""):
             self.conversation_id = native_session_id
 
-            self._notify_persistence_changed()
+            await self._notify_persistence_changed()
         if native_session_id and display_history and display_history[0].get("role") == "user":
             # Old resumed bases lost initialization metadata. Recover it
             # from typed source records for display only; the daemon and
@@ -836,7 +1084,11 @@ class EngineSession:
         # between them: a caller that gives up mid-refresh records the mirror
         # its window holds, so the announcement it is owed is never lost (#927).
         self._raw_history = raw_history
-        self._history_anchor = getattr(snapshot, "anchor", "") or ""
+        self._history_anchor = (
+            snapshot.get("anchor", "")
+            if isinstance(snapshot, dict)
+            else getattr(snapshot, "anchor", "")
+        ) or ""
         self._history_conversation_uid = current_uid if isinstance(current_uid, str) and current_uid else None
         self._history_authoritative = True
         self._history_refresh_failed = False
@@ -907,15 +1159,21 @@ class EngineSession:
                 conversation_id = self._disk_seed_id(conversations_dir)
                 if conversation_id:
                     seeded = await read_history_from_disk_async(
-                        conversations_dir, conversation_id, limit
+                        conversations_dir, conversation_id
                     )
-                    # The daemon may have answered while the disk was read.
-                    if seeded and not self.history:
-                        self.history = seeded
-                        self._history_anchor = (
-                            ""  # seed is not anchor-safe: refetch whole
-                        )
-                        self._history_seeded = True
+                    # The daemon may have authoritatively answered while the
+                    # disk was read. Serialize this write with refresh_history.
+                    async with self._history_lock:
+                        if (
+                            seeded
+                            and not self.history
+                            and not self._history_authoritative
+                        ):
+                            self.history = seeded
+                            self._history_anchor = (
+                                ""  # seed is not anchor-safe: refetch whole
+                            )
+                            self._history_seeded = True
         history = self.history[-limit:] if limit else self.history
         # An empty mirror the daemon never confirmed is unknown, not an empty
         # chat: an agent on another computer has no disk here to seed from, so
@@ -948,7 +1206,7 @@ class EngineSession:
         ``notify``: announce what the refresh changed to the open windows
         (history_updated). Keeping the mirror warm needs no announcement.
         """
-        if not self.alive:
+        if self.daemon is None:
             return
         self._history_refresh_notify = self._history_refresh_notify or notify
         if (
@@ -962,6 +1220,8 @@ class EngineSession:
         async def _run() -> None:
             retries = iter(HISTORY_UNCONFIRMED_RETRY_DELAYS_SECONDS)
             try:
+                if self.daemon is None or not await asyncio.to_thread(lambda: self.alive):
+                    return
                 while True:
                     self._history_refresh_again = False
                     announce, self._history_refresh_notify = (
@@ -976,7 +1236,8 @@ class EngineSession:
                     if (
                         not getattr(self, "_history_authoritative", False)
                         and getattr(self, "_history_refresh_failed", False)
-                        and self.alive
+                        and self.daemon is not None
+                        and await asyncio.to_thread(lambda: self.alive)
                     ):
                         # The daemon has never answered: the page waits on this
                         # refresh alone, since it polls sessions, not history.
@@ -1001,6 +1262,57 @@ class EngineSession:
             _run(), name=f"session-history-{self.session_id}"
         )
 
+    def _schedule_turn_completion_refresh(
+        self, turn_error: str, turn_error_fields: Dict[str, Any]
+    ) -> None:
+        """Refresh after turn completion without blocking daemon event reads."""
+        if not turn_error:
+            self.last_turn_error = None
+        try:
+            self._schedule_refresh(notify=True)
+        except Exception as error:
+            logger.warning(
+                "session %s could not schedule turn-completion history refresh: %s",
+                self.session_id,
+                error,
+                exc_info=(type(error), error, error.__traceback__),
+            )
+
+        async def update_turn_error() -> None:
+            refresh = self._history_refresh_task
+            if refresh is not None:
+                await refresh
+            self.last_turn_error = (
+                {
+                    "message": turn_error,
+                    "history_length": len(self.history),
+                    **turn_error_fields,
+                }
+                if turn_error
+                else None
+            )
+
+        task = asyncio.create_task(
+            update_turn_error(), name=f"session-turn-complete-{self.session_id}"
+        )
+        self._turn_completion_tasks.add(task)
+
+        def finished(done: asyncio.Task) -> None:
+            self._turn_completion_tasks.discard(done)
+            try:
+                error = done.exception()
+            except asyncio.CancelledError:
+                return
+            if error is not None:
+                logger.warning(
+                    "session %s turn completion refresh failed: %s",
+                    self.session_id,
+                    error,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+
+        task.add_done_callback(finished)
+
     def _emit_event(self, event: Dict[str, Any]) -> None:
         """Fan an engine-generated event out to this session's subscribers."""
         if self.daemon is None:
@@ -1014,6 +1326,7 @@ class EngineSession:
         request_id: str | None = None,
         thread_id: str | None = None,
         origin_context: Dict[str, Any] | None = None,
+        input_source: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -1043,7 +1356,13 @@ class EngineSession:
             if admitted.get("admitted") is not True:
                 return {"accepted": False, "reason": "invalid voice admission capability"}
         try:
-            kwargs = {"request_id": request_id, "thread_id": thread_id, "origin_context": origin_context}
+            kwargs = {
+                "request_id": request_id,
+                "thread_id": thread_id,
+                "origin_context": origin_context,
+            }
+            if input_source is not None:
+                kwargs["input_source"] = input_source
             if private_goal_reply:
                 kwargs["private_goal_reply"] = True
                 kwargs["private_goal_reply_id"] = private_goal_reply_id
@@ -1090,6 +1409,45 @@ class EngineSession:
             self.__dict__.setdefault("known_thread_ids", set()).add(thread_id)
         return result
 
+    async def send_message_batch(
+        self,
+        messages: list[Dict[str, Any]],
+        *,
+        expected_active_request_ids: tuple[str, ...],
+        input_source: str | None = None,
+        on_attempt: Any = None,
+        on_admission: Any = None,
+    ) -> Dict[str, Any]:
+        """Admit an ordered Send Now batch through the session state service."""
+        if not await asyncio.to_thread(lambda: self.alive):
+            return {
+                "accepted": False,
+                "complete": False,
+                "accepted_count": 0,
+                "reason": "session_unavailable",
+                "results": [],
+            }
+        submit = getattr(self.state, "send_message_batch", None)
+        if not callable(submit):
+            return {
+                "accepted": False,
+                "complete": False,
+                "accepted_count": 0,
+                "reason": "force_send_unavailable",
+                "results": [],
+            }
+        batch_kwargs = {
+            "expected_active_request_ids": expected_active_request_ids,
+            "on_attempt": on_attempt,
+            "on_admission": on_admission,
+        }
+        if input_source is not None:
+            batch_kwargs["input_source"] = input_source
+        result = await submit(messages, **batch_kwargs)
+        if not isinstance(result, dict):
+            raise TypeError("state.send_message_batch expected a result dict")
+        return result
+
     async def poll_goal_reply(self, reply_id: str) -> Dict[str, Any]:
         """Poll one private goal reply without blocking the daemon RPC loop."""
         if self.daemon is None or self.daemon.rpc is None:
@@ -1125,42 +1483,6 @@ class EngineSession:
             await self.refresh_history(notify=True)  # open windows hear the new row
         return result
 
-    async def send_message_batch(
-        self,
-        messages: list[Dict[str, Any]],
-        *,
-        expected_active_request_ids: tuple[str, ...],
-        on_attempt: Any = None,
-        on_admission: Any = None,
-    ) -> Dict[str, Any]:
-        """Admit a trusted Send Now batch after its captured native turn settles."""
-        if not self.alive:
-            return {
-                "accepted": False,
-                "complete": False,
-                "accepted_count": 0,
-                "reason": "session_unavailable",
-                "results": [],
-            }
-        submit = getattr(self.state, "send_message_batch", None)
-        if not callable(submit):
-            return {
-                "accepted": False,
-                "complete": False,
-                "accepted_count": 0,
-                "reason": "force_send_unavailable",
-                "results": [],
-            }
-        result = await submit(
-            messages,
-            expected_active_request_ids=expected_active_request_ids,
-            on_attempt=on_attempt,
-            on_admission=on_admission,
-        )
-        if not isinstance(result, dict):
-            raise TypeError("state.send_message_batch expected a result dict")
-        return result
-
     def cancel_turn(self, voice_turn_id: str | None = None) -> None:
         """Ask the daemon to cancel the in-flight turn (fire and forget).
 
@@ -1169,9 +1491,12 @@ class EngineSession:
         """
         if self.daemon is None:
             return
+        state = self.daemon.state
+        if state is None:
+            return
         if voice_turn_id is None:
-            self._active_turn_task = asyncio.create_task(
-                self.state.cancel_current_request(), name=f"cancel-{self.session_id}"
+            self._track_cancel_task(
+                state.cancel_current_request(), name=f"cancel-{self.session_id}"
             )
             # A cancelled tool call may never report a result or a turn end: tell
             # the open windows so a gem does not keep acting out the dead call.
@@ -1181,7 +1506,7 @@ class EngineSession:
             return
 
         async def cancel_voice_turn() -> None:
-            result = await self.state.cancel_current_request(voice_turn_id=voice_turn_id)
+            result = await state.cancel_current_request(voice_turn_id=voice_turn_id)
             # Marked only for a stop that happened: a refused or queued cancel
             # leaves the running typed turn's tools unmarked.
             if result.get("cancelled") and not result.get("queued"):
@@ -1189,9 +1514,30 @@ class EngineSession:
                     self.daemon.mark_cancelled()
                 self._emit_event({"type": "turn_cancelled"})
 
-        self._active_turn_task = asyncio.create_task(
+        self._track_cancel_task(
             cancel_voice_turn(), name=f"cancel-{self.session_id}"
         )
+
+    def _track_cancel_task(self, coroutine: Awaitable[Any], *, name: str) -> None:
+        """Keep fire-and-forget cancellation work observable and owned."""
+        task = asyncio.create_task(coroutine, name=name)
+        self._cancel_tasks.add(task)
+
+        def finished(done: asyncio.Task) -> None:
+            self._cancel_tasks.discard(done)
+            try:
+                error = done.exception()
+            except asyncio.CancelledError:
+                return
+            if error is not None:
+                logger.warning(
+                    "session %s cancel request failed: %s",
+                    self.session_id,
+                    error,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+
+        task.add_done_callback(finished)
 
     async def cancel_owned_turn(self, request_id: str) -> Dict[str, Any]:
         """Cancel only this admitted owner, without a current-turn fallback."""
@@ -1277,7 +1623,18 @@ class EngineSession:
                         if event.get(key) is not None
                     }
 
-                elif etype == "turn_start" and event.get("generation") is not None:
+                elif etype == "turn_start":
+                    self._turn_in_progress = True
+                    request_id = event.get("request_id")
+                    turn_id = event.get("turn_id")
+                    if request_id is not None or turn_id is not None:
+                        self._active_turns.add(
+                            (str(request_id or ""), str(turn_id or ""))
+                        )
+                    else:
+                        self._unidentified_active_turns += 1
+                    if event.get("generation") is None:
+                        continue
                     # ACP can start another prompt while the prior completion
                     # is still persisting. Never display that prior turn as the
                     # new turn's usage if its completion arrives late.
@@ -1291,6 +1648,25 @@ class EngineSession:
                         # This admitted request was cancelled before a native
                         # turn started; it has no history or usage to count.
                         continue
+                    request_id = event.get("request_id")
+                    turn_id = event.get("turn_id")
+                    if request_id is not None or turn_id is not None:
+                        turn_key = (str(request_id or ""), str(turn_id or ""))
+                        if turn_key not in self._active_turns and turn_id is not None:
+                            # A batch turn can complete under another request id.
+                            turn_key = next(
+                                (key for key in self._active_turns if key[1] == str(turn_id)),
+                                turn_key,
+                            )
+                        if turn_key in self._active_turns:
+                            self._active_turns.discard(turn_key)
+                        elif not self._active_turns and self._unidentified_active_turns:
+                            self._unidentified_active_turns -= 1
+                    elif self._unidentified_active_turns:
+                        self._unidentified_active_turns -= 1
+                    self._turn_in_progress = bool(
+                        self._active_turns or self._unidentified_active_turns
+                    )
                     self.total_turns += 1
                     self.total_input_tokens += int(event.get("input_tokens", 0) or 0)
                     self.total_output_tokens += int(event.get("output_tokens", 0) or 0)
@@ -1301,19 +1677,12 @@ class EngineSession:
                     usage_turn = (str(event.get("request_id") or ""), str(event.get("turn_id") or ""))
                     if self._acp_usage_display_turn in (None, usage_turn):
                         self.acp_turn_usage = dict(event.get("turn_usage") or {})
-                    # This awaited completion refresh may be queued behind an
-                    # older, non-notifying user_message refresh. Announce the
-                    # digest it finds so pages that fetched the warm mirror
-                    # once at turn_complete can replace their transient reply.
-                    await self.refresh_history(notify=True)
-                    self.last_turn_error = (
-                        {
-                            "message": turn_error,
-                            "history_length": len(self.history),
-                            **turn_error_fields,
-                        }
-                        if turn_error
-                        else None
+                    # Keep consuming daemon events while history catches up.
+                    # A disconnect can be queued behind this completion, and
+                    # must clear stale permission prompts without waiting for
+                    # a slow history RPC.
+                    self._schedule_turn_completion_refresh(
+                        turn_error, turn_error_fields
                     )
                     turn_error = ""
                     turn_error_fields = {}
@@ -1381,7 +1750,7 @@ class EngineSession:
                     if isinstance(payload, dict) and payload.get("name"):
                         self.profile = ProfileSnapshot.from_dict(payload)
 
-                        self._notify_persistence_changed()
+                        await self._notify_persistence_changed()
                         self._profile_revision += 1
                         if self.profile.provider != "acp":
                             self.acp_plan = {}
@@ -1391,6 +1760,7 @@ class EngineSession:
                             self.acp_waiting = False
 
                 elif etype == "daemon_closed":
+                    self._pending_permissions.clear()
                     break
         except asyncio.CancelledError:
             raise

@@ -9,6 +9,9 @@ as an explicit manual gap until maintainers verify it and map it to a workflow.
 The inventory test compares candidate file locations with the scanner output, so
 adding, removing or moving a static control requires reviewing that audit. This
 does not discover controls created only at runtime.
+After changing a `.tsx` file, run `npm run inventory:workflow` from
+`packages/kollabor-webui/frontend` to rewrite the candidate list, and review its
+diff as that audit.
 
 ## Running the current browser suites
 
@@ -27,7 +30,9 @@ The runner executes all registered independent browser suites; locally it defaul
 two workers, and CI fans the suites out across four parallel webui lane jobs
 (core, learn, topics, notices) selected with `KOLLAB_BROWSER_SUITES` (#1022). Each has its own scratch home, temporary directory, browser context,
 and dynamically allocated local listener. It does not inherit unrelated
-environment variables. `KOLLAB_BROWSER_WORKERS` accepts 1–4
+environment variables. Each suite home is removed after it finishes; set
+`KOLLAB_BROWSER_KEEP_TEMP=1` to retain those homes while debugging.
+`KOLLAB_BROWSER_WORKERS` accepts 1–4
 (CI sets it to 4); `KOLLAB_BROWSER_TIMEOUT_MS` bounds each suite (900 seconds
 by default).
 `CHROME_PATH` may select an existing Chromium executable. Results, captured
@@ -116,9 +121,14 @@ that change's checkout on ports of their own: `python -m kollabor_engine serve
 --port <n>` with `KOLLAB_CONFIG_DIR` naming a folder for its token, and the web
 UI with `KOLLAB_ENGINE_URL`, `KOLLAB_WEBUI_PORT` and `KOLLAB_FRONTEND_DIST`
 naming the built bundle. Pass them with `--engine`, `--web` and `--token-file`.
+Give the side stack its own `KOLLAB_PROJECT_ROOT` as well: without it the
+agent's hub socket and presence land in the shared hub folder that live agents
+use. Run the recorder itself with the real `HOME`, since Playwright finds its
+browser there; only the stack runs under a scratch `HOME`.
 
-Each flow sends its own marked messages, so a bubble or reply shown twice is
-counted exactly:
+Each fresh browser context marks the setup guide and what's-new as seen, so a
+first-run dialog cannot cover the sidebar. Each flow sends its own marked
+messages, so a bubble or reply shown twice is counted exactly:
 
 | Flow | What the page does |
 |---|---|
@@ -134,8 +144,11 @@ counted exactly:
 | `three` | Three sends, each after the last settles |
 | `reload` | Reloads in the middle of its own turn |
 | `prompt-other` | Opens a permission prompt in the page, then approves it through a separate engine client |
+| `prompt-stop` | Opens a permission prompt, then the page's own Stop ends the turn; the engine parks the prompt (it stays open by design) and the prompt row must show that parked update without a remount |
+| `prompt-turn-ended` | Opens a permission prompt, then another client ends the turn; the engine parks the prompt (it stays open by design) and the prompt row must show that parked update without a remount |
+| `prompt-stale-stop` | Answers a first prompt, opens a second, then sends a Stop carrying the first prompt's owner; the second prompt must stay open |
 | `compact` | Seeds enough short turns, compacts the conversation, then sends again |
-| `goal-reload` | Reloads while a native `/goal` runs. It needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable |
+| `goal-reload` | **NOT RUNNABLE** with the fake model (reported, not run; reason in `NOT_RUNNABLE_FLOWS` in `scripts/chat-recorder.mjs`). It reloads while a native `/goal` runs and needs `GET /sessions/{id}/goal`, `turn.state.origin` and the `data-chat-*` tool-card attributes; ACP reports unsupported because persisted goals are unavailable. Blocked: the fake model cannot complete a goal, so the goal auto-continues and the cleanup `/goal clear` never runs, and the page gets no initial stream snapshot after reload |
 | `hub-note` | Sends a hub note to the selected agent while the page's turn is running |
 
 Run one flow or `all` against a runtime matrix by naming one sidebar identity

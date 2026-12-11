@@ -59,8 +59,21 @@ from .runtime import AgentRuntime
 
 logger = logging.getLogger(__name__)
 
+
+def _read_agent_type(slug: str) -> Optional[Dict[str, Any]]:
+    """Read one published type snapshot while coordinating with type writers."""
+    from kollabor_agent.agent_types import AgentTypeStore
+    from kollabor_config.file_lock import locked_file
+
+    store = AgentTypeStore()
+    if not store.valid_identifier(slug):
+        return None
+    folder = store.root / slug
+    with locked_file(folder / ".lock", "a+", private=True):
+        return store.get(slug)
+
 # Cache settings
-CACHE_VERSION = 5  # Every agent gets the skills the user added; skills_fingerprint
+CACHE_VERSION = 7  # Type snapshot versions invalidate resolved type defaults
 CACHE_TTL_SECONDS = 86400  # 24 hours
 AGENT_CACHE_NAME = "agent_metadata.cache"  # under get_config_directory(), read at use so HOME can change
 
@@ -530,6 +543,9 @@ def _save_cached_agents(
                 "capabilities": agent.capabilities,
                 "vault_enabled": agent.vault_enabled,
                 "tools": list(agent.tools) if agent.tools is not None else None,
+                "agent_type": agent.agent_type,
+                "type_sections": getattr(getattr(agent, "_agent_ref", None), "type_sections", None),
+                "type_version": getattr(agent, "type_version", None),
             }
 
         cache_data = {
@@ -592,6 +608,12 @@ class Agent:
     vault_enabled: bool = True  # Enable persistent memory via hub vault
     tools: Optional[List[str]] = None
     """Tool names from agent.json 'tools' field. Used for bundle scoping."""
+    agent_type: Optional[str] = None
+    type_sections: Optional[List[str]] = None
+    type_version: Optional[int] = None
+    type_section_bodies: List[str] = field(default_factory=list, repr=False)
+    type_snapshot_loaded: bool = False
+    _warned_missing_agent_type: bool = field(default=False, repr=False)
 
     @classmethod
     def from_directory(
@@ -642,6 +664,9 @@ class Agent:
         capabilities: List[str] = []
         vault_enabled = True
         tools: Optional[List[str]] = None
+        agent_type: Optional[str] = None
+        type_sections: Optional[List[str]] = None
+        type_version: Optional[int] = None
         config_file = agent_dir / "agent.json"
         if config_file.exists():
             try:
@@ -654,6 +679,15 @@ class Agent:
                         isinstance(name, str) for name in tools
                     ):
                         raise ValueError("tools must be a list of names")
+                agent_type = config.get("type")
+                if agent_type is not None and not isinstance(agent_type, str):
+                    raise ValueError("type must be a string or null")
+                if "sections" in config and config["sections"] is not None:
+                    type_sections = config["sections"]
+                    if not isinstance(type_sections, list) or not all(
+                        isinstance(item, str) for item in type_sections
+                    ):
+                        raise ValueError("sections must be a list of names or null")
                 profile = config.get("profile")
                 description = config.get("description", "")
                 default_skills = config.get("default_skills", [])
@@ -667,6 +701,21 @@ class Agent:
                 if load_errors is not None:
                     load_errors[agent_dir.name] = message
                 return None
+
+        if agent_type:
+            try:
+                type_data = _read_agent_type(agent_type)
+            except FileNotFoundError:
+                type_data = None
+            except Exception as e:
+                logger.warning("Failed to load agent type %s for %s: %s", agent_type, agent_dir.name, e)
+                type_data = None
+            if type_data is not None:
+                type_version = type_data.get("version")
+                if "tools" not in config:
+                    tools = type_data.get("tools")
+                if "skills" not in config:
+                    skill_spec = type_data.get("skills", [])
 
         # Resolve skills from the centralized library
         skills: Dict[str, Skill] = {}
@@ -690,6 +739,9 @@ class Agent:
             capabilities=capabilities,
             vault_enabled=vault_enabled,
             tools=tools,
+            agent_type=agent_type,
+            type_sections=type_sections,
+            type_version=type_version,
         )
 
     def get_full_system_prompt(
@@ -697,6 +749,8 @@ class Agent:
         agent_manager: Optional["AgentManager"] = None,
         event_bus=None,
         skip_volatile: bool = False,
+        provider_id: Optional[str] = None,
+        type_section_placeholder_prefix: Optional[str] = None,
     ) -> str:
         """
         Get system prompt with active skills appended.
@@ -749,6 +803,49 @@ class Agent:
         rendered_prompt = renderer.render(self.system_prompt)
 
         parts = [rendered_prompt]
+
+        # Type section bodies are trusted authored text and intentionally bypass
+        # PromptRenderer so embedded <trender> directives remain literal.
+        self.type_snapshot_loaded = False
+        self.type_section_bodies = []
+        if self.agent_type:
+            try:
+                type_data = _read_agent_type(self.agent_type)
+            except FileNotFoundError:
+                type_data = None
+            except Exception as e:
+                logger.warning("Failed to read agent type '%s' for session: %s", self.agent_type, e)
+                type_data = None
+            if type_data is None:
+                if not self._warned_missing_agent_type:
+                    logger.warning(
+                        "Agent type '%s' is missing; rendering agent as untyped",
+                        self.agent_type,
+                    )
+                    self._warned_missing_agent_type = True
+            else:
+                self.type_snapshot_loaded = True
+                selected = (
+                    type_data.get("enabled_sections", [])
+                    if self.type_sections is None
+                    else self.type_sections
+                )
+                by_id = {section["id"]: section for section in type_data.get("sections", [])}
+                for section_id in type_data.get("section_order", []):
+                    if section_id not in selected or section_id not in by_id:
+                        continue
+                    section = by_id[section_id]
+                    variants = {
+                        item["provider"]: item["text"]
+                        for item in section.get("provider_variants", [])
+                    }
+                    body = variants.get(provider_id, section["text"]) if provider_id else section["text"]
+                    self.type_section_bodies.append(body)
+                    if type_section_placeholder_prefix:
+                        index = len(self.type_section_bodies) - 1
+                        parts.append(f"{type_section_placeholder_prefix}{index}__")
+                    else:
+                        parts.append(body)
 
         # Condensed hub protocol: appended, never prepended, and only when
         # this process is actually on the hub. A hub-disabled or solo
@@ -1087,9 +1184,22 @@ class AgentManager:
             # Check cache
             if agent_name in cached_agents:
                 cache_key = _get_cache_key(agent_dir)
-                if cached_agents[agent_name].get("cache_key") == cache_key:
+                cached = cached_agents[agent_name]
+                current_type_version = None
+                if cached.get("agent_type"):
+                    try:
+                        current_type_version = (
+                            _read_agent_type(cached["agent_type"]) or {}
+                        ).get("version")
+                    except FileNotFoundError:
+                        current_type_version = None
+                    except Exception:
+                        current_type_version = "__unreadable__"
+                if (
+                    cached.get("cache_key") == cache_key
+                    and cached.get("type_version") == current_type_version
+                ):
                     # Cache hit - create minimal agent from cache
-                    cached = cached_agents[agent_name]
                     agent = Agent(
                         name=cached["name"],
                         directory=Path(cached["directory"]),
@@ -1105,6 +1215,9 @@ class AgentManager:
                         capabilities=cached.get("capabilities", []),
                         vault_enabled=cached.get("vault_enabled", True),
                         tools=cached.get("tools"),
+                        agent_type=cached.get("agent_type"),
+                        type_sections=cached.get("type_sections"),
+                        type_version=cached.get("type_version"),
                     )
 
                     # Reconstruct skills from cache (without full content)
@@ -1539,7 +1652,12 @@ class AgentManager:
                 if skill_name in self._agents[agent_name].skills:
                     self._agents[agent_name].load_skill(skill_name)
 
-    def get_system_prompt(self, skip_volatile: bool = False) -> Optional[str]:
+    def get_system_prompt(
+        self,
+        skip_volatile: bool = False,
+        provider_id: Optional[str] = None,
+        type_section_placeholder_prefix: Optional[str] = None,
+    ) -> Optional[str]:
         """
         Get the full system prompt for the active agent.
 
@@ -1558,6 +1676,8 @@ class AgentManager:
             return agent.get_full_system_prompt(
                 agent_manager=self, event_bus=self.event_bus,
                 skip_volatile=skip_volatile,
+                provider_id=provider_id,
+                type_section_placeholder_prefix=type_section_placeholder_prefix,
             )
         return None
 
@@ -1668,6 +1788,11 @@ class AgentManager:
         """
         import json
 
+        # Agent names are directory names and must stay within the local tier.
+        if not name or name in {".", ".."} or "/" in name or "\\" in name:
+            logger.warning("Invalid agent name: %s", name)
+            return None
+
         # Check if agent already exists
         if name in self._agents:
             logger.warning(f"Agent already exists: {name}")
@@ -1675,7 +1800,12 @@ class AgentManager:
 
         # Create in .kollab/agents/ directory (creates local dir if needed)
         local_path = get_local_agents_path(self.project_path)
-        agent_dir = local_path / name
+        agent_dir = (local_path / name).resolve()
+        try:
+            agent_dir.relative_to(local_path.resolve())
+        except ValueError:
+            logger.warning("Agent directory escapes local agents directory: %s", name)
+            return None
 
         if agent_dir.exists():
             logger.warning(f"Agent directory already exists: {agent_dir}")

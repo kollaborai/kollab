@@ -13,6 +13,7 @@ import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
 import { useGemLook, useLookKey } from "@/components/gems/gem-appearance";
 import { cn } from "@/lib/utils";
 import { imageSource, initialsOf, inkFor, isGemAvatar, tileColor } from "./avatar-model";
+import { useWheelSize } from "./use-wheel-size";
 
 export type AvatarProps = GemAvatarProps & {
   /** What the engine says the agent looks like; absent or a gem draws the 3D gem. */
@@ -82,15 +83,33 @@ function useAvatarPicture(avatar: AvatarSpec | null | undefined, folder: string)
 }
 
 /**
+ * A mascot: the big gem on the home screen, the welcome screen and beside the composer, and the sidebar's
+ * agent rows. Hover it and scroll up to grow it (up to `maxScale`, 3x by default), down to shrink it back; each
+ * `spot` keeps one size its gems share. Off the gem, and at either limit, the wheel scrolls as usual.
+ */
+export function MascotAvatar({ spot, maxScale, size = 32, ...props }: AvatarProps & { spot: string; maxScale?: number }) {
+  const [shown, ref] = useWheelSize<HTMLSpanElement>(spot, size, maxScale);
+  return (
+    <span ref={ref} className="inline-flex shrink-0">
+      <Avatar {...props} size={shown} />
+    </span>
+  );
+}
+
+/**
  * One agent's picture, wherever a gem shows. A gem (or no avatar) is the 3D
  * GemAvatar, unchanged. Anything else is a flat square tile on the persona's
  * color in the same layout box: a picture, an emoji, or initials. An avatar
  * picked in the studio (Properties → Avatar) replaces the roster's.
  */
 export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
-  const look = useGemLook(useLookKey(gem.gem, gem.where));
+  // New Session gives us its selected workspace as `folder` (also used to fetch
+  // roster images); key the shared look by that folder unless the caller names
+  // another location explicitly.
+  const where = gem.where ?? folder;
+  const look = useGemLook(useLookKey(gem.gem, where));
   const shown = look.avatar ?? avatar;
-  if (isGemAvatar(shown)) return <GemAvatar {...gem} />;
+  if (isGemAvatar(shown)) return <GemAvatar {...gem} where={where} />;
   return (
     <FlatAvatar
       avatar={shown}

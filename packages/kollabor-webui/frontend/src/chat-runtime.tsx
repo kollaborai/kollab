@@ -127,14 +127,14 @@ export function toThreadMessageLike(row: ChatRow, turns: Readonly<Record<string,
     metadata: { custom: {
       chatRowKind: row.kind,
       chatRowStatus: row.status,
+      // A row this page added for a send (seq -1) is not on the stream yet; every other row is one the daemon has.
+      chatRowLocal: row.seq < 0,
       chatTurnId: row.turn_id,
       chatRowRole: row.role,
       ...(row.chat_stream_parts_preview ? { chatStreamPartsPreview: row.chat_stream_parts_preview } : {}),
     } },
-    // A failed tool call shows its own error mark; only a failed reply is a message error.
-    ...(row.role === "assistant" && row.kind !== "tool" && row.status === "failed"
-      ? { status: { type: "incomplete" as const, reason: "error" as const } }
-      : {}),
+    // Failed replies carry their explanation in the row text. Marking these
+    // messages incomplete makes assistant-ui add a second generic error box.
     ...(row.role === "assistant" && (row.status === "running" || row.status === "streaming") && row.turn_id !== null && turns[row.turn_id]?.state === "running"
       ? { status: { type: "running" as const } } : {}),
   };

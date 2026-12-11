@@ -77,7 +77,10 @@ async def _hub_child(entry):
 
 async def _authorized(session) -> bool:
     result = await session.call_tool("hub_status", {})
-    return not result.isError and "parent" in result.content[0].text
+    if result.is_error:
+        assert "stale or unavailable ACP hub binding" in result.content[0].text
+        return False
+    return not result.is_error and "parent" in result.content[0].text
 
 
 @pytest.mark.asyncio

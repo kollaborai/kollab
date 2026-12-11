@@ -12,15 +12,18 @@ export function sidebarIsDrawer(width: number): boolean {
 }
 
 export function useIsMobile(breakpoint = MOBILE_BREAKPOINT) {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
+  const [isMobile, setIsMobile] = React.useState(() =>
+    typeof window !== "undefined" && window.matchMedia
+      ? window.matchMedia(`(max-width: ${breakpoint - 1}px)`).matches
+      : false,
+  )
 
   React.useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
     const mql = window.matchMedia(`(max-width: ${breakpoint - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < breakpoint)
-    }
+    const onChange = () => setIsMobile(mql.matches)
     mql.addEventListener("change", onChange)
-    setIsMobile(window.innerWidth < breakpoint)
+    setIsMobile(mql.matches)
     return () => mql.removeEventListener("change", onChange)
   }, [breakpoint])
 

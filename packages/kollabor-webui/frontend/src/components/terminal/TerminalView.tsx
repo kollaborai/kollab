@@ -1,5 +1,6 @@
+import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, PanelLeft, Plus, Terminal, X } from "lucide-react";
+import { RefreshFilled, SidebarLeftFilled, AddFilled, Code1Filled, CloseCircleFilled } from "@aliimam/icons";
 
 import { DaemonNotice, type DaemonNoticeProps } from "@/components/code/DaemonNotice";
 import { FloatingFileSidebar, useFileSidebarVisibility } from "@/components/code/floating-sidebar";
@@ -24,6 +25,8 @@ export interface TerminalViewProps {
   /** The computer the session runs on; empty for this one. Shown before the folder so the machine is plain. */
   device?: string;
   workspace: string;
+  /** Pauses HTTP fallback polling while another session view is visible. */
+  pollingEnabled?: boolean;
   /** True when the agent now runs the engine version after a daemon_outdated response. */
   agentIsCurrent?: boolean;
   daemonNotice: DaemonNoticeProps;
@@ -47,6 +50,7 @@ interface TerminalTabProps {
   sessionId: string;
   workspace: string;
   active: boolean;
+  pollingEnabled: boolean;
   onReport: (id: number, report: TerminalTabReport) => void;
   /** Hands the panel the function that ends this tab's shell; null when the tab unmounts. */
   onRegister: (id: number, endSession: (() => void) | null) => void;
@@ -65,13 +69,14 @@ function TerminalTab({
   sessionId,
   workspace,
   active,
+  pollingEnabled,
   onReport,
   onRegister,
   onRetry,
   agentIsCurrent,
   daemonNotice,
 }: TerminalTabProps) {
-  const connection = useTerminalWsConnection({ sessionId, workspace });
+  const connection = useTerminalWsConnection({ sessionId, workspace, pollingEnabled });
   const { status, errorMessage, errorCode, reconnecting, refusal, close } = connection;
 
   useEffect(() => {
@@ -90,7 +95,7 @@ function TerminalTab({
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/80 px-6 text-center">
           {status === "connecting" && (
             <>
-              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              <MetaballLoader size={16} className="text-muted-foreground" aria-hidden="true" />
               <p className="text-xs text-muted-foreground" aria-live="polite">
                 {reconnecting ? "Reconnecting..." : "Connecting..."}
               </p>
@@ -152,6 +157,7 @@ export function TerminalView({
   sessionId,
   workspace,
   device,
+  pollingEnabled = true,
   agentIsCurrent = false,
   daemonNotice,
 }: TerminalViewProps) {
@@ -255,7 +261,7 @@ export function TerminalView({
             className={cn(sidebar.visible ? "bg-accent text-accent-foreground" : "text-muted-foreground")}
             onClick={sidebar.toggle}
           >
-            <PanelLeft className="h-4 w-4" />
+            <SidebarLeftFilled className="h-4 w-4" />
           </Button>
         )}
         <span className="min-w-0 truncate">
@@ -294,7 +300,7 @@ export function TerminalView({
               className="text-muted-foreground"
               onClick={newTab}
             >
-              <Plus className="h-4 w-4" />
+              <AddFilled className="h-4 w-4" />
             </Button>
           </div>
           <div className="flex flex-col gap-0.5 px-2 pb-2" role="tablist" aria-label="Terminals">
@@ -319,7 +325,7 @@ export function TerminalView({
                     onClick={() => setActiveId(tab.id)}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
-                    <Terminal className="h-3.5 w-3.5 shrink-0" />
+                    <Code1Filled className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{label}</span>
                     {status !== "attached" && (
                       <span className="shrink-0 text-[10px] text-muted-foreground">
@@ -334,7 +340,7 @@ export function TerminalView({
                     title="Close terminal"
                     className="rounded p-0.5 hover:bg-muted"
                   >
-                    <X className="h-3 w-3" />
+                    <CloseCircleFilled className="h-3 w-3" />
                   </button>
                 </div>
               );
@@ -350,6 +356,7 @@ export function TerminalView({
               sessionId={sessionId}
               workspace={workspace}
               active={tab.id === activeId}
+              pollingEnabled={pollingEnabled}
               onReport={reportTab}
               onRegister={registerTab}
               onRetry={retryTab}

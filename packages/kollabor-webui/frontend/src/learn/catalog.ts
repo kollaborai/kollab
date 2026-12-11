@@ -51,17 +51,14 @@ export type LearnRoute =
   | { kind: "invalid"; requestedTopic: string }
   | { kind: "empty" };
 
+export { learnHref, navigateToLearn } from "./navigation.ts";
+
 export function isLearnTopicId(value: string | null | undefined): value is LearnTopicId {
   return Boolean(value && Object.hasOwn(topicsById, value));
 }
 
 export function getLearnTopic(topicId: LearnTopicId): LearnTopic {
   return topicsById[topicId];
-}
-
-export function learnHref(topicId?: LearnTopicId): string {
-  const root = typeof window !== "undefined" && window.location.pathname.startsWith("/relay/v1/phone/") ? "/relay/v1/phone" : "";
-  return topicId ? `${root}/learn?topic=${encodeURIComponent(topicId)}` : `${root}/learn`;
 }
 
 export function readLearnRoute(location: { pathname: string; search: string }): LearnRoute | null {
@@ -73,11 +70,4 @@ export function readLearnRoute(location: { pathname: string; search: string }): 
   return isLearnTopicId(requestedTopic)
     ? { kind: "topic", topicId: requestedTopic }
     : { kind: "invalid", requestedTopic };
-}
-
-/** Navigate without reloading the chat shell; App listens for the resulting popstate. */
-export function navigateToLearn(topicId?: LearnTopicId): void {
-  if (typeof window === "undefined") return;
-  window.history.pushState(null, "", learnHref(topicId));
-  window.dispatchEvent(new PopStateEvent("popstate"));
 }

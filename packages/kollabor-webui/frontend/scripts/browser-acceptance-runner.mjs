@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,12 +10,16 @@ export const browserSuites = Object.freeze([
   { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
   { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
   { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
+  { name: "trajectory-records", script: "tests/trajectory-view-2054-browser-acceptance.mjs" },
   { name: "profile-rows", script: "tests/acceptance/profile-rows.browser.mjs" },
   { name: "profile-copy", script: "tests/acceptance/profile-copy.browser.mjs" },
   { name: "plugins", script: "tests/acceptance/plugins.browser.mjs" },
+  { name: "tagged-text-2010", script: "tests/acceptance/issue-2010-tagged-text-performance.browser.mjs" },
   { name: "gallery", script: "tests/gallery-browser-acceptance.mjs" },
   { name: "scrollbar-chrome", script: "tests/scrollbar-chrome-browser-acceptance.mjs", requiresXvfb: true },
+  { name: "terminal-request-transport", script: "tests/terminal-request-transport-1896-browser-proof.mjs" },
   { name: "agent-sidebar", script: "tests/agent-sidebar-glyph-browser-acceptance.mjs" },
+  { name: "agent-settings-mcp", script: "tests/agent-settings-mcp-2129-browser-acceptance.mjs" },
   { name: "sidebar-footer", script: "tests/sidebar-footer-touch-target-browser-acceptance.mjs" },
   { name: "team-launch", script: "tests/team-launch-browser-acceptance.mjs" },
   { name: "remote-chat-lifecycle", script: "tests/remote-chat-lifecycle-browser-acceptance.mjs" },
@@ -25,6 +29,10 @@ export const browserSuites = Object.freeze([
   { name: "live-pending-input", script: "tests/acceptance/live-pending-input.browser.mjs" },
   { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
   { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
+  { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
+  { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
+  { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
+  { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,6 +100,12 @@ async function prepareWorkerWorkspace({ suite, artifacts }) {
   const tempRoot = process.platform === "linux" ? "/tmp" : os.tmpdir();
   const home = await mkdtemp(path.join(tempRoot, `kb-${suite.name}-`));
   return { suiteArtifacts, home };
+}
+
+async function cleanupWorkerHome(home) {
+  if (process.env.KOLLAB_BROWSER_KEEP_TEMP !== "1") {
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 // Per-suite limit. The monolithic learn suite took 231 to 381 s on CI runners before it was split into
@@ -168,8 +182,12 @@ export async function runBrowserSuites({
         seconds: (Date.now() - started) / 1000,
         artifacts: suiteArtifacts,
       };
-      await writeFile(path.join(suiteArtifacts, "output.log"), "");
-      console.log(`SKIP ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
+      try {
+        await writeFile(path.join(suiteArtifacts, "output.log"), "");
+        console.log(`SKIP ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
+      } finally {
+        await cleanupWorkerHome(home);
+      }
       return result;
     }
     let child;
@@ -181,6 +199,7 @@ export async function runBrowserSuites({
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
+      await cleanupWorkerHome(home);
       return {
         name: suite.name, status: "failed", ok: false, code: null, signal: null,
         timedOut: false, cleanup: "not-started", error: error.message,
@@ -302,7 +321,11 @@ export async function runBrowserSuites({
       seconds: (Date.now() - started) / 1000,
       artifacts: suiteArtifacts,
     };
-    await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+    try {
+      await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+    } finally {
+      await cleanupWorkerHome(home);
+    }
     console.log(`${result.ok ? "PASS" : "FAIL"} ${suite.name} (${result.seconds.toFixed(1)}s) ${suiteArtifacts}`);
     if (!result.ok) {
       console.error(output.toString("utf8").slice(-8000));
