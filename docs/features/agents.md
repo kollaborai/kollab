@@ -228,7 +228,8 @@ set the workspace, profile, members, lead, and mission. The sheet previews the
 effective reporting tree, showing the lead marker once when the lead's role is
 also `Lead`, and saves choices per team and workspace folder. New
 Session > Launch a Team opens the same sheet with the current workspace and
-profile prefilled.
+profile prefilled. In the effective reporting tree, long member names and roles
+wrap to remain readable on phone-sized screens.
 
 ### system_prompt.md
 
