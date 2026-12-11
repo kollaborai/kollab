@@ -526,10 +526,12 @@ class Worker:
     process: asyncio.subprocess.Process | None = None
     log_task: asyncio.Task | None = None
     ready: bool = False
-    failures: int = 0
+    total_restarts: int = 0
+    consecutive_failures: int = 0
     retry_at: float = 0
     started_at: float = 0
     unhealthy: int = 0
+    healthy_since: float = 0
 
 
 class RelayRuntime:
@@ -546,6 +548,9 @@ class RelayRuntime:
         self.checked_at = 0
         self._last_probe = 0.0
         self._lock_fd = None
+        self._unix_sessions = {}
+        self._stop_tasks = {}
+        self._status_fingerprint = None
 
     def snapshot(self):
         healthy = sum(worker.ready for worker in self.workers)
@@ -563,7 +568,7 @@ class RelayRuntime:
             "workers": len(self.workers),
             "degraded": healthy != len(self.workers),
             "started_at": self.started,
-            "worker_restarts": sum(worker.failures for worker in self.workers),
+            "worker_restarts": sum(worker.total_restarts for worker in self.workers),
             "checked_at": self.checked_at,
             "readiness_stale": not fresh,
         }
@@ -695,6 +700,7 @@ class RelayRuntime:
         )
         worker.started_at = time.monotonic()
         worker.ready, worker.unhealthy = False, 0
+        worker.healthy_since = 0
         worker.log_task = asyncio.create_task(self._worker_logs(worker.process.stdout, worker.index))
         self._log(
             "worker_started",
@@ -785,6 +791,67 @@ class RelayRuntime:
                 pass
             worker.log_task = None
 
+    def _stop_worker_in_background(self, worker):
+        task = self._stop_tasks.get(worker.index)
+        if task is None or task.done():
+            task = asyncio.create_task(self._stop_worker(worker))
+            self._stop_tasks[worker.index] = task
+            task.add_done_callback(
+                lambda completed, index=worker.index: self._worker_stop_finished(index, completed)
+            )
+
+    def _worker_stop_finished(self, index, task):
+        if self._stop_tasks.get(index) is task:
+            self._stop_tasks.pop(index)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            self._log(
+                "worker_stop_error",
+                worker=f"{self.config.node_prefix}-{index}",
+                error=type(error).__name__,
+            )
+
+    async def _worker_exited(self, worker):
+        exited_at = time.monotonic()
+        if worker.log_task:
+            try:
+                await asyncio.wait_for(worker.log_task, 3)
+            except TimeoutError:
+                worker.log_task.cancel()
+                await asyncio.gather(worker.log_task, return_exceptions=True)
+            worker.log_task = None
+        code = worker.process.returncode
+        worker.process = None
+        worker.ready = False
+        if worker.healthy_since and exited_at - worker.healthy_since >= 60:
+            worker.consecutive_failures = 0
+        worker.healthy_since = 0
+        worker.total_restarts += 1
+        worker.consecutive_failures += 1
+        delay = min(2 ** min(worker.consecutive_failures, 5), 30)
+        worker.retry_at = time.monotonic() + delay
+        self._log("worker_exited", worker=f"{self.config.node_prefix}-{worker.index}", code=code)
+
+    def _record_worker_health(self, worker, now):
+        if not worker.ready:
+            worker.healthy_since = 0
+            return
+        if not worker.healthy_since:
+            worker.healthy_since = now
+        elif now - worker.healthy_since >= 60:
+            worker.consecutive_failures = 0
+
+    async def _write_status(self, snapshot):
+        fingerprint = json.dumps(
+            {key: value for key, value in snapshot.items() if key != "checked_at"},
+            sort_keys=True,
+        )
+        if fingerprint == self._status_fingerprint:
+            return
+        path = self.config.state_dir / "status.json"
+        value = json.dumps(snapshot, sort_keys=True) + "\n"
+        await asyncio.to_thread(_write_private, path, value)
+        self._status_fingerprint = fingerprint
+
     async def _worker_health(self, session, worker):
         if not worker.process or worker.process.returncode is not None:
             worker.ready = False
@@ -800,11 +867,14 @@ class RelayRuntime:
         probe = session
         if self.config.unix_socket_dir:
             url = "http://relay/relay/v1/health"
-            probe = aiohttp.ClientSession(
-                connector=aiohttp.UnixConnector(path=str(self.config.socket_path(worker.index))),
-                timeout=session.timeout,
-                trust_env=False,
-            )
+            probe = self._unix_sessions.get(worker.index)
+            if probe is None or probe.closed:
+                probe = aiohttp.ClientSession(
+                    connector=aiohttp.UnixConnector(path=str(self.config.socket_path(worker.index))),
+                    timeout=session.timeout,
+                    trust_env=False,
+                )
+                self._unix_sessions[worker.index] = probe
         try:
             async with probe.get(url, allow_redirects=False) as response:
                 raw = await response.content.read(8193)
@@ -817,10 +887,8 @@ class RelayRuntime:
                 )
         except (aiohttp.ClientError, TimeoutError, ValueError, OSError):
             worker.ready = False
-        finally:
-            if probe is not session:
-                await probe.close()
         worker.unhealthy = 0 if worker.ready or not self.backend_ready else worker.unhealthy + 1
+        self._record_worker_health(worker, time.monotonic())
 
     async def run(self):
         lock_path = self.config.state_dir / "runtime.lock"
@@ -876,15 +944,7 @@ class RelayRuntime:
                     await self._backend_ping()
                     for worker in self.workers:
                         if worker.process and worker.process.returncode is not None:
-                            if worker.log_task:
-                                await worker.log_task
-                                worker.log_task = None
-                            code = worker.process.returncode
-                            worker.process = None
-                            worker.ready = False
-                            worker.failures += 1
-                            worker.retry_at = time.monotonic() + min(2 ** min(worker.failures, 5), 30)
-                            self._log("worker_exited", worker=f"{self.config.node_prefix}-{worker.index}", code=code)
+                            await self._worker_exited(worker)
                         if (
                             worker.process is None
                             and time.monotonic() >= worker.retry_at
@@ -904,11 +964,12 @@ class RelayRuntime:
                             and worker.process.returncode is None
                             and worker.unhealthy >= 3
                             and time.monotonic() - worker.started_at >= 15
+                            and worker.index not in self._stop_tasks
                         ):
                             self._log("worker_unhealthy", worker=f"{self.config.node_prefix}-{worker.index}")
-                            await self._stop_worker(worker)
+                            self._stop_worker_in_background(worker)
                     snapshot = self.snapshot()
-                    _write_private(self.config.state_dir / "status.json", json.dumps(snapshot, sort_keys=True) + "\n")
+                    await self._write_status(snapshot)
                     if snapshot["status"] == "ok":
                         if not had_ready:
                             self._log("runtime_ready", **snapshot)
@@ -924,6 +985,14 @@ class RelayRuntime:
         finally:
             self.stop_event.set()
             try:
+                if self._stop_tasks:
+                    results = await asyncio.gather(
+                        *self._stop_tasks.values(), return_exceptions=True
+                    )
+                    for result in results:
+                        if isinstance(result, Exception):
+                            self._log("worker_shutdown_error", error=type(result).__name__)
+                    self._stop_tasks.clear()
                 results = await asyncio.gather(
                     *(self._stop_worker(worker) for worker in self.workers), return_exceptions=True
                 )
@@ -938,10 +1007,13 @@ class RelayRuntime:
                         except Exception as exc:
                             self._log("dependency_shutdown_error", dependency=label, error=type(exc).__name__)
                 self.backend_ready = False
-                _write_private(
-                    self.config.state_dir / "status.json", json.dumps(self.snapshot(), sort_keys=True) + "\n"
-                )
+                await self._write_status(self.snapshot())
             finally:
+                await asyncio.gather(
+                    *(session.close() for session in self._unix_sessions.values()),
+                    return_exceptions=True,
+                )
+                self._unix_sessions.clear()
                 if self.health_runner:
                     await self.health_runner.cleanup()
                 if os.name != "nt":  # ProactorEventLoop does not implement remove_signal_handler

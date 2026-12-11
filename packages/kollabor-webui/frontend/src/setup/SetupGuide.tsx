@@ -32,8 +32,8 @@ export type SetupGuideProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDismiss?: () => void;
-  /** Open the Settings dialog on a tab (setup adds a profile, network joins). */
-  onOpenSettings: (tab: "setup" | "network") => void;
+  /** Open Settings on Providers or Network. */
+  onOpenSettings: (tab: "providers" | "network") => void;
   /** Start a new session (the first-agent step). */
   onStartSession: () => void;
 };
@@ -133,7 +133,7 @@ export function SetupGuide({
   useEffect(() => {
     if (!open || !factsLoaded || !pendingProviderHandoffRef.current) return;
     pendingProviderHandoffRef.current = false;
-    if (getStartedOpensSetup(facts)) onOpenSettings("setup");
+    if (getStartedOpensSetup(facts)) onOpenSettings("providers");
   }, [facts, factsLoaded, onOpenSettings, open]);
 
   const { step, skipped } = useMemo(
@@ -151,7 +151,7 @@ export function SetupGuide({
   // there until a provider is chosen, then carry on to what is left (#1217).
   const getStarted = useCallback(() => {
     if (!factsLoaded) pendingProviderHandoffRef.current = true;
-    else if (getStartedOpensSetup(facts)) onOpenSettings("setup");
+    else if (getStartedOpensSetup(facts)) onOpenSettings("providers");
     advance();
   }, [factsLoaded, facts, onOpenSettings, advance]);
 
@@ -253,9 +253,9 @@ export function SetupGuide({
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => onOpenSettings("setup")}
+                onClick={() => onOpenSettings("providers")}
               >
-                Open provider setup
+                Open Providers
               </Button>
             ) : null}
             <Button

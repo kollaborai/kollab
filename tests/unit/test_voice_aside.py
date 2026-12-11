@@ -94,6 +94,7 @@ def test_the_chats_aside_stop_is_its_esc(monkeypatch):
         event_bus=None,
         api_service=None,
         profile_manager=None,
+        _ask_voice_model=lambda *args: None,
         cancel_current_request=lambda: stops.append(1),
     )
     answer = LLMService._answer_voice_aside(chat, "stop", {"turn_id": "t8"})

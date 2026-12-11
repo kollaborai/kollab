@@ -21,6 +21,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
 import { GemAvatar } from "./GemAvatar";
+import { GEM_PAD } from "./gem-engine";
 import {
   EVERYDAY_FACES,
   EVERYDAY_HATS,
@@ -304,7 +305,8 @@ function StudioBody({
                 label={name}
               />
             ) : null}
-            <div className="text-center">
+            {/* A routine's props (a yo-yo, a laptop) reach past the gem by its canvas overhang; the name starts below it. gap-4 gives 1rem of it. */}
+            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{titleCase(current?.caste || "")}</p>
             </div>
@@ -593,7 +595,7 @@ function StudioBody({
                   ))}
                 </div>
                 <p className="text-muted-foreground mt-2 text-[0.6875rem]">
-                  Auto: Halloween in October, Christmas in December.
+                  Auto: the holiday in season ({SEASONS.filter((s) => s.id !== "none").map((s) => s.label).join(", ")}).
                 </p>
               </div>
             )}
@@ -648,6 +650,7 @@ function StudioBody({
   );
 }
 
+// The picker tiles' gems stay on Classic (routine 0): a routine's props (a yo-yo, a mug) would hang into the caption.
 function ShapeTile({
   active,
   onClick,
@@ -674,7 +677,7 @@ function ShapeTile({
         active ? "bg-accent" : "bg-muted/30 hover:bg-accent/50",
       )}
     >
-      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} cut={cut} state="idle" live season="auto" size={44} />
+      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} cut={cut} state="idle" live season="auto" size={44} routine={0} />
       <span className="mt-1.5">{label}</span>
     </button>
   );
@@ -716,6 +719,7 @@ function EyeTile({
         live
         season="auto"
         size={44}
+        routine={0}
       />
       <span className="mt-1.5">{label}</span>
     </button>
@@ -804,7 +808,7 @@ function CoatPicker({
       <ColorRow label={`${title} Color`} value={color ?? "gem"} gem={gem} natural onPick={onColor} />
       {style ? (
         <div className="flex flex-col gap-2">
-          <div className="flex h-6 items-center justify-between">
+          <div className="flex min-h-6 items-center justify-between pointer-coarse:min-h-11">
             <p className="text-muted-foreground text-[0.6875rem] font-medium">{title} Details</p>
             {knobs ? (
               <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[0.6875rem]" onClick={() => onKnobs(undefined)}>
@@ -928,7 +932,7 @@ function AvatarPanel({
   const picture = picked?.kind === "image" ? picked : roster?.kind === "image" ? roster : null;
   const tile = (avatar: AvatarSpec | null | undefined) =>
     isGemAvatar(avatar) ? (
-      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={44} />
+      <GemAvatar gem={agent.name} where={where} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={44} routine={0} />
     ) : (
       // No gem name: the tile draws what it is handed, not the agent's pick.
       <Avatar gem="" avatar={avatar} displayName={agentName(agent.name, agent.display_name)} color={color ? [...color] : agent.color} size={44} />

@@ -25,6 +25,8 @@ export interface TerminalViewProps {
   /** The computer the session runs on; empty for this one. Shown before the folder so the machine is plain. */
   device?: string;
   workspace: string;
+  /** Pauses HTTP fallback polling while another session view is visible. */
+  pollingEnabled?: boolean;
   /** True when the agent now runs the engine version after a daemon_outdated response. */
   agentIsCurrent?: boolean;
   daemonNotice: DaemonNoticeProps;
@@ -48,6 +50,7 @@ interface TerminalTabProps {
   sessionId: string;
   workspace: string;
   active: boolean;
+  pollingEnabled: boolean;
   onReport: (id: number, report: TerminalTabReport) => void;
   /** Hands the panel the function that ends this tab's shell; null when the tab unmounts. */
   onRegister: (id: number, endSession: (() => void) | null) => void;
@@ -66,13 +69,14 @@ function TerminalTab({
   sessionId,
   workspace,
   active,
+  pollingEnabled,
   onReport,
   onRegister,
   onRetry,
   agentIsCurrent,
   daemonNotice,
 }: TerminalTabProps) {
-  const connection = useTerminalWsConnection({ sessionId, workspace });
+  const connection = useTerminalWsConnection({ sessionId, workspace, pollingEnabled });
   const { status, errorMessage, errorCode, reconnecting, refusal, close } = connection;
 
   useEffect(() => {
@@ -153,6 +157,7 @@ export function TerminalView({
   sessionId,
   workspace,
   device,
+  pollingEnabled = true,
   agentIsCurrent = false,
   daemonNotice,
 }: TerminalViewProps) {
@@ -351,6 +356,7 @@ export function TerminalView({
               sessionId={sessionId}
               workspace={workspace}
               active={tab.id === activeId}
+              pollingEnabled={pollingEnabled}
               onReport={reportTab}
               onRegister={registerTab}
               onRetry={retryTab}

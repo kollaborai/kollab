@@ -112,7 +112,7 @@ export const MENU_CARDS = {
   },
   settings: {
     title: "Settings",
-    description: "App and agent settings in one dialog: agent types, configuration, loadouts, models, network, voice, plugins, prompts and schedules.",
+    description: "App and agent settings in one dialog: agent types, Providers, configuration, network, voice, plugins, prompts and schedules.",
     icon: Setting2Filled,
     color: MENU_COLORS.settings,
   },

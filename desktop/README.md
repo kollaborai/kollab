@@ -199,7 +199,11 @@ directory, which links it the same way the QR code does in Safari. Later
 launches go straight to the saved directory. Inside the app, the loader's
 error screen adds Scan QR Code, which comes back to the link screen. Only
 the link screen may use the camera scanner (`src-tauri/capabilities/phone.json`);
-pages a directory serves get no app permissions. There are no store builds.
+pages a directory serves get no app permissions.
+
+iOS and Android store builds bundle the PhoneLink loader and phone UI. Tauri runs
+the frontend package's `build:store` command from `desktop/` before packaging,
+writing the generated assets into `desktop/mobile`.
 
 Build and run it in the iPhone simulator (Xcode with an iOS simulator runtime,
 and `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`):

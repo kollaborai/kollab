@@ -63,7 +63,7 @@ class SetupCommandHandler(BaseCommandHandler):
     def register_commands(self) -> None:
         setup_command = CommandDefinition(
             name="setup",
-            description="Guided setup for a new LLM provider",
+            description="Add a provider connection",
             handler=self.handle_setup,
             plugin_name="system",
             category=CommandCategory.SYSTEM,
@@ -71,20 +71,20 @@ class SetupCommandHandler(BaseCommandHandler):
             aliases=["onboard", "wizard"],
             icon="[SET]",
             subcommands=[
-                SubcommandInfo("", "", "Walk through configuring a provider"),
+                SubcommandInfo("", "", "Add a provider connection"),
             ],
         )
         self.command_registry.register_command(setup_command)
 
     async def handle_setup(self, command: SlashCommand) -> CommandResult:
-        """Open the setup wizard and act on its result."""
+        """Open Add Provider and act on its result."""
         try:
-            from plugins.altview.setup_altview import SetupAltView
+            from plugins.altview.add_provider_altview import AddProviderAltView
         except Exception as exc:  # pragma: no cover - import guard
-            logger.error("Setup wizard unavailable: %s", exc)
+            logger.error("Add Provider wizard unavailable: %s", exc)
             return CommandResult(
                 success=False,
-                message=f"Setup wizard unavailable: {exc}",
+                message=f"Add Provider wizard unavailable: {exc}",
                 display_type="error",
             )
 
@@ -96,7 +96,7 @@ class SetupCommandHandler(BaseCommandHandler):
                 display_type="error",
             )
 
-        view = SetupAltView()
+        view = AddProviderAltView()
         view.set_context(
             profile_manager=self.profile_manager,
             llm_service=self.llm_service,
@@ -116,9 +116,8 @@ class SetupCommandHandler(BaseCommandHandler):
             return CommandResult(
                 success=True,
                 message=(
-                    "for Azure OpenAI or a fully-custom endpoint, add a profile under\n"
-                    "kollabor.llm.profiles in ~/.kollab/config.json (see docs/providers.md),\n"
-                    "then switch models and presets with /llm."
+                    "for Azure OpenAI or a fully custom endpoint, add a provider under\n"
+                    "kollabor.llm.profiles in ~/.kollab/config.json (see docs/providers.md)."
                 ),
                 display_type="info",
             )

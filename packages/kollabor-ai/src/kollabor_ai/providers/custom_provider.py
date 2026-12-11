@@ -328,6 +328,7 @@ class CustomProvider(LLMProvider):
                             self.provider_name,
                             response.status,
                             response.headers,
+                            response_body=error_text,
                         ) from safe_goal_error_cause(error)
 
                     raw = await response.json()
@@ -523,6 +524,7 @@ class CustomProvider(LLMProvider):
                         self.provider_name,
                         response.status,
                         response.headers,
+                        response_body=error_text,
                     ) from safe_goal_error_cause(error)
 
                 # Parse SSE stream

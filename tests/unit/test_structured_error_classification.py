@@ -641,9 +641,8 @@ def test_publish_turn_error_forwards_cause_to_event(monkeypatch):
 
 
 # === round 2, finding A: the run-status surface carries the structured error ===
-# With no message state to persist, the route's only run-level error surface
-# was controller.add_error(display text). The wire's message-finish chunk is
-# the run-status record: it must carry the structured fields too (#720).
+# The route's message-finish wire record carries the structured run error too
+# (#720).
 
 
 @pytest.mark.asyncio

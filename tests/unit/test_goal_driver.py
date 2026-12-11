@@ -132,6 +132,9 @@ class DriverTests(unittest.TestCase):
         return driver, coord
 
     def _create(self, **kw: Any) -> str:
+        # Goals have no default turn cap (#2234); these driver tests rely on a
+        # cap to end the driver loop, so they keep the old 40-turn bound.
+        kw.setdefault("auto_turn_limit", 40)
         record = self.service.create_goal(
             "conv-1", "make the tests pass", "/repo", **kw
         )

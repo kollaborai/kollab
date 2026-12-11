@@ -1,17 +1,17 @@
 # Web Settings Panels
 
-The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app settings areas and an **App Settings / Agent Settings** switch. Each area appears only when its content is available. Most app areas mirror the terminal fullscreen screens (`/config`, `/llm`, `/model`, `/setup`, `/connect`, `/voice config`) through the same daemon-owned code, so a change saved in the browser shows up in the terminal and the other way around. Prompts is browser-only: it edits shared prompt libraries and picks which sections each role sends, per model variant, without changing bundled files ([Prompt Libraries and Roles](prompt-libraries.md)). On a phone Settings opens to the area menu, then shows the selected area as a second screen with Back to the menu.
+The web UI (`kollab --web-ui`) has a **Settings** dialog with a left menu of app settings areas and an **App Settings / Agent Settings** switch. Each area appears only when its content is available. Configuration, Network and Voice use the same daemon-owned state as the terminal's `/config`, `/connect` and `/voice config` panels. Providers is a custom area for provider connections, model catalogs and Profiles assigned to jobs; Add Provider opens a three-step connection flow. Prompts is browser-only: it edits shared prompt libraries and picks which sections each role sends, per model variant, without changing bundled files ([Prompt Libraries and Roles](prompt-libraries.md)). On a phone Settings opens to the area menu, then shows the selected area as a second screen with Back to the menu.
 
 Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-unified-config.md).
+
+Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
 
 ## App Settings areas
 
 | Area | What it is | Where a change goes |
 | --- | --- | --- |
 | Configuration | Core configuration fields, in collapsed sections with a count per section. Plugin settings have their own Plugins area. Checkboxes, sliders, dropdowns and text fields; managed settings are read-only. | The footer saves to **Project** (`.kollab/config.json` in the workspace) or **Globally** (`~/.kollab/config.json`). The two real paths are printed on the buttons. Only values that differ from the defaults are written. |
-| Loadouts | The same list as terminal `/llm`: use one, create, edit, delete (delete asks twice). | The profile manager the terminal `/llm` uses. |
-| Model | Reasoning effort and the model picker for the active provider (terminal `/model`). | The profile manager the terminal `/model` uses. |
-| Setup | The first-run wizard as steps: provider, API key, endpoint, model, optional connection test, Save and Activate. Step one lists providers as direct choices with provider marks. A bad key or failed/timed-out activation shows a redacted error; a missing key jumps back to the key step. A failed activation leaves the previous profile active. | A new profile, activated, through the same code as terminal `/setup`. |
+| Providers | Provider connections and model catalogs, plus Profiles assigned to Default, Voice and Utility jobs. Add Provider opens the connection flow; existing providers can be inspected, refreshed and edited. | The engine's provider profile and job APIs. |
 | Network | Overview shows the network and this device. Access contains trust, device name, join requests, and New Join Code. Knocks contains incoming and outgoing knocks, missed knocks, blocked routes, contacts, and who may knock. | The network state the terminal `/connect` and `/connect knocks` use. |
 | PhoneLink | Link a phone with an expiring QR code and local approval over the existing Kollab connection. | Private phone identities on this computer; no provider credential sync to the phone. |
 | Voice | Transcript context, speech engine, Kokoro and VibeVoice settings, plus transcription, microphone and current readiness (terminal `/voice config`). | **Save for This Device**, to `~/.kollab/voice/preferences.json` on the device running Kollab. Saving never starts listening. |
@@ -52,9 +52,9 @@ Typing a panel command in the web chat opens its area instead of sending a messa
 | You type | Opens |
 | --- | --- |
 | `/config` | Settings, Configuration |
-| `/llm` (also `/loadout`, `/ld`) | Settings, Loadouts |
-| `/model` (also `/mod`, `/m`) | Settings, Model |
-| `/setup` (also `/onboard`, `/wizard`) | Settings, Setup |
+| `/llm` | Settings, Providers |
+| `/model` (also `/mod`, `/m`) | Settings, Providers |
+| `/setup` (also `/onboard`, `/wizard`) | Settings, Providers |
 | `/connect`, `/connect code`, `/connect knocks` | Settings, Network |
 | `/voice config` | Settings, Voice |
 | `/prompts` | Settings, Prompts |
