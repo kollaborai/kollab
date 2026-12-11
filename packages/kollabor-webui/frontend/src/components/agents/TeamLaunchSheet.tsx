@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ArrowCircleLeftFilled, RefreshFilled, FlashFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { EngineApi, Profile, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
-import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
+import { effectiveTeam, launchLines, teamRowRoleLabel, teamRows } from "@/components/agents/team-model";
 import type { TeamSelectionPreference } from "@/components/agents/team-preferences";
 import { bundleName, titleCase } from "@/components/panels/panel-model";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
@@ -281,9 +281,11 @@ export function TeamLaunchSheet({
                     {row.member.persona.display_name}
                     {row.lead ? <span className="text-muted-foreground font-normal"> · Lead</span> : null}
                   </span>
-                  <span className="text-muted-foreground min-w-0 truncate text-xs">
-                    {row.member.role || bundleName(row.member.agent)}
-                  </span>
+                  {teamRowRoleLabel(row, bundleName(row.member.agent)) ? (
+                    <span className="text-muted-foreground min-w-0 truncate text-xs">
+                      {teamRowRoleLabel(row, bundleName(row.member.agent))}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
