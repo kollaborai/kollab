@@ -62,6 +62,8 @@ export interface UseTerminalWsConnectionOptions {
   identity?: string;
   /** false disconnects; the shell keeps running on the server. Defaults to true. */
   enabled?: boolean;
+  /** Pauses the HTTP fallback while the terminal view is hidden. */
+  pollingEnabled?: boolean;
 }
 
 export interface TerminalWsClientOptions {
@@ -69,6 +71,7 @@ export interface TerminalWsClientOptions {
   engineSessionId: string;
   cols: number;
   rows: number;
+  pollingEnabled?: boolean;
   onState: (state: TerminalWsState, detail: TerminalWsDetail) => void;
   onOutput: (data: string) => void;
   onExit: () => void;
@@ -81,6 +84,7 @@ export interface TerminalWsClient {
   close: () => void;
   /** Closes the socket and leaves the shell running; the server ends it once nobody reattaches. */
   dispose: () => void;
+  setPollingEnabled: (enabled: boolean) => void;
 }
 
 const AUTH_FAILED_CLOSE_CODE = 4401;
@@ -182,6 +186,7 @@ export function createTerminalWsClient(
   const { engineSessionId, onState, onOutput, onExit } = options;
   let size = { cols: options.cols, rows: options.rows };
   let socket: TerminalSocket | null = null;
+  let pollingEnabled = options.pollingEnabled ?? true;
   let ready = false;
   let sessionId: string | null = null;
   let cursor: number | null = null;
@@ -246,6 +251,7 @@ export function createTerminalWsClient(
       return;
     }
     socket = ws;
+    ws.setPollingEnabled?.(pollingEnabled);
 
     ws.onopen = () => {
       if (ended || socket !== ws) return;
@@ -365,6 +371,11 @@ export function createTerminalWsClient(
     socket.send(JSON.stringify({ type: "resize", cols, rows }));
   }
 
+  function setPollingEnabled(enabled: boolean): void {
+    pollingEnabled = enabled;
+    socket?.setPollingEnabled?.(enabled);
+  }
+
   publish("connecting");
   void connect();
 
@@ -373,6 +384,7 @@ export function createTerminalWsClient(
     resize,
     close: () => end(true),
     dispose: () => end(false),
+    setPollingEnabled,
   };
 }
 
@@ -420,6 +432,7 @@ export function useTerminalWsConnection({
   cols = DEFAULT_COLS,
   rows = DEFAULT_ROWS,
   enabled = true,
+  pollingEnabled = true,
 }: UseTerminalWsConnectionOptions): TerminalWsConnection {
   const key = terminalIdentity(engineSessionId, workspace, identity);
   const [state, setState] = useState<TerminalWsState & TerminalWsDetail>(
@@ -448,6 +461,7 @@ export function useTerminalWsConnection({
         engineSessionId,
         cols: sizeRef.current.cols,
         rows: sizeRef.current.rows,
+        pollingEnabled,
         onState: (next, detail) => {
           const current = persistentTerminals.get(key);
           if (!current) return;
@@ -479,6 +493,7 @@ export function useTerminalWsConnection({
       };
       persistentTerminals.set(key, entry);
     }
+    entry.client.setPollingEnabled(pollingEnabled);
     entryRef.current = entry;
     viewOutputBufferRef.current = entry.historyTruncated
       ? [HISTORY_TRUNCATED_NOTICE, ...entry.outputHistory]
@@ -507,6 +522,10 @@ export function useTerminalWsConnection({
       entryRef.current = null;
     };
   }, [enabled, engineSessionId, key, outputListenersRef]);
+
+  useEffect(() => {
+    entryRef.current?.client.setPollingEnabled(pollingEnabled);
+  }, [pollingEnabled]);
 
   const send = useCallback((msg: TerminalInputMessage) => {
     entryRef.current?.client.send(msg);

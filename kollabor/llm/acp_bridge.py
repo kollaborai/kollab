@@ -269,19 +269,22 @@ class ACPProfile:
             or not executable
             or not self._is_executable_file(executable)
         ):
-            executable = next(
-                (
-                    candidate
-                    for candidate in (
-                        self._login_shell_path(),
-                        shutil.which(self.command[0]) or "",
-                        preferred_managed,
-                        *previous_candidates,
-                    )
-                    if self._is_executable_file(candidate)
-                ),
-                "",
-            )
+            if os.path.isabs(self.command[0]) and self._is_executable_file(self.command[0]):
+                executable = self.command[0]
+            else:
+                executable = next(
+                    (
+                        candidate
+                        for candidate in (
+                            self._login_shell_path(),
+                            shutil.which(self.command[0]) or "",
+                            preferred_managed,
+                            *previous_candidates,
+                        )
+                        if self._is_executable_file(candidate)
+                    ),
+                    "",
+                )
         if not executable:
             raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
         executable = os.path.abspath(executable)
@@ -291,7 +294,8 @@ class ACPProfile:
         resolved_dir = os.path.dirname(executable)
         node_path = ""
         try:
-            first_line = Path(executable).read_text(errors="ignore").splitlines()[0]
+            with Path(executable).open("rb") as executable_file:
+                first_line = executable_file.readline(4096).decode(errors="ignore")
             if first_line.startswith("#!") and "env node" in first_line:
                 node_path = self._login_shell_node()
                 node_file = Path(node_path)

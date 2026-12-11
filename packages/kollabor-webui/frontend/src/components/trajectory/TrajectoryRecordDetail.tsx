@@ -62,7 +62,7 @@ export function TrajectoryRecordDetail({
         className,
       )}
     >
-      <p className="min-w-0 break-words text-xs font-medium">{detailTitle(record)}</p>
+      <p className="min-w-0 wrap-anywhere text-xs font-medium">{detailTitle(record)}</p>
       <p className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[0.625rem] tabular-nums">
         <span>{formatTimestamp(record.timestamp)}</span>
         <span>{formatDuration(record.durationSeconds)}</span>
@@ -100,7 +100,7 @@ export function TrajectoryRecordDetail({
         ))}
       </div>
       {value ? (
-        <pre className="max-h-80 min-w-0 overflow-auto break-words whitespace-pre-wrap font-mono text-[0.6875rem] leading-relaxed">
+        <pre className="max-h-80 min-w-0 overflow-auto whitespace-pre-wrap wrap-anywhere font-mono text-[0.6875rem] leading-relaxed">
           {value}
         </pre>
       ) : (

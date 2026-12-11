@@ -74,7 +74,10 @@ def pytest_collection_modifyitems(config, items) -> None:
     allowed = _host_process_scans_allowed(config)
     tests_root = Path(__file__).resolve().parent
     for item in items:
-        module_path = Path(str(item.path)).resolve().relative_to(tests_root).as_posix()
+        try:
+            module_path = Path(str(item.path)).resolve().relative_to(tests_root).as_posix()
+        except ValueError:
+            continue
         original_name = getattr(item, "originalname", item.name)
         required_tests = HOST_PROCESS_SCAN_TESTS.get(module_path, frozenset())
         if original_name in required_tests and item.get_closest_marker(HOST_PROCESS_SCAN_MARKER) is None:

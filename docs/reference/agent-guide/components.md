@@ -28,7 +28,7 @@ this page holds the reference for one area. Read it before you change that area.
 - `streaming_handler.py` - Streaming response handling
 - `session_manager.py` - Session lifecycle
 - `status_service.py` - LLM status reporting
-- `acp_discovery.py` - Model and effort discovery for the ACP harnesses behind the web UI's model picker: a bounded, isolated probe per profile, learned once in the background when the engine starts (`warm_in_background`) and kept in memory (`known_outcomes`), so `GET /profiles/choices` never waits for a harness; `KOLLAB_PICKER_WARM=0` brings back probing on request (#953). Doc `docs/features/loadouts.md`
+- `acp_discovery.py` - Model and effort discovery for ACP harnesses behind the Web UI's model picker: a bounded, isolated probe per Profile, learned once in the background when the engine starts (`warm_in_background`) and kept in memory (`known_outcomes`), so the model choices request never waits for a harness; `KOLLAB_PICKER_WARM=0` brings back probing on request (#953). See `docs/features/providers.md`.
 - `voice_aside.py` - Words said while a turn runs get a Quick Model answer at once, on its own provider; the turn keeps going, and a spoken stop ends it (#388)
 - `permissions/` - Tool permission system
   - `hook.py` - Event bus integration at SECURITY priority (approval modes, risk assessment, response handling)
@@ -63,6 +63,15 @@ metadata path component by component with `O_NOFOLLOW` (`_nofollow_directory`,
 the call too. Platforms without descriptor-relative traversal refuse it, as the
 workspace search in `file_operations_executor.py` does. Keep the action allowlist
 and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
+
+### Engine daemon transports (`kollabor_engine`)
+
+`daemon_pool.py` keeps a connection attempt's socket local until handshake and
+RPC/state setup succeed. Only its reader task may transfer an established
+transport to a reconnect; every terminal reader exit closes RPC and the socket.
+Close is irreversible, including during an in-flight attach. Detach failure or
+cancellation still releases the transport. Reconnect delays use capped doubling,
+and launcher reaping uses bounded waits with terminate/kill escalation.
 
 ### Terminal UI Package (`kollabor_tui`)
 

@@ -520,7 +520,8 @@ def safe_provider_error_code(value: Any) -> str | None:
     if not goal_image_diagnostics_active():
         return str(redact_media_data(code))
     known = {
-        "authentication_error", "rate_limit_error", "timeout", "connection_error",
+        "authentication_error", "rate_limit_error", "insufficient_quota", "timeout",
+        "connection_error",
         "transient_http_409", "invalid_request", "not_found", "vision_not_supported",
         "context_length_exceeded", "context_window_exceeded", "model_context_window_exceeded",
         "empty_response", "malformed_stream_event",

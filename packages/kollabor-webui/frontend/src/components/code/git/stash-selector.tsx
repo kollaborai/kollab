@@ -1,5 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { codeFetch, unwrapCodeData } from "@/lib/code-fetch";
+import { useSequentialPoll } from "@/hooks/use-sequential-poll";
 
 import { useState, useCallback, useEffect, useRef, type RefObject } from "react";
 import { ArchiveFilled, ArrowRightFilled, TickCircleFilled, InfoCircleFilled, RefreshFilled, AddFilled, TrashFilled, CloseCircleFilled } from "@aliimam/icons";
@@ -17,6 +18,7 @@ import type {
 
 interface StashSelectorProps {
   sessionId: string;
+  active?: boolean;
   /** The chat's folder; every git request sends it as `workspace`. */
   workspace: string;
   onStashApplied?: (stashId: string) => void;
@@ -140,12 +142,14 @@ async function gitPost<T>(
   workspace: string,
   sessionId: string,
   action: string,
-  payload?: Record<string, unknown>
+  payload?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const res = await codeFetch("/api/git", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ workspace, action, ...payload }),
+    signal,
   }, { sessionId, root: workspace });
 
   const body: unknown = await res.json().catch(() => null);
@@ -708,6 +712,7 @@ function DropStashConfirmDialog({
 export function StashSelector({
   sessionId,
   workspace,
+  active = true,
   onStashApplied,
 }: StashSelectorProps) {
   // ── state management ──────────────────────────────────────────────────────
@@ -732,23 +737,27 @@ export function StashSelector({
   const [dropLoading, setDropLoading] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
 
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // True while any mutation is in flight — pauses background polling so we
   // don't clobber the list mid-operation.
   const isMutating = createLoading || applyLoading || dropLoading;
 
   // ── fetch stashes ─────────────────────────────────────────────────────────
-  const fetchStashes = useCallback(async () => {
+  const fetchStashes = useCallback(async (signal?: AbortSignal) => {
     try {
-      const result = await gitPost<GitStashListResult>(workspace, sessionId, "list_stashes");
-      setStashes(result.stashes || []);
-      setError(null);
+      const result = await gitPost<GitStashListResult>(workspace, sessionId, "list_stashes", undefined, signal);
+      if (!signal?.aborted) {
+        setStashes(result.stashes || []);
+        setError(null);
+      }
     } catch (e) {
-      setError(String(e));
-      setStashes([]);
+      if (!signal?.aborted) {
+        setError(String(e));
+        setStashes([]);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [workspace, sessionId]);
 
@@ -813,7 +822,8 @@ export function StashSelector({
         } else {
           onStashApplied?.(stash.id);
           await fetchStashes();
-          setTimeout(() => {
+          if (closeTimer.current) clearTimeout(closeTimer.current);
+          closeTimer.current = setTimeout(() => {
             setShowApplyDialog(null);
           }, 2000);
         }
@@ -856,24 +866,11 @@ export function StashSelector({
     [workspace, sessionId, fetchStashes]
   );
 
-  // ── effects ───────────────────────────────────────────────────────────────
-  useEffect(() => {
-    fetchStashes();
-  }, [fetchStashes]);
+  useSequentialPoll({ active: active && !isMutating, intervalMs: 5000, poll: fetchStashes });
 
-  // Background polling — paused while any mutation is in flight so the list
-  // isn't refreshed out from under an ongoing create/apply/drop.
-  useEffect(() => {
-    if (isMutating) return;
-
-    pollRef.current = setInterval(() => {
-      fetchStashes();
-    }, 5000);
-
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
-  }, [fetchStashes, isMutating]);
+  useEffect(() => () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+  }, []);
 
   // ── render ────────────────────────────────────────────────────────────────
   return (

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         LoadoutCommandHandler,
         LoginCommandHandler,
         ModelCommandHandler,
+        ProvidersCommandHandler,
         SetupCommandHandler,
         SkillCommandHandler,
         SystemCommandHandler,
@@ -49,6 +50,7 @@ class SystemCommandsPlugin:
     _setup_handler: SetupCommandHandler | None
     _context_handler: ContextCommandHandler | None
     _loadout_handler: LoadoutCommandHandler | None
+    _providers_handler: ProvidersCommandHandler | None
     _goal_handler: GoalCommandHandler | None
     _voicemode_handler: VoiceModeCommandHandler | None
 
@@ -108,6 +110,7 @@ class SystemCommandsPlugin:
         self._setup_handler: SetupCommandHandler | None = None
         self._context_handler: ContextCommandHandler | None = None
         self._loadout_handler: LoadoutCommandHandler | None = loadout_command_handler
+        self._providers_handler: ProvidersCommandHandler | None = None
 
         # Initialize handlers if not provided
         self._init_handlers()
@@ -130,6 +133,7 @@ class SystemCommandsPlugin:
                 LoadoutCommandHandler,
                 LoginCommandHandler,
                 ModelCommandHandler,
+                ProvidersCommandHandler,
                 SetupCommandHandler,
                 SkillCommandHandler,
                 SystemCommandHandler,
@@ -198,7 +202,6 @@ class SystemCommandsPlugin:
                     self.profile_manager,
                     self.llm_service,
                 )
-
             if not hasattr(self, "_context_handler") or self._context_handler is None:
                 self._context_handler = ContextCommandHandler(
                     self.command_registry,
@@ -221,6 +224,13 @@ class SystemCommandsPlugin:
                     self.event_bus,
                     config=self.config_manager,
                 )
+
+        if self._providers_handler is None:
+            from .handlers import ProvidersCommandHandler
+
+            self._providers_handler = ProvidersCommandHandler(
+                self.command_registry, self.event_bus
+            )
 
     @property
     def MODAL_ACTIONS(self) -> Set[str]:
@@ -270,6 +280,8 @@ class SystemCommandsPlugin:
             self._context_handler.register_commands()
         if self._loadout_handler:
             self._loadout_handler.register_commands()
+        if self._providers_handler:
+            self._providers_handler.register_commands()
         if getattr(self, "_goal_handler", None):
             self._goal_handler.register_commands()
         if getattr(self, "_voicemode_handler", None):
@@ -440,12 +452,12 @@ class SystemCommandsPlugin:
         )
 
     async def handle_loadout(self, command: SlashCommand) -> CommandResult:
-        """Handle /llm (loadout) command."""
+        """Handle /profiles (alias /llm) command."""
         if self._loadout_handler:
             return await self._loadout_handler.handle_loadout(command)
         return CommandResult(
             success=False,
-            message="Loadout handler not initialized",
+            message="Profiles handler not initialized",
             display_type="error",
         )
 

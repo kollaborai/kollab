@@ -1,5 +1,5 @@
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AddFilled, ArchiveBookFilled, ArrowLeft3Filled, ArrowRight2Filled, CloseCircleFilled, DocumentTextFilled, EditFilled, LockFilled, RotateLeftFilled, SearchNormal1Filled } from "@aliimam/icons";
 import { errorText } from "@/api";
 import {
@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ResizeHandle } from "@/components/ui/ResizeHandle";
 import { bundleName } from "@/components/panels/panel-model";
 import { cn, onOffIcon } from "@/lib/utils";
 import { formatTokens } from "@/components/trajectory/trajectory-format";
@@ -43,6 +44,33 @@ import {
 
 type Message = { ok: boolean; text: string };
 type EditorTab = "edit" | "changes" | "full";
+
+const ROLES_WIDTH_KEY = "kollab:prompts-roles-width:v1";
+const SECTIONS_WIDTH_KEY = "kollab:prompts-sections-width:v1";
+const ROLES_WIDTH = { min: 160, max: 320, initial: 180 };
+const SECTIONS_WIDTH = { min: 260, max: 520, initial: 280 };
+
+function loadWidth(key: string, limits: { min: number; max: number; initial: number }): number {
+  if (typeof window === "undefined") return limits.initial;
+  try {
+    const saved = window.localStorage.getItem(key);
+    if (saved === null) return limits.initial;
+    const parsed = Number.parseInt(saved, 10);
+    return Number.isFinite(parsed)
+      ? Math.min(limits.max, Math.max(limits.min, parsed))
+      : limits.initial;
+  } catch {
+    return limits.initial;
+  }
+}
+
+function saveWidth(key: string, width: number): void {
+  try {
+    window.localStorage.setItem(key, String(width));
+  } catch {
+    // A blocked or full browser store leaves the current in-memory width usable.
+  }
+}
 
 /** Where a row's text is read and saved, and what Save means for it. */
 type Source =
@@ -454,6 +482,11 @@ export function PromptsView(props: {
   const [filter, setFilter] = useState("");
   const [targetSearch, setTargetSearch] = useState("");
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [rolesWidth, setRolesWidth] = useState(() => loadWidth(ROLES_WIDTH_KEY, ROLES_WIDTH));
+  const [sectionsWidth, setSectionsWidth] = useState(() => loadWidth(SECTIONS_WIDTH_KEY, SECTIONS_WIDTH));
+  const [columnBudget, setColumnBudget] = useState(848);
+  const [editorExpanded, setEditorExpanded] = useState(false);
+  const layoutRef = useRef<HTMLDivElement>(null);
   const isRole = target.kind === "role";
   const library = !isRole ? libraries?.find((l) => l.name === target.name) : undefined;
   const totals = includedTotals(groups);
@@ -465,6 +498,52 @@ export function PromptsView(props: {
     : groups;
 
   const targetValue = `${target.kind}:${target.name}`;
+  useEffect(() => {
+    const layout = layoutRef.current;
+    if (!layout || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      if (window.innerWidth < 1024) return;
+      setColumnBudget(Math.max(ROLES_WIDTH.min + SECTIONS_WIDTH.min, layout.clientWidth - 432));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(layout);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (rolesWidth + sectionsWidth <= columnBudget) return;
+    const nextRoles = Math.min(rolesWidth, columnBudget - SECTIONS_WIDTH.min);
+    const nextSections = Math.min(sectionsWidth, columnBudget - nextRoles);
+    setRolesWidth(nextRoles);
+    setSectionsWidth(nextSections);
+    saveWidth(ROLES_WIDTH_KEY, nextRoles);
+    saveWidth(SECTIONS_WIDTH_KEY, nextSections);
+  }, [columnBudget, rolesWidth, sectionsWidth]);
+
+  useEffect(() => {
+    if (!editorExpanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setEditorExpanded(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [editorExpanded]);
+
+  const resetRolesWidth = () => {
+    setRolesWidth(ROLES_WIDTH.initial);
+    saveWidth(ROLES_WIDTH_KEY, ROLES_WIDTH.initial);
+  };
+  const resetSectionsWidth = () => {
+    setSectionsWidth(SECTIONS_WIDTH.initial);
+    saveWidth(SECTIONS_WIDTH_KEY, SECTIONS_WIDTH.initial);
+  };
+  const rolesMax = Math.max(ROLES_WIDTH.min, Math.min(ROLES_WIDTH.max, columnBudget - sectionsWidth));
+  const sectionsMax = Math.max(SECTIONS_WIDTH.min, Math.min(SECTIONS_WIDTH.max, columnBudget - rolesWidth));
+  const columnsStyle = {
+    "--prompts-roles-width": `${rolesWidth}px`,
+    "--prompts-sections-width": `${sectionsWidth}px`,
+  } as CSSProperties;
   const targets = [
     ...(libraries ?? []).map((item) => ({ value: `library:${item.name}`, label: libraryLabel(item.name) })),
     ...roles.map((role) => ({ value: `role:${role}`, label: bundleName(role) })),
@@ -521,11 +600,11 @@ export function PromptsView(props: {
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row lg:gap-3 lg:px-6 lg:pb-6" data-testid="prompts-page">
+    <div ref={layoutRef} className="relative flex min-h-0 flex-1 flex-col lg:flex-row lg:gap-3 lg:px-6 lg:pb-6" data-testid="prompts-page" style={columnsStyle}>
       <aside
         aria-label="Libraries and roles"
         data-testid="prompts-sidebar"
-        className="-ml-2.5 hidden w-52 shrink-0 overflow-y-auto pt-1 pb-3 lg:block"
+        className={cn("relative -ml-2.5 hidden w-full shrink-0 overflow-y-auto pt-1 pb-3 lg:block lg:w-[var(--prompts-roles-width)]", editorExpanded && "lg:hidden")}
       >
         {props.loadError ? null : libraries === null ? (
           <p className="text-muted-foreground px-3 py-2 text-xs">Loading…</p>
@@ -546,8 +625,8 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "library", name: l.name })}
                   className={cn(
-                    "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
-                    current && "bg-white/[0.1] hover:bg-white/[0.1]",
+                    "flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    current && "bg-foreground/[0.1] hover:bg-foreground/[0.1]",
                   )}
                 >
                   <span className="flex items-center gap-2 text-sm font-medium">
@@ -572,8 +651,8 @@ export function PromptsView(props: {
                   disabled={busy}
                   onClick={() => props.onOpenTarget({ kind: "role", name: r })}
                   className={cn(
-                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
-                    current && "text-foreground bg-white/[0.1] font-medium hover:bg-white/[0.1]",
+                    "text-muted-foreground hover:text-foreground flex h-8 w-full items-center rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60",
+                    current && "text-foreground bg-foreground/[0.1] font-medium hover:bg-foreground/[0.1]",
                   )}
                 >
                   {bundleName(r)}
@@ -582,12 +661,22 @@ export function PromptsView(props: {
             })}
           </>
         )}
+        <ResizeHandle
+          label="Resize roles and sections"
+          value={rolesWidth}
+          min={ROLES_WIDTH.min}
+          max={rolesMax}
+          onChange={setRolesWidth}
+          onCommit={(width) => saveWidth(ROLES_WIDTH_KEY, width)}
+          onReset={resetRolesWidth}
+          className="hidden lg:right-0 lg:block"
+        />
       </aside>
 
       <div
         aria-label="Prompt sections"
         data-testid="prompts-sections"
-        className="flex min-h-0 w-full flex-1 flex-col lg:w-[22rem] lg:flex-none lg:overflow-hidden"
+        className={cn("relative flex min-h-0 w-full flex-1 flex-col lg:w-[var(--prompts-sections-width)] lg:flex-none lg:overflow-hidden", editorExpanded && "lg:hidden")}
       >
         <div className="flex flex-col gap-2 px-4 pt-3 pb-2">
           {picker}
@@ -633,7 +722,7 @@ export function PromptsView(props: {
           {!isRole && target.name !== DEFAULTS_LIBRARY && (
             <InlineCreate label="New section" placeholder="tool-workflow" busy={busy} onCreate={(key) => props.onAddSection(key)} />
           )}
-          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-white/[0.05] px-2.5">
+          <label className="text-muted-foreground flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.05] px-2.5">
             <SearchNormal1Filled className="size-4" />
             <input
               type="search"
@@ -684,7 +773,7 @@ export function PromptsView(props: {
                         data-key={row.key}
                         className={cn(
                           "flex min-h-11 items-center gap-1 rounded-lg pr-1 lg:min-h-9",
-                          current && "bg-white/[0.1]",
+                          current && "bg-foreground/[0.1]",
                         )}
                       >
                         {isRole && (
@@ -748,14 +837,29 @@ export function PromptsView(props: {
             );
           })}
         </div>
+        <ResizeHandle
+          label="Resize sections and editor"
+          value={sectionsWidth}
+          min={SECTIONS_WIDTH.min}
+          max={sectionsMax}
+          onChange={setSectionsWidth}
+          onCommit={(width) => saveWidth(SECTIONS_WIDTH_KEY, width)}
+          onReset={resetSectionsWidth}
+          className="hidden lg:right-0 lg:block"
+        />
       </div>
 
-      <SectionEditor {...props} />
+      <SectionEditor {...props} editorExpanded={editorExpanded} onToggleExpanded={() => setEditorExpanded((value) => !value)} />
     </div>
   );
 }
 
-function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
+function SectionEditor(
+  props: Parameters<typeof PromptsView>[0] & {
+    editorExpanded: boolean;
+    onToggleExpanded: () => void;
+  },
+) {
   const { target, selected, stored, draft, tab, busy, message } = props;
   const [confirmReset, setConfirmReset] = useState(false);
   const isRole = target.kind === "role";
@@ -800,8 +904,12 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
       aria-label="Section editor"
       data-testid="prompts-editor"
       className={cn(
-        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:flex-1 lg:rounded-xl lg:bg-white/[0.03] lg:px-5",
-        props.editorOpen ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]" : "hidden lg:flex",
+        "flex min-w-0 flex-col gap-3 px-4 pt-3 pb-4 lg:static lg:flex lg:min-w-[360px] lg:flex-1 lg:rounded-xl lg:bg-foreground/[0.03] lg:px-5",
+        props.editorExpanded
+          ? "lg:static lg:flex lg:w-auto lg:flex-1"
+          : props.editorOpen
+            ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]"
+            : "hidden lg:flex",
       )}
     >
       {props.editorOpen && <div aria-hidden className="fixed inset-0 -z-10 hidden bg-black/50 md:block lg:hidden" />}
@@ -823,6 +931,16 @@ function SectionEditor(props: Parameters<typeof PromptsView>[0]) {
         </div>
         <Button type="button" variant="ghost" size="icon" aria-label="Close editor" className="hidden md:inline-flex lg:hidden" onClick={props.onCloseEditor}>
           <CloseCircleFilled />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={props.editorExpanded ? "Restore columns" : "Expand editor"}
+          className="hidden shrink-0 lg:inline-flex"
+          onClick={props.onToggleExpanded}
+        >
+          {props.editorExpanded ? "Restore columns" : "Expand"}
         </Button>
       </header>
 
