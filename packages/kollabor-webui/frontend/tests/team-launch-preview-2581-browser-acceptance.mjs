@@ -140,6 +140,12 @@ async function main() {
       assert.equal(await locator.evaluate((node) => node.scrollWidth <= node.clientWidth), true, `full ${label} must be visible without clipping`);
       assert.equal(await locator.evaluate((node) => getComputedStyle(node).textOverflow), "clip", `full ${label} must not be ellipsized`);
     }
+    await role.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await page.evaluate(() => {
+      document.documentElement.classList.remove("dark");
+      document.body.classList.remove("dark");
+      document.documentElement.style.colorScheme = "light";
+    });
     const proofOutput = process.env.KOLLAB_PROOF_OUTPUT_DIR || "/tmp/kollab-issue-2581";
     mkdirSync(proofOutput, { recursive: true });
     await page.screenshot({ path: path.join(proofOutput, "team-launch-error-390-light.png"), fullPage: true });
