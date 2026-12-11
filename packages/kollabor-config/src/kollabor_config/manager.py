@@ -26,6 +26,12 @@ class ConfigurationVersionError(Exception):
     pass
 
 
+def _parse_config_version(version: Any) -> int:
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise ConfigurationVersionError("Configuration version must be an integer")
+    return version
+
+
 class ConfigManager:
     """Configuration management system.
 
@@ -50,12 +56,7 @@ class ConfigManager:
         Returns:
             Configuration version (defaults to 1 if not set)
         """
-        try:
-            return int(self.config.get(VERSION_KEY, 1))
-        except (TypeError, ValueError) as e:
-            raise ConfigurationVersionError(
-                "Configuration version must be an integer"
-            ) from e
+        return _parse_config_version(self.config.get(VERSION_KEY, 1))
 
     def set_config_version(self, version: int) -> None:
         """
