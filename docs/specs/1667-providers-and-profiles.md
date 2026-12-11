@@ -150,7 +150,8 @@ keys are not read again.
 
 ## Configuration
 
-Only `kollabor.llm.jobs` is new. The three old keys above are removed by the migration.
+`kollabor.llm.jobs` and the Profile `api_key_env` field are new. The three old keys above are
+removed by the migration.
 
 ## Security and privacy
 
