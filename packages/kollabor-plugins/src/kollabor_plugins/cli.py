@@ -101,32 +101,24 @@ def _save_secret(plugin_id: str, name: str, replace: bool = False) -> int:
     import warnings
     from getpass import GetPassWarning, getpass
 
-    from kollabor_ai.profile_manager import _keyring_get, _keyring_set, _vault_op
+    from kollabor_ai.profile_manager import _keyring_get
 
-    from .services import _approved_service_root
+    from .services import granted_secret_names, store_secret
 
     home = Path.home() / ".kollab"
-    _, record = _approved_service_root(home, _read_registry(home / "plugins.json"), plugin_id)
-    if f"secret:{name}" not in record.get("granted", []):
+    if name not in granted_secret_names(home, plugin_id):
         raise ValueError(f"{plugin_id} was not granted a secret named {name}")
-    key = secret_key(plugin_id, name)
-    lock_name = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    with locked_file(home / f"plugin-secret-{lock_name}.lock", private=True):
-        if _vault_op(key)[1]:
-            raise ValueError("The secret vault cannot be opened; nothing saved")
-        if not replace and _keyring_get(key) is not None:
-            raise ValueError(f"A value for {name} is already stored; add --replace to overwrite it")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", GetPassWarning)  # never fall back to echoing the value
-            try:
-                value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
-            except GetPassWarning:
-                raise ValueError("This terminal cannot hide input; pipe the value in instead") from None
-        if not value:
-            raise ValueError("No value given; nothing saved")
-        if not _keyring_set(key, value):
-            raise ValueError("The secure store did not take the value")
-        print(f"Saved {name} for {plugin_id}")
+
+    if not replace and _keyring_get(secret_key(plugin_id, name)) is not None:
+        raise ValueError(f"A value for {name} is already stored; add --replace to overwrite it")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)  # never fall back to echoing the value
+        try:
+            value = getpass(f"{name}: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+        except GetPassWarning:
+            raise ValueError("This terminal cannot hide input; pipe the value in instead") from None
+    store_secret(home, plugin_id, name, value, replace=replace)
+    print(f"Saved {name} for {plugin_id}")
     return 0
 
 
