@@ -146,7 +146,7 @@ export function TeamLaunchSheet({
           <p role="alert" className="text-destructive text-xs">{teamLookupError}</p>
         ) : null}
       </DialogHeader>
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-4">
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 pb-4 sm:space-y-5">
         <div className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5">
           <Label htmlFor="team-launch-folder" className="text-muted-foreground text-xs font-normal">
             Folder
@@ -369,13 +369,13 @@ export function TeamLaunchSheet({
                 <li
                   key={row.member.persona.name}
                   style={row.depth ? { paddingLeft: `${row.depth * 1.25}rem` } : undefined}
-                  className="flex min-w-0 items-center gap-2 py-1"
+                  className="flex min-w-0 flex-col py-1"
                 >
-                  <span className="truncate text-xs font-medium">
+                  <span className="min-w-0 break-words text-xs font-medium">
                     {row.member.persona.display_name}
                     {row.lead ? <span className="text-muted-foreground font-normal"> · Lead</span> : null}
                   </span>
-                  <span className="text-muted-foreground min-w-0 truncate text-xs">
+                  <span className="text-muted-foreground min-w-0 break-words text-xs">
                     {row.member.role || bundleName(row.member.agent)}
                   </span>
                 </li>
