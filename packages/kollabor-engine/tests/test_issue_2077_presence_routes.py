@@ -45,7 +45,7 @@ async def test_team_launch_presence_lookup_keeps_event_loop_responsive(
 
     team = SimpleNamespace(name="crew", lead="worker")
     member = SimpleNamespace(
-        persona=SimpleNamespace(name="worker", roster=None), profile=None, agent=None
+        persona=SimpleNamespace(name="worker", roster=None, profile=None), profile=None, agent=None
     )
     monkeypatch.setattr(teams._bridge, "get_agents", slow_lookup)
     monkeypatch.setattr(teams, "folder_of", lambda _workspace: str(tmp_path))
