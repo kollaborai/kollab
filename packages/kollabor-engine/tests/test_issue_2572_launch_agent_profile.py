@@ -18,7 +18,9 @@ def _request():
 @pytest.fixture
 def launch_services(monkeypatch):
     from kollabor_engine import server
+
     import kollabor_ai
+    from kollabor_ai import loadout_manager
 
     calls = []
     registry = {}
@@ -30,7 +32,9 @@ def launch_services(monkeypatch):
             pass
 
         def get_profile(self, name):
-            return SimpleNamespace(name=name, provider="openai", model="base-model") if name in {"provider-default", "provider"} else None
+            if name in {"provider-default", "provider"}:
+                return SimpleNamespace(name=name, provider="openai", model="base-model")
+            return None
 
     class LoadoutManager:
         def __init__(self, profile_manager, config=None):
@@ -60,8 +64,9 @@ def launch_services(monkeypatch):
             return {"session_id": self.session_id, "profile": self.profile.name}
 
     monkeypatch.setattr(kollabor_ai, "ProfileManager", ProfileManager)
-    monkeypatch.setattr(sessions, "LoadoutManager", LoadoutManager, raising=False)
-    monkeypatch.setattr(sessions, "_get_config", lambda: object(), raising=False)
+    monkeypatch.setattr(loadout_manager, "LoadoutManager", LoadoutManager)
+    from kollabor_engine.routes import loadouts as loadout_routes
+    monkeypatch.setattr(loadout_routes, "_get_config", lambda: object())
     monkeypatch.setattr(sessions, "EngineSession", Session)
     monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
     monkeypatch.setattr(server, "get_session_registry", lambda: registry)

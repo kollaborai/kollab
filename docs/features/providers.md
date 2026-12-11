@@ -47,6 +47,12 @@ expired sign-in, Kollab reports the problem and offers that job's fallback; it
 does not switch automatically. If Utility is unset, those short tasks use
 Default.
 
+In the Agents library, **Launch** opens a sheet to choose a folder and Profile
+for one agent. **Configure & Launch** opens the team sheet, where each member
+can use a different Profile. From the terminal, launch a team with
+`kollab --hub org <team> --member-profile NAME=PROFILE`; repeat the flag to
+choose Profiles for more members.
+
 For a harness Provider, saved ACP command and argument text is private. The
 browser receives only a marker (`••••••••`) when a command is configured, or an
 empty command when it is not. It also receives the known adapter label or

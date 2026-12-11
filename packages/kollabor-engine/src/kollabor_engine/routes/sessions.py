@@ -446,8 +446,10 @@ async def create_session(body: CreateSessionRequest, request: Request):
                         raise HTTPException(status_code=503, detail=detail) from e
             return await asyncio.to_thread(attached_session.to_dict)
 
-    # Load profile from credentials or ProfileManager
+    # Load profile from credentials or ProfileManager. Provider connections
+    # take precedence over Profiles (loadouts) with the same name.
     profile: Optional[LLMProfile] = None
+    selected_loadout: Any = None
 
     if body.credentials:
 
@@ -476,6 +478,14 @@ async def create_session(body: CreateSessionRequest, request: Request):
         pm = ProfileManager(local_folder=Path(workspace)) if workspace else ProfileManager()
         effective_profile = effective_profile or pm.active_profile_name
         profile = pm.get_profile(effective_profile)
+        if profile is None:
+            from kollabor_ai.loadout_manager import LoadoutManager
+
+            from .loadouts import _get_config
+
+            selected_loadout = LoadoutManager(pm, config=_get_config()).get(effective_profile)
+            if selected_loadout is not None:
+                profile = pm.get_profile(selected_loadout.provider_profile)
         if not profile:
             raise HTTPException(
                 status_code=404, detail=f"Profile '{effective_profile}' not found"
@@ -561,6 +571,19 @@ async def create_session(body: CreateSessionRequest, request: Request):
             ) from e
 
         registry[session_id] = session
+
+        if selected_loadout is not None:
+            try:
+                await apply_profile_loadout(session, selected_loadout)
+            except Exception as exc:
+                registry.pop(session_id, None)
+                await _shutdown_failed_session(session, session_id)
+                if handover_store is not None:
+                    handover_store.remove_session(session_id)
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Profile '{selected_loadout.name}' could not be applied: {exc}",
+                ) from exc
 
         logger.info("Session %s created", session_id)
         remember_workspace(getattr(session, "workspace", None))
@@ -1214,6 +1237,27 @@ def _live_model(snapshot: Any, fallback: Optional[str] = None) -> Optional[str]:
     if getattr(snapshot, "provider", "") == "acp":
         return model
     return model or fallback
+
+
+async def apply_profile_loadout(session: Any, loadout: Any) -> None:
+    """Apply a named Profile's model and effort to a started session.
+
+    The session starts on the loadout's provider connection. This second step
+    sets the model and effort once the daemon is available, then mirrors the
+    daemon's resulting active Profile in the engine session list.
+    """
+    snapshot = await session.state.set_active_profile(
+        loadout.provider_profile,
+        model=loadout.model,
+        effort=loadout.effort or None,
+    )
+    apply_profile_mirror(
+        session,
+        loadout.provider_profile,
+        _live_model(snapshot, loadout.model),
+        getattr(snapshot, "effort", None) or loadout.effort or None,
+        snapshot=snapshot,
+    )
 
 
 def apply_profile_mirror(

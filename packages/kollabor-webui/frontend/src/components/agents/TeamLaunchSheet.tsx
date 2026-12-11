@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ArrowCircleLeftFilled, RefreshFilled, FlashFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { EngineApi, Loadout, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
+import { LoadoutOption } from "@/components/agents/LoadoutOption";
 import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
 import type { TeamSelectionPreference } from "@/components/agents/team-preferences";
 import { bundleName, titleCase } from "@/components/panels/panel-model";
@@ -179,7 +180,7 @@ export function TeamLaunchSheet({
               <SelectItem value={TEAM_DEFAULT_PROFILE}>Use each member's profile</SelectItem>
               {loadouts.map((entry) => (
                 <SelectItem key={entry.name} value={entry.name}>
-                  {entry.name}
+                  <LoadoutOption loadout={entry} />
                 </SelectItem>
               ))}
             </SelectContent>
@@ -287,7 +288,7 @@ export function TeamLaunchSheet({
                         <SelectItem value={selectedMemberProfile}>{selectedMemberProfile} · Saved</SelectItem>
                       ) : null}
                       {loadouts.map((entry) => (
-                        <SelectItem key={entry.name} value={entry.name}>{entry.name}</SelectItem>
+                        <SelectItem key={entry.name} value={entry.name}><LoadoutOption loadout={entry} /></SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
