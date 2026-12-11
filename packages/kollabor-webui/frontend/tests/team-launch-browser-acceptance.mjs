@@ -260,6 +260,17 @@ async function main() {
           true,
           `no horizontal overflow at ${width}px ${theme}`,
         );
+        if (width !== 390) {
+          // Member cells follow the column headers: Agent Type, Profile, then Folder, and the Profile fits.
+          const left = async (locator) => (await locator.boundingBox()).x;
+          const carolFolder = page.getByRole("combobox", { name: "Folder for Carol", exact: true });
+          assert.ok(await left(carolProfile) < await left(carolFolder), `Carol's Profile comes before her Folder at ${width}px`);
+          assert.equal(
+            await carolProfile.locator("span").first().evaluate((node) => node.scrollWidth <= node.clientWidth),
+            true,
+            `Carol's Profile is not cut off at ${width}px`,
+          );
+        }
         await teamProfile.click();
         await page.getByRole("listbox").waitFor({ state: "visible" });
         assert.deepEqual(await optionTexts(), ["Use each member's profile", "Luna Max", "Luna Fast"]);
