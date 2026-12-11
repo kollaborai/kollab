@@ -127,6 +127,26 @@ async def test_post_sessions_without_profile_starts_on_the_default_job_profile(l
 
 
 @pytest.mark.asyncio
+async def test_explicit_default_job_overrides_agent_declared_profile(launch_services, monkeypatch):
+    calls, _registry = launch_services
+    from kollabor_engine.routes import loadouts as loadout_routes
+
+    monkeypatch.setattr(
+        sessions,
+        "_resolve_agent",
+        lambda *_: {"profile": "provider", "system_prompt": ""},
+    )
+    monkeypatch.setattr(loadout_routes, "_get_config", lambda: _JobsConfig("Luna Max"))
+
+    result = await sessions.create_session(
+        sessions.CreateSessionRequest(agent="coder", profile="default"), _request()
+    )
+
+    assert result["profile"] == "provider"
+    assert calls == [("provider", "gpt-test", "high")]
+
+
+@pytest.mark.asyncio
 async def test_post_sessions_without_profile_or_default_job_uses_the_active_connection(launch_services, monkeypatch):
     calls, _registry = launch_services
     from kollabor_engine.routes import loadouts as loadout_routes
@@ -137,4 +157,3 @@ async def test_post_sessions_without_profile_or_default_job_uses_the_active_conn
 
     assert result["profile"] == "provider-default"
     assert calls == []
-
