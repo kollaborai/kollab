@@ -48,8 +48,9 @@ does not switch automatically. If Utility is unset, those short tasks use
 Default.
 
 In the Agents library, **Launch** opens a sheet to choose a folder and Profile
-for one agent. **Configure & Launch** opens the team sheet, where each member
-can use a different Profile. From the terminal, launch a team with
+for one agent. Choosing **Default** uses the Default job Profile, even when the
+agent declares a Profile. **Configure & Launch** opens the team sheet, where
+each member can use a different Profile. From the terminal, launch a team with
 `kollab --hub org <team> --member-profile NAME=PROFILE`; repeat the flag to
 choose Profiles for more members.
 

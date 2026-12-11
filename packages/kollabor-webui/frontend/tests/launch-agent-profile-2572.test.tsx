@@ -27,6 +27,7 @@ test("the sheet lists Default before Profile details and explains the default", 
 test("Launch Agent sends its selected Profile and folder to session creation", () => {
   assert.match(sheet, /api\.createSession\(/);
   assert.match(sheet, /profile:\s*selectedProfile === "default"\s*\?\s*undefined\s*:\s*selectedProfile/);
+  assert.match(sheet, /use_default_profile:\s*selectedProfile === "default"/);
   assert.match(sheet, /workspace:\s*target/);
   assert.match(sheet, /Launch Agent/);
 });

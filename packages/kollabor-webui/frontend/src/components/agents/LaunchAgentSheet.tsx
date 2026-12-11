@@ -38,6 +38,7 @@ export function LaunchAgentSheet({
         agent: persona.agent || undefined,
         identity: persona.roster ? `${persona.roster}/${persona.name}` : persona.name,
         profile: selectedProfile === "default" ? undefined : selectedProfile,
+        use_default_profile: selectedProfile === "default",
         workspace: target,
       });
       onLaunched();

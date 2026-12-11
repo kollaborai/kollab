@@ -201,6 +201,8 @@ class CreateSessionRequest(BaseModel):
     # None (or the placeholder "default") names no profile: the persona's or the
     # agent's applies, else the active profile, which New Session also starts on.
     profile: Optional[str] = None
+    # The Launch sheet's explicit Default choice also overrides an agent Profile.
+    use_default_profile: bool = False
     agent: Optional[str] = None
     identity: Optional[str] = None
     system_prompt: Optional[str] = None
@@ -361,9 +363,13 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # caller's profile wins; agent profile used only when the caller names none.
     # "default" in a bundle's agent.json (coder has it) is no preference, only the
     # built-in auto-detect profile's own name.
-    effective_profile = body.profile
+    effective_profile = None if body.use_default_profile else body.profile
     agent_profile = agent_data.get("profile") if agent_data else None
-    if agent_profile not in (None, "", "default") and body.profile in (None, "default"):
+    if (
+        not body.use_default_profile
+        and agent_profile not in (None, "", "default")
+        and body.profile in (None, "default")
+    ):
         effective_profile = agent_profile
 
     # Merge MCP servers: deduplicate, agent's list appended to caller's

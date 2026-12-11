@@ -174,7 +174,7 @@ async function main() {
       }
     }
 
-    // Launch Agent sends the chosen Profile and folder; Default sends no profile.
+    // Launch Agent sends the chosen Profile or explicit Default selection, plus folder.
     for (const choice of ["Opus Max", "Default"]) {
       const { context, page, teamCard } = await openPage(browser, baseUrl, 1280, "dark");
       await openSheet(page, teamCard);
@@ -189,8 +189,10 @@ async function main() {
       const body = sessionPosts.at(-1);
       assert.equal(body.workspace, "/learn-demo", `${choice}: folder`);
       assert.equal(body.agent, "coder");
-      if (choice === "Default") assert.equal("profile" in body, false, "Default sends no profile");
-      else assert.equal(body.profile, choice);
+      if (choice === "Default") {
+        assert.equal("profile" in body, false, "Default does not name an agent Profile");
+        assert.equal(body.use_default_profile, true, "Default selects the Default job");
+      } else assert.equal(body.profile, choice);
       assert.deepEqual(page.errors, [], `page errors after launching with ${choice}`);
       await context.close();
     }

@@ -45,8 +45,9 @@ switches on its own. In the Agents library, Launch opens a sheet for one agent w
 role and type, a Folder picker and a Profile picker. The Profile picker starts at Default and
 lists each saved Profile with its provider connection, model and effort. Launch Agent starts
 that agent in the chosen folder. Choosing a Profile starts its provider connection, then applies
-its model and effort. Choosing Default uses the Profile assigned to the Default job; if no
-Default job Profile is set, the active provider connection supplies its own model. The New
+its model and effort. Choosing Default explicitly uses the Profile assigned to the Default job,
+even when the agent declares a Profile; if no Default job Profile is set, the active provider
+connection supplies its own model. The New
 Session model picker is unchanged. Team launch continues to choose a Profile per member.
 
 ## Design images
@@ -116,7 +117,8 @@ Engine routes (same auth as `/profiles`):
   name takes precedence if both have the same name. A Profile name starts the session on its
   provider connection and then applies that Profile's model and effort; an unknown name returns
   404. With no profile named by the caller or agent, the Default job Profile is applied, or the
-  active provider connection is used when no Default job Profile resolves.
+  active provider connection is used when no Default job Profile resolves. The explicit
+  `use_default_profile` flag selects the Default job even when the agent declares a Profile.
 
 Web provider management (#2330, #2347) uses the existing `/profiles` routes.
 ACP `command` and `env` are write-only launch inputs. All profile responses
