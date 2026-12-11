@@ -74,7 +74,6 @@ import type {
   SettingsTab,
 } from "@/components/panels/panel-model";
 import type { AgentSettingsTab } from "@/components/panels/AgentSettings";
-import { ProfilesDialog } from "@/components/shell/ProfilesDialog";
 import { SetupGuide } from "@/setup/SetupGuide";
 import {
   STORAGE_KEY,
@@ -104,6 +103,7 @@ import {
   DEFAULT_SLASH_COMMANDS,
   errorText,
   isAgentTooOld,
+  type Loadout,
   type ModelChoice,
   type Profile,
   type SlashCommand,
@@ -415,7 +415,7 @@ function RuntimeShell({
       {/* Below the shared sidebar breakpoint the sidebar and the session panel are sheets. */}
       <ShellHeader className="bg-background flex min-h-12 shrink-0 items-center gap-2 px-3 py-1.5 lg:hidden">
         <SidebarTrigger className="-ml-1 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight" title={sessionLabel}>
+        <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
           {sessionLabel}
         </span>
         <Button
@@ -486,6 +486,7 @@ function RuntimeShell({
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
+                    active={shown === "code" || shown === "git"}
                     agentIsCurrent={agentIsCurrent}
                     daemonNotice={daemonNotice}
                     mode={shown === "git" ? "git" : "code"} />
@@ -500,6 +501,7 @@ function RuntimeShell({
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
+                    pollingEnabled={shown === "terminal"}
                     agentIsCurrent={agentIsCurrent}
                     daemonNotice={daemonNotice}
                   />
@@ -548,6 +550,23 @@ const desktopUpdateStageText: Record<Exclude<DesktopUpdateProgress["stage"], "fa
 };
 
 export default function App({ contained = false }: { contained?: boolean } = {}) {
+  useEffect(() => {
+    if (contained || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    const syncHeight = () => {
+      document.documentElement.style.setProperty("--visual-viewport-height", `${viewport.height}px`);
+      document.documentElement.style.setProperty("--visual-viewport-offset-top", `${viewport.offsetTop}px`);
+    };
+    syncHeight();
+    viewport.addEventListener("resize", syncHeight);
+    viewport.addEventListener("scroll", syncHeight);
+    return () => {
+      viewport.removeEventListener("resize", syncHeight);
+      viewport.removeEventListener("scroll", syncHeight);
+      document.documentElement.style.removeProperty("--visual-viewport-height");
+      document.documentElement.style.removeProperty("--visual-viewport-offset-top");
+    };
+  }, [contained]);
   const [pageRoute, setPageRoute] = useState(() => readMainPageRoute(window.location));
   const learnRoute = pageRoute.kind === "learn" ? pageRoute.learn : null;
   const whatsNewActive = pageRoute.kind === "whats-new";
@@ -556,6 +575,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
   // kollabor.updates.restart_agents, as GET /agents last said it.
@@ -585,7 +605,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
   const [studioOpen, setStudioOpen] = useState(false);
-  const [profilesOpen, setProfilesOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(false);
   const [agentLibraryInitialTab, setAgentLibraryInitialTab] = useState<"rosters" | "teams">("rosters");
@@ -612,7 +631,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setPageRoute(nextRoute);
       if (nextRoute.kind !== "chat") {
         setStudioOpen(false);
-        setProfilesOpen(false);
         setAppsOpen(false);
         setAgentsOpen(false);
         setSetupGuideOpen(false);
@@ -746,6 +764,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
     } catch {
       // Keep last known profiles if unavailable.
+    }
+    try {
+      const result = await api.listLoadouts();
+      setLoadouts((current) => reuseIfEqual(current, result.loadouts || []));
+    } catch {
+      // Keep last known loadouts if unavailable.
     }
   }, []);
 
@@ -1179,14 +1203,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setBusyMessage("Connecting to kollab…");
       await api.loadConfig();
       const folder = workspacePathRef.current.trim();
-      const [result, profileResult, agentResult] = await Promise.all([
+      const [result, profileResult, loadoutResult, agentResult] = await Promise.all([
         loadSessions(),
         api.listProfiles(folder).catch(() => ({ profiles: [], active: undefined, default_loadout: undefined })),
+        api.listLoadouts().catch(() => ({ loadouts: [], count: 0 })),
         refreshAgentPool(false),
       ]);
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
       // New Session starts on the default loadout when there is one, else the active profile's own model.
@@ -1597,7 +1623,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
       <MediaViewerProvider>
-      <SidebarProvider className={`safe-top bg-muted/40 dark:bg-black ${contained ? "h-full min-h-0" : ""}`}>
+      <SidebarProvider className={`safe-top safe-sides bg-muted/40 dark:bg-black ${contained ? "h-full min-h-0" : "h-[var(--visual-viewport-height,100svh)] min-h-0 translate-y-[var(--visual-viewport-offset-top,0px)]"}`}>
         <AppSidebar
           learnActive={learnRoute !== null}
           whatsNewActive={whatsNewActive}
@@ -1651,7 +1677,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onStudio={() => {
             setStudioOpen(true);
           }}
-          onManageProfiles={() => setProfilesOpen(true)}
+          onManageProfiles={() => openSettings({ tab: "providers" })}
           onSelectSession={(sessionId) => {
             returnToChat();
             return selectSession(sessionId);
@@ -1680,7 +1706,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onOpenChange={setAgentsOpen}
           workspace={workspacePath.trim()}
           profile={selectedProfile}
-          profiles={profiles}
+          loadouts={loadouts}
           initialTab={agentLibraryInitialTab}
           onLaunched={() => {
             void loadSessions();
@@ -1714,15 +1740,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             }}
           />
         ) : null}
-        <ProfilesDialog
-          api={api}
-          profiles={profiles}
-          open={profilesOpen}
-          onOpenChange={setProfilesOpen}
-          onSaved={async () => {
-            await Promise.all([loadSessions(), loadProfiles()]);
-          }}
-        />
         {host.mount ? (
           <PanelHost
             key={host.key}
@@ -1741,7 +1758,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
               void loadProfiles();
             }}
             onSessionUpdated={handleSessionUpdated}
-            onManageProfiles={() => setProfilesOpen(true)}
             mode={settingsMode}
             onModeChange={switchSettingsMode}
             agentTab={agentSettingsTab}
@@ -1754,7 +1770,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         <SidebarInset
           id="app-main-pane"
           tabIndex={-1}
-          className={`${contained ? "h-[calc(100%-1rem)] max-h-[calc(100%-1rem)]" : "h-[calc(100svh-1rem-var(--safe-top))] max-h-[calc(100svh-1rem-var(--safe-top))]"} min-h-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
+          className={`${contained ? "h-[calc(100%-1rem)] max-h-[calc(100%-1rem)]" : "h-[calc(var(--visual-viewport-height,100svh)-1rem-var(--safe-top))] max-h-[calc(var(--visual-viewport-height,100svh)-1rem-var(--safe-top))]"} min-h-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
         >
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}

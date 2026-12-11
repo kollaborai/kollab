@@ -295,7 +295,7 @@ def test_terminal_panels_never_render_the_retired_term(panel_name):
     assert "loadout" not in rendered.lower()
 
 
-def test_profiles_panel_says_the_utility_job_is_not_built_yet():
+def test_profiles_panel_explains_the_utility_job():
     from plugins.altview.profiles_altview import ProfilesAltView
 
     class Renderer:
@@ -316,4 +316,4 @@ def test_profiles_panel_says_the_utility_job_is_not_built_yet():
     asyncio.run(view.on_enter(renderer))
     asyncio.run(view.render_frame(0.1))
     rendered = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", "\n".join(renderer.writes))
-    assert "Utility job: Not built yet. Nothing uses it today." in rendered
+    assert "Utility runs compaction summaries and session titles" in rendered

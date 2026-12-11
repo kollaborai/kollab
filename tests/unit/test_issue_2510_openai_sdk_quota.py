@@ -69,7 +69,7 @@ def test_openai_call_classifies_insufficient_quota_as_usage() -> None:
 
     info = structured_error_info(error)
     assert info.error_code == "insufficient_quota"
-    assert info.retryable is True
+    assert info.retryable is False
     assert failure_kind(
         str(error), error_type=type(error).__name__, error_code=info.error_code
     ) == "usage"

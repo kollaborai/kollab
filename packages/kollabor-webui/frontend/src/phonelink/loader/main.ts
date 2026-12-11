@@ -419,6 +419,7 @@ async function storeMain() {
       });
 
       const script = document.createElement("script");
+      script.type = "module";
       await new Promise<void>((resolve, reject) => {
         script.onload = () => resolve();
         script.onerror = () => reject(new Error("Kollab's bundled phone app could not start. Refresh and retry."));

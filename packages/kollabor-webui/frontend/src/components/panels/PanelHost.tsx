@@ -4,12 +4,10 @@ import {
   CalendarFilled,
   FlagFilled,
   ComponentFilled,
-  CpuFilled,
   DocumentTextFilled,
   GlobalFilled,
   InfoCircleFilled,
   KeyFilled,
-  LayerFilled,
   Microphone2Filled,
   MobileFilled,
   PlayCircleFilled,
@@ -57,6 +55,7 @@ import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentMcpServers, AgentPlugins } from "./AgentMcpServers";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTypeAssignment } from "./AgentTypeAssignment";
+import { AgentSystemPrompt } from "./AgentSystemPrompt";
 import { AgentTools } from "./AgentTools";
 import { AgentTypes } from "./AgentTypes";
 import { ScopeToggle, SettingsShell } from "@/components/shell/SettingsShell";
@@ -86,13 +85,12 @@ import {
 const AgentAppearance = lazy(() =>
   import("@/components/gems/GemStudio").then((module) => ({ default: module.AgentAppearance })),
 );
+const Providers = lazy(() => import("./Providers").then((module) => ({ default: module.Providers })));
 
 const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
   "agent-types": UserTagFilled,
   "play-circle": PlayCircleFilled,
   "setting-2": Setting2Filled,
-  layer: LayerFilled,
-  cpu: CpuFilled,
   key: KeyFilled,
   global: GlobalFilled,
   mobile: MobileFilled,
@@ -130,9 +128,6 @@ type Poll = {
 const IDLE: TabState = { status: "idle", views: [], error: null };
 const freshTabs = (): TabMap => ({
   configuration: IDLE,
-  loadouts: IDLE,
-  model: IDLE,
-  setup: IDLE,
   network: IDLE,
   voice: IDLE,
   prompts: IDLE,
@@ -234,7 +229,6 @@ export function PanelHost({
   intent,
   onChanged,
   onSessionUpdated,
-  onManageProfiles,
   mode = "app",
   onModeChange,
   agentTab = "session",
@@ -255,8 +249,6 @@ export function PanelHost({
   /** An action changed something other views show (profile, model, session). */
   onChanged: () => void;
   onSessionUpdated: (session: Session) => void;
-  /** Opens the profile editor, offered on the Loadouts tab. */
-  onManageProfiles?: () => void;
   mode?: "app" | "agent";
   onModeChange?: (mode: "app" | "agent") => void;
   agentTab?: AgentSettingsTab;
@@ -278,9 +270,6 @@ export function PanelHost({
   const [networkSection, setNetworkSection] = useState<"overview" | "access">("overview");
   // Bumped on close: answers that arrive for an older window are dropped.
   const epoch = useRef(0);
-  const setupStartSequence = useRef(0);
-  const pendingSetupStart = useRef<number | null>(null);
-  const canceledSetupStarts = useRef(new Set<number>());
   const inflight = useRef<Partial<Record<PanelTab, Promise<void>>>>({});
   const openingKnocks = useRef<Promise<void> | null>(null);
   const consumed = useRef(0);
@@ -317,8 +306,8 @@ export function PanelHost({
       const mine = epoch.current;
       patchTab(target, (state) => ({ ...state, status: "loading", error: null }));
       const job: Promise<void> = api
-        // No chat open: a halted folder opens on Halt and Resume; the
-        // sessionless setup mount serves the tab's own panel (#1114/#1115).
+        // No chat open: a halted folder opens on Halt and Resume; other areas
+        // use their sessionless route when the engine supports one.
         .getPanel(sessionId, sessionId ? PANEL_NAME[target] : sessionlessPanelName(target, session.workspace ?? ""))
         .then(
           (panel) => {
@@ -352,6 +341,7 @@ export function PanelHost({
     if (
       open &&
       tab !== "agent-types" &&
+      tab !== "providers" &&
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
@@ -458,20 +448,9 @@ export function PanelHost({
       opts: { reset?: boolean; poll?: boolean; submitted?: PanelControlSubmission } = {},
     ) => {
       const mine = epoch.current;
-      const setupStartId = name === "setup" && action === "oauth_start"
-        ? ++setupStartSequence.current
-        : null;
-      if (setupStartId !== null) pendingSetupStart.current = setupStartId;
       if (!opts.poll) setBusy(true);
       try {
         const result = await api.panelAction(sessionId, name, action, payload);
-        if (setupStartId !== null && canceledSetupStarts.current.delete(setupStartId)) {
-          const flowId = String(result.panel?.context?.oauth_flow_id ?? "");
-          if (flowId) {
-            void api.panelAction(sessionId, "setup", "oauth_cancel", { flow_id: flowId }).catch(() => {});
-          }
-          return;
-        }
         if (mine !== epoch.current) return;
         applyResult(target, name, result, Boolean(opts.reset), opts.submitted);
         if (result.ok && !result.panel && !result.open && !result.poll) {
@@ -492,10 +471,6 @@ export function PanelHost({
         }));
         setPoll(null);
       } finally {
-        if (setupStartId !== null) {
-          canceledSetupStarts.current.delete(setupStartId);
-          if (pendingSetupStart.current === setupStartId) pendingSetupStart.current = null;
-        }
         if (!opts.poll && mine === epoch.current) setBusy(false);
       }
     },
@@ -573,22 +548,6 @@ export function PanelHost({
     ) {
       return;
     }
-    if (!next && top?.panel.panel === "setup" && top.panel.kind === "wizard") {
-      const flowId = String(top.panel.context?.oauth_flow_id ?? "");
-      if (flowId) {
-        void api.panelAction(sessionId, "setup", "oauth_cancel", { flow_id: flowId }).catch(() => {});
-        setPoll(null);
-        patchTop(tab as PanelTab, (view) => ({
-          ...view,
-          step: 0,
-          panel: view.panel.kind === "wizard"
-            ? { ...view.panel, context: {} }
-            : view.panel,
-        }));
-      } else if (pendingSetupStart.current !== null) {
-        canceledSetupStarts.current.add(pendingSetupStart.current);
-      }
-    }
     onOpenChange(next);
   };
   const changeTab = (next: string) => {
@@ -598,6 +557,7 @@ export function PanelHost({
 
   const state =
     tab === "agent-types" ||
+    tab === "providers" ||
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
@@ -612,6 +572,7 @@ export function PanelHost({
   const refresh = async () => {
     if (
       tab === "agent-types" ||
+      tab === "providers" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -642,17 +603,12 @@ export function PanelHost({
     ) {
       return;
     }
-    if (top?.panel.panel === "setup" && top.panel.kind === "wizard") {
-      const flowId = String(top.panel.context?.oauth_flow_id ?? "");
-      if (flowId) {
-        await api.panelAction(sessionId, "setup", "oauth_cancel", { flow_id: flowId }).catch(() => {});
-      }
-    }
     patchTab(tab, () => IDLE);
   };
   const back = () => {
     if (
       tab === "agent-types" ||
+      tab === "providers" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -691,6 +647,7 @@ export function PanelHost({
     if (
       !state ||
       tab === "agent-types" ||
+      tab === "providers" ||
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
@@ -865,33 +822,10 @@ export function PanelHost({
             errors={top.errors}
             busy={busy}
             onDraftChange={(draft) => {
-              const providerField = panel.steps.flatMap((item) => item.fields).find((field) => field.path === "provider");
-              const previous = String(top.draft.provider ?? providerField?.value ?? "");
-              const next = String(draft.provider ?? previous);
-              const flowId = String(panel.context?.oauth_flow_id ?? "");
-              if (
-                name === "setup" && flowId &&
-                previous.toLowerCase().includes("sign in with chatgpt") &&
-                !next.toLowerCase().includes("sign in with chatgpt")
-              ) {
-                void runAction(tab, name, "oauth_cancel", { flow_id: flowId });
-              }
               patchTop(tab, (view) => ({ ...view, draft }));
             }}
             onStepChange={(step) => {
               patchTop(tab, (view) => ({ ...view, step }));
-              const providerField = panel.steps.flatMap((item) => item.fields).find((field) => field.path === "provider");
-              const provider = String(top.draft.provider ?? providerField?.value ?? "");
-              if (
-                name === "setup" && step === 1 &&
-                provider.toLowerCase().includes("sign in with chatgpt") &&
-                !panel.context?.oauth_flow_id
-              ) {
-                void runAction(tab, name, "oauth_start", {
-                  values: wizardValues(panel, top.draft),
-                  step: "oauth_sign_in",
-                });
-              }
             }}
             onAction={(action, step) => {
               const request = runAction(
@@ -931,8 +865,8 @@ export function PanelHost({
   const hasToolTarget = !!session.agent && !!session.workspace;
   const hasAgentTypeTarget = !!session.agent && !!session.workspace;
   const agentAreas = appearance
-    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget))
-    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget));
+    ? AGENT_SETTINGS_TABS.filter((area) => (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget) && (area.id !== "system-prompt" || hasAgentTypeTarget))
+    : AGENT_SETTINGS_TABS.filter((area) => area.id !== "appearance" && (area.id !== "skills" || hasSkillTarget) && (area.id !== "tools" || hasToolTarget) && (area.id !== "agent-type" || hasAgentTypeTarget) && (area.id !== "system-prompt" || hasAgentTypeTarget));
   const shownAgentTab = agentTab === "appearance" && !appearance
     ? "session"
     : agentTab === "tools" && !hasToolTarget
@@ -940,6 +874,8 @@ export function PanelHost({
     : agentTab === "skills" && !hasSkillTarget
       ? "session"
       : agentTab === "agent-type" && !hasAgentTypeTarget
+        ? "session"
+      : agentTab === "system-prompt" && !hasAgentTypeTarget
         ? "session"
       : agentTab;
   const agentContent = (
@@ -967,6 +903,10 @@ export function PanelHost({
         <div role="tabpanel" aria-label="Agent Type" className="flex min-h-0 flex-1 flex-col">
           <AgentTypeAssignment api={api} agent={session.agent!} agentName={session.identity ? agentName(session.identity, displayName) : "Agent"} workspace={session.workspace!} />
         </div>
+      ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
+        <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
+          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
+        </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>
       ) : (
@@ -982,6 +922,8 @@ export function PanelHost({
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
   const appContent = selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
+  ) : selectedAppArea === "providers" ? (
+    <Suspense fallback={null}><Providers api={api} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
@@ -996,7 +938,6 @@ export function PanelHost({
     open ? <CronJobsPanel api={api} /> : null
   ) : (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {selectedAppArea === "loadouts" && onManageProfiles ? <div className="shrink-0 px-4 pt-1 sm:px-6"><Button type="button" variant="secondary" size="sm" onClick={onManageProfiles}>Manage Profiles</Button></div> : null}
       {panelBody()}
     </div>
   );

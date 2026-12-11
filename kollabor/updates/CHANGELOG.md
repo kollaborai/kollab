@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-10
+
+### Fixed
+- The mobile store app now connects to the relay saved in its invite (#2552).
+- Agent creation rejects names that could write outside the agents directory (#2543).
+- Web UI tool rows preserve shell commands and harness titles as written (#2504).
+- The Web UI keeps its composer, touch controls and terminal polling usable on phones (#2162).
+- Git and Code views pause background requests when hidden, and Git history loads only when opened (#2100).
+- Stopping a plugin service while it is starting no longer briefly shows it as running again (#1602).
+
+## [0.29.0] - 2026-12-09
+
+### Added
+- Agent Settings now lets you edit an agent's role prompt, choose shared prompt sections, and edit provider variants for its Agent Type (#2139).
+- Route conversation compaction summaries and session titles through the Utility Profile, with its fallback and then Default used when needed (#2340).
+- Voice model failures name the Voice fallback Profile and show how to switch to it explicitly (#2341).
+- Agent Settings now shows read-only MCP server status and a Plugins setup note (#2129).
+
+### Changed
+- Make phone chat denser, support mascot resizing and side-drawer pulls by touch, and use a black session backdrop (#2495).
+- Release media capture records the current scripted product demo and creates MP4, WebM and poster assets (#1846).
+- Refresh the README screenshots from the v0.28.0 release (#1846).
+- Refresh the Hub Messaging Learn image to match the current web interface (#2305).
+
+### Fixed
+- Creating a missing config file no longer rewrites an existing local config (#2517).
+- Newly created config files keep profiles and keys from other layers out of the new layer (#2526).
+- OpenAI-compatible insufficient quota errors are classified as usage limits and stop retrying (#2510).
+- Disconnecting an MCP server from a session closes it for that session without changing saved settings (#2492).
+- Fixed iOS and Android store builds to find the frontend assets package (#2535).
+
 ## [0.28.0] - 2026-12-09
 
 ### Added

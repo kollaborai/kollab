@@ -23,6 +23,12 @@ Enter or Space) with a visible focus ring; screenshots at
 [820](../screenshots/phone-access/phonelink-link-820.png) and
 [1280](../screenshots/phone-access/phonelink-link-1280.png).
 
+On touch browsers, the app follows the visible viewport when the software
+keyboard opens, keeps editable text at a size that avoids iOS focus zoom, and
+respects the safe areas on every screen edge. Pinch zoom stays enabled. The
+HTTP terminal fallback pauses its long poll while the page is hidden or its
+terminal view is not selected, then resumes when it is visible again.
+
 The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its

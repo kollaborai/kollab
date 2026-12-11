@@ -79,7 +79,7 @@ afterEach(async () => {
 describe("Agent Settings MCP Servers and Plugins tabs (#2129)", () => {
   it("places both read-only tabs after Skills with their approved labels", () => {
     expect(AGENT_SETTINGS_TABS.map(({ id }) => id)).toEqual([
-      "appearance", "session", "agent-type", "tools", "skills", "mcp-servers", "plugins",
+      "appearance", "session", "system-prompt", "agent-type", "tools", "skills", "mcp-servers", "plugins",
     ]);
     const settingsTabs = AGENT_SETTINGS_TABS.map(({ id, label }) => [id, label]);
     expect(settingsTabs.slice(-2)).toEqual([["mcp-servers", "MCP Servers"], ["plugins", "Plugins"]]);

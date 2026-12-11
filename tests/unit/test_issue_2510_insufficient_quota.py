@@ -88,7 +88,7 @@ def test_provider_call_preserves_429_code_for_usage_fallback(
     info = structured_error_info(error)
     assert info.error_code == expected_code
     assert info.error_class == "rate_limit"
-    assert info.retryable is True
+    assert info.retryable is (expected_kind != "usage")
     kind = failure_kind(
         str(error), error_type=type(error).__name__, error_code=info.error_code
     )

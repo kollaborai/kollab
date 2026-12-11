@@ -447,6 +447,7 @@ class OpenAIResponsesProvider(LLMProvider):
                     response.status_code,
                     response.headers,
                     error_code=error_info.get("code"),
+                    response_body=error_data,
                 ) from safe_goal_error_cause(error)
 
             # Parse response
@@ -532,6 +533,7 @@ class OpenAIResponsesProvider(LLMProvider):
                         response.status_code,
                         response.headers,
                         error_code=error_info.get("code"),
+                        response_body=error_data,
                     ) from safe_goal_error_cause(error)
 
                 # Consume SSE stream, capture the final response payload
@@ -708,6 +710,7 @@ class OpenAIResponsesProvider(LLMProvider):
                         response.status_code,
                         response.headers,
                         error_code=error_info.get("code"),
+                        response_body=error_data,
                     ) from safe_goal_error_cause(error)
 
                 # Parse SSE stream
