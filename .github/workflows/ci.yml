@@ -191,7 +191,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        shell: zsh
+        shell: zsh {0}
     steps:
       - uses: actions/checkout@v7
         with:
