@@ -1,0 +1,103 @@
+---
+title: "Providers and Profiles"
+created: 2026-12-11
+modified: 2026-12-11
+status: active
+---
+# Providers and Profiles
+
+A **Provider** is a connection Kollab can use to run a model. It can use an API
+key, ChatGPT sign-in, a local server, or an agent app started over ACP. A
+**Profile** names one Provider and selects a model and effort. Profiles can be
+assigned to the Default, Voice, and Utility jobs.
+
+For provider-specific endpoints, fields, and model details, see the
+[provider reference](../providers.md).
+
+## Web Settings > Providers
+
+Open **Settings > Providers** to see saved Providers. The list groups them under
+**Harnesses** and **Direct Connections**. Select a Provider to see its details,
+including its connection type, model catalog or ACP information, and available
+edit, connection-check, and remove actions. Removing a Provider also removes
+Profiles that use it after confirmation.
+
+Select **Add Provider** to open the three steps:
+
+1. **Provider**: choose an available harness, direct connection, or custom
+   endpoint. Harnesses include Claude Code, Codex, and Local ACP Command. Direct
+   Connections include Anthropic API, OpenAI API, ChatGPT, OpenRouter, Gemini
+   API, Azure OpenAI, and Custom Endpoint.
+2. **Name**: set the name used in the Provider list, model pickers, config, and
+   terminal.
+3. **Connect**: provide the connection details. Depending on the choice, this
+   can be an API key, sign-in, server address, custom endpoint details, or an
+   ACP command and environment variables. Use **Check Connection** where
+   available, then select **Add Provider**.
+
+The **Profiles** table lists saved model choices. Its **Default**, **Voice**,
+and **Utility** columns show each Profile's job assignment. A job cell cycles
+through **Use**, **Fallback**, and a dash when selected. A Profile can be
+assigned to more than one job.
+
+Default is used for standard chats. Voice is used for spoken conversations.
+Utility is used for short background work, including conversation summaries
+and session titles. If a selected Profile hits a usage limit, rate limit, or
+expired sign-in, Kollab reports the problem and offers that job's fallback; it
+does not switch automatically. If Utility is unset, those short tasks use
+Default.
+
+For a harness Provider, saved ACP command and argument text is private. The
+browser receives only a marker (`••••••••`) when a command is configured, or an
+empty command when it is not. It also receives the known adapter label or
+`ACP adapter configured`; environment variable names may be shown, but their
+values are not returned. To change a saved command, replace the complete
+command and arguments. Environment values stay on the computer and are not
+shown again after saving.
+
+## Terminal
+
+- `/providers` opens the Provider picker, where you can inspect, edit, add, or
+  remove a connection.
+- `/profiles` opens the Profiles picker. It shows Default, Voice, and Utility
+  job assignments and lets you set or clear them. It also accepts a Profile
+  name to activate it, `new` to create one, and `default <name>`, `voice <name>`,
+  or `fallback <name|off>` to change the corresponding selection.
+- `/setup` opens **Add Provider**.
+
+## Jobs configuration
+
+The `kollabor.llm.jobs` configuration block stores the Profile in use and an
+optional fallback for each job. An empty string means that no Profile is
+selected for that field.
+
+```json
+{
+  "kollabor": {
+    "llm": {
+      "jobs": {
+        "default": { "use": "Sonnet High", "fallback": "Local Medium" },
+        "voice": { "use": "Haiku Fast", "fallback": "" },
+        "utility": { "use": "Haiku Fast", "fallback": "Local Medium" }
+      }
+    }
+  }
+}
+```
+
+Each `use` or `fallback` value is a Profile name. Profiles and job assignments
+are shared by the Web UI and terminal.
+
+## Profile details
+
+The engine keeps connection credentials private. Web responses do not include
+API keys or harness environment values. Harness responses expose only the
+configured-command marker and environment variable names.
+
+In the Web UI, copying a Profile keeps its stored settings on the engine.
+Environment-backed API keys are not copied. A copied harness Profile retains
+its stored command and settings without returning those values to the browser.
+
+When a running detached agent is restarted, its current Profile, model, and
+effort carry into the new process. This does not change the saved startup
+selection.
