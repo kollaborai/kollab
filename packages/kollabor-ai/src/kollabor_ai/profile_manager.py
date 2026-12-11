@@ -711,6 +711,7 @@ class LLMProfile:
     description: str = ""
     extra_headers: Dict[str, str] = field(default_factory=dict)
     api_key: str = field(default="", repr=False)
+    api_key_env: str = ""
     base_url: str = ""  # For custom providers
     top_p: Optional[float] = None  # Nucleus sampling (0.0-1.0)
     effort: str = ""  # Reasoning effort: low|medium|high|xhigh|max|ultra
@@ -924,6 +925,10 @@ class LLMProfile:
         5. Keyring lookup by profile name (auto-migration path)
         6. Plaintext from config (backwards compat fallback)
         """
+        # An explicitly selected variable is the sole source of truth.
+        if self.api_key_env:
+            return os.environ.get(self.api_key_env, "").strip()
+
         # 1-2. Environment variables (highest priority)
         env_val = (
             None if self.api_key_invalidated else self._get_env_value("API_KEY")
@@ -1179,6 +1184,8 @@ class LLMProfile:
 
         if self.api_key_invalidated:
             result["api_key_invalidated"] = True
+        if self.api_key_env:
+            result["api_key_env"] = self.api_key_env
 
         for field_name in (
             "context_window",
@@ -1259,6 +1266,7 @@ class LLMProfile:
             env={str(key): str(value) for key, value in (data.get("env") or {}).items()} if provider == "acp" else {},
             install_guidance=data.get("install_guidance", "") if provider == "acp" else "",
             api_key=data.get("api_key", ""),
+            api_key_env=data.get("api_key_env", ""),
             model=data.get("model", ""),
             temperature=data.get("temperature", 0.7),
             max_tokens=data.get("max_tokens"),
@@ -2620,6 +2628,8 @@ class ProfileManager:
                     "timeout": profile.timeout,
                     "description": profile.description,
                 }
+                if profile.api_key_env:
+                    profile_dict["api_key_env"] = profile.api_key_env
                 if profile.api_key_invalidated:
                     profile_dict["api_key_invalidated"] = True
                 if profile.max_tokens is not None:
@@ -2640,7 +2650,7 @@ class ProfileManager:
                 resolved_key = profile.get_api_key()
                 if getattr(profile, "auth_type", None) == "oauth":
                     pass  # OAuth tokens refreshed from token storage
-                elif profile.api_key_from_env:
+                elif profile.api_key_from_env or profile.api_key_env:
                     pass  # Environment-backed credentials stay in the environment
                 elif auto_info:
                     # Auto-profile from a provider env var -- never persist the key.
@@ -2680,6 +2690,12 @@ class ProfileManager:
                         profile_dict["api_key"] = key_val
                         logger.warning(
                             f"Profile '{profile.name}': keyring and vault unavailable, API key saved in plaintext"
+                        )
+                if profile.api_key_env:
+                    _delete_keyring_entry(secret_name)
+                    if raw_stored.startswith(KEYRING_SENTINEL_PREFIX):
+                        _delete_keyring_entry(
+                            raw_stored[len(KEYRING_SENTINEL_PREFIX) :]
                         )
                 if profile.top_p is not None:
                     profile_dict["top_p"] = profile.top_p
@@ -2948,6 +2964,7 @@ class ProfileManager:
         timeout: int = 0,
         streaming: bool = True,
         save_to_config: bool = False,
+        api_key_env: str = "",
     ) -> Optional[LLMProfile]:
         """
         Create and add a new profile.
@@ -2965,6 +2982,7 @@ class ProfileManager:
             timeout: Request timeout in seconds (0 = provider default)
             streaming: Enable streaming responses (default True)
             save_to_config: Whether to save to config file
+            api_key_env: Name of the environment variable holding the API key
 
         Returns:
             Created LLMProfile if successful, None if name already exists
@@ -2984,6 +3002,7 @@ class ProfileManager:
             max_tokens=max_tokens,
             description=description,
             api_key=api_key or "",
+            api_key_env=api_key_env,
             base_url=base_url,
             supports_tools=supports_tools,
             timeout=timeout,
@@ -3301,6 +3320,7 @@ class ProfileManager:
         top_p: Optional[float] = None,
         streaming: Optional[bool] = None,
         extra_headers: Optional[Dict[str, str]] = None,
+        api_key_env: Optional[str] = None,
     ) -> bool:
         """
         Update an existing profile.
@@ -3409,7 +3429,12 @@ class ProfileManager:
         if api_key is not None:
             profile.api_key = api_key
             if api_key.strip():
+                profile.api_key_env = ""
                 profile.api_key_invalidated = False
+        if api_key_env is not None:
+            profile.api_key_env = api_key_env
+            if api_key_env:
+                profile.api_key = ""
         if temperature is not None:
             profile.temperature = temperature
         if max_tokens is not None:
