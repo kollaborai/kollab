@@ -2963,8 +2963,8 @@ class ProfileManager:
         description: str = "",
         timeout: int = 0,
         streaming: bool = True,
-        api_key_env: str = "",
         save_to_config: bool = False,
+        api_key_env: str = "",
     ) -> Optional[LLMProfile]:
         """
         Create and add a new profile.
@@ -2982,6 +2982,7 @@ class ProfileManager:
             timeout: Request timeout in seconds (0 = provider default)
             streaming: Enable streaming responses (default True)
             save_to_config: Whether to save to config file
+            api_key_env: Name of the environment variable holding the API key
 
         Returns:
             Created LLMProfile if successful, None if name already exists
