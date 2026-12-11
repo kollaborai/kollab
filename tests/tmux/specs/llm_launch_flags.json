@@ -74,7 +74,7 @@
     },
     {
       "action": "assert_contains",
-      "pattern": "low, medium, high, xhigh, max, ultra",
+      "pattern": "choose from 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'",
       "description": "R4: the valid list is shown"
     },
 
