@@ -145,8 +145,8 @@ async function main() {
       .getByRole("button", { name: "Launch Team", exact: true })
       .evaluate((button) => button.parentElement.getBoundingClientRect().top);
     assert.ok(
-      roleBottom <= footerTop,
-      `complete reporting-tree role must remain above the launch footer (${roleBottom} > ${footerTop})`,
+      roleBottom + 12 <= footerTop,
+      `complete reporting-tree role must remain 12px clear of the launch footer (${roleBottom} + 12 > ${footerTop})`,
     );
     await page.evaluate(() => {
       document.documentElement.classList.remove("dark");
