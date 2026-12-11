@@ -112,11 +112,14 @@ describe("terminal persistence (#2255)", () => {
 
   it("retains many small output frames without rescanning the full history", () => {
     const history: string[] = [];
+    const state = { start: 0, size: 0 };
     const started = performance.now();
-    for (let i = 0; i < 10_000; i += 1) retainOutputHistory(history, "x");
+    for (let i = 0; i < 10_000; i += 1)
+      retainOutputHistory(history, "x", undefined, state);
     const elapsedMs = performance.now() - started;
 
-    expect(history.join("")).toBe("x".repeat(10_000));
+    expect(history.slice(state.start).join("")).toBe("x".repeat(10_000));
+    expect(state.size).toBe(10_000);
     expect(elapsedMs).toBeLessThan(1_000);
   }, 20_000);
 });
