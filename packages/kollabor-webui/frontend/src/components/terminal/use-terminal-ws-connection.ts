@@ -108,9 +108,12 @@ type PersistentTerminalEntry = {
   detail: TerminalWsDetail;
   listeners: Set<PersistentTerminalListener>;
   outputHistory: string[];
+  outputHistoryCursor: OutputHistoryCursor;
   /** True once retained output was dropped to stay under the cap; a reattach says so before the replay. */
   historyTruncated: boolean;
 };
+
+type OutputHistoryCursor = { start: number; size: number };
 
 const persistentTerminals = new Map<string, PersistentTerminalEntry>();
 
@@ -393,24 +396,70 @@ export const HISTORY_TRUNCATED_NOTICE =
   "\r\n[Earlier terminal output was dropped to keep the replay small.]\r\n";
 
 /**
- * Keeps the newest output, at most `limit` characters in all: old chunks go first, then the head of one
- * oversized chunk. Returns true when anything was dropped.
+ * Keeps the newest output, at most `limit` characters in all. It drops whole old frames first,
+ * then trims a single oversized frame. The cursor avoids rescanning or shifting retained history.
  */
 export function retainOutputHistory(
   history: string[],
   data: string,
   limit = OUTPUT_HISTORY_LIMIT,
+  cursor?: OutputHistoryCursor,
 ): boolean {
+  const cap = Math.max(0, limit);
+  if (data.length === 0) return false;
+  if (cap === 0) {
+    const dropped = history.length > 0 || data.length > 0;
+    history.length = 0;
+    if (cursor) {
+      cursor.start = 0;
+      cursor.size = 0;
+    }
+    return dropped;
+  }
+
+  if (data.length >= cap) {
+    const dropped = data.length > cap || (cursor ? cursor.size > 0 : history.length > 0);
+    history.length = 0;
+    history.push(data.slice(-cap));
+    if (cursor) {
+      cursor.start = 0;
+      cursor.size = cap;
+    }
+    return dropped;
+  }
+
   history.push(data);
-  let size = history.reduce((total, chunk) => total + chunk.length, 0);
+  let start = cursor?.start ?? 0;
+  let size = cursor
+    ? cursor.size + data.length
+    : history.reduce((total, chunk) => total + chunk.length, 0);
   let dropped = false;
-  while (size > limit && history.length > 1) {
-    size -= history.shift()?.length ?? 0;
+  while (size > cap && start < history.length - 1) {
+    if (cursor) {
+      size -= history[start].length;
+      start += 1;
+    } else {
+      size -= history.shift()?.length ?? 0;
+    }
     dropped = true;
   }
-  if (size > limit) {
-    history[0] = history[0].slice(-limit);
+
+  if (size > cap) {
+    const index = cursor ? history.length - 1 : 0;
+    history[index] = history[index].slice(-cap);
+    size = cap;
+    if (cursor) start = index;
     dropped = true;
+  }
+
+  if (cursor) {
+    cursor.start = start;
+    cursor.size = size;
+    // Compact occasionally so dropped frame references do not accumulate indefinitely.
+    if (start >= 1_024 && start * 2 >= history.length) {
+      history.splice(0, start);
+      cursor.start = 0;
+    }
   }
   return dropped;
 }
@@ -473,7 +522,16 @@ export function useTerminalWsConnection({
         onOutput: (data) => {
           const current = persistentTerminals.get(key);
           if (!current) return;
-          if (retainOutputHistory(current.outputHistory, data)) current.historyTruncated = true;
+          if (
+            retainOutputHistory(
+              current.outputHistory,
+              data,
+              OUTPUT_HISTORY_LIMIT,
+              current.outputHistoryCursor,
+            )
+          ) {
+            current.historyTruncated = true;
+          }
           if (current.listeners.size === 0) return;
           for (const listener of current.listeners) listener.onOutput(data);
         },
@@ -489,15 +547,17 @@ export function useTerminalWsConnection({
         detail: { errorCode: null, reconnecting: false, refusal: null },
         listeners,
         outputHistory: [],
+        outputHistoryCursor: { start: 0, size: 0 },
         historyTruncated: false,
       };
       persistentTerminals.set(key, entry);
     }
     entry.client.setPollingEnabled(pollingEnabled);
     entryRef.current = entry;
+    const outputHistory = entry.outputHistory.slice(entry.outputHistoryCursor.start);
     viewOutputBufferRef.current = entry.historyTruncated
-      ? [HISTORY_TRUNCATED_NOTICE, ...entry.outputHistory]
-      : [...entry.outputHistory];
+      ? [HISTORY_TRUNCATED_NOTICE, ...outputHistory]
+      : outputHistory;
     setState({ ...entry.state, ...entry.detail });
     const listener: PersistentTerminalListener = {
       onState: (next, detail) => setState({ ...next, ...detail }),
