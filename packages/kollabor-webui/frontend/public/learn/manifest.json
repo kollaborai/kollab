@@ -5,13 +5,13 @@
   "topics": {
     "networks": {
       "source_files": {
-        "packages/kollabor-webui/frontend/src/styles.css": "d498155d5b880f1851cecf7e98290e4bcfd0aa097a3ab3e1be62ad702362a364",
-        "packages/kollabor-webui/frontend/src/api.ts": "ee2eac2f50c47291f8fbf78572153e1d9baa99815d065c189a7c60a40460f8ba",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
-        "packages/kollabor-webui/frontend/src/components/panels/NetworkPanel.tsx": "b3796714b2c24fbdaf981e2f04e41f866a493b7f95d688f10ac33666ea57121c",
+        "packages/kollabor-webui/frontend/src/styles.css": "6d4b0dd960074ef9377149b589da8fe977465bb7d388bf11ef3497da23a66dc2",
+        "packages/kollabor-webui/frontend/src/api.ts": "03aa88b51a9e138c2c74716f73773661a479b07b24cc2377097b56df5c686b42",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "5033b4c0c655e0c7312f786a444c40b52beba2a56473b89333bb39b4eed5b406",
+        "packages/kollabor-webui/frontend/src/components/panels/NetworkPanel.tsx": "fbdc517749b4a4843e4a031b73e597b5ee826146046c7ff930a6b60ac32c1239",
         "kollabor/panels/connect.py": "7fb8a7c68ccc3e29eaceb45090ff9e1245649564bc2d2d67523fe153009b500e"
       },
-      "recipe_sha256": "108dbe3afc90c319340ae01d0f58daa09a8d6d19d2ec91fd68842eda8670df11",
+      "recipe_sha256": "7b85a853e0abef1c20bbaff201e4ed9eac4b7a88670fd3a42001f235a0e8535a",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "captions.vtt": {
@@ -19,12 +19,12 @@
           "sha256": "e4c0604ccb9cd0b008d4ec9a5ad779f1c05b4075fe6bdfdb97cde2c4bc9b7f73"
         },
         "knocks.webp": {
-          "bytes": 14716,
-          "sha256": "c60019b0e0f34ed5a61c3089750842ef128fcc6a9b2e6502c92fe53ffd0d41bf"
+          "bytes": 14364,
+          "sha256": "9eefd11e271a0be6d6494f98e832919b03521b9bdbf067fabbe6dc36bcf71546"
         },
         "overview.webp": {
-          "bytes": 11202,
-          "sha256": "670bd048ed67d5fd4719dd77b9d854162f7952a8680c1a84d81004506e185f54"
+          "bytes": 11262,
+          "sha256": "d5392e3c8a21839a700581f692ac33ed38e653e0662ff9efa8f35025eaec415f"
         },
         "walkthrough.mp4": {
           "bytes": 233202,
@@ -44,7 +44,7 @@
         "fixed_viewport": true,
         "cropping_after_recording": true
       },
-      "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
+      "source_sha": "5d6c013cee4e90ecb541d311f234629ea2bd3a39"
     },
     "devices": {
       "source_files": {
