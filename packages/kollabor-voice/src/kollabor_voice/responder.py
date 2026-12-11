@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
-RESPONDER_KEY = "kollabor.voice.responder_model"
+RESPONDER_KEY = "kollabor.llm.jobs.voice.use"
 MAX_EVENTS = 8
 # The display tap events a turn is made of (others, like status lines, are not).
 TURN_EVENTS = {"token", "response", "message", "tool_start", "tool_result"}
@@ -41,21 +41,21 @@ STOP_LINE = "Okay, stopping."
 
 
 def responder_model(config: Any) -> Optional[str]:
-    """Quick-model loadout name for voice replies, or None to use the session model.
+    """Voice job Profile name, or the Default job Profile when Voice is unset.
 
-    A loadout name carries its own provider profile (endpoint and credentials),
+    A Profile name carries its own provider profile (endpoint and credentials),
     so the quick model may run on a different provider than the chat — an
     OpenRouter fast model while the chat itself stays where it is. Resolution
     is the /llm one: an explicit loadout, else an implicit per-provider model.
     No kollabor.llm.fast_model fallback: that key holds a bare model id for
     compaction and dreaming, which is not a loadout name.
     """
+    from kollabor_ai.jobs import get_jobs
+
     if config is None:
         return None
-    value = config.get(RESPONDER_KEY, "")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return None
+    jobs = get_jobs(config)
+    return jobs["voice"].use or jobs["default"].use or None
 
 
 def running_turn(events: Iterable[dict]) -> list[dict]:

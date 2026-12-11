@@ -39,6 +39,14 @@ test("the workflow inventory maps every parallel browser suite and names live li
   assert.ok(inventory.limitations.some((item) => /third-party accounts/i.test(item)));
 });
 
+test("the Records browser proof appears in the workflow inventory", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  assert.ok(
+    inventory.workflows.some((workflow) => workflow.suites?.includes("trajectory-records")),
+    "Records pagination and refresh must appear in the workflow inventory",
+  );
+});
+
 test("every static control candidate has an explicit inventory disposition", async () => {
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
   const audit = inventory.staticControlCandidates;
@@ -48,6 +56,18 @@ test("every static control candidate has an explicit inventory disposition", asy
     ({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`,
   );
   assert.deepEqual(audit.candidates, discovered, "every source candidate must have a checked inventory disposition; run npm run inventory:workflow in packages/kollabor-webui/frontend and review the diff");
+});
+
+test("plugin install CSS warning candidates have explicit inventory dispositions", async () => {
+  const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
+  const files = new Set(["src/plugins/install.tsx", "src/plugins/install-css-warning.test.tsx"]);
+  const discovered = (await inventoryControls(frontendRoot)).candidates
+    .filter(({ file }) => files.has(file))
+    .map(({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`);
+  const inventoried = inventory.staticControlCandidates.candidates
+    .filter((candidate) => [...files].some((file) => candidate.startsWith(`${file}:`)));
+
+  assert.deepEqual(inventoried, discovered, "the plugin CSS warning files need explicit control inventory dispositions");
 });
 
 test("the issue 1680 regression fixture has explicit inventory dispositions", async () => {

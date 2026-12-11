@@ -225,8 +225,9 @@ class GoalService:
         attachment_request_id: Optional[str] = None,
         task_ids: Optional[List[str]] = None,
         scope_snapshot: Optional[Dict[str, Any]] = None,
-        auto_turn_limit: int = 40,
-        auto_time_limit_s: int = 7200,
+        auto_turn_limit: int = 0,
+        auto_time_limit_s: int = 0,
+        goal_profile_name: Optional[str] = None,
     ) -> GoalRecord:
         if not objective or not objective.strip():
             raise GoalError("objective is empty")
@@ -248,6 +249,7 @@ class GoalService:
                 scope_snapshot=scope_snapshot,
                 auto_turn_limit=auto_turn_limit,
                 auto_time_limit_s=auto_time_limit_s,
+                goal_profile_name=goal_profile_name,
             )
         except GoalAttachmentRequestNotFound as exc:
             raise GoalError("attachment request not found in this conversation") from exc
@@ -318,6 +320,7 @@ class GoalService:
             )
         if (
             auto_time_limit_s is None
+            and record.auto_time_limit_s
             and record.time_used_seconds >= record.auto_time_limit_s
         ):
             raise GoalError(
@@ -343,14 +346,18 @@ class GoalService:
                 )
             updates["token_budget"] = token_budget
         if auto_turn_limit is not None:
-            if auto_turn_limit <= record.turn_count:
+            if auto_turn_limit < 0:
+                raise GoalError("turn limit must be 0 (no limit) or positive")
+            if auto_turn_limit and auto_turn_limit <= record.turn_count:
                 raise GoalError(
                     f"turn limit {auto_turn_limit} must exceed turns "
                     f"already used ({record.turn_count})"
                 )
             updates["auto_turn_limit"] = auto_turn_limit
         if auto_time_limit_s is not None:
-            if auto_time_limit_s <= record.time_used_seconds:
+            if auto_time_limit_s < 0:
+                raise GoalError("time limit must be 0 (no limit) or positive")
+            if auto_time_limit_s and auto_time_limit_s <= record.time_used_seconds:
                 raise GoalError(
                     f"time limit {auto_time_limit_s}s must exceed active time "
                     f"already used ({record.time_used_seconds:g}s); choose a "
@@ -533,9 +540,9 @@ class GoalService:
 
     def _bound_stop(self, record: GoalRecord) -> Optional[str]:
         reason = None
-        if record.turn_count >= record.auto_turn_limit:
+        if record.auto_turn_limit and record.turn_count >= record.auto_turn_limit:
             reason = f"auto_turn_limit ({record.auto_turn_limit} turns)"
-        elif record.time_used_seconds >= record.auto_time_limit_s:
+        elif record.auto_time_limit_s and record.time_used_seconds >= record.auto_time_limit_s:
             reason = f"auto_time_limit ({record.auto_time_limit_s}s active time)"
         if reason:
             self._t(
@@ -927,6 +934,15 @@ class GoalService:
             pending_completion=None,
         )
 
+    def reject_pending_completion(self, goal_id: str, reasons: list[str], model: Optional[str] = None) -> None:
+        record = self.store.get(goal_id)
+        if record.status != "active" or not record.pending_completion:
+            return
+        details = {"verdict": "not_met", "model": model, "reasons": reasons}
+        self._t(goal_id, record.record_version, "review_rejected", actor="system",
+                daemon_id=self.daemon_id, reason="reviewer: not met: " + "; ".join(reasons),
+                event_evidence_refs=[details], pending_completion=None)
+
     def discard_pending_completion(self, goal_id: str) -> None:
         record = self.store.get(goal_id)
         if record.pending_completion:
@@ -1055,8 +1071,8 @@ class GoalService:
         lines = [
             "[goal context]",
             f"objective: {record.objective}",
-            f"status: {record.status} | turn {record.turn_count}/"
-            f"{record.auto_turn_limit} | tokens {budget}",
+            f"status: {record.status} | turn {record.turn_count}"
+            f"{f'/{record.auto_turn_limit}' if record.auto_turn_limit else ''} | tokens {budget}",
         ]
         if blocker:
             lines.append(blocker)
@@ -1090,6 +1106,10 @@ class GoalService:
         if record.last_reason:
             tag = "held for batch settle" if record.pending_completion else "note"
             lines.append(f"last goal_report outcome ({tag}): {record.last_reason[:200]}")
+        reviews = self.store.events(record.goal_id, limit=1, kind="review_rejected")
+        if reviews and reviews[0].evidence_refs:
+            reasons = reviews[0].evidence_refs[0].get("reasons", [])
+            lines.append("reviewer: not met: " + "; ".join(reasons))
         # early warning (10.2): nudge before limits bite, not at the stop
         warn = []
         if record.auto_turn_limit:

@@ -303,7 +303,7 @@ def _download_with_progress(response, out, digest) -> None:
         print("", file=sys.stderr, flush=True)  # end the progress line
 
 
-def _upgrade_binary(binary: Path) -> AutoUpdateResult:
+def _upgrade_binary(binary: Path, latest_version: str | None = None) -> AutoUpdateResult:
     """Swap the running kollab binary for this machine's build of _release_to_install().
 
     The download must match the release's SHA-256 and start as the new version
@@ -323,6 +323,16 @@ def _upgrade_binary(binary: Path) -> AutoUpdateResult:
         release = _release_to_install()
         latest = release_version(str(release["tag_name"]))
         if not is_newer_version(current, latest):
+            if latest_version and is_newer_version(current, latest_version):
+                return AutoUpdateResult(
+                    False,
+                    (
+                        f"Kollab v{latest_version} is available, but v{current} remains installed. "
+                        "The binary updater found no newer release to install."
+                    ),
+                    "binary",
+                    changed=False,
+                )
             return AutoUpdateResult(True, f"Kollab is already up to date (v{current}).", "binary", changed=False)
         asset = f"kollab-{name}"
         urls = {item["name"]: item["browser_download_url"] for item in release.get("assets", [])}
@@ -438,11 +448,25 @@ def run_auto_update(
         )
     binary = running_binary()
     if binary is not None:
+        if latest_version is not None:
+            return _upgrade_binary(binary, latest_version)
         return _upgrade_binary(binary)
 
     root = (repo_root or _current_source_root()).resolve()
     if _looks_like_source_checkout(root):
         source = run_source_update(repo_root=root)
+        if latest_version and source.success and not source.changed:
+            current = _installed_version()
+            if is_newer_version(current, latest_version):
+                return AutoUpdateResult(
+                    False,
+                    (
+                        f"Kollab v{latest_version} is available, but v{current} remains installed. "
+                        "The source checkout did not advance to the newer release."
+                    ),
+                    "source",
+                    changed=False,
+                )
         return AutoUpdateResult(source.success, source.message, "source", source.changed)
 
     method = _install_method()

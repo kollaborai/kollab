@@ -237,9 +237,9 @@ Run `kollab --help` for the complete list including plugin-registered flags.
 
 - [Configuration Guide](configuration.md) - Profiles, config files, directories
 - [Providers Guide](providers.md) - All supported providers and their setup
-- [Models and Loadouts](features/loadouts.md) - Browse models and save parameter presets
+- [Providers and Profiles](features/providers.md) - Add connections and choose model Profiles
 - [Reasoning Effort](features/reasoning-effort.md) - Set provider-aware thinking effort
 - [Agent and Hub Guide](features/agents.md) - Bundles, identities, skills, and org roles
-- `/llm` command - Browse and switch model loadouts (provider + model + params)
+- `/providers`, `/profiles`, and `/setup` commands - Manage provider connections and Profiles
 - `/permissions` command - Configure tool approval modes
 - `/save` command - Export conversations

@@ -11,7 +11,7 @@ export function segmentedItem(active: boolean, className?: string) {
   return cn(
     "inline-flex h-auto min-h-7 items-center justify-center rounded-md px-2.5 py-1 text-xs whitespace-nowrap text-muted-foreground shadow-none transition-colors outline-none",
     "hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-    active && "bg-background font-medium text-foreground shadow-sm hover:bg-background dark:bg-white/[0.12] dark:shadow-none dark:hover:bg-white/[0.12]",
+    active && "bg-background font-medium text-foreground shadow-sm hover:bg-background dark:bg-foreground/[0.12] dark:shadow-none dark:hover:bg-foreground/[0.12]",
     className,
   );
 }
@@ -20,5 +20,5 @@ export function segmentedItem(active: boolean, className?: string) {
 export const segmentedTab = cn(
   segmentedItem(false),
   "flex-none font-normal data-[state=active]:bg-background data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-sm",
-  "dark:data-[state=active]:bg-white/[0.12] dark:data-[state=active]:shadow-none",
+  "dark:data-[state=active]:bg-foreground/[0.12] dark:data-[state=active]:shadow-none",
 );

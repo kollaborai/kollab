@@ -171,9 +171,129 @@ const join = (...parts: Uint8Array[]) => {
 const hex = (bytes: Uint8Array) => sodium.to_hex(bytes);
 const randomId = () => hex(sodium.randombytes_buf(16));
 // The phone terminal's output poll (terminal-http-socket.ts), as the code routes address it.
-const TERMINAL_POLL = /\/code\/terminal\/links\/[^/?]+\/poll(?:\?|$)/;
+const TERMINAL_POLL = /(?:\/code)?\/terminal\/links\/[^/?]+\/poll(?:\?|$)/;
 const base64 = (bytes: Uint8Array) =>
   sodium.to_base64(bytes, sodium.base64_variants.ORIGINAL);
+
+class PhoneMuxWebSocket extends EventTarget {
+  static readonly CONNECTING = WebSocket.CONNECTING;
+  static readonly OPEN = WebSocket.OPEN;
+  static readonly CLOSING = WebSocket.CLOSING;
+  static readonly CLOSED = WebSocket.CLOSED;
+  readonly CONNECTING = WebSocket.CONNECTING;
+  readonly OPEN = WebSocket.OPEN;
+  readonly CLOSING = WebSocket.CLOSING;
+  readonly CLOSED = WebSocket.CLOSED;
+  readyState: number = WebSocket.CONNECTING;
+  bufferedAmount = 0;
+  extensions = "";
+  protocol = "";
+  binaryType: BinaryType = "blob";
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  private readonly id = randomId();
+  private closed = false;
+  private receiveController: AbortController | null = null;
+  private remoteCloseSent = false;
+  private opening: Promise<void>;
+  private sending: Promise<void> = Promise.resolve();
+  private readonly transport: PhoneTransport;
+
+  constructor(transport: PhoneTransport, url: string) {
+    super();
+    this.transport = transport;
+    const parsed = new URL(url, location.href);
+    const path = parsed.pathname.replace(/^\/engine(?=\/)/, "") + parsed.search;
+    this.opening = transport.phoneMuxPacket({ op: "WS_OPEN", id: this.id, path }).then(() => {
+      if (this.closed) return;
+      this.readyState = WebSocket.OPEN;
+      const event = new Event("open");
+      this.onopen?.(event);
+      this.dispatchEvent(event);
+    }).catch(() => {
+      if (!this.closed) this.fail();
+    });
+  }
+
+  send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+    if (this.readyState !== WebSocket.OPEN) throw new DOMException("WebSocket is not open", "InvalidStateError");
+    const raw = typeof data === "string" ? data : data instanceof Blob
+      ? ""
+      : data instanceof ArrayBuffer || ArrayBuffer.isView(data)
+        ? ""
+        : String(data);
+    try {
+      if ((JSON.parse(raw) as { type?: unknown }).type === "auth") return;
+    } catch { /* The engine validates non-JSON input. */ }
+    this.sending = this.sending.then(async () => {
+      await this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id, data: raw });
+      if (!this.closed) void this.receive();
+    }).catch(() => {
+      if (!this.closed) this.fail();
+    });
+  }
+
+  close(code = 1000, _reason = ""): void {
+    if (this.readyState >= WebSocket.CLOSING) return;
+    this.readyState = WebSocket.CLOSING;
+    this.receiveController?.abort();
+    void this.opening.then(() => this.sending).catch(() => undefined)
+      .then(() => this.closeRemote()).finally(() => this.finish(code));
+  }
+
+  private async receive(): Promise<void> {
+    if (this.receiveController) return;
+    const controller = new AbortController();
+    this.receiveController = controller;
+    while (!this.closed && this.readyState === WebSocket.OPEN) {
+      try {
+        const result = await this.transport.phoneMuxPacket({ op: "WS_MSG", id: this.id }, controller.signal, "stream", 270000);
+        if (result.event === "waiting") continue;
+        if (result.event === "close") {
+          void this.closeRemote();
+          this.finish(Number.isSafeInteger(result.code) ? result.code : 1000);
+          return;
+        }
+        if (result.event === "message") {
+          const event = new MessageEvent("message", { data: result.data });
+          this.onmessage?.(event);
+          this.dispatchEvent(event);
+        }
+      } catch {
+        if (!this.closed) this.fail();
+        return;
+      }
+    }
+    if (this.receiveController === controller) this.receiveController = null;
+  }
+
+  private fail(): void {
+    if (this.closed) return;
+    void this.closeRemote();
+    this.onerror?.(new Event("error"));
+    this.dispatchEvent(new Event("error"));
+    this.finish(1006);
+  }
+
+  private finish(code: number): void {
+    if (this.closed) return;
+    void this.closeRemote();
+    this.closed = true;
+    this.receiveController?.abort();
+    this.readyState = WebSocket.CLOSED;
+    const event = new CloseEvent("close", { code });
+    this.onclose?.(event);
+    this.dispatchEvent(event);
+  }
+
+  private closeRemote(): Promise<Json> {
+    if (this.remoteCloseSent) return Promise.resolve({ closed: true });
+    this.remoteCloseSent = true;
+    return this.transport.phoneMuxPacket({ op: "WS_CLOSE", id: this.id }).catch(() => ({ closed: false }));
+  }
+}
 const unbase64 = (value: string) =>
   sodium.from_base64(value, sodium.base64_variants.ORIGINAL);
 const sha256 = async (bytes: Uint8Array) =>
@@ -937,7 +1057,8 @@ export class PhoneTransport {
 
   private syncPhoneWsFlag(enabled: boolean): void {
     if (!this.wsShimInstalled || typeof window === "undefined") return;
-    (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ = enabled;
+    // The legacy stream fallback can open the terminal before the PQ mux is ready.
+    (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ = enabled || this.wsShimInstalled;
   }
 
   /** Queue fixed event codes and allowlisted transport metadata; never raw errors. */
@@ -1261,7 +1382,34 @@ export class PhoneTransport {
       : new Uint8Array(await crypto.subtle.sign("Ed25519", signer, new Uint8Array(message)));
   }
 
+  private relayOrigin() {
+    if (location.origin !== "tauri://localhost" && location.origin !== "http://tauri.localhost")
+      return location.origin;
+
+    let directory: string | null = null;
+    try {
+      directory = localStorage.getItem("kollab.phone.directory");
+    } catch {
+      // Treat unavailable storage like an invalid or missing invite.
+    }
+    let url: URL | null = null;
+    try {
+      if (directory) url = new URL(directory);
+    } catch {
+      // The checks below return one clear message for every invalid directory.
+    }
+    if (
+      !directory || !url || url.protocol !== "https:" ||
+      url.pathname !== "/relay/v1/phone/" || url.search !== "" || url.hash !== "" ||
+      url.username !== "" || url.password !== "" ||
+      directory !== url.origin + "/relay/v1/phone/"
+    )
+      throw new Error("PhoneLink needs a valid saved relay directory. Scan the invite again.");
+    return url.origin;
+  }
+
   private async open() {
+    const relayOrigin = this.relayOrigin();
     await sodium.ready;
     if (!this.hostBox) await this.loadKeys();
     if (this.closed) throw lost();
@@ -1271,16 +1419,17 @@ export class PhoneTransport {
     this.clearHostMissingTimer();
     this.hostMissingSince = 0;
     this.onState("connecting", this.pairingCode);
-    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+    const relay = new URL(relayOrigin);
+    const scheme = relay.protocol === "https:" ? "wss:" : "ws:";
     if (
-      location.protocol !== "https:" &&
-      !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+      relay.protocol !== "https:" &&
+      !["localhost", "127.0.0.1", "[::1]"].includes(relay.hostname)
     )
       throw new Error("PhoneLink needs a secure HTTPS connection.");
     // The native protocol name contains '/', which browsers forbid in a
     // Sec-WebSocket-Protocol token. Validate it in the signed challenge instead.
     const socket = new WebSocket(
-      `${scheme}//${location.host}/relay/v1/phone/ws`,
+      `${scheme}//${relay.host}/relay/v1/phone/ws`,
     );
     this.socket = socket;
     await new Promise<void>((resolve, reject) => {
@@ -1300,14 +1449,14 @@ export class PhoneTransport {
           if (frame.type === "challenge") {
             if (
               frame.protocol !== PROTOCOL ||
-              frame.origin !== location.origin ||
+              frame.origin !== relayOrigin ||
               !KEY.test(frame.nonce)
             )
               throw lost();
             const key = this.key;
             const message = [
               PROTOCOL,
-              location.origin,
+              relayOrigin,
               frame.nonce,
               key,
               this.identity.room,
@@ -2116,6 +2265,10 @@ export class PhoneTransport {
     return (await this.packet(data, signal, "call", timeout)) as CallResult;
   }
 
+  phoneMuxPacket(data: Json, signal?: AbortSignal, lane: RequestLane = "stream", timeout = 30000): Promise<Json> {
+    return this.packet(data, signal, lane, timeout);
+  }
+
   private async fetchMux(path: string, init: RequestInit): Promise<Response> {
     const signal = init.signal ?? undefined;
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
@@ -2499,51 +2652,30 @@ export class PhoneTransport {
       }
       return originalFetch(request);
     };
-    window.fetch = replacementFetch;
-
-    const NativeWebSocket = typeof window.WebSocket === "function" ? window.WebSocket : null;
-    const transport = this;
-    let replacementWs: typeof WebSocket | null = null;
-    if (NativeWebSocket) {
-      const ShimmedWebSocket = function PhoneLinkWebSocket(
-        this: unknown,
-        inputUrl: string | URL,
-        protocols?: string | string[],
-      ) {
-        const resolved = new URL(String(inputUrl), location.href);
-        const sameHost =
-          resolved.host === location.host &&
-          (resolved.protocol === "ws:" ||
-            resolved.protocol === "wss:" ||
-            resolved.protocol === "http:" ||
-            resolved.protocol === "https:");
-        if (sameHost && /^\/engine\/sessions\/[^/]+\/code\/terminal$/.test(resolved.pathname)) {
-          return transport.openWebSocket(
-            resolved.toString(),
-            resolved.pathname.slice(7) + resolved.search,
-          );
+    const NativeWebSocket = window.WebSocket;
+    const replacementWebSocket = Object.assign(new Proxy(NativeWebSocket, {
+      construct: (target, args, newTarget) => {
+        const url = String(args[0]);
+        const parsed = new URL(url, location.href);
+        const sameHost = parsed.host === location.host &&
+          (parsed.protocol === location.protocol ||
+            (parsed.protocol === "wss:" && location.protocol === "https:") ||
+            (parsed.protocol === "ws:" && location.protocol === "http:"));
+        if (sameHost && /^\/engine\/sessions\/[^/]+\/code\/terminal$/.test(parsed.pathname)) {
+          return this.mux
+            ? this.openWebSocket(parsed.toString(), parsed.pathname.slice(7) + parsed.search)
+            : new PhoneMuxWebSocket(this, url);
         }
-        return protocols === undefined
-          ? new NativeWebSocket(inputUrl)
-          : new NativeWebSocket(inputUrl, protocols);
-      } as unknown as typeof WebSocket;
-      Object.assign(ShimmedWebSocket, {
-        CONNECTING: 0,
-        OPEN: 1,
-        CLOSING: 2,
-        CLOSED: 3,
-      });
-      replacementWs = ShimmedWebSocket;
-      window.WebSocket = replacementWs;
-      this.wsShimInstalled = true;
-      this.syncPhoneWsFlag(this.mux);
-    }
-
+        return Reflect.construct(target, args, newTarget);
+      },
+    }), { phoneMux: true });
+    window.fetch = replacementFetch;
+    window.WebSocket = replacementWebSocket;
+    this.wsShimInstalled = true;
+    this.syncPhoneWsFlag(true);
     return () => {
       if (window.fetch === replacementFetch) window.fetch = originalFetch;
-      if (replacementWs && window.WebSocket === replacementWs && NativeWebSocket) {
-        window.WebSocket = NativeWebSocket;
-      }
+      if (window.WebSocket === replacementWebSocket) window.WebSocket = NativeWebSocket;
       if (this.wsShimInstalled) {
         this.wsShimInstalled = false;
         delete (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__;

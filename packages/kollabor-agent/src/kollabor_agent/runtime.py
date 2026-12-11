@@ -16,6 +16,7 @@ Field groups:
   vault        persistent memory reference (stream, working, crystallized)
 """
 
+import json
 import logging
 import os
 import sys
@@ -104,6 +105,18 @@ class LaunchStrategy(Enum):
 
 
 def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
+    """The bundle's tool scope, narrowed to a plugin run's own tool list."""
+    scope = _bundle_tool_scope(agent)
+    raw = os.environ.get("KOLLAB_PLUGIN_RUN_TOOLS")
+    if raw is None:
+        return scope
+    limit = json.loads(raw)
+    if "*" in limit:
+        return scope
+    return limit if scope is None else [name for name in scope if name in limit]
+
+
+def _bundle_tool_scope(agent: Any) -> Optional[List[str]]:
     """Return the active agent's bundle tool scope, if one is defined.
 
     Returns None (all tools allowed) when:

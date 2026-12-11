@@ -110,9 +110,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         chunk({"role": "assistant", "content": ""})
-        for start in range(0, len(content), 8):
-            chunk({"content": content[start:start + 8]})
-            time.sleep(0.015)
+        # Deliver the deterministic response in one chunk so partially streamed
+        # tool markup does not flash on screen during the recording.
+        chunk({"content": content})
         chunk({}, "stop", response["usage"])
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()

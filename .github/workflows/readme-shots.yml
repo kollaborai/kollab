@@ -95,6 +95,9 @@ jobs:
         working-directory: packages/kollabor-webui/frontend
         run: npm ci
 
+      - name: Install video encoder
+        run: brew install ffmpeg tesseract
+
       - name: Capture
         env:
           KOLLAB_NO_KEYRING: "1"

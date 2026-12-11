@@ -42,12 +42,24 @@ from typing import Any, Mapping, Optional, Protocol, runtime_checkable
 logger = logging.getLogger(__name__)
 
 # Modules that may export PANELS, in the order list_panels() loads them.
-PANEL_MODULES: tuple[str, ...] = ("config", "llm", "model", "setup", "connect", "apps", "voice")
+PANEL_MODULES: tuple[str, ...] = (
+    "config",
+    "llm",
+    "model",
+    "setup",
+    "providers",
+    "profiles",
+    "connect",
+    "apps",
+    "voice",
+)
 
 # Slash command (canonical name, no "/") -> the panel it opens in the web UI.
 COMMAND_PANELS: dict[str, str] = {
     "config": "config",
-    "llm": "llm",
+    "llm": "profiles",
+    "profiles": "profiles",
+    "providers": "providers",
     "model": "model",
     "setup": "setup",
     "connect": "connect",
@@ -59,7 +71,9 @@ COMMAND_PANELS: dict[str, str] = {
 # runs where no terminal exists ("/config opens in Settings → Configuration").
 PANEL_LOCATIONS: dict[str, str] = {
     "config": "Settings → Configuration",
-    "llm": "Settings → Loadouts",
+    "llm": "Settings → Providers",
+    "profiles": "Settings → Providers",
+    "providers": "Settings → Providers",
     "model": "Settings → Model",
     "setup": "Settings → Setup",
     "connect": "Settings → Network",

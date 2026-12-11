@@ -506,6 +506,16 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": str(e)}
         return snapshot.to_dict()
 
+    async def _disconnect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name", "")
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "server name is required"}
+        try:
+            snapshot = await state_service.disconnect_mcp_server(name.strip())
+        except ValueError as e:
+            return {"error": str(e)}
+        return snapshot.to_dict()
+
     async def _test_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
         if not isinstance(name, str) or not name.strip():
@@ -989,6 +999,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         # Phase 4.5 step 7: MCP writes (file-only, no hot-reload)
         "state.enable_mcp_server": _enable_mcp_server,
         "state.disable_mcp_server": _disable_mcp_server,
+        "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.test_mcp_server": _test_mcp_server,
         "state.get_mcp_tools": _get_mcp_tools,
         "state.reload_mcp_servers": _reload_mcp_servers,

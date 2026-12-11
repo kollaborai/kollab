@@ -1788,6 +1788,11 @@ class AgentManager:
         """
         import json
 
+        # Agent names are directory names and must stay within the local tier.
+        if not name or name in {".", ".."} or "/" in name or "\\" in name:
+            logger.warning("Invalid agent name: %s", name)
+            return None
+
         # Check if agent already exists
         if name in self._agents:
             logger.warning(f"Agent already exists: {name}")
@@ -1795,7 +1800,12 @@ class AgentManager:
 
         # Create in .kollab/agents/ directory (creates local dir if needed)
         local_path = get_local_agents_path(self.project_path)
-        agent_dir = local_path / name
+        agent_dir = (local_path / name).resolve()
+        try:
+            agent_dir.relative_to(local_path.resolve())
+        except ValueError:
+            logger.warning("Agent directory escapes local agents directory: %s", name)
+            return None
 
         if agent_dir.exists():
             logger.warning(f"Agent directory already exists: {agent_dir}")
