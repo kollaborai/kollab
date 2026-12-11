@@ -74,7 +74,7 @@ class _VisibleStringVisitor(ast.NodeVisitor):
 
 def test_python_has_no_user_visible_loadout_text() -> None:
     hits: list[str] = []
-    paths = [ROOT / "kollabor", ROOT / "plugins", ROOT / "packages/kollabor-tui/src"]
+    paths = [ROOT / "kollabor", ROOT / "plugins", *sorted((ROOT / "packages").glob("*/src"))]
     for directory in paths:
         for path in sorted(directory.rglob("*.py")):
             source = path.read_text(encoding="utf-8")

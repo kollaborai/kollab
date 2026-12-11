@@ -64,4 +64,17 @@ describe("issue #2349 user-facing copy", () => {
     }
     expect(hits).toEqual([]);
   }, 30_000);
+
+  it("flags visible text and lets internal names through", () => {
+    const sample = [
+      "const a = <p>Saved loadouts</p>;",
+      'const b = "/loadouts";',
+      "const c = `New Loadout ${x}`;",
+      'const d = "loadout_name";',
+      "const e = { loadout: 1 };",
+    ].join("\n");
+    const hits: string[] = [];
+    findHits(parse(sample, { sourceType: "module", plugins: ["typescript", "jsx"] }), "sample.tsx", hits);
+    expect(hits).toEqual(["sample.tsx:1: Saved loadouts", "sample.tsx:3: New Loadout "]);
+  });
 });
