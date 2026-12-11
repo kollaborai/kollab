@@ -12,7 +12,7 @@ import {
 } from "react";
 import type { AvatarSpec, EngineApi } from "@/api";
 import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
-import { GEM_PAD } from "@/components/gems/gem-engine";
+import { GEM_PAD } from "@/components/gems/gem-specs";
 import { useGemAppearance, useGemLook, useLookKey } from "@/components/gems/gem-appearance";
 import { projectMascotHostSelection } from "@/components/mascots/catalog-projection";
 import { mountMascotHost } from "@/components/mascots/host";
