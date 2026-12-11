@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Networks Learn walkthrough and captions now reflect the current settings navigation (#2305)
 
 ### Fixed
+- Invalid configuration versions are reported as recoverable config errors instead of crashing config loading (#2586).
 - Long member names and roles wrap in the team launch reporting tree on narrow screens (#2581).
 - Reloading an empty config now clears previously loaded settings (#2570).
 - Project sweeps recheck workspace provenance before purging quarantined state (#2563).
