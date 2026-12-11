@@ -239,6 +239,8 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
     setError("");
     try {
       const result = await api.testProfile(selected.name);
+      // The check can change a harness's sign-in status, so the rows read it again.
+      setProfiles((await api.listProfiles()).profiles.filter((profile) => !profile.is_builtin));
       if (result.success) {
         setNotice(result.message || "Connection checked.");
         setChoices(listOf((await api.listModelChoices("", true))?.choices));
@@ -253,12 +255,13 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
     const subtitle = isHarness(profile) ? profile.acp_command?.[0] ?? profile.acp_adapter ?? "ACP" : kind;
+    const signIn = { signed_in: "Signed In", not_signed_in: "Not Signed In" }[profile.sign_in_status ?? ""] ?? "";
     return (
       <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
-        <span className="flex w-full min-w-0 items-center gap-2"><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
+        <span className="flex w-full min-w-0 items-center gap-2"><span className="truncate text-sm font-semibold">{profile.name}</span>{signIn ? <span className="text-muted-foreground ml-auto shrink-0 text-xs">{signIn}</span> : null}<ArrowRight2Filled aria-hidden="true" className={`${signIn ? "" : "ml-auto "}size-4 shrink-0 text-muted-foreground md:hidden`} /></span>
         <span className={`text-muted-foreground truncate text-xs ${isHarness(profile) ? "font-mono" : ""}`}>{subtitle}{count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}</span>
       </button>
     );

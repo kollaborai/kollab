@@ -302,6 +302,8 @@ export type Profile = {
   acp_adapter?: string;
   /** Names of configured ACP environment variables; values remain engine-side. */
   env_keys?: string[];
+  /** A harness's sign-in as its last Check Connection proved it; absent when unknown. */
+  sign_in_status?: "signed_in" | "not_signed_in";
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
