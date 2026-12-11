@@ -493,7 +493,8 @@ The engine keeps one counter per plugin per day in `run/usage-<date>.json` (loca
 far `run/usage.jsonl` has been read. It adds each finished agent run once (by run id) and each complete
 line a plugin appends to `run/usage.jsonl` (`{ts, model, input, output, labels}`) to the day of that
 line's own `ts`; appending works with or without an
-engine. Once the day's total reaches `max_tokens_per_day` (default 2,000,000) a new agent run is refused; the
+engine. An agent run counts uncached prompt tokens plus output: prompt tokens the provider served from
+its cache count toward neither the run's `max_tokens` nor the daily total (#2637). Once the day's total reaches `max_tokens_per_day` (default 2,000,000) a new agent run is refused; the
 count resets at 00:00 local time. Tokens a plugin spends without appending them are not
 counted; pr-chain appends one line per command stage from the transcript it already reads, and its loop
 reads `GET /plugins/pr-chain/usage` before each stage, sums today's `usage.jsonl` lines itself when no

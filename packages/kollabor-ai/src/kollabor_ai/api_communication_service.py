@@ -801,6 +801,7 @@ class APICommunicationService:
                 usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0),
                 str(getattr(self, "model", "") or ""),
                 str(self.provider_type or "") if getattr(self, "_profile", None) else "",
+                cached=usage.get("cache_read_tokens") or 0,
             )
 
     async def _call_llm(

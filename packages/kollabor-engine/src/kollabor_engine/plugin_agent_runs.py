@@ -185,7 +185,8 @@ def _cost(row: dict) -> float | None:
     from kollabor_ai.usage_ledger import price_usage, resolve_pricing
 
     pricing = resolve_pricing(row.get("provider", ""), row["model"])
-    return price_usage(pricing, row["input"], row["output"])
+    cached = row.get("cached", 0)
+    return price_usage(pricing, row["input"] + cached, row["output"], cached)
 
 
 def get_run(context, run_id: str) -> dict:
