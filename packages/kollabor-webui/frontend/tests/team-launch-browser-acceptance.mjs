@@ -41,6 +41,14 @@ const profiles = {
     reasoning_effort: "max",
   }],
 };
+// Profiles as Settings > Providers lists them (#2339): the launch pickers offer these names.
+const loadouts = {
+  loadouts: [
+    { name: "Luna Max", provider_profile: "default", model: "gpt-6-luna", effort: "max" },
+    { name: "Luna Fast", provider_profile: "default", model: "gpt-6-luna", effort: "low" },
+  ],
+  count: 2,
+};
 const localCoder = {
   name: "local-coder",
   identity: "local-coder",
@@ -124,6 +132,7 @@ async function respond(route) {
     });
   }
   if (endpoint === "/profiles") return json(route, profiles);
+  if (endpoint === "/loadouts") return json(route, loadouts);
   if (endpoint === "/rosters") {
     return json(route, { workspace: "/learn-demo", default: "test", rosters: [], problems: [] });
   }
@@ -238,6 +247,39 @@ async function main() {
     await page.getByRole("checkbox", { name: "Include Dana", exact: true }).waitFor({ state: "visible" });
     assert.equal(await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).count(), 0);
 
+    // #2339: the Profile pickers list Profiles; a member's saved value that is not one stays selected.
+    const optionTexts = async () => (await page.getByRole("option").allInnerTexts()).map((text) => text.trim());
+    const teamProfile = page.locator("#team-launch-profile");
+    const carolProfile = page.getByRole("combobox", { name: "Profile for Carol", exact: true });
+    for (const width of [1280, 820, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+          true,
+          `no horizontal overflow at ${width}px ${theme}`,
+        );
+        await teamProfile.click();
+        await page.getByRole("listbox").waitFor({ state: "visible" });
+        assert.deepEqual(await optionTexts(), ["Use each member's profile", "Luna Max", "Luna Fast"]);
+        await page.screenshot({ path: path.join(proofOutput, `team-profile-2339-${width}-${theme}.png`) });
+        await page.keyboard.press("Escape");
+        await page.getByRole("listbox").waitFor({ state: "hidden" });
+        await carolProfile.scrollIntoViewIfNeeded();
+        await carolProfile.click();
+        await page.getByRole("listbox").waitFor({ state: "visible" });
+        assert.deepEqual(await optionTexts(), ["default · Saved", "Luna Max", "Luna Fast"]);
+        await page.screenshot({ path: path.join(proofOutput, `member-profile-2339-${width}-${theme}.png`) });
+        await page.keyboard.press("Escape");
+        await page.getByRole("listbox").waitFor({ state: "hidden" });
+      }
+    }
+    assert.equal(await carolProfile.innerText(), "default · Saved");
+    await carolProfile.click();
+    await page.getByRole("option", { name: "Luna Fast", exact: true }).click();
+    assert.equal(await carolProfile.innerText(), "Luna Fast");
+
     const mission = "Ship the team-launch browser smoke";
     await page.getByLabel("Mission", { exact: true }).fill(mission);
     const launchResponsePromise = page.waitForResponse((response) => {
@@ -251,10 +293,10 @@ async function main() {
     const payload = launchResponse.request().postDataJSON();
     assert.deepEqual(payload, {
       workspace: "/other-demo",
-      profile: "default",
       members: ["alice", "carol", "dana"],
       lead: "alice",
       mission,
+      member_profiles: { carol: "Luna Fast" },
     });
     await page.getByRole("status").waitFor({ state: "visible" });
     assert.deepEqual(pageErrors, [], "browser reported runtime errors");
