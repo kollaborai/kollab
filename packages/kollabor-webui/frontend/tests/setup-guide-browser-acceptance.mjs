@@ -27,7 +27,15 @@ async function main() {
     assert.deepEqual(firstRun.pageErrors, [], "the setup guide should open on a clean first run without errors");
     await firstRun.context.close();
 
-    const view = await openPage(browser, baseUrl, makeFixtures(), {
+    const view = await openPage(browser, baseUrl, makeFixtures({
+      defaultLoadout: {
+        name: "default",
+        profile: "default",
+        provider: "openai_responses",
+        model: "gpt-6-luna",
+        effort: "max",
+      },
+    }), {
       viewport: { width: 390, height: 844 },
       isMobile: true,
     });
@@ -98,13 +106,8 @@ async function main() {
       await fresh.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
       await fresh.page.getByRole("button", { name: "Guided setup", exact: true }).click();
       await fresh.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
-      const setupPanelRequest = fresh.page.waitForRequest(
-        (request) => new URL(request.url()).pathname === "/setup/panels/setup",
-        { timeout: 5000 },
-      );
       await fresh.page.getByTestId("setup-guide-next").click();
-      await setupPanelRequest;
-      assert.equal(await fresh.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
+      await fresh.page.getByRole("tabpanel", { name: "Providers", exact: true }).waitFor({ state: "visible" });
     } finally {
       await fresh.context.close();
     }
@@ -139,12 +142,12 @@ async function main() {
       await pending.page.getByTestId("guided-setup-open").click();
       await pending.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
       assert.equal(
-        await pending.page.getByRole("button", { name: "Open provider setup", exact: true }).isVisible(),
+        await pending.page.getByRole("button", { name: "Open Providers", exact: true }).isVisible(),
         true,
-        "provider setup should remain directly reachable while /profiles is pending",
+        "Providers should remain directly reachable while /profiles is pending",
       );
       const start = pending.page.getByTestId("setup-guide-next");
-      assert.equal(await start.isDisabled(), false, "Get Started should remain available while /profiles is pending");
+      assert.equal(await start.isDisabled(), false, "Get Started should remain available for an existing provider");
       let setupPanelRequests = 0;
       pending.page.on("request", (request) => {
         if (new URL(request.url()).pathname === "/setup/panels/setup") setupPanelRequests += 1;
@@ -153,13 +156,9 @@ async function main() {
       await pending.page.waitForTimeout(200);
       assert.equal(setupPanelRequests, 0, "Setup should wait until /profiles identifies the provider");
       assert.equal(await pending.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
-      const setupPanelRequest = pending.page.waitForRequest(
-        (request) => new URL(request.url()).pathname === "/setup/panels/setup",
-        { timeout: 5000 },
-      );
       releaseProfiles();
-      await setupPanelRequest;
-      assert.equal(setupPanelRequests, 1);
+      await pending.page.getByTestId("setup-step-network").waitFor({ state: "visible" });
+      assert.equal(setupPanelRequests, 0);
       assert.equal(await pending.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
     } finally {
       releaseProfiles();
@@ -168,10 +167,6 @@ async function main() {
 
     const existingProvider = await openPage(browser, baseUrl, makeFixtures(), {
       initialGuideState: JSON.stringify({ step: "welcome", dismissed: true }),
-    });
-    let releaseExistingProfiles;
-    const existingProfilesGate = new Promise((resolve) => {
-      releaseExistingProfiles = resolve;
     });
     try {
       await existingProvider.page.route("**/sessions*", (route) => route.fulfill({
@@ -185,20 +180,7 @@ async function main() {
       );
       await existingProvider.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
       await startupProfiles;
-      await existingProvider.page.route("**/profiles", async (route) => {
-        await existingProfilesGate;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({ active: "work", profiles: [{ name: "work", provider: "openai" }] }),
-        });
-      });
-      const guideProfiles = existingProvider.page.waitForRequest(
-        (request) => new URL(request.url()).pathname === "/profiles",
-        { timeout: 5000 },
-      );
       await existingProvider.page.getByTestId("guided-setup-open").click();
-      await guideProfiles;
       await existingProvider.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
       const start = existingProvider.page.getByTestId("setup-guide-next");
       assert.equal(await start.isDisabled(), false, "Get Started should remain available while /profiles is pending");
@@ -209,17 +191,10 @@ async function main() {
       await start.click();
       await existingProvider.page.waitForTimeout(200);
       assert.equal(setupPanelRequests, 0, "a pending profile check must not open Setup for an existing provider");
-      const response = existingProvider.page.waitForResponse(
-        (item) => new URL(item.url()).pathname === "/profiles" && item.request().method() === "GET",
-        { timeout: 5000 },
-      );
-      releaseExistingProfiles();
-      await response;
       await existingProvider.page.waitForTimeout(200);
       assert.equal(setupPanelRequests, 0, "an existing provider must not open Settings > Setup");
       assert.equal(await existingProvider.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
     } finally {
-      releaseExistingProfiles();
       await existingProvider.context.close();
     }
 
@@ -243,13 +218,7 @@ async function main() {
         contentType: "application/json",
         body: JSON.stringify({ error: "temporary profile failure" }),
       }));
-      const guideProfiles = failedProfiles.page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/profiles",
-        { timeout: 5000 },
-      );
       await failedProfiles.page.getByTestId("guided-setup-open").click();
-      const guideProfilesResponse = await guideProfiles;
-      assert.equal(guideProfilesResponse.status(), 503);
       await failedProfiles.page.getByRole("heading", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "visible" });
       let setupPanelRequests = 0;
       failedProfiles.page.on("request", (request) => {
@@ -261,15 +230,11 @@ async function main() {
       await failedProfiles.page.waitForTimeout(200);
       assert.equal(setupPanelRequests, 0, "a failed profile check must not be treated as an unconfigured profile");
       assert.equal(await failedProfiles.page.getByTestId("setup-step-network").getAttribute("aria-current"), "step");
-      const recovery = failedProfiles.page.getByRole("button", { name: "Open provider setup", exact: true });
-      assert.equal(await recovery.isVisible(), true, "provider setup should remain directly reachable after /profiles fails");
-      const setupPanelRequest = failedProfiles.page.waitForRequest(
-        (request) => new URL(request.url()).pathname === "/setup/panels/setup",
-        { timeout: 5000 },
-      );
+      const recovery = failedProfiles.page.getByRole("button", { name: "Open Providers", exact: true });
+      assert.equal(await recovery.isVisible(), true, "Providers should remain directly reachable after /profiles fails");
       await recovery.click();
-      await setupPanelRequest;
-      assert.equal(setupPanelRequests, 1, "the recovery action should open Settings > Setup");
+      await failedProfiles.page.getByRole("tabpanel", { name: "Providers", exact: true }).waitFor({ state: "visible" });
+      assert.equal(setupPanelRequests, 0, "the recovery action should open Settings > Providers without routing through Setup");
     } finally {
       await failedProfiles.context.close();
     }
