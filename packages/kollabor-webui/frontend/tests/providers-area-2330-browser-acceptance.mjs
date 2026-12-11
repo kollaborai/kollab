@@ -1,12 +1,15 @@
-// Browser proof for the Providers area with three synthetic Profiles and Default job states.
+// Browser proof for Providers, Profiles, and the Add Provider flow.
 // Run from the frontend: node tests/providers-area-2330-browser-acceptance.mjs <output-folder>
 // Use CHROME_PATH or PLAYWRIGHT_CORE_PATH for a local browser installation.
-// Omit the output folder to assert the layout without writing screenshots.
+// Omit the output folder to assert the states without writing screenshots.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { createServer } from "vite";
 
 const require = createRequire(import.meta.url);
@@ -18,14 +21,51 @@ const widths = [1440, 820, 390];
 const themes = ["dark", "light"];
 const browserErrors = [];
 const externalRequests = [];
+const longProviderName = "Anthropic API — Regional Research Cluster With Extended Deployment Name";
+const longProfileName = "Sonnet High — Primary Profile for Production and Batch Inference";
+const longModelName = "claude-sonnet-5-5-regional-research-extended-context";
 const vite = await createServer({
   root: frontendRoot,
-  configFile: path.join(frontendRoot, "vite.config.ts"),
+  configFile: false,
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "@": path.join(frontendRoot, "src"),
+      "@aliimam/icons": path.join(frontendRoot, "node_modules/@aliimam/icons/dist/index.mjs"),
+    },
+  },
+  cacheDir: path.join(tmpdir(), "kollab-providers-area-2330-vite"),
+  optimizeDeps: { noDiscovery: true, include: [] },
+  base: "./",
   clearScreen: false,
   logLevel: "error",
   server: { host: "127.0.0.1", port: 0, strictPort: false },
 });
 let browser;
+
+const waitForPaint = async (page) => page.evaluate(async () => {
+  await document.fonts.ready;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+});
+const capture = async (page, name) => {
+  if (!outputDir) return;
+  await waitForPaint(page);
+  await page.screenshot({
+    path: path.join(path.resolve(outputDir), name),
+    animations: "disabled",
+    fullPage: true,
+  });
+};
+const assertNoOverflow = async (page, label) => {
+  const bounds = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  assert.ok(bounds.documentWidth <= bounds.viewportWidth + 1, `horizontal overflow in ${label} at ${bounds.viewportWidth}px`);
+};
+const setTheme = (page, theme) => page.evaluate((mode) => {
+  document.documentElement.classList.toggle("dark", mode === "dark");
+}, theme);
 
 try {
   await vite.listen();
@@ -56,13 +96,12 @@ try {
   for (const theme of themes) {
     for (const width of widths) {
       const height = width === 390 ? 844 : width === 820 ? 1000 : 900;
+      const suffix = `${theme}-${width}`;
       await page.setViewportSize({ width, height });
-      await page.goto(`${origin}/tests/providers-area-2330.fixture.html`, {
+      await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=populated`, {
         waitUntil: "domcontentloaded",
       });
-      await page.evaluate((mode) => {
-        document.documentElement.classList.toggle("dark", mode === "dark");
-      }, theme);
+      await setTheme(page, theme);
 
       const profiles = page.getByRole("region", { name: "Profiles" });
       const visibleProfileNames = profiles.locator("p:visible");
@@ -78,29 +117,95 @@ try {
         await button.waitFor({ state: "visible" });
         assert.equal(await button.count(), 1, `${state} should appear once at ${width}px`);
       }
+      await assertNoOverflow(page, "populated Providers and Profiles");
+      await capture(page, `providers-area-2330-populated-${suffix}.png`);
 
-      const bounds = await page.evaluate(() => ({
-        documentWidth: document.documentElement.scrollWidth,
-        viewportWidth: window.innerWidth,
-      }));
-      assert.ok(bounds.documentWidth <= bounds.viewportWidth + 1, `horizontal overflow at ${width}px`);
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (width <= 767) {
+        await page.getByRole("button", { name: /Anthropic API/ }).first().click();
+      }
+      const details = page.getByRole("region", { name: "Anthropic API Provider Details" });
+      await details.waitFor({ state: "visible" });
+      assert.ok((await details.innerText()).includes("API Key"), "provider details should show the credential state");
+      const modelSearch = details.getByRole("textbox", { name: "Search models" });
+      const modelRows = details.locator("[data-model-row]");
+      assert.ok(await modelRows.count() > 0, "provider details should show the model catalog");
+      await modelSearch.fill("no matching model");
+      assert.equal(await modelRows.count(), 0, "catalog search should filter model rows");
+      await modelSearch.fill("claude");
+      assert.equal(await modelRows.count(), 1, "catalog search should restore matching models");
+      assert.equal(await details.getByRole("button", { name: "Refresh Catalog" }).count(), 1);
+      await assertNoOverflow(page, "provider details and catalog");
+      if ((width === 1440 && theme === "dark") || (width === 390 && theme === "light")) {
+        await capture(page, `providers-area-2330-details-${suffix}.png`);
+      }
+      if (width <= 767) await page.getByRole("button", { name: "‹ Providers" }).click();
+
+      await page.getByRole("button", { name: "Add Provider" }).click();
+      const dialog = page.getByRole("dialog", { name: "Add Provider" });
+      await dialog.waitFor({ state: "visible" });
+      assert.equal(await dialog.getAttribute("data-step"), "provider");
+      await dialog.getByRole("button", { name: /Local ACP Command/ }).click();
+      if ((width === 1440 && theme === "dark") || (width === 390 && theme === "light")) {
+        await capture(page, `providers-area-2330-add-provider-provider-${suffix}.png`);
+      }
+
+      await dialog.getByRole("button", { name: "Next" }).click();
+      assert.equal(await dialog.getAttribute("data-step"), "name");
+      await dialog.getByRole("textbox", { name: "Name" }).fill("Browser Proof Harness");
+      if ((width === 1440 && theme === "dark") || (width === 390 && theme === "light")) {
+        await capture(page, `providers-area-2330-add-provider-name-${suffix}.png`);
+      }
+
+      await dialog.getByRole("button", { name: "Next" }).click();
+      assert.equal(await dialog.getAttribute("data-step"), "connect");
+      await dialog.getByRole("textbox", { name: "Command" }).waitFor({ state: "visible" });
+      await dialog.getByText("Environment Variables").waitFor({ state: "visible" });
+      await assertNoOverflow(page, "Add Provider connect step");
+      if ((width === 1440 && theme === "dark") || (width === 390 && theme === "light")) {
+        await capture(page, `providers-area-2330-add-provider-connect-${suffix}.png`);
+      }
+
+      await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=empty`, {
+        waitUntil: "domcontentloaded",
       });
-      if (outputDir) {
-        await page.screenshot({
-          path: path.join(path.resolve(outputDir), `providers-area-2330-${theme}-${width}.png`),
-          animations: "disabled",
-          fullPage: true,
-        });
+      await setTheme(page, theme);
+      await page.getByRole("heading", { name: "No Providers Yet" }).waitFor({ state: "visible" });
+      assert.equal(await page.getByRole("region", { name: "Profiles" }).count(), 0);
+      await assertNoOverflow(page, "empty Providers state");
+      await capture(page, `providers-area-2330-empty-${suffix}.png`);
+      if ((width === 1440 && theme === "dark") || (width === 390 && theme === "light")) {
+        await page.getByRole("button", { name: "Add Provider" }).click();
+        const emptyDialog = page.getByRole("dialog", { name: "Add Provider" });
+        await emptyDialog.waitFor({ state: "visible" });
+        assert.equal(await emptyDialog.getAttribute("data-step"), "provider");
       }
     }
   }
 
+  for (const { theme, width, height } of [
+    { theme: "dark", width: 1440, height: 900 },
+    { theme: "light", width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=long`, {
+      waitUntil: "domcontentloaded",
+    });
+    await setTheme(page, theme);
+    const profiles = page.getByRole("region", { name: "Profiles" });
+    await profiles.getByText(longProfileName, { exact: true }).waitFor({ state: "visible" });
+    if (width <= 767) {
+      await page.getByRole("button", { name: new RegExp(longProviderName) }).first().click();
+    }
+    const details = page.getByRole("region", { name: `${longProviderName} Provider Details` });
+    await details.waitFor({ state: "visible" });
+    await details.getByText(longModelName, { exact: true }).waitFor({ state: "visible" });
+    await assertNoOverflow(page, "long Provider and Profile text");
+    await capture(page, `providers-area-2330-long-${theme}-${width}.png`);
+  }
+
   assert.deepEqual(browserErrors, [], browserErrors.join(" | "));
   assert.deepEqual(externalRequests, [], "browser attempted an external request");
-  console.log("Providers area browser proof passed for Use, Fallback, and off at 1440, 820, and 390px in dark and light themes.");
+  console.log("Providers, Profiles, catalog search, and all Add Provider steps passed at 1440, 820, and 390px in dark and light themes.");
 } finally {
   await browser?.close();
   await vite.close();
