@@ -26,9 +26,9 @@ Web UI components.
 The Web UI can load an agent's raw `system_prompt.md`, description, tools,
 skills, type assignment, selected sections, and the tier supplying the
 definition. Edits select global scope or project scope. The response says
-whether `project`, `global`, or `bundled` answered a read. A running session
-keeps its current prompt until it rebuilds it through the existing
-`POST /sessions/{id}/system-prompt` route.
+whether `project`, `global`, or `bundled` answered a read. After a definition
+save, matching running chats reload the agent and use its updated skills from
+their next turn; active skills that remain available stay active.
 
 ## Contract
 
@@ -55,7 +55,12 @@ Routes are added to the engine agents router:
   null `sections` clears the stored override and uses the type's
   `enabled_sections`; an array, including `[]`, stores an exact override.
   Validate the assigned type and every selected section before writing. An
-  unknown type or section returns `400` without a partial write.
+  unknown type or section returns `400` without a partial write. After saving,
+  matching local chats reload their definition and recompose their prompt.
+  Project writes target chats in that workspace; global writes target chats
+  not shadowed by a project agent. Matching chats with `session.device` set are
+  skipped and counted in `reload_skipped`. Reload failures are reported with
+  `reload_warning`; a new chat always reads the saved definition.
 - `GET /skills?workspace=<absolute-folder>` returns
   `{skills: [{name, description, layer}], count}`. Skills are resolved by name
   across bundled, global, and project skill roots, with project taking
@@ -118,9 +123,9 @@ missing type renders as untyped and logs one warning per session start.
   freezing bundled files in the user folder.
 - If a tier already has the included `_base` file, then that file continues to
   take precedence over lower tiers.
-- If a session already has a built prompt when a definition changes, then the
-  session keeps its prompt until it rebuilds through the existing session
-  system-prompt route.
+- If a matching chat is running when its definition changes, then the daemon
+  reloads the agent and uses the new available skill list on the next turn,
+  keeping active skills that still exist in the definition.
 
 ## Failure modes
 
@@ -145,8 +150,16 @@ missing type renders as untyped and logs one warning per session start.
   same-directory replacement.
 - **Reads use AgentManager resolution.** This preserves the local, global,
   bundled precedence used by session creation.
-- **Running sessions are not silently rebuilt.** Existing session prompt
-  rebuild behavior remains the explicit boundary for applying changes.
+- **Definition saves update matching running chats.** The engine uses the
+  session daemon's agent reload path so its skill list reflects the saved
+  definition while preserving active skills that remain.
+
+Definition saves through `PUT /agents/bundles/{name}/definition` recompose
+matching local running chats from their next turn, using the same agent
+resolution and prompt composition as
+`POST /sessions/{id}/system-prompt/rebuild`. Matching chats with
+`session.device` set are skipped and counted in `reload_skipped`. Other prompt
+changes keep the explicit rebuild/restart boundary.
 
 ## Test plan
 

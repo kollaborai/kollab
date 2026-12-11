@@ -22,7 +22,7 @@ def test_acp_guide_scopes_current_profiles_and_historical_evidence():
     assert "Qualification status (2026-10-18)" in guide
     assert "same-host" in guide
     assert "cross-device vendor continuity is not established" in guide
-    assert "custom Gemini ACP profile" in guide
+    assert "`agy acp` in a custom profile" in guide
     assert "supported-auth positive qualification remains open" in guide
     assert "307390ce" not in guide
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from kollabor_engine.routes import sessions
 from kollabor_engine.session import EngineSession
 from starlette.requests import Request
@@ -23,6 +23,12 @@ def _request() -> Request:
             "query_string": b"",
         }
     )
+
+
+def _delete_request() -> Request:
+    request = _request()
+    request.scope["app"] = FastAPI()
+    return request
 
 
 def _body(session_id: str | None = None) -> sessions.CreateSessionRequest:
@@ -344,7 +350,7 @@ async def test_webui_delete_stops_pid_before_manifest_removal(monkeypatch, regis
     registry["web-session-delete"] = session
     monkeypatch.setattr(sessions, "_handover_store", Store())
 
-    response = await sessions.delete_session("web-session-delete")
+    response = await sessions.delete_session("web-session-delete", _delete_request())
 
     assert response == {"ok": True, "session_id": "web-session-delete"}
     assert events == [("stop", "web-session-delete"), ("remove", "web-session-delete")]
@@ -372,7 +378,7 @@ async def test_failed_webui_delete_retains_manifest_and_reports_action(
     monkeypatch.setattr(sessions, "_handover_store", Store())
 
     with pytest.raises(HTTPException) as error:
-        await sessions.delete_session("web-session-stuck")
+        await sessions.delete_session("web-session-stuck", _delete_request())
 
     assert error.value.status_code == 503
     assert "/quit" in error.value.detail
@@ -414,7 +420,7 @@ async def test_webui_delete_manifest_failure_is_retryable_without_stopping_twice
     monkeypatch.setattr(sessions, "_handover_store", Store())
 
     with pytest.raises(HTTPException) as error:
-        await sessions.delete_session(session.session_id)
+        await sessions.delete_session(session.session_id, _delete_request())
 
     assert error.value.status_code == 503
     assert "stopped" in error.value.detail.lower()
@@ -424,7 +430,7 @@ async def test_webui_delete_manifest_failure_is_retryable_without_stopping_twice
     assert session.deletion_warning
     assert events == [("stop", session.session_id), ("remove", session.session_id)]
 
-    response = await sessions.delete_session(session.session_id)
+    response = await sessions.delete_session(session.session_id, _delete_request())
 
     assert response == {"ok": True, "session_id": session.session_id}
     assert session.session_id not in registry

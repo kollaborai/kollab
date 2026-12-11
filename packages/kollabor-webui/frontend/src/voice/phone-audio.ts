@@ -19,6 +19,7 @@ export const FRAME_MS = 200;
 export const MIC_SAMPLES = (MIC_RATE * FRAME_MS) / 1000; // 3200
 export const MIC_BYTES = MIC_SAMPLES * 2; // 6400
 export const AUDIO_MAX_BYTES = 9600;
+const SILENCE_MIC_FRAME = new Uint8Array(MIC_BYTES);
 // 600 ms of PCM16 at 24 kHz = 28800 bytes (the contract's bounded queue).
 export const QUEUE_MAX_BYTES = Math.round((OUT_RATE * 600) / 1000) * 2;
 
@@ -276,7 +277,16 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   let callId: string | null = null;
   let nextN = 0;
   // Sent frames retain window credit through their ordered playback ACK.
-  type MediaRequest = { id: string; n: number; mic: string; epoch: number; retries: number; sent: boolean; inFlight: boolean };
+  type MediaRequest = {
+    id: string;
+    n: number;
+    mic: string;
+    epoch: number;
+    retries: number;
+    sent: boolean;
+    inFlight: boolean;
+    silent: boolean;
+  };
   const mediaWindow = new Map<number, MediaRequest>();
   const readyResponses = new Map<number, Record<string, unknown>>();
   let nextCommitN = 0;
@@ -296,6 +306,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   let playSerial = 0;
   let playPending: { id: number; phase: string; resolve: () => void; reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout> } | null = null;
+  let muteTimer: ReturnType<typeof setInterval> | null = null;
   let micFramesDropped = 0;
 
   const fail = (e: Error) => {
@@ -393,7 +404,8 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     if (request.epoch !== epoch || request.id !== callId) return;
     Promise.resolve().then(() => {
       if (mediaWindow.get(request.n) !== request) return;
-      if (request.epoch !== epoch || request.id !== callId || muted) throw new Error("Voice stopped or muted.");
+      if (request.epoch !== epoch || request.id !== callId || (muted && !request.silent))
+        throw new Error("Voice stopped or muted.");
       request.sent = true;
       request.inFlight = true;
       return transport.callTick({ op: "call_tick", id: request.id, n: request.n, mic: request.mic });
@@ -406,7 +418,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       .catch((error: unknown) => {
         if (request.epoch !== epoch || request.id !== callId) return;
         request.inFlight = false;
-        if (muted) return;
+        if (muted && !request.silent) return;
         if (request.retries === 0 && !(error instanceof CallError)) {
           request.retries = 1;
           sendTick(request); // exact same n and mic bytes
@@ -418,7 +430,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
 
   /** Fills the bounded sequence window without passing the oldest uncommitted n. */
   function pumpMic(): void {
-    if (stopping || muted || muteBarrier?.size || !callId) return;
+    if (stopping || muteBarrier?.size || !callId) return;
     while (pendingMic.length && mediaWindow.size < MAX_MEDIA_IN_FLIGHT) {
       const oldestUncommitted = mediaWindow.size ? Math.min(...mediaWindow.keys()) : nextN;
       if (nextN > oldestUncommitted + MAX_MEDIA_IN_FLIGHT - 1) return;
@@ -427,7 +439,8 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         return;
       }
       const n = nextN++;
-      const request = { id: callId, n, mic: toBase64(pendingMic.shift()!.slice()), epoch, retries: 0, sent: false, inFlight: false };
+      const request = { id: callId, n, mic: toBase64(pendingMic.shift()!.slice()), epoch, retries: 0,
+        sent: false, inFlight: false, silent: muted };
       mediaWindow.set(n, request);
       sendTick(request);
     }
@@ -470,6 +483,8 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   };
 
   const unwindLocal = (): void => {
+    if (muteTimer) clearInterval(muteTimer);
+    muteTimer = null;
     pendingMic = [];
     mediaWindow.clear();
     readyResponses.clear();
@@ -630,6 +645,12 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       stream = null;
       if (nextMuted) {
         for (const track of activeStream?.getTracks() ?? []) track.stop();
+        muteTimer = setInterval(() => {
+          if (stopping || !muted || !callId) return;
+          if (pendingMic.length === 3) pendingMic.shift();
+          pendingMic.push(SILENCE_MIC_FRAME);
+          pumpMic();
+        }, FRAME_MS);
         return;
       }
 
@@ -645,6 +666,8 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         nextSource.connect(node);
         stream = nextStream;
         source = nextSource;
+        if (muteTimer) clearInterval(muteTimer);
+        muteTimer = null;
         muted = false;
         for (const request of mediaWindow.values()) {
           if (!request.inFlight) sendTick(request);

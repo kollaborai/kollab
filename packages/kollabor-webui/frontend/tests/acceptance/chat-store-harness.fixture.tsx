@@ -5,6 +5,7 @@ import type { ChatRow, ChatStreamCursor, ChatStreamEvent, InputInfo, TurnInfo } 
 import { ChatStoreProvider, LiveChatStore, type ChatTransport, useChatStore } from "../../src/chat-store";
 import { useChatRuntime } from "../../src/chat-runtime";
 import { PermissionResponseContext, type PermissionArgs, type PermissionResult } from "../../src/components/PermissionTool";
+import { PermissionCancellationProvider } from "../../src/permission-cancellation";
 import { Thread } from "../../src/components/Thread";
 import { TooltipProvider } from "../../src/components/ui/tooltip";
 import { WebQueuePanelMount } from "../../src/components/web-queue/WebQueuePanelMount";
@@ -18,6 +19,7 @@ declare global {
     chatHarness: {
       requests: RequestRecord[];
       streamConnects: number;
+      cacheSaves: number;
       threadMounts: number;
       permissionResponses: PermissionResponseRecord[];
       acceptedInputIds: string[];
@@ -174,14 +176,24 @@ class ChatStoreTransport implements ChatTransport {
 }
 
 const transport = new ChatStoreTransport();
+const cacheProof = new URLSearchParams(window.location.search).has("cache-proof");
+let cacheSaveCount = 0;
+const cache = cacheProof
+  ? {
+      load: async () => null,
+      save: async () => { cacheSaveCount += 1; },
+    }
+  : undefined;
 const store = new LiveChatStore(transport, "s1", {
   retryBaseMs: 0,
   maxAttempts: new URLSearchParams(window.location.search).has("fail-stream") ? 1 : 20,
+  cache,
 });
 const permissionResponses: PermissionResponseRecord[] = [];
 window.chatHarness = {
   requests: transport.requests,
   streamConnects: 0,
+  cacheSaves: 0,
   threadMounts: new URLSearchParams(window.location.search).has("prior-thread-mount") ? 1 : 0,
   permissionResponses,
   acceptedInputIds: [],
@@ -190,6 +202,9 @@ window.chatHarness = {
 
 Object.defineProperty(window.chatHarness, "streamConnects", {
   get: () => transport.streamConnects,
+});
+Object.defineProperty(window.chatHarness, "cacheSaves", {
+  get: () => cacheSaveCount,
 });
 
 function StoreProbe() {
@@ -222,15 +237,29 @@ function RuntimeRoot() {
   useEffect(() => {
     window.chatHarness.threadMounts += 1;
   }, []);
+  const thread = <Thread
+    sessionId="s1"
+    identity="acceptance"
+    queuePanel={<WebQueuePanelMount />}
+    harness={new URLSearchParams(window.location.search).has("harness")}
+  />;
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <PermissionResponseContext.Provider value={respond}>
-        <Thread
-          sessionId="s1"
-          identity="acceptance"
-          queuePanel={<WebQueuePanelMount />}
-          harness={new URLSearchParams(window.location.search).has("harness")}
-        />
+        {new URLSearchParams(window.location.search).has("pending-approval") ? (
+          <PermissionCancellationProvider
+            api={{
+              getPermissions: async () => ({ pending_prompts: store.rows.flatMap((row) => row.parts.flatMap((part) =>
+                part.type === "prompt" && typeof part.data === "object" && part.data !== null
+                  ? [part.data]
+                  : [],
+              )) }),
+              cancelOwned: async () => ({ cancelled: true }),
+            } as never}
+            sessionId="s1"
+            store={store}
+          >{thread}</PermissionCancellationProvider>
+        ) : thread}
       </PermissionResponseContext.Provider>
     </AssistantRuntimeProvider>
   );

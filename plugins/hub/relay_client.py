@@ -120,6 +120,8 @@ def _application_payload_limit(method: str) -> int:
     )
 MAX_PEER_PENDING = 4
 MAX_DISPATCH = 64
+MAX_KNOCK_DISPATCH = 16
+MAX_REPLY_QUEUE = 64
 # PhoneLink holds at once up to twelve reads that wait on event streams, four app
 # requests, three media packets and one close (#2021; the lanes are named in
 # phone_link.PHONE_REQUEST_LANES). The global dispatch cap still bounds competing
@@ -313,6 +315,8 @@ class RelayClient:
         self._resolver = resolver
         self._knock_handler: Callable[[dict], Awaitable[None]] | None = None
         self._knock_tasks: set[asyncio.Task] = set()
+        self._reply_queue: asyncio.Queue | None = None
+        self._reply_task: asyncio.Task | None = None
         # One id-less request (a lookup or a links declaration) at a time:
         # (the reply type, what it must echo, its future).
         self._control_lock = asyncio.Lock()
@@ -853,6 +857,8 @@ class RelayClient:
             except asyncio.CancelledError:
                 pass
         self._clear_connection()
+        await self._stop_reply_worker()
+        await self._drain_knock_tasks()
         if self._dispatch:
             await asyncio.gather(
                 *tuple(self._dispatch.values()), return_exceptions=True
@@ -883,6 +889,11 @@ class RelayClient:
             self._control[2].set_exception(RelayError("relay disconnected"))
         for task in tuple(self._dispatch.values()):
             task.cancel()
+        for task in tuple(self._knock_tasks):
+            task.cancel()
+        self._reply_queue = None
+        if self._reply_task is not None:
+            self._reply_task.cancel()
         for key in sorted(previous_peers):
             if key in approved:
                 self._notify_peer_session_listeners(
@@ -956,6 +967,8 @@ class RelayClient:
             finally:
                 was_online = self._state == "online"
                 self._clear_connection()
+                await self._stop_reply_worker()
+                await self._drain_knock_tasks()
                 self._first_attempt.set()
             if self._closed:
                 break
@@ -1587,9 +1600,55 @@ class RelayClient:
                     "knock handling failed: %s", type(task.exception()).__name__
                 )
 
+        if len(self._knock_tasks) >= MAX_KNOCK_DISPATCH:
+            self._counts["dropped_knocks"] += 1
+            return
         task = asyncio.create_task(handler(frame), context=contextvars.Context())
         self._knock_tasks.add(task)
         task.add_done_callback(done)
+
+    async def _drain_knock_tasks(self) -> None:
+        tasks = tuple(self._knock_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _schedule_reply(self, callback: Callable, *args, **kwargs) -> None:
+        if self._reply_queue is None:
+            self._reply_queue = asyncio.Queue(maxsize=MAX_REPLY_QUEUE)
+        if self._reply_queue.full():
+            self._counts["dropped_replies"] += 1
+            return
+        self._reply_queue.put_nowait((callback, args, kwargs))
+        if self._reply_task is None or self._reply_task.done():
+            self._reply_task = asyncio.create_task(
+                self._run_reply_queue(self._reply_queue),
+                name="kollab-relay-replies",
+            )
+
+    async def _run_reply_queue(self, queue: asyncio.Queue) -> None:
+        while True:
+            callback, args, kwargs = await queue.get()
+            try:
+                await callback(*args, **kwargs)
+            except asyncio.CancelledError:
+                raise
+            except (RelayError, aiohttp.ClientError, OSError, TimeoutError) as exc:
+                self._counts["reply_send_failures"] += 1
+                _LOGGER.debug("relay reply send failed: %s", type(exc).__name__)
+            except Exception as exc:
+                self._counts["reply_send_failures"] += 1
+                _LOGGER.warning("relay reply task failed: %s", type(exc).__name__)
+            finally:
+                queue.task_done()
+
+    async def _stop_reply_worker(self) -> None:
+        task, self._reply_task = self._reply_task, None
+        self._reply_queue = None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def _control_request(
         self, frame: dict, reply: str, echo: tuple[str, object]
@@ -1743,7 +1802,8 @@ class RelayClient:
         self._replay[replay_key] = expires
         payload = body["payload"]
         if body["kind"] == "ping" and payload == {}:
-            await self._send_encrypted(
+            self._schedule_reply(
+                self._send_encrypted,
                 key,
                 "pong",
                 {
@@ -1806,7 +1866,8 @@ class RelayClient:
             ):
                 error = "busy"
             if error:
-                await self._application_response(
+                self._schedule_reply(
+                    self._application_response,
                     key,
                     frame["session"],
                     self._session_id,

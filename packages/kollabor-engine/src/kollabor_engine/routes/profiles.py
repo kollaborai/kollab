@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Dict, Optional
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query  # type: ignore
@@ -73,6 +74,19 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
                 "The configured adapter does not support ACP protocol version 1."
             )
     return "connection_failed", "The ACP adapter failed to start or complete its connection test."
+
+
+def _acp_install_command(command: list[str]) -> Optional[str]:
+    """Return an install command only for bundled adapters with known installs."""
+    from kollabor.llm.acp_bridge import ACPProfile
+
+    executable = command[0] if command else ""
+    for adapter in ACPProfile.BUILTIN_PROFILES.values():
+        configured = adapter.get("command", ())
+        install = adapter.get("install")
+        if configured and configured[0] == executable and install:
+            return str(install)
+    return None
 
 
 def _choices_fingerprint_key() -> bytes:
@@ -147,6 +161,9 @@ EffortField = Annotated[Optional[str], AfterValidator(_normalize_effort)]
 # Request/Response Models
 class CreateProfileRequest(BaseModel):
     name: str = Field(min_length=1, description="Profile name")
+    profile_name: Optional[str] = Field(
+        default=None, description="Saved profile used for credentials during a check"
+    )
     provider: Optional[str] = Field(
         default=None, min_length=1, description="Provider type (one of GET /profiles providers)"
     )
@@ -157,6 +174,12 @@ class CreateProfileRequest(BaseModel):
         description="Copy an eligible stored profile; hidden fields are copied server-side.",
     )
     api_key: str = Field(default="", description="API key (optional, can use env vars)")
+    command: Optional[list[str]] = Field(
+        default=None, description="ACP executable and arguments"
+    )
+    env: Dict[str, str] = Field(
+        default_factory=dict, description="ACP environment variable values"
+    )
     base_url: str = Field(default="", description="Custom endpoint URL")
     temperature: float = Field(
         default=0.7, ge=0.0, le=2.0, description="Sampling temperature"
@@ -195,6 +218,9 @@ class UpdateProfileRequest(BaseModel):
     provider: Optional[str] = Field(default=None, min_length=1)
     model: Optional[str] = None
     api_key: Optional[str] = None
+    command: Optional[list[str]] = None
+    env: Optional[Dict[str, str]] = None
+    env_remove: Optional[list[str]] = None
     base_url: Optional[str] = None
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(default=None, ge=1)
@@ -229,7 +255,7 @@ def _folder_profile_manager(raw_workspace: str) -> ProfileManager:
 
 
 def _safe_acp_adapter(command: Any) -> Optional[str]:
-    """Return a known adapter or safe executable label, never raw arguments."""
+    """Return a fixed adapter label, never a saved executable or launch token."""
     if not isinstance(command, (list, tuple)) or not command:
         return None
 
@@ -237,6 +263,10 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
         "@agentclientprotocol/claude-agent-acp": "claude-agent-acp",
         "@agentclientprotocol/codex-acp": "codex-acp",
     }
+    executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1]
+    for label in known_packages.values():
+        if executable == label:
+            return label
     for part in command:
         if not isinstance(part, str):
             continue
@@ -244,19 +274,27 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
             if part == package or part.startswith(f"{package}@"):
                 return label
 
-    executable = command[0]
-    if not isinstance(executable, str) or not executable:
-        return None
-    basename = executable.replace(chr(92), "/").rsplit("/", 1)[-1]
-    safe_characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-"
-    sensitive_words = ("token", "secret", "password", "credential", "apikey")
-    if (
-        not basename
-        or not all(character in safe_characters for character in basename)
-        or any(word in basename.lower() for word in sensitive_words)
-    ):
-        return "ACP adapter configured"
-    return basename
+    return "ACP adapter configured"
+
+
+_REDACTED_ACP_ARGUMENT = "••••••••"
+
+
+def _redacted_acp_command(command: Any) -> list[str]:
+    """Expose only the presence of a command, never any saved launch token."""
+    return [_REDACTED_ACP_ARGUMENT] if isinstance(command, (list, tuple)) and command else []
+
+
+def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str]:
+    """Preserve a whole saved command or accept a complete explicit replacement."""
+    if command == [_REDACTED_ACP_ARGUMENT] and isinstance(existing, (list, tuple)) and existing:
+        return list(existing)
+    if any(_REDACTED_ACP_ARGUMENT in argument for argument in command):
+        raise HTTPException(
+            status_code=422,
+            detail="Replace the command and all arguments, or keep the saved command unchanged.",
+        )
+    return list(command)
 
 
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
@@ -284,6 +322,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         "authorization",
         "cookie",
         "api_key_from_env",
+        "api_key_invalidated",
     ):
         result.pop(key, None)
 
@@ -299,6 +338,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
 
     command = result.pop("command", None)
     if str(result.get("provider", "")).lower() == "acp":
+        result["acp_command"] = _redacted_acp_command(command)
         result["acp_adapter"] = _safe_acp_adapter(command)
 
     base_url, has_hidden_data = redact_profile_endpoint(result.get("base_url"))
@@ -311,6 +351,39 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     for key in ("cwd", "workspace", "pass_env", "install_guidance"):
         result.pop(key, None)
     return result
+
+
+def _validate_acp_request_fields(body: Any, provider: str, *, creating: bool) -> None:
+    """Validate command/env fields against the selected profile provider."""
+    fields_set = body.model_fields_set
+    for field_name in ("command", "env", "env_remove"):
+        if field_name in fields_set and provider.lower() != "acp":
+            raise HTTPException(
+                status_code=400,
+                detail=f"{field_name} is only accepted for ACP providers",
+            )
+
+    command = body.command
+    if command is not None and (
+        not command
+        or any(not isinstance(argument, str) or not argument.strip() for argument in command)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="command must be a non-empty list of non-empty strings",
+        )
+    if creating and command:
+        _restore_masked_acp_arguments(command, None)
+    if creating and provider.lower() == "acp" and not command:
+        raise HTTPException(
+            status_code=422,
+            detail="command is required for ACP providers",
+        )
+    if "env" in fields_set and body.env is None:
+        raise HTTPException(status_code=400, detail="env must be a name-to-value object")
+    env_remove = getattr(body, "env_remove", None)
+    if env_remove is not None and any(not isinstance(name, str) or not name.strip() for name in env_remove):
+        raise HTTPException(status_code=400, detail="env_remove must contain non-empty variable names")
 
 
 class _DictConfig:
@@ -336,8 +409,8 @@ class _LayeredConfig:
 
 
 def _loadout_config(workspace: str = ""):
-    """The saved config as the terminal reads it when started in ``workspace``: loadouts and the default
-    loadout live there. The global config, then that folder's project and local config; an empty
+    """The saved config as the terminal reads it when started in ``workspace``: loadouts and jobs
+    live there. The global config, then that folder's project and local config; an empty
     ``workspace`` is the engine's own folder.
 
     Read from the files, not through a ConfigService: a service polls its file every second until it is
@@ -353,8 +426,19 @@ def _loadout_config(workspace: str = ""):
     return _LayeredConfig(load_layered_user_config(folder))
 
 
+def _migrate_legacy_profile_keys(workspace: str) -> None:
+    from kollabor_ai.jobs import migrate_legacy_keys
+    from kollabor_config.config_utils import get_global_config_path
+
+    migrate_legacy_keys(
+        _loadout_config(workspace),
+        get_global_config_path(),
+        project_folder=workspace,
+    )
+
+
 def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[str, str]]:
-    """The loadout the terminal starts on (``kollabor.llm.default_loadout``) in ``workspace``.
+    """The Default job Profile the terminal starts on in ``workspace``.
 
     A web session always names a profile, which makes the terminal skip its
     default, so the form needs this to start on it (#957). The default belongs to
@@ -367,16 +451,11 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
     """
     import dataclasses
 
-    from kollabor_ai.loadout_manager import (
-        LoadoutManager,
-        acp_loadout_model,
-        loadout_sendable_effort,
-    )
+    from kollabor_ai.jobs import resolve
+    from kollabor_ai.loadout_manager import acp_loadout_model, loadout_sendable_effort
 
     try:
-        manager = LoadoutManager(pm, config=_loadout_config(workspace))
-        name = manager.get_default()
-        loadout = manager.get(name) if name else None
+        loadout = resolve(_loadout_config(workspace), pm, "default")
         profile = pm.get_profile(loadout.provider_profile) if loadout else None
         if loadout is None or profile is None:
             return None
@@ -402,38 +481,207 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
 
 
 # Annotated, not ``= Query(...)``: a direct call (the unit tests make them) then gets the real default "".
-_Workspace = Annotated[str, Query(description="Folder whose default loadout applies; empty is the engine's own")]
+_Workspace = Annotated[str, Query(description="Folder whose Default job applies; empty is the engine's own")]
 
 
 @router.get("")
 async def list_profiles(workspace: _Workspace = ""):
     """List all available profiles."""
-    pm = _folder_profile_manager(workspace)
-    workspace = folder_or_400(workspace.strip())
-    profiles = pm.list_profiles()
+    from ..server import _profile_has_configured_api_credentials
+
+    requested_workspace = workspace.strip()
+    workspace = await asyncio.to_thread(folder_or_400, requested_workspace)
+    if requested_workspace:
+        await asyncio.to_thread(_migrate_legacy_profile_keys, workspace)
+    pm = await asyncio.to_thread(_folder_profile_manager, requested_workspace)
+    profiles = await asyncio.to_thread(pm.list_profiles)
     get_unavailable_models = getattr(pm, "get_unavailable_models", lambda _name: [])
+    unavailable_models = await asyncio.gather(
+        *(
+            asyncio.to_thread(get_unavailable_models, profile.name)
+            for profile in profiles
+        )
+    )
+    invalid_profiles = await asyncio.to_thread(
+        getattr(pm, "get_invalid_profiles", lambda: {})
+    )
+    default_loadout = await asyncio.to_thread(_default_loadout, pm, workspace)
 
     return {
         "profiles": [
             {
                 **_redacted_profile_dict(profile),
+                "is_builtin": (
+                    profile.name in pm.DEFAULT_PROFILES
+                    or (
+                        profile.name == pm.active_profile_name
+                        and bool(getattr(pm, "is_auto_detected", False))
+                    )
+                ),
+                "api_key_set": _profile_has_configured_api_credentials(profile),
                 "last_completed_turn": (
                     dict(profile.last_completed_turn)
                     if isinstance(getattr(profile, "last_completed_turn", None), dict)
                     else None
                 ),
-                "unavailable_models": list(
-                    get_unavailable_models(profile.name) or []
-                ),
+                "unavailable_models": list(unavailable or []),
             }
-            for profile in profiles
+            for profile, unavailable in zip(profiles, unavailable_models)
         ],
         "active": pm.active_profile_name,
         "count": len(profiles),
         "providers": [provider.value for provider in ProviderType],
-        "invalid_profiles": getattr(pm, "get_invalid_profiles", lambda: {})(),
-        "default_loadout": _default_loadout(pm, workspace),
+        "invalid_profiles": invalid_profiles,
+        "default_loadout": default_loadout,
     }
+
+
+@router.post("/check")
+async def check_provider(body: CreateProfileRequest):
+    """Check an unsaved provider and return model ids when available."""
+    provider = (body.provider or "").strip().lower()
+    api_key = body.api_key
+    saved_profile = (
+        _get_profile_manager().get_profile(body.profile_name)
+        if body.profile_name else None
+    )
+    if not api_key and saved_profile is not None:
+        requested_base_url = body.base_url.strip()
+        saved_base_url = str(getattr(saved_profile, "base_url", "") or "").strip()
+        default_base_url = {
+            "anthropic": "https://api.anthropic.com/v1",
+            "openai": "https://api.openai.com/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
+            "gemini": "https://generativelanguage.googleapis.com",
+        }.get(provider, "")
+        if (
+            saved_profile is not None
+            and str(getattr(saved_profile, "provider", "")).lower() == provider
+            and (
+                requested_base_url == saved_base_url
+                or (not saved_base_url and requested_base_url == default_base_url)
+            )
+        ):
+            api_key = str(saved_profile.get_api_key(migrate_plaintext=False) or "")
+    if provider == "openai_responses":
+        raise HTTPException(
+            status_code=422,
+            detail="This provider must be connected through its sign-in flow",
+        )
+    if provider == "acp":
+        saved_acp = (
+            saved_profile
+            if saved_profile is not None and saved_profile.provider.lower() == "acp"
+            else None
+        )
+        command = _restore_masked_acp_arguments(
+            list(body.command or []), saved_acp.command if saved_acp else None
+        )
+        environment = dict(saved_acp.env or {}) if saved_acp else {}
+        environment.update(body.env)
+        if not command or not command[0].strip():
+            return {"success": False, "message": "Enter an ACP command.", "models": []}
+        from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
+
+        profile = ACPProfile.from_dict(body.name or "ACP check", {
+            "command": command,
+            "env": environment,
+        })
+        runner = ACPRunner(
+            profile,
+            remember_options=False,
+            operation_timeout=_ACP_TEST_STARTUP_TIMEOUT_SECONDS,
+            startup_timeout=_ACP_TEST_STARTUP_TIMEOUT_SECONDS,
+            persist_profile_resolution=False,
+        )
+        runner.stderr_callback = lambda _chunk: None
+        try:
+            await asyncio.wait_for(runner.start(), timeout=2 * _ACP_TEST_STARTUP_TIMEOUT_SECONDS + 0.25)
+        except Exception as exc:  # noqa: BLE001 - convert adapter failures to safe UI data
+            error, message = _acp_test_error(exc)
+            result = {"success": False, "error": error, "message": message, "models": []}
+            if error == "adapter_not_found":
+                install = _acp_install_command(command)
+                if install:
+                    result["install_command"] = install
+            return result
+        finally:
+            await _close_acp_test_runner(runner)
+        return {"success": True, "message": "ACP adapter connected.", "models": []}
+    if provider == "anthropic":
+        base_url = body.base_url.strip() or "https://api.anthropic.com/v1"
+        headers = {"anthropic-version": "2023-06-01"}
+        if api_key:
+            headers["x-api-key"] = api_key
+        model_path = "/models"
+    elif provider == "gemini":
+        base_url = body.base_url.strip() or "https://generativelanguage.googleapis.com"
+        headers = {}
+        model_path = "/v1beta/models"
+    elif provider in {"openai", "openai-compatible", "custom", "openrouter", "azure_openai"}:
+        base_url = body.base_url.strip() or {
+            "openai": "https://api.openai.com/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
+        }.get(provider, "")
+        if provider == "azure_openai":
+            headers = {"api-key": api_key} if api_key else {}
+            model_path = "/openai/models?api-version=2024-02-15-preview"
+        else:
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            model_path = "/models"
+    else:
+        base_url = body.base_url.strip()
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        model_path = "/models"
+    if not base_url:
+        return {"success": False, "message": "Enter a base URL to check this provider.", "models": []}
+
+    # Check Connection calls the address the user typed; only http and https with a host go out.
+    try:
+        parsed_url = urlsplit(base_url)
+        valid_url = parsed_url.scheme.lower() in {"http", "https"} and bool(parsed_url.hostname)
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        return {"success": False, "message": "Enter an http or https address.", "models": []}
+
+    endpoint = base_url.rstrip("/")
+    if not endpoint.endswith("/models"):
+        endpoint += model_path
+    if provider == "gemini" and api_key:
+        endpoint += f"?key={api_key}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            response = await client.get(endpoint, headers=headers)
+        if response.is_error:
+            return {
+                "success": False,
+                "message": f"Endpoint returned HTTP {response.status_code}.",
+                "models": [],
+            }
+        payload = response.json()
+        rows = payload.get("data", payload.get("models", [])) if isinstance(payload, dict) else []
+        models = (
+            list(dict.fromkeys(
+                str(row.get("id") or row.get("name")).removeprefix("models/")
+                for row in rows
+                if isinstance(row, dict) and (row.get("id") or row.get("name"))
+            ))
+            if isinstance(rows, list)
+            else []
+        )
+        return {"success": True, "message": "Endpoint is reachable.", "models": models}
+    except httpx.TimeoutException:
+        return {
+            "success": False,
+            "message": "The endpoint did not respond before the connection timed out.",
+            "models": [],
+        }
+    except httpx.ConnectError as exc:
+        detail = "connection refused" if "refused" in str(exc).lower() else "could not connect"
+        return {"success": False, "message": f"The endpoint {detail}.", "models": []}
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"success": False, "message": f"Could not reach the endpoint: {type(exc).__name__}.", "models": []}
 
 
 _CATALOG_WAIT_SECONDS = 1.5  # a cold start waits this long, once, for the first catalog refresh
@@ -489,7 +737,7 @@ async def warm_model_choices() -> None:
 
     if not acp_discovery.warming_enabled():
         return
-    manager = _picker_manager()
+    manager = await asyncio.to_thread(_picker_manager)
     profiles = manager.provider_profiles()
     _catalogs.ensure(manager)
     acp_discovery.warm_in_background(profiles)
@@ -532,12 +780,16 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     profiles whose list is incomplete."""
     from kollabor.llm import acp_discovery
 
-    manager = _picker_manager(workspace)
+    manager = await asyncio.to_thread(_picker_manager, workspace)
     profiles = manager.provider_profiles()
 
     if acp_discovery.warming_enabled():
         refreshing = _catalogs.ensure(manager)
-        scope = "" if not workspace.strip() else str(folder_or_400(workspace.strip()))
+        scope = (
+            ""
+            if not workspace.strip()
+            else str(await asyncio.to_thread(folder_or_400, workspace.strip()))
+        )
         try:
             if scope:
                 acp_discovery.warm_in_background(profiles, force=refresh, scope=scope)
@@ -598,6 +850,14 @@ async def create_profile(body: CreateProfileRequest):
     if pm.get_profile(name):
         raise HTTPException(status_code=409, detail=f"Profile {name!r} already exists")
 
+    provider = (body.provider or "").strip()
+    if not provider and body.copy_from:
+        source_profile = pm.get_profile(body.copy_from)
+        provider = str(getattr(source_profile, "provider", "") or "")
+    _validate_acp_request_fields(
+        body, provider, creating=not bool(body.copy_from)
+    )
+
     if body.copy_from:
         overrides = {
             key: value
@@ -606,6 +866,15 @@ async def create_profile(body: CreateProfileRequest):
             ).items()
             if value is not None
         }
+        source_profile = pm.get_profile(body.copy_from)
+        if (
+            body.command is not None
+            and source_profile is not None
+            and str(source_profile.provider).lower() == "acp"
+        ):
+            overrides["command"] = tuple(
+                _restore_masked_acp_arguments(body.command, source_profile.command)
+            )
         if not str(overrides.get("api_key", "")).strip():
             overrides.pop("api_key", None)
         try:
@@ -629,20 +898,15 @@ async def create_profile(body: CreateProfileRequest):
         model = (body.model or "").strip()
         if not provider:
             raise HTTPException(status_code=422, detail="Provider is required")
-        if provider == "acp":
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "ACP profiles require a non-empty command. Create the profile "
-                    "with its command in config, or copy a valid ACP profile."
-                ),
-            )
-        if not model:
+        is_acp = provider.lower() == "acp"
+        if not is_acp and not model:
             raise HTTPException(status_code=422, detail="Model is required")
         profile = LLMProfile(
             name=name,
             provider=provider,
             model=model,
+            command=tuple(body.command or ()) if is_acp else (),
+            env=dict(body.env) if is_acp else {},
             api_key=body.api_key,
             base_url=body.base_url,
             temperature=body.temperature,
@@ -690,13 +954,15 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
     target_provider = body.provider or profile.provider
+    _validate_acp_request_fields(body, target_provider, creating=False)
     target_model = body.model if body.model is not None else profile.model
-    if target_provider == "acp" and not profile.command:
+    resulting_command = body.command if body.command is not None else profile.command
+    if target_provider.lower() == "acp" and not resulting_command:
         raise HTTPException(
-            status_code=422,
-            detail="ACP profiles require a non-empty command; configure the command first",
+            status_code=400,
+            detail="command is required for ACP providers",
         )
-    if target_provider != "acp" and not str(target_model or "").strip():
+    if target_provider.lower() != "acp" and not str(target_model or "").strip():
         raise HTTPException(
             status_code=422,
             detail="A model is required for non-ACP profiles",
@@ -726,6 +992,16 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         kwargs["model"] = body.model
     if body.api_key is not None:
         kwargs["api_key"] = body.api_key
+    if body.command is not None:
+        kwargs["command"] = _restore_masked_acp_arguments(
+            body.command, profile.command
+        )
+    if body.env is not None or body.env_remove:
+        environment = dict(profile.env or {})
+        environment.update(body.env or {})
+        for key in body.env_remove or []:
+            environment.pop(key, None)
+        kwargs["env"] = environment
     if body.base_url is not None:
         kwargs["base_url"] = body.base_url
     if body.temperature is not None:

@@ -227,7 +227,8 @@ In the Web UI, choose a team in Agents > Teams and open Configure & Launch to
 set the workspace, profile, members, lead, and mission. The sheet previews the
 effective reporting tree and saves choices per team and workspace folder. New
 Session > Launch a Team opens the same sheet with the current workspace and
-profile prefilled.
+profile prefilled. In the effective reporting tree, long member names and roles
+wrap to remain readable on phone-sized screens.
 
 ### system_prompt.md
 
@@ -312,8 +313,8 @@ an encoded form of the project path. Kollab keeps these directories safe:
   (gated by `kollabor.projects.sweep_boot_enabled`, on by default; set it to
   `false` to turn the boot sweep off). Boot never purges the trash: a
   `kollab --cleanup-projects --execute` run purges quarantined content older
-  than `kollabor.projects.retention_days` (default 14), and only if no project
-  with that path has reappeared.
+  than `kollabor.projects.retention_days` (default 14), after rechecking that no
+  project with that path has reappeared since the plan was built.
 - **Manual sweep**: `kollab --cleanup-projects` prints the plan and changes
   nothing. Add `--execute` to apply it; `--retention-days N` overrides
   retention for that run.
@@ -327,6 +328,10 @@ General-purpose coding assistant with standard capabilities. Other bundled perso
 ## Creating Custom Agents
 
 ### 1. Create Agent Directory
+
+Agent names are single directory names. Do not include `/`, `\`, `.` or `..` as
+names; agent creation rejects path separators and the special `.` and `..` names
+so files stay inside `.kollab/agents/`.
 
 ```bash
 mkdir -p .kollab/agents/my-agent
@@ -376,6 +381,15 @@ but does not stop that daemon. This persistence applies only to sessions created
 through the Web UI; terminal/CLI-launched agents keep their existing lifecycle.
 The Web UI restart handover request flushes current metadata when available, but
 crash recovery does not depend on the request.
+If a live assistant stream disconnects while an event is being delivered, its
+handover keeps that event in order so the stream can resume after reconnecting.
+
+After a short-lived socket connection, the engine retries with bounded backoff
+and jitter; a connection that stays healthy for five seconds resets the delay.
+Each attach attempt owns its socket until setup succeeds. Failed attempts and
+terminal reader exits close and await that socket; teardown also releases it if
+detach fails or is cancelled. Launcher waits have a deadline, with termination
+and kill escalation for a launcher that does not exit.
 
 If Delete stops the agent but cannot update its saved record, the agent stays in
 the sidebar with a warning (also shown in its session panel) and a retried
@@ -392,10 +406,11 @@ agent that publishes no version started before agents did and counts as older.
 
 | `kollabor.updates.restart_agents` | The line says | You do |
 |---|---|---|
-| on | "This agent runs an older version of Kollab." with a **Restart Agent** button | Click it |
-| off (default) | "Run /restart to update the agent version running." | Type `/restart` in the chat |
-| either, when the agent publishes no version (it started before Restart Agent existed) | "This agent started before Restart Agent existed. Run kollab --hub stop <name> in a terminal, then select its Offline row in the sidebar to start it again." No button | Stop it in a terminal, then select its Offline row in the sidebar |
+| on or off (default) | "This agent runs an older version of Kollab." with a **Restart Agent** button | Click it |
+| either, when the agent publishes no version | "This agent runs an older version of Kollab." with a **Restart Agent** button | Click it |
 
+The `POST /sessions/{id}/restart-agent` route accepts a user-requested restart
+when the setting is off, so the notice offers the same in-page action either way.
 Both versions are in the line's hover text, never in the line. The setting is in
 `/config` under Updates as "Restart Agent Button".
 
@@ -417,12 +432,18 @@ the state RPC `state.restart_agent`) restarts the agent in place:
    socket path is named by the identity, so the web UI reattaches to the same
    path on its own and the open chat needs no reload.
 
+If an older agent does not implement `state.restart_agent`, the engine asks it
+to shut down through the hub and starts the same web session through the normal
+agent launcher. The page keeps the existing session open while the agent
+reconnects.
+
 `/restart` no longer clears the conversation. `/new` (alias `/clear`) does that.
 A window started with `--no-daemon` has no daemon to replace: `/restart` there
 says so and changes nothing; quit and start Kollab again. An agent started
-before `/restart` existed answers that it is too old to restart itself. The web chat
-shows that agent the stop-and-start line above, with no button. A failed ask gets
-Try Again, except the engine's too-old answer, which gets the same line with Dismiss only.
+before `/restart` existed answers that it is too old to restart itself. The web
+chat's Restart Agent button asks the engine to stop that agent through the hub
+and start the same session with the normal launcher. A failed restart shows the
+error in the notice with a Try Again button.
 
 When a detached agent predates the Web UI's queued-input RPC, plain-text messages
 and slash commands still reach it through the older `state.send_message` RPC.

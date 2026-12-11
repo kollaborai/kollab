@@ -6,7 +6,7 @@
     {
       "id": "choose-a-profile",
       "label": "Choose a profile",
-      "summary": "Browse and activate a configured loadout before starting work.",
+      "summary": "Choose a configured Profile before starting work.",
       "entry": {
         "ui": [
           "Agent button",
@@ -20,7 +20,7 @@
           "action": "Open the Agent button → Model and choose a configured model/profile before starting a session."
         },
         {
-          "action": "Use Manage Profiles to inspect its provider, endpoint, model and reasoning effort.",
+          "action": "Open Settings → Providers to inspect its provider, endpoint, model and reasoning effort.",
           "expect": "The profile name is a label; the endpoint determines where requests go."
         },
         {
@@ -32,8 +32,8 @@
         {
           "syntax": "/llm [name|new]",
           "example": "/llm",
-          "description": "Browse and switch loadouts; /llm <name> activates a named loadout and /llm new opens creation.",
-          "expect": "The active loadout supplies the session's provider, model and parameters."
+          "description": "Browse Providers and assign Profiles to Default, Voice and Utility jobs.",
+          "expect": "The selected Profile supplies the job's provider, model and effort."
         },
         {
           "syntax": "kollab --llm <profile>",
@@ -51,12 +51,12 @@
       "success": "The session uses the selected provider connection and model.",
       "recovery": [
         {
-          "symptom": "The loadout is not listed or the provider cannot authenticate",
-          "action": "Check /llm and the provider's sign-in or environment setup; authenticate separately on this computer."
+          "symptom": "The Profile is not listed or the provider cannot authenticate",
+          "action": "Check Settings → Providers and the provider's sign-in or environment; authenticate separately on this computer."
         },
         {
           "symptom": "A saved active profile is missing",
-          "action": "Select an available loadout with /llm or restore the missing profile configuration."
+          "action": "Select an available Profile in Settings → Providers or restore the missing provider configuration."
         }
       ],
       "note": "A profile chooses the provider connection and model; it does not select an agent or change the agent's prompt."

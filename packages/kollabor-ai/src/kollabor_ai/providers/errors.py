@@ -5,6 +5,7 @@ Provides standardized error types for OpenAI, Anthropic, and Azure OpenAI provid
 Maps provider-specific exceptions to unified error types with safe user messages.
 """
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -636,7 +637,8 @@ def structured_error_info(exc: BaseException) -> StructuredErrorInfo:
     if isinstance(exc, RateLimitError):
         return StructuredErrorInfo(
             "rate_limit", error_code or "rate_limit_error", provider,
-            retryable=True, retry_after=retry_after, cause=cause,
+            retryable=error_code != "insufficient_quota",
+            retry_after=retry_after, cause=cause,
         )
     if isinstance(exc, ContextLengthExceededError):
         return StructuredErrorInfo(
@@ -746,6 +748,7 @@ def map_http_status_error(
     authentication_safe_message: Optional[str] = None,
     not_found_safe_message: Optional[str] = None,
     detail: str = "",
+    response_body: Any = None,
 ) -> ProviderError:
     """Map an HTTP status while preserving response headers for retry policy.
 
@@ -759,6 +762,7 @@ def map_http_status_error(
         error_message = f"{error_message}: {detail}"
     response_headers = headers or {}
     retry_after = parse_retry_after_headers(response_headers)
+    provider_error_code = provider_error_code_from_body(response_body)
 
     if status_code == 401:
         return AuthenticationError(
@@ -774,7 +778,7 @@ def map_http_status_error(
             error_message,
             provider,
             retry_after=retry_after,
-            error_code="rate_limit_error",
+            error_code=provider_error_code or "rate_limit_error",
             original_error=error,
         )
 
@@ -842,6 +846,22 @@ def map_http_status_error(
     )
 
 
+def provider_error_code_from_body(body: Any) -> Optional[str]:
+    """Return a provider's safe machine code from a decoded or raw error body."""
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(body, Mapping):
+        return None
+    error = body.get("error")
+    if not isinstance(error, Mapping):
+        return None
+    code = error.get("code")
+    return safe_provider_error_code(code)
+
+
 def map_httpx_error(
     error: Exception,
     provider: str,
@@ -874,6 +894,10 @@ def map_httpx_error(
 
     if isinstance(error, httpx.HTTPStatusError):
         response = error.response
+        try:
+            response_body = response.json()
+        except Exception:  # noqa: BLE001 -- not every provider returns JSON
+            response_body = None
         return map_http_status_error(
             error,
             provider,
@@ -882,6 +906,7 @@ def map_httpx_error(
             authentication_safe_message=authentication_safe_message,
             not_found_safe_message=not_found_safe_message,
             detail=_response_detail(response),
+            response_body=response_body,
         )
 
     return ProviderError(error_message, provider, original_error=error)
@@ -970,12 +995,19 @@ def map_openai_error(error: Exception, provider: str = "openai") -> ProviderErro
         if hasattr(error, "response") and error.response is not None:
             headers = getattr(error.response, "headers", {})
             retry_after = parse_retry_after_headers(headers)
+        response_body = getattr(error, "body", None)
+        if response_body is None and getattr(error, "response", None) is not None:
+            try:
+                response_body = error.response.json()
+            except Exception:  # noqa: BLE001 -- SDK response may not be JSON
+                pass
 
         return RateLimitError(
             error_message,
             provider,
             retry_after=retry_after,
-            error_code="rate_limit_error",
+            error_code=provider_error_code_from_body(response_body)
+            or "rate_limit_error",
             original_error=error,
         )
 
@@ -1012,11 +1044,16 @@ def map_openai_error(error: Exception, provider: str = "openai") -> ProviderErro
         if status_code is not None:
             response = getattr(error, "response", None)
             headers = getattr(response, "headers", {}) if response is not None else {}
+            try:
+                response_body = response.json() if response is not None else None
+            except Exception:  # noqa: BLE001 -- SDK response may not be JSON
+                response_body = None
             return map_http_status_error(
                 error,
                 provider,
                 status_code,
                 headers,
+                response_body=response_body,
             )
 
     if OpenAITimeoutError is not None and isinstance(error, OpenAITimeoutError):

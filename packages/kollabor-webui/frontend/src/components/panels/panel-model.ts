@@ -1,33 +1,33 @@
 import type { PanelActionResult, PanelField, SlashCommand } from "@/api";
 
 export type SettingsTab =
+  | "agent-types"
+  | "providers"
   | "session"
   | "configuration"
-  | "loadouts"
-  | "model"
-  | "setup"
   | "network"
   | "phonelink"
   | "voice"
   | "plugins"
   | "prompts"
-  | "cron";
+  | "cron"
+  | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "phonelink" | "plugins" | "cron"
+  "session" | "agent-types" | "providers" | "phonelink" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
+  | "agent-types"
   | "play-circle"
   | "setting-2"
-  | "layer"
-  | "cpu"
   | "key"
   | "global"
   | "mobile"
   | "microphone-2"
   | "component"
   | "document-text"
-  | "calendar";
+  | "calendar"
+  | "flag";
 
 /** A step to run once the tab is ready: `/connect code`, `/connect knocks`. */
 export type PanelIntent = "new_code" | "knocks" | "halt";
@@ -40,31 +40,14 @@ export const SETTINGS_TABS: readonly {
   scope: string;
   icon: SettingsIconKey;
 }[] = [
+  { id: "agent-types", label: "Agent Types", scope: "Reusable defaults for agents in any project", icon: "agent-types" },
+  { id: "providers", label: "Providers", scope: "Connections Kollab runs models on and the Profiles assigned to each job", icon: "key" },
   { id: "session", label: "Session", scope: "This session only, not saved", icon: "play-circle" },
   {
     id: "configuration",
     label: "Configuration",
     scope: "Saved to the Project or Global config file",
     icon: "setting-2",
-  },
-  {
-    id: "loadouts",
-    label: "Loadouts",
-    scope: "Saved to the provider profile; applies to every session using it",
-    icon: "layer",
-  },
-  {
-    id: "model",
-    label: "Model",
-    scope:
-      "Saved to the active provider profile; applies to every session using it",
-    icon: "cpu",
-  },
-  {
-    id: "setup",
-    label: "Setup",
-    scope: "Adds a provider profile and makes it the active one",
-    icon: "key",
   },
   { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
   { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
@@ -82,6 +65,12 @@ export const SETTINGS_TABS: readonly {
     scope: "Scheduled prompts on every live agent",
     icon: "calendar",
   },
+  {
+    id: "goals",
+    label: "Goals",
+    scope: "Limits and the reviewer for new goals",
+    icon: "flag",
+  },
 ];
 
 /** Session controls are part of Agent Settings; app areas stay backed by real app content. */
@@ -90,19 +79,16 @@ export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "ses
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
   configuration: "config",
-  loadouts: "llm",
-  model: "model",
-  setup: "setup",
   network: "connect",
   voice: "voice",
   prompts: "prompts",
 };
 
-const TAB_FOR_PANEL: Record<string, PanelTab> = {
+const TAB_FOR_PANEL: Record<string, SettingsTab> = {
   config: "configuration",
-  llm: "loadouts",
-  model: "model",
-  setup: "setup",
+  llm: "providers",
+  model: "providers",
+  setup: "providers",
   connect: "network",
   voice: "voice",
   prompts: "prompts",
@@ -323,5 +309,7 @@ export function sessionlessPanelName(tab: PanelTab, haltFolder: string): string 
 
 /** The tabs a sessionless Settings mount offers. */
 export function sessionlessTabs(haltedFolder: boolean): readonly SettingsTab[] {
-  return haltedFolder ? ["network", "plugins"] : ["setup", "network", "plugins"];
+  return haltedFolder
+    ? ["providers", "agent-types", "network", "plugins"]
+    : ["providers", "agent-types", "network", "plugins"];
 }

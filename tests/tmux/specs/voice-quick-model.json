@@ -78,8 +78,8 @@
     },
     {
       "action": "shell",
-      "description": "the loadout name is saved under the config key; speech preferences never carry it",
-      "command": "sh -c 'grep -q \"responder_model\" \"$HOME/.kollab/config.json\" && grep -q \"fast-haiku\" \"$HOME/.kollab/config.json\" && (test ! -f \"$HOME/.kollab/voice/preferences.json\" || ! grep -q \"quick_model\" \"$HOME/.kollab/voice/preferences.json\") && echo quick-model-routed'",
+      "description": "the Voice job Profile is saved in the jobs config block; speech preferences never carry it",
+      "command": "sh -c 'grep -A 2 voice \"$HOME/.kollab/config.json\" | grep -q fast-haiku && (test ! -f \"$HOME/.kollab/voice/preferences.json\" || ! grep -q \"quick_model\" \"$HOME/.kollab/voice/preferences.json\") && echo quick-model-routed'",
       "assert_contains": "quick-model-routed"
     },
     {

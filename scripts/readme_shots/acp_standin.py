@@ -77,6 +77,13 @@ class StandIn:
         text = " ".join(
             str(part.get("text", "")) for part in prompt if isinstance(part, dict)
         ) if isinstance(prompt, list) else str(prompt)
+        # The Hub starts an ACP session with its identity prompt. A successful
+        # turn needs a response; an empty one is reported as an unanswered request.
+        if text.startswith(f"You are {self.role}, an agent on the Kollab mesh."):
+            self.update({"sessionUpdate": "agent_message_chunk", "content": {
+                "type": "text", "text": "Ready.",
+            }})
+            return
         if self.role != "claude" or self.completed or "find and fix the checkout rounding bug" not in text.lower():
             return
         self.completed = True

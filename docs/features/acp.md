@@ -19,10 +19,12 @@ restore observation in the qualification record saw vendor IDs rotate during a
 different fallback path. The later run and its limits are documented in the
 [`phase-one evidence`](../specs/acp-bridge-phase1.md#claude-vendor-session-continuity-after-restore-2026-10-18).
 
-Gemini CLI is not a built-in profile: Google retired it on June 18, 2026. A
-custom Gemini ACP profile can be configured, but positive Gemini support has
-not been qualified. The recorded Gemini evidence covers missing-auth rejection
-and clean shutdown; supported-auth positive qualification remains open. See the
+Antigravity CLI is not a built-in profile. Its ACP server can be launched with
+`agy acp` in a custom profile, but positive Antigravity support has not been
+qualified. The recorded Gemini CLI (since replaced by Antigravity CLI, #2163)
+evidence covers missing-auth rejection and clean shutdown; those results do not
+qualify Antigravity CLI, and its
+supported-auth positive qualification remains open. See the
 [`qualification gates`](../specs/acp-bridge.md#9-build-order-and-proof) and the
 [`phase-one evidence`](../specs/acp-bridge-phase1.md).
 
@@ -61,8 +63,10 @@ Custom profile example:
 ```
 
 The harness receives `kollab mcp hub` as a stdio MCP server. Its tools are
-`hub_status`, `hub_agents`, `hub_msg`, `hub_ask`, and `hub_spawn`. Incoming
-requests carry an owned thread; their final answer is returned automatically.
+`hub_status`, `hub_agents`, `hub_msg`, `hub_ask`, `hub_spawn`, `task_checkpoint`
+and `task_complete`. A harness cannot run Kollab's XML tool tags, so Hub task
+reminders name the two task tools instead of the `<task_checkpoint>` tags.
+Incoming requests carry an owned thread; their final answer is returned automatically.
 Replies and broadcasts do not get automatic replies. Steering is used only
 when negotiated; otherwise follow-ups wait for a new turn.
 

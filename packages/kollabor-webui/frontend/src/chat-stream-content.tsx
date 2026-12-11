@@ -5,7 +5,8 @@ import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CHAT_STREAM_TOOL_OUTPUT_CHUNK_SIZE,
-  EngineApi,
+  engineApi,
+  type EngineApi,
   type ChatStreamContentChunk,
 } from "@/api";
 import {
@@ -23,7 +24,7 @@ import { RefreshFilled } from "@aliimam/icons";
 
 export type { ChatStreamContentPreviewMarker } from "./chat-stream";
 
-const chatStreamContentApi = new EngineApi();
+const chatStreamContentApi = engineApi;
 const CHAT_STREAM_CONTENT_CACHE_LIMIT = 5;
 const chatStreamContentCache = new Map<string, string>();
 const pendingChatStreamContents = new Map<string, Promise<string>>();

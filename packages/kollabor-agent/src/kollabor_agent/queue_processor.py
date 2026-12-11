@@ -4107,6 +4107,7 @@ class QueueProcessor:
                             "context_window_exceeded": context_window_exceeded,
                             "message": error_msg,
                             "streamed": streamed,
+                            "job": "default",
                         },
                         "llm_service",
                     )

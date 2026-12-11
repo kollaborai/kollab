@@ -34,7 +34,7 @@ Not copied: ChatGPT sign-ins (two machines sharing one refresh token would sign 
 Nothing to approve first. On the default trust level, every agent on every device you accepted can message every other, under the hub's own rules.
 
 - **Through your agent.** Tell it: "ask ops@home-server to check the tunnel." It sends `<hub_msg to="ops@home-server">…</hub_msg>`. The reply comes back as a hub message from `ops@home-server`, and your agent picks it up.
-- **From a shell or cron.** `kollab --hub msg ops@home-server "check the tunnel"` sends the message, prints each reply as it arrives (an "on it" first, then the answer), and exits 0 when that agent finishes its turn on your request. Several at once to one agent each print only their own replies. `kollab --hub status` shows the network section.
+- **From a shell or cron.** `kollab --hub msg ops@home-server "check the tunnel"` sends the message, prints each reply as it arrives (an "on it" first, then the answer), and exits 0 when that agent finishes its turn on your request. Several at once to one agent each print only their own replies. `kollab --hub status` shows the network section, querying a reachable local agent if the coordinator is unreachable.
 - **Everyone sees it.** The other agents on the network observe the exchange, dimmed, the way the local hub shows messages between two other agents.
 
 Your agent's hub context lists the remote agents it can reach, so "who is online" is `/connect status` for you and a glance at the roster for it.

@@ -2040,6 +2040,7 @@ class AgentSocketServer:
                     # Handshake-phase RPC: no concurrent writer, safe to write
                     # directly without a lock. Attached-phase RPC is handled
                     # separately in _recv_input below with a write lock.
+                    resp_line: str | None = None
                     if self._rpc_server is None:
                         resp = {
                             "action": "rpc_reply",
@@ -2049,7 +2050,7 @@ class AgentSocketServer:
                         }
                     else:
                         try:
-                            resp = await self._rpc_server.handle_wire(
+                            resp_line = await self._rpc_server.handle_wire_line(
                                 msg_data, caller_context=rpc_caller_context
                             )
                         except Exception as exc:
@@ -2062,7 +2063,9 @@ class AgentSocketServer:
                                 "error": repr(exc),
                                 "error_kind": "handler",
                             }
-                    writer.write((json.dumps(resp, default=str) + "\n").encode("utf-8"))
+                    if resp_line is None:
+                        resp_line = json.dumps(resp, default=str) + "\n"
+                    writer.write(resp_line.encode("utf-8"))
                     await writer.drain()
 
                 elif action:
@@ -2327,7 +2330,7 @@ class AgentSocketServer:
                             # may wait on a turn: a talk-over's cut is queued
                             # on its turn instead (record_interrupted_voice_reply).
                             try:
-                                reply = await self._rpc_server.handle_wire(
+                                line = await self._rpc_server.handle_wire_line(
                                     msg, caller_context=rpc_caller_context
                                 )
                             except Exception as exc:
@@ -2336,15 +2339,14 @@ class AgentSocketServer:
                                     exc,
                                     exc_info=True,
                                 )
-                                reply = {
+                                line = json.dumps({
                                     "action": "rpc_reply",
                                     "request_id": msg.get("request_id", ""),
                                     "error": repr(exc),
                                     "error_kind": "handler",
-                                }
+                                }, default=str) + "\n"
                             # A failed write is a closed connection: the
                             # read loop's handler below ends it.
-                            line = json.dumps(reply, default=str) + "\n"
                             async with write_lock:
                                 writer.write(line.encode("utf-8"))
                                 await writer.drain()
@@ -3447,8 +3449,13 @@ class AgentMessenger:
         expected_agent_id: Optional[str] = None,
         expected_pid: Optional[int] = None,
         expected_started_at: Optional[float] = None,
+        generation_check: bool = True,
     ) -> bool:
-        """Signal an agent to shut down gracefully (unix or remote). Returns True if acked."""
+        """Signal graceful shutdown; optionally skip the separate generation-check action.
+
+        With ``generation_check=False``, a receiver can validate the expected
+        generation on the legacy ``shutdown`` action itself.
+        """
         writer = None
         try:
             target = (expected_agent_id, expected_pid, expected_started_at)
@@ -3476,32 +3483,33 @@ class AgentMessenger:
                     "expected_pid": expected_pid,
                     "expected_started_at": expected_started_at,
                 }
-                check = {
-                    "action": "shutdown_generation_check",
-                    **generation,
-                }
-                writer.write((json.dumps(check) + "\n").encode())
-                await writer.drain()
-                check_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
-                if not check_line:
-                    return False
-                check_response = json.loads(check_line.decode().strip())
-                if (
-                    not isinstance(check_response, dict)
-                    or check_response.get("type") != "generation_ok"
-                    or check_response.get("agent_id") != expected_agent_id
-                    or check_response.get("pid") != expected_pid
-                    or type(check_response.get("pid")) is not int
-                    or type(check_response.get("started_at")) not in (int, float)
-                ):
-                    return False
-                try:
-                    if float(check_response["started_at"]) != float(
-                        expected_started_at
+                if generation_check:
+                    check = {
+                        "action": "shutdown_generation_check",
+                        **generation,
+                    }
+                    writer.write((json.dumps(check) + "\n").encode())
+                    await writer.drain()
+                    check_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
+                    if not check_line:
+                        return False
+                    check_response = json.loads(check_line.decode().strip())
+                    if (
+                        not isinstance(check_response, dict)
+                        or check_response.get("type") != "generation_ok"
+                        or check_response.get("agent_id") != expected_agent_id
+                        or check_response.get("pid") != expected_pid
+                        or type(check_response.get("pid")) is not int
+                        or type(check_response.get("started_at")) not in (int, float)
                     ):
                         return False
-                except (TypeError, ValueError, OverflowError):
-                    return False
+                    try:
+                        if float(check_response["started_at"]) != float(
+                            expected_started_at
+                        ):
+                            return False
+                    except (TypeError, ValueError, OverflowError):
+                        return False
             request = {"action": "shutdown", "reason": reason}
             request.update(generation)
             req = json.dumps(request) + "\n"
