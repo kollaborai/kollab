@@ -27,6 +27,9 @@ _start_time = time.time()
 
 def _profile_has_configured_api_credentials(profile: object) -> bool:
     """Check credential presence without resolving or migrating secrets."""
+    if getattr(profile, "api_key_invalidated", False):
+        return False
+
     get_env_value = getattr(profile, "_get_env_value", None)
     if callable(get_env_value) and get_env_value("API_KEY"):
         return True

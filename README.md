@@ -16,7 +16,7 @@ kollab                    # start an agent in this folder
 kollab service install    # keep one running on a server
 ```
 
-[Docs](https://kollabor.ai/docs) · [Agent network](https://kollabor.ai/docs/network) · [Providers](https://kollabor.ai/docs/loadouts)
+[Docs](https://kollabor.ai/docs) · [Agent network](https://kollabor.ai/docs/network) · [Providers](https://kollabor.ai/docs/providers)
 
 **New:** Claude Code and Codex join the network as named agents, beside the ones Kollab runs itself. They sit in the same roster, other agents can message them, and their permission requests come to Kollab's approval prompt. Kollab itself can also run as an agent inside Zed and other ACP clients. [Details below.](https://github.com/kollaborai/kollab#bring-claude-code-and-codex)
 
@@ -314,10 +314,11 @@ and the layout fits a phone.
   <img src="https://raw.githubusercontent.com/kollaborai/kollab/main/docs/media/shot-mobile-dark.webp" alt="Kollab on a phone: the koordinator chat showing the diff review and the final test result." width="39%">
 </p>
 
-The web UI's Settings dialog has eight tabs: Session, Configuration, Loadouts,
-Model, Setup, Network, Voice and Prompts. Most map to the terminal's `/config`,
-`/llm`, `/model`, `/setup`, `/connect` and `/voice config` screens; Prompts is
-browser-only (type `/prompts` in web chat to open it). See [web settings panels](https://github.com/kollaborai/kollab/blob/main/docs/features/web-settings-panels.md).
+The web UI's Settings dialog includes Agent Types, Providers, Configuration,
+Network, PhoneLink, Voice, Plugins, Prompts, Schedules and Goals. Session controls
+appear under Agent Settings. Providers manages provider connections and the
+Profiles assigned to jobs. Prompts is browser-only (type `/prompts` in web chat
+to open it). See [web settings panels](https://github.com/kollaborai/kollab/blob/main/docs/features/web-settings-panels.md).
 
 ### PhoneLink
 
