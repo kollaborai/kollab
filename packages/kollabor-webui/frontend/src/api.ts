@@ -1883,10 +1883,15 @@ export class EngineApi {
 
   /**
    * Choices for `workspace`'s own profiles and loadouts (empty: the engine's folder). `refresh` is the picker's
-   * Retry: the engine probes the harnesses whose list is incomplete again.
+   * Retry: the engine probes the harnesses whose list is incomplete again. `session` is an agent on another
+   * computer: its own daemon lists the choices (#2296).
    */
-  listModelChoices(workspace = "", refresh = false) {
-    const query = [workspace ? `workspace=${encodeURIComponent(workspace)}` : "", refresh ? "refresh=true" : ""]
+  listModelChoices(workspace = "", refresh = false, session = "") {
+    const query = [
+      workspace ? `workspace=${encodeURIComponent(workspace)}` : "",
+      refresh ? "refresh=true" : "",
+      session ? `session=${encodeURIComponent(session)}` : "",
+    ]
       .filter(Boolean)
       .join("&");
     return this.json<{
@@ -1895,8 +1900,12 @@ export class EngineApi {
     }>(query ? `/profiles/choices?${query}` : "/profiles/choices");
   }
 
-  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). */
-  listProfiles(workspace = "") {
+  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). `session` names an
+   * agent on another computer: its daemon lists its own profiles (#2304). */
+  listProfiles(workspace = "", session = "") {
+    const query = session
+      ? `?session=${encodeURIComponent(session)}`
+      : workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     return this.json<{
       profiles: Profile[];
       active?: string;
@@ -1906,7 +1915,7 @@ export class EngineApi {
       invalid_profiles?: Record<string, string>;
       /** What New Session starts on; null when no default loadout is set. */
       default_loadout?: DefaultLoadout | null;
-    }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
+    }>(`/profiles${query}`);
   }
 
   listLoadouts() {

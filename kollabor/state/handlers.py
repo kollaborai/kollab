@@ -73,6 +73,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.get_context_compaction_snapshot
         state.get_active_profile
         state.list_profiles
+        state.list_model_choices      (#2296: the picker of an engine on another computer)
         state.get_permission_state
         state.get_mcp_state
         state.get_hub_state
@@ -227,6 +228,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
     async def _list_profiles(params: dict[str, Any]) -> dict[str, Any]:
         listing = await state_service.list_profiles()
         return listing.to_dict()
+
+    async def _list_model_choices(params: dict[str, Any]) -> dict[str, Any]:
+        return await state_service.list_model_choices(refresh=bool(params.get("refresh", False)))
 
     async def _get_permission_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_permission_state()
@@ -954,6 +958,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.set_context_threshold": _set_context_threshold,
         "state.get_active_profile": _get_active_profile,
         "state.list_profiles": _list_profiles,
+        "state.list_model_choices": _list_model_choices,
         "state.get_permission_state": _get_permission_state,
         "state.get_mcp_state": _get_mcp_state,
         "state.get_hub_state": _get_hub_state,

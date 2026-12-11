@@ -482,11 +482,15 @@ def _default_loadout(pm: ProfileManager, workspace: str = "") -> Optional[Dict[s
 
 # Annotated, not ``= Query(...)``: a direct call (the unit tests make them) then gets the real default "".
 _Workspace = Annotated[str, Query(description="Folder whose Default job applies; empty is the engine's own")]
+_Session = Annotated[str, Query(description="A session on another computer: its own daemon answers")]
 
 
 @router.get("")
-async def list_profiles(workspace: _Workspace = ""):
-    """List all available profiles."""
+async def list_profiles(workspace: _Workspace = "", session: _Session = ""):
+    """List all available profiles. ``session`` names an agent on another
+    computer: its daemon lists its own, and ``workspace`` is not read (#2304)."""
+    if session.strip():
+        return await _remote_profiles(session.strip())
     from ..server import _profile_has_configured_api_credentials
 
     requested_workspace = workspace.strip()
@@ -766,8 +770,9 @@ async def _discover_on_request(manager: Any, profiles: list) -> dict:
     return discovered
 
 
+
 @router.get("/choices")
-async def list_choices(workspace: _Workspace = "", refresh: bool = False):
+async def list_choices(workspace: _Workspace = "", refresh: bool = False, session: _Session = ""):
     """Every provider profile x model x effort to start or switch a session
     on, for the web UI's searchable model picker, for ``workspace``'s own
     profiles (empty is the engine's folder; saved loadouts are not rows, so
@@ -777,9 +782,12 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     (``kollabor.llm.acp_discovery``): the answer is immediate and never waits
     for a harness. A harness not learned yet reads as "loading" (``more``),
     and the page asks again. ``refresh`` (the picker's Retry) probes again the
-    profiles whose list is incomplete."""
+    profiles whose list is incomplete. ``session`` names an agent on another
+    computer: its daemon answers, and ``workspace`` is not read here (#2296)."""
     from kollabor.llm import acp_discovery
 
+    if session.strip():
+        return await _remote_choices(session.strip(), refresh)
     manager = await asyncio.to_thread(_picker_manager, workspace)
     profiles = manager.provider_profiles()
 
@@ -808,16 +816,50 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False):
     else:
         discovered = await _discover_on_request(manager, profiles)
 
-    acp_options = {name: outcome.options for name, outcome in discovered.items()}
-    discovery = {
-        name: {
-            "status": outcome.status,
-            "more": outcome.more,
-            **({"message": outcome.message} if outcome.message else {}),
-        }
-        for name, outcome in discovered.items()
-    }
-    return {"choices": manager.list_choices(acp_options), "discovery": discovery}
+    return acp_discovery.picker_answer(manager, discovered)
+
+
+def _remote_session(session_id: str):
+    """A session whose daemon answers for its own computer: 404 unknown, 409 stopped."""
+    from ..server import get_session_registry
+
+    session = get_session_registry().get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.alive:
+        raise HTTPException(status_code=409, detail="Session daemon is not running")
+    return session
+
+
+async def _remote_profiles(session_id: str) -> dict:
+    """The profiles of a session on another computer, from its own daemon (#2304).
+
+    A pick there resolves against them. Only what the Session settings show is
+    sent: that computer's endpoint can carry data the browser must not see."""
+    session = _remote_session(session_id)
+    try:
+        listing = await session.state.list_profiles()
+    except Exception as exc:  # noqa: BLE001 - an older or unreachable daemon
+        logger.warning("profiles: the other computer sent no profiles: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The other computer did not send its profiles.") from exc
+    profiles = [
+        {"name": p.name, "provider": p.provider, "model": p.model, "description": p.description, "effort": p.effort}
+        for p in listing.profiles
+    ]
+    return {"profiles": profiles, "active": listing.active, "count": len(profiles)}
+
+
+async def _remote_choices(session_id: str, refresh: bool) -> dict:
+    """The choices of a session on another computer, from its own daemon (#2296).
+
+    Its folder is a path on that computer, and a pick is resolved there
+    (``state.set_active_profile``), so this computer's profiles are not its list."""
+    session = _remote_session(session_id)
+    try:
+        return await session.state.list_model_choices(refresh=refresh)
+    except Exception as exc:  # noqa: BLE001 - an older or unreachable daemon: the picker offers Retry
+        logger.warning("model picker: the other computer sent no choices: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The other computer did not send its models.") from exc
 
 
 @router.get("/{name}")

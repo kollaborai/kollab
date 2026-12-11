@@ -66,6 +66,7 @@ export function ModelPicker({
   disabled,
   className,
   folder,
+  session = "",
   row,
   icon,
   wrapTrigger,
@@ -80,6 +81,8 @@ export function ModelPicker({
   className?: string;
   /** The workspace the picker lists for; empty is the engine's own folder. */
   folder?: string;
+  /** An agent on another computer: its own daemon lists the choices, and `folder` (a path there) is not sent. */
+  session?: string;
   /** Opened from a menu row (icon and label, no chevron) instead of a field. */
   row?: boolean;
   /** Row only: the row's icon. */
@@ -96,18 +99,18 @@ export function ModelPicker({
   // The page keeps one list per workspace (model-choices.ts): the engine folder's was asked for when the shell
   // loaded, so it is usually complete before this opens. Each opening asks again, quietly; the list held stays
   // up until the answer lands, and another folder's answer never lands in this one.
-  const workspace = folder?.trim() || "";
-  const { choices: loaded, discovering, incomplete, failed } = useModelChoices(api, workspace);
+  const workspace = session ? "" : folder?.trim() || "";
+  const { choices: loaded, discovering, incomplete, failed } = useModelChoices(api, workspace, session);
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
 
   useEffect(() => {
-    if (open) void loadModelChoices(api, { workspace });
-  }, [open, api, workspace]);
+    if (open) void loadModelChoices(api, { workspace, session });
+  }, [open, api, workspace, session]);
 
   const retry = () => {
-    void loadModelChoices(api, { retry: true, workspace });
+    void loadModelChoices(api, { retry: true, workspace, session });
     search.current?.focus();
   };
 

@@ -62,6 +62,24 @@ class ACPDiscoveryOutcome:
     more: bool = False
 
 
+def picker_answer(manager: Any, discovered: dict[str, ACPDiscoveryOutcome]) -> dict[str, Any]:
+    """The model picker's answer: ``manager``'s rows and each ACP profile's discovery state.
+
+    ``GET /profiles/choices`` sends it, and so does a daemon asked by an engine on another
+    computer (``state.list_model_choices``, #2296)."""
+    return {
+        "choices": manager.list_choices({name: outcome.options for name, outcome in discovered.items()}),
+        "discovery": {
+            name: {
+                "status": outcome.status,
+                "more": outcome.more,
+                **({"message": outcome.message} if outcome.message else {}),
+            }
+            for name, outcome in discovered.items()
+        },
+    }
+
+
 @dataclass(frozen=True)
 class _CachedOutcome:
     expires_at: float
