@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 from typing import Any
 
 from kollabor.panels.setup import (
@@ -50,6 +52,7 @@ class AddProviderAltView(AltView):
         self._provider_index = 0
         self._provider: ProviderChoice | None = None
         self._name = ""
+        self._api_key_env_enabled = False
         self._fields: list[tuple[str, str, bool]] = []
         self._values: dict[str, str] = {}
         self._field_index = 0
@@ -83,6 +86,7 @@ class AddProviderAltView(AltView):
             self._name = self._existing_profile.name
             self._configure_fields()
             self._values["model"] = self._existing_profile.get_model() or ""
+            self._api_key_env_enabled = bool(getattr(self._existing_profile, "api_key_env", ""))
             self._values["base_url"] = self._existing_profile.get_endpoint() or ""
             if provider_name == "acp":
                 command = tuple(self._existing_profile.command or ())
@@ -165,6 +169,8 @@ class AddProviderAltView(AltView):
                 theme,
             )
             for idx, (key, label, secret) in enumerate(self._fields):
+                if key == "api_key" and self._api_key_env_enabled:
+                    continue
                 value = self._values.get(key, "")
                 shown = (
                     "•" * len(value)
@@ -172,6 +178,10 @@ class AddProviderAltView(AltView):
                     else (value or "(type a value)")
                 )
                 cursor = "› " if idx == self._field_index else "  "
+                if key == "api_key_env":
+                    var_name = self._env_key_name()
+                    shown = "[✓]" if self._api_key_env_enabled else "[ ]"
+                    label = f"Read the key from {var_name} instead"
                 line = (
                     f"{cursor}{label}: {shown}{'_' if idx == self._field_index else ''}"
                 )
@@ -274,6 +284,7 @@ class AddProviderAltView(AltView):
         else:
             self._fields = []
             if provider.needs_key:
+                self._fields.append(("api_key_env", "Read key from environment", False))
                 self._fields.append(("api_key", "API key", True))
             if (
                 provider.base_url_required
@@ -288,6 +299,7 @@ class AddProviderAltView(AltView):
             "base_url": provider.default_base_url,
             "model": provider.default_model,
         }
+        self._api_key_env_enabled = bool(getattr(self._existing_profile, "api_key_env", ""))
         if self._existing_profile is not None:
             self._values["base_url"] = self._existing_profile.get_endpoint() or ""
             self._values["model"] = self._existing_profile.get_model() or ""
@@ -297,13 +309,28 @@ class AddProviderAltView(AltView):
         if not self._fields:
             return False
         key = self._fields[self._field_index][0]
+        if key == "api_key" and self._api_key_env_enabled:
+            if self._field_index + 1 < len(self._fields):
+                self._field_index += 1
+            else:
+                await self._save()
+            return False
+        if key == "api_key_env" and (name == "Space" or char == " "):
+            self._api_key_env_enabled = not self._api_key_env_enabled
+            if self._api_key_env_enabled:
+                self._values["api_key"] = ""
+            self._error = ""
+            return False
         value = self._values.get(key, "")
         if char == "\x13" or name in {"Ctrl+S", "C-s"}:
             await self._save()
             return False
         if name in {"Tab", "Enter"} or char in {"\t", "\r", "\n"}:
-            if self._field_index + 1 < len(self._fields):
-                self._field_index += 1
+            next_index = self._field_index + 1
+            if key == "api_key_env" and self._api_key_env_enabled:
+                next_index += 1
+            if next_index < len(self._fields):
+                self._field_index = next_index
             else:
                 await self._save()
             return False
@@ -336,9 +363,19 @@ class AddProviderAltView(AltView):
             if not model:
                 self._error = "Enter a model name."
                 return
+            if self._api_key_env_enabled and not os.environ.get(self._env_key_name(), "").strip():
+                self._error = (
+                    f"{self._env_key_name()} is not set on this computer. Set it and restart Kollab, "
+                    "or paste the key instead."
+                )
+                return
             if (
                 self._provider.needs_key
-                and self._existing_profile is None
+                and (
+                    self._existing_profile is None
+                    or getattr(self._existing_profile, "api_key_env", "")
+                )
+                and not self._api_key_env_enabled
                 and not values.get("api_key", "").strip()
             ):
                 self._error = "Enter an API key."
@@ -356,6 +393,7 @@ class AddProviderAltView(AltView):
                         base_url=values.get("base_url", ""),
                         model=model,
                         api_key=values.get("api_key") or None,
+                        api_key_env=(self._env_key_name() if self._api_key_env_enabled else ""),
                         save_to_config=True,
                     )
                 if not saved:
@@ -376,6 +414,7 @@ class AddProviderAltView(AltView):
                 base_url=values.get("base_url", ""),
                 model=model,
                 api_key=values.get("api_key", ""),
+                api_key_env=(self._env_key_name() if self._api_key_env_enabled else ""),
                 command=tuple(command),
                 env=env,
                 state_service=state,
@@ -388,3 +427,10 @@ class AddProviderAltView(AltView):
             self._error = redact_error(
                 " ".join(str(exc).split())[:160], values.get("api_key", "")
             )
+
+    def _env_key_name(self) -> str:
+        saved = getattr(self._existing_profile, "api_key_env", "")
+        if saved:
+            return saved
+        normalized = re.sub(r"[^a-zA-Z0-9]", "_", self._name.strip()).upper()
+        return f"KOLLAB_{normalized}_API_KEY"
