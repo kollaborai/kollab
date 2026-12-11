@@ -372,7 +372,10 @@ class AddProviderAltView(AltView):
                 return
             if (
                 self._provider.needs_key
-                and self._existing_profile is None
+                and (
+                    self._existing_profile is None
+                    or getattr(self._existing_profile, "api_key_env", "")
+                )
                 and not self._api_key_env_enabled
                 and not values.get("api_key", "").strip()
             ):
@@ -427,5 +430,8 @@ class AddProviderAltView(AltView):
             )
 
     def _env_key_name(self) -> str:
+        saved = getattr(self._existing_profile, "api_key_env", "")
+        if saved:
+            return saved
         normalized = re.sub(r"[^a-zA-Z0-9]", "_", self._name.strip()).upper()
         return f"KOLLAB_{normalized}_API_KEY"

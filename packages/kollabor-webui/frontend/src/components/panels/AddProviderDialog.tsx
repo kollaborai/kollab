@@ -230,10 +230,11 @@ export function AddProviderDialog({
     setError("");
     return true;
   };
+  const keyVariable = profile?.api_key_env || keyVariableFor(name || "provider");
   const save = async (): Promise<string | null> => {
     if (!validateName()) { setStep("name"); return null; }
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
-    if (choice.kind === "key" && !editing && !readKeyFromEnv && !apiKey.trim()) { setError("Enter an API key."); return null; }
+    if (choice.kind === "key" && (!editing || profile?.api_key_env) && !readKeyFromEnv && !apiKey.trim()) { setError("Enter an API key."); return null; }
     const executable = command.trim();
     if (choice.kind === "harness" && !executable) { setError("Enter an ACP command."); return null; }
     const parsedArgs = parseArguments(args);
@@ -251,7 +252,7 @@ export function AddProviderDialog({
         ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
-        ...(choice.kind === "key" && readKeyFromEnv ? { api_key_env: keyVariableFor(name) } : {}),
+        ...(choice.kind === "key" && readKeyFromEnv ? { api_key_env: keyVariable } : {}),
         ...(choice.kind === "custom" ? { provider: apiFormat === "anthropic" ? "anthropic" : "custom", base_url: baseUrl.trim() } : {}),
       };
       let saved = name.trim();
@@ -262,7 +263,7 @@ export function AddProviderDialog({
           ...(description.trim() !== (profile.description ?? "") ? { description: description.trim() } : {}),
           ...(model.trim() && model.trim() !== profile.model ? { model: model.trim() } : {}),
           ...(apiKey ? { api_key: apiKey } : {}),
-          ...(choice.kind === "key" && (readKeyFromEnv || profile?.api_key_env) ? { api_key_env: readKeyFromEnv ? keyVariableFor(name) : "" } : {}),
+          ...(choice.kind === "key" && (readKeyFromEnv || profile?.api_key_env) ? { api_key_env: readKeyFromEnv ? keyVariable : "" } : {}),
           ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider } : {}),
           ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
           ...(choice.kind === "harness" ? { command: commandParts, ...(environmentChanged ? { env: environmentValues, env_remove: environmentRemoved } : {}) } : {}),
@@ -352,7 +353,7 @@ export function AddProviderDialog({
         ...(profile ? { profile_name: profile.name } : {}),
         provider: choice.kind === "custom" ? (apiFormat === "anthropic" ? "anthropic" : "custom") : choice.provider,
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
-        ...(choice.kind === "key" && readKeyFromEnv ? { api_key_env: keyVariableFor(name) } : {}),
+        ...(choice.kind === "key" && readKeyFromEnv ? { api_key_env: keyVariable } : {}),
         ...(choice.kind === "custom" || choice.id === "anthropic" || choice.id === "azure" ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
       };
@@ -400,7 +401,7 @@ export function AddProviderDialog({
               <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-api-key">API Key (Optional)</Label><Input id="provider-api-key" aria-label="API Key" className="pointer-coarse:min-h-11" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? "Leave blank to keep the saved key" : "Optional"} /></div>
             </> : <>
               <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-api-key">API Key</Label><Input id="provider-api-key" aria-label="API Key" className="pointer-coarse:min-h-11" type="password" autoComplete="new-password" disabled={readKeyFromEnv} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={readKeyFromEnv ? "" : editing ? "Leave blank to keep the saved key" : ""} /></div>
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={readKeyFromEnv} onChange={(event) => { const enabled = event.target.checked; setReadKeyFromEnv(enabled); if (enabled) setApiKey(""); }} /><span>Read the key from <code className="font-mono">{keyVariableFor(name || "provider")}</code> instead</span></label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-highlight dark:[color-scheme:dark]" checked={readKeyFromEnv} onChange={(event) => { const enabled = event.target.checked; setReadKeyFromEnv(enabled); if (enabled) setApiKey(""); }} /><span>Read the key from <code className="font-mono">{keyVariable}</code> instead</span></label>
               {choice.id === "azure" || choice.id === "anthropic" ? <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-base-url">Server Address</Label><Input id="provider-base-url" aria-label="Server Address" className="pointer-coarse:min-h-11" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={choice.id === "anthropic" ? "Default (api.anthropic.com)" : "https://..."} /></div> : null}
             </>}
           </>}
