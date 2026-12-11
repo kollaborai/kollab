@@ -66,6 +66,12 @@ const assertNoOverflow = async (page, label) => {
 const setTheme = (page, theme) => page.evaluate((mode) => {
   document.documentElement.classList.toggle("dark", mode === "dark");
 }, theme);
+const setFixtureState = (page, state) => page.evaluate((nextState) => {
+  if (typeof window.setProvidersProofState !== "function") {
+    throw new Error("Providers proof fixture state controller is unavailable");
+  }
+  window.setProvidersProofState(nextState);
+}, state);
 
 try {
   await vite.listen();
@@ -77,7 +83,8 @@ try {
     ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
     args: process.platform === "linux" ? ["--no-sandbox"] : [],
   });
-  const page = await browser.newPage({ viewport: { width: widths[0], height: 900 } });
+  const context = await browser.newContext({ viewport: { width: widths[0], height: 900 } });
+  const page = await context.newPage();
   page.on("pageerror", (error) => browserErrors.push(error.message));
   page.on("console", (message) => {
     if (message.type() === "error") browserErrors.push(message.text());
@@ -93,14 +100,15 @@ try {
   });
 
   if (outputDir) await mkdir(path.resolve(outputDir), { recursive: true });
+  await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=populated`, {
+    waitUntil: "domcontentloaded",
+  });
   for (const theme of themes) {
     for (const width of widths) {
       const height = width === 390 ? 844 : width === 820 ? 1000 : 900;
       const suffix = `${theme}-${width}`;
       await page.setViewportSize({ width, height });
-      await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=populated`, {
-        waitUntil: "domcontentloaded",
-      });
+      await setFixtureState(page, "populated");
       await setTheme(page, theme);
 
       const profiles = page.getByRole("region", { name: "Profiles" });
@@ -165,10 +173,7 @@ try {
         await capture(page, `providers-area-2330-add-provider-connect-${suffix}.png`);
       }
 
-      await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=empty`, {
-        waitUntil: "domcontentloaded",
-      });
-      await setTheme(page, theme);
+      await setFixtureState(page, "empty");
       await page.getByRole("heading", { name: "No Providers Yet" }).waitFor({ state: "visible" });
       assert.equal(await page.getByRole("region", { name: "Profiles" }).count(), 0);
       await assertNoOverflow(page, "empty Providers state");
@@ -187,18 +192,16 @@ try {
     { theme: "light", width: 390, height: 844 },
   ]) {
     await page.setViewportSize({ width, height });
-    await page.goto(`${origin}/tests/providers-area-2330.fixture.html?state=long`, {
-      waitUntil: "domcontentloaded",
-    });
+    await setFixtureState(page, "long");
     await setTheme(page, theme);
     const profiles = page.getByRole("region", { name: "Profiles" });
-    await profiles.getByText(longProfileName, { exact: true }).waitFor({ state: "visible" });
+    await profiles.locator("p:visible").filter({ hasText: longProfileName }).first().waitFor({ state: "visible" });
     if (width <= 767) {
       await page.getByRole("button", { name: new RegExp(longProviderName) }).first().click();
     }
     const details = page.getByRole("region", { name: `${longProviderName} Provider Details` });
     await details.waitFor({ state: "visible" });
-    await details.getByText(longModelName, { exact: true }).waitFor({ state: "visible" });
+    await details.getByText(longModelName, { exact: true }).first().waitFor({ state: "visible" });
     await assertNoOverflow(page, "long Provider and Profile text");
     await capture(page, `providers-area-2330-long-${theme}-${width}.png`);
   }
