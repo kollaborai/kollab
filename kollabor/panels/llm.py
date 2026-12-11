@@ -347,7 +347,7 @@ _TOOLBAR_ACTIONS = [
 def _manager(ctx: Any) -> Any:
     pm = getattr(ctx, "_profile_manager", None)
     if pm is None:
-        raise PanelError("Profiles are unavailable: no provider is configured", status=503)
+        raise PanelError("Profiles are unavailable in this session", status=503)
     from kollabor_ai.loadout_manager import LoadoutManager
 
     return LoadoutManager(pm, config=getattr(ctx._llm_service, "config", None))
