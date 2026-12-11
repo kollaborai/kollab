@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.30.0] - 2026-12-11
 
 ### Added
+- Settings > Plugins shows each secret a plugin was granted as Saved or Not Saved and saves it from the web UI, then starts the processes that use it (#2590).
 - The profile API now configures ACP harness commands and environment values while returning redacted arguments and environment names only (#2347).
 - Team launches now let people choose a Profile per member in the web UI or set repeatable terminal `--member-profile NAME=PROFILE` flags. Members without an override keep their saved Profile (#2339).
 - Settings now includes Providers and a Profiles table for managing Default, Voice, and Utility job assignments, with an Add Provider dialog and no separate Loadouts, Model, or Setup areas. (#2330)
