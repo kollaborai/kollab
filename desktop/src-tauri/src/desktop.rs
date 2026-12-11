@@ -386,6 +386,15 @@ fn hidden(command: Command) -> Command {
     command
 }
 
+/// What a child must not inherit from the AppImage mounted at `appdir` (#2567).
+#[allow(dead_code)]
+fn appimage_env_changes(
+    _appdir: &str,
+    _vars: impl Iterator<Item = (String, String)>,
+) -> Vec<(String, Option<String>)> {
+    Vec::new()
+}
+
 /// The user's home folder, where a spawned runtime starts.
 fn home_dir() -> String {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into())
@@ -1405,6 +1414,46 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    fn appimage_env(vars: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+        let vars = vars.iter().map(|(name, value)| (name.to_string(), value.to_string()));
+        let mut changes = appimage_env_changes("/tmp/.mount_kollabX", vars);
+        changes.sort();
+        changes
+    }
+
+    // The AppImage's AppRun pointed PYTHONHOME into the image, so kollab died with
+    // "No module named 'encodings'" and the app showed its install page.
+    #[test]
+    fn a_kollab_started_from_the_appimage_drops_the_images_python_and_libraries() {
+        let changes = appimage_env(&[
+            ("PYTHONHOME", "/tmp/.mount_kollabX/usr/"),
+            ("PYTHONPATH", "/tmp/.mount_kollabX/usr/share/pyshared/:"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_kollabX/usr/lib/:/opt/mine/lib:/tmp/.mount_kollabX/lib64/:"),
+            ("PATH", "/tmp/.mount_kollabX/usr/bin/:/home/me/.local/bin:/usr/bin"),
+            ("APPDIR", "/tmp/.mount_kollabX"),
+            ("APPIMAGE", "/opt/kollab-desktop/kollab.AppImage"),
+            ("HOME", "/home/me"),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+        ]);
+        assert_eq!(
+            changes,
+            vec![
+                ("APPDIR".into(), None),
+                ("APPIMAGE".into(), None),
+                ("LD_LIBRARY_PATH".into(), Some("/opt/mine/lib".into())),
+                ("PATH".into(), Some("/home/me/.local/bin:/usr/bin".into())),
+                ("PYTHONHOME".into(), None),
+                ("PYTHONPATH".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_that_only_shares_the_images_prefix_is_kept() {
+        let changes = appimage_env(&[("PATH", "/tmp/.mount_kollabXY/bin:/tmp/.mount_kollabX/usr/bin")]);
+        assert_eq!(changes, vec![("PATH".into(), Some("/tmp/.mount_kollabXY/bin".into()))]);
+    }
 
     // #1123: the runtime died after launch and the window kept a dead page until Kollab was reopened.
     #[test]
