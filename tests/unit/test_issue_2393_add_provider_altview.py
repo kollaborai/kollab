@@ -3,6 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 
+import plugins.altview.add_provider_altview as add_provider_module
 from plugins.altview.add_provider_altview import AddProviderAltView
 
 
@@ -52,4 +53,25 @@ def test_unticking_the_variable_on_edit_needs_a_key():
     asyncio.run(view._save())
     assert view._error == "Enter an API key."
     assert calls == []
+
+
+def test_missing_environment_key_shows_setup_message(monkeypatch):
+    async def save_profile(*_args, **_kwargs):
+        return "Work Claude"
+
+    monkeypatch.setattr(add_provider_module, "create_and_activate_profile", save_profile)
+    monkeypatch.delenv("KOLLAB_WORK_CLAUDE_API_KEY", raising=False)
+
+    view = AddProviderAltView()
+    view._provider = _anthropic()
+    view._name = "Work Claude"
+    view._api_key_env_enabled = True
+    view._values = {"model": "claude", "api_key": ""}
+
+    asyncio.run(view._save())
+
+    assert view._error == (
+        "KOLLAB_WORK_CLAUDE_API_KEY is not set on this computer. "
+        "Set it and restart Kollab, or paste the key instead."
+    )
 
