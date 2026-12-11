@@ -151,8 +151,9 @@ Python 3.9+, Bash, OpenSSL and the macOS/Xcode command-line tools must be availa
 
 The macOS packaging job is in `binaries.yml`. The wiring below is in place
 there: the manual input, the mode guard, the split build steps with step-level
-secrets and the `always()` cleanup retry. Tag runs (publish.yml's
-reusable-workflow call) have no input and continue to resolve to unsigned. No
+secrets and the `always()` cleanup retry. Release runs (publish.yml's
+reusable-workflow call) pass `apple_signing_mode: developer-id` and the Apple
+secrets explicitly (#2602); nightly runs pass neither and stay unsigned. No
 secret should enable signing merely by existing in repository settings.
 
 ```yaml

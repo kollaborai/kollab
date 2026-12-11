@@ -208,9 +208,11 @@ scripts/docker-runtime.sh smoke
    the same workflow; absent version inputs use `pyproject.toml`, while a
    supplied tag must match it. macOS and Linux desktop asset names therefore
    use the same source version in every workflow context.
-   Unsigned macOS users must use Finder's Control-click > Open flow on first
-   launch (see `desktop/README.md`). Apple signing/notarization preparation
-   remains available without changing the unsigned release default.
+   A release builds the macOS apps with `apple_signing_mode: developer-id`:
+   each `.app` is Developer ID signed, notarized and stapled, and so is each
+   `.dmg` (#2602). The Apple repository secrets in
+   `desktop/docs/apple-signing.md` must be set first; a missing or partial set
+   fails the build before it starts. Nightly builds stay unsigned.
    Windows is built by the `desktop-windows` job for every publishing run: a
    native runtime, an NSIS installer and its `.sha256`, unsigned (SmartScreen:
    More info, then Run anyway; the release notes say so). The installer ships
