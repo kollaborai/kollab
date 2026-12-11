@@ -70,6 +70,35 @@ test("a hidden page pauses discovery polling until it becomes visible", async ()
   assert.deepEqual(getModelChoices(api).choices, [row("p", "a")]);
 });
 
+test("a profile added after an empty loaded list does not publish its in-flight row", async () => {
+  vi.useFakeTimers();
+  let answer!: (value: Answer) => void;
+  const api = fakeApi(
+    { choices: [row("p", "stale")], discovery: { p: { status: "ready" } } },
+    { choices: [], discovery: {} },
+  );
+  const listChoices = api.listModelChoices as ReturnType<typeof vi.fn>;
+  listChoices
+    .mockImplementationOnce(() => new Promise<Answer>((resolve) => (answer = resolve)))
+    .mockResolvedValueOnce({ choices: [], discovery: {} });
+
+  const loading = loadModelChoices(api, { profiles: [], profilesLoaded: true });
+  const updated = loadModelChoices(api, {
+    profiles: [{ name: "p", provider: "acp", choices_fingerprint: "new" }],
+    profilesLoaded: true,
+  });
+  answer({ choices: [row("p", "stale")], discovery: { p: { status: "ready" } } });
+  await vi.advanceTimersByTimeAsync(0);
+
+  assert.deepEqual(getModelChoices(api).choices, []);
+  assert.equal(listChoices.mock.calls.length, 1);
+
+  await vi.advanceTimersByTimeAsync(POLL_MS);
+  await Promise.all([loading, updated]);
+  assert.deepEqual(getModelChoices(api).choices, []);
+  assert.equal(listChoices.mock.calls.length, 2);
+});
+
 test("an empty profile list still settles a successful first load", async () => {
   const api = fakeApi({ choices: [], discovery: {} });
 
