@@ -14,7 +14,7 @@ from ..folders import agents_in_folder
 from ..hub_bridge import HubBridge
 from .loadouts import _get_config
 from .rosters import folder_of, load, persona_dict
-from .sessions import CreateSessionRequest, create_session
+from .sessions import CreateSessionRequest, apply_profile_mirror, create_session
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/teams", tags=["teams"])
@@ -106,7 +106,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
     # Validate each effective Profile before starting anyone, using the same
     # folder-scoped lookup as POST /sessions.
     selected_profiles: Dict[str, Optional[str]] = {}
-    selected_loadouts: Dict[str, Optional[str]] = {}
+    selected_loadouts: Dict[str, Any] = {}
     from kollabor_ai import ProfileManager
     profile_manager = ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
     loadout_manager = LoadoutManager(profile_manager, config=_get_config())
@@ -129,7 +129,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
                 )
         if loadout is not None:
             selected_profiles[member_name] = loadout.provider_profile
-            selected_loadouts[member_name] = loadout.name
+            selected_loadouts[member_name] = loadout
         else:
             selected_loadouts[member_name] = None
 
@@ -173,8 +173,8 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
             continue
         result["started"].append(persona.name)
         result["sessions"].append(session)
-        loadout_name = selected_loadouts[persona.name]
-        if loadout_name:
+        loadout = selected_loadouts[persona.name]
+        if loadout is not None:
             try:
                 from ..server import get_session_registry
 
@@ -182,16 +182,27 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
                 engine_session = get_session_registry().get(session_id)
                 if engine_session is None:
                     raise RuntimeError("session is not registered")
-                await engine_session.state.set_active_profile(loadout_name)
+                snapshot = await engine_session.state.set_active_profile(
+                    loadout.provider_profile,
+                    model=loadout.model,
+                    effort=loadout.effort or None,
+                )
+                apply_profile_mirror(
+                    engine_session,
+                    loadout.provider_profile,
+                    loadout.model,
+                    loadout.effort or None,
+                    snapshot=snapshot,
+                )
             except Exception as exc:
                 logger.warning(
                     "team Profile %s was not applied for %s: %s",
-                    loadout_name,
+                    loadout.name,
                     persona.name,
                     exc,
                 )
                 notes.append(
-                    f"Profile '{loadout_name}' not applied for {persona.name}: {exc}"
+                    f"Profile '{loadout.name}' not applied for {persona.name}: {exc}"
                 )
         if body.mission and persona.name == team.lead:
             try:
