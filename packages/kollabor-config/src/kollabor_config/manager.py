@@ -139,14 +139,13 @@ class ConfigManager:
             logger.warning("Configuration file has an invalid shape")
             return {}
 
-        if config:
-            # Store config in instance variable
-            self.config = config
-            logger.info("Loaded configuration from file")
+        # Store config in instance variable, including an intentionally empty object.
+        self.config = config
+        logger.info("Loaded configuration from file")
 
-            # Log configuration version
-            version = self.get_config_version()
-            logger.debug(f"Configuration version: {version}")
+        # Log configuration version
+        version = self.get_config_version()
+        logger.debug(f"Configuration version: {version}")
 
         return config  # type: ignore[no-any-return]
 
