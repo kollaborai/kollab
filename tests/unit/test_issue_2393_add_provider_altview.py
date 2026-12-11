@@ -20,3 +20,5 @@ def test_api_key_provider_includes_env_toggle_and_space_toggles_it():
     asyncio.run(view._connect_input("Space", " "))
     assert view._api_key_env_enabled
     assert view._env_key_name() == "KOLLAB_WORK_CLAUDE_API_KEY"
+    asyncio.run(view._connect_input("Space", " "))
+    assert not view._api_key_env_enabled

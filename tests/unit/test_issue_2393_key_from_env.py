@@ -10,7 +10,7 @@ def test_api_key_env_round_trip_and_strips_value(monkeypatch):
     profile.api_key_env = "CLAUDE_SECRET"
     monkeypatch.setenv("CLAUDE_SECRET", "  env-secret  ")
     assert profile.get_api_key() == "env-secret"
-    restored = LLMProfile.from_dict(profile.to_dict())
+    restored = LLMProfile.from_dict("Work Claude", profile.to_dict())
     assert restored.api_key_env == "CLAUDE_SECRET"
     assert restored.get_api_key() == "env-secret"
 
@@ -20,6 +20,7 @@ def test_api_key_env_missing_or_empty_never_falls_back(monkeypatch):
     profile.api_key_env = "CLAUDE_SECRET"
     monkeypatch.delenv("CLAUDE_SECRET", raising=False)
     monkeypatch.setenv("KOLLAB_API_KEY", "global")
+    monkeypatch.setenv("KOLLAB_WORK_CLAUDE_API_KEY", "profile-fallback")
     assert profile.get_api_key() == ""
     monkeypatch.setenv("CLAUDE_SECRET", "  ")
     assert profile.get_api_key() == ""
