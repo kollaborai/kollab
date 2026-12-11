@@ -348,6 +348,7 @@ export function streamSnapshot(sessionId, history) {
         .filter((media) => media.ref && !media.failed)
         .map((media) => ({ type: "image", url: `/media/${encodeURIComponent(media.ref)}` })),
     ],
+    ...(Array.isArray(message.media) ? { media: message.media } : {}),
     created_at: "2026-11-26T00:00:00Z",
   }));
   return {

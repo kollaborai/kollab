@@ -79,6 +79,18 @@ describe("UserText render", () => {
     expect(markup).not.toContain('data-ref=""');
   });
 
+  it("keeps a failed token literal when the row also carries image parts", () => {
+    stateWith(["image", "text"], [
+      { ref: "", mime: "", failed: true },
+      { ref: "stored-2", mime: "image/png" },
+    ]);
+    const markup = renderToStaticMarkup(
+      <UserText text="failed [image1], stored [image2]" />,
+    );
+    expect(markup).toContain("[image1]");
+    expect(markup).not.toContain("[image2]");
+  });
+
   it("preserves system-row line breaks in text parts", () => {
     stateWith(["text"], undefined);
     const markup = renderToStaticMarkup(<UserText text={"first line\nsecond line"} />);
