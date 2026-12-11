@@ -94,7 +94,8 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
     except LibraryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    members_by_name = {member.persona.name: member for member in team.members}
+    launch_order = team_launch_order(team)
+    members_by_name = {member.persona.name: member for member in launch_order}
     member_profiles = body.member_profiles or {}
     for member_name in member_profiles:
         if member_name not in members_by_name:
@@ -109,7 +110,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
     from kollabor_ai import ProfileManager
     profile_manager = ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
     loadout_manager = LoadoutManager(profile_manager, config=_get_config())
-    for member in team.members:
+    for member in launch_order:
         member_name = member.persona.name
         if member_name in member_profiles:
             selected_profile = member_profiles[member_name] or member.profile or member.persona.profile
@@ -120,7 +121,9 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         loadout = None
         if profile_to_check and not profile_manager.get_profile(profile_to_check):
             loadout = loadout_manager.get(profile_to_check)
-            if loadout is None:
+            # A Profile picked for one member must exist before anyone starts. Any
+            # other name goes to POST /sessions, which fails only that member.
+            if loadout is None and member_profiles.get(member_name):
                 raise HTTPException(
                     status_code=400, detail=f"Profile '{profile_to_check}' not found"
                 )
@@ -140,7 +143,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         "excluded": excluded,
     }
     notes: List[str] = []
-    for member in team_launch_order(team):
+    for member in launch_order:
         persona = member.persona
         live_agents = await asyncio.to_thread(_bridge.get_agents, use_cache=False)
         if any(
