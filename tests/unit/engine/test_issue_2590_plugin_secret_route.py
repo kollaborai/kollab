@@ -4,9 +4,9 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from kollabor_engine.server import create_app
 
 from kollabor_ai.profile_manager import _keyring_get, _keyring_set
-from kollabor_engine.server import create_app
 from kollabor_plugins.packages import files_sha256
 
 
@@ -15,6 +15,7 @@ def client(tmp_path, monkeypatch):
     import asyncio
 
     from kollabor_engine import auth
+
     from kollabor_plugins import services
 
     async def idle_supervisor():
