@@ -866,6 +866,15 @@ async def create_profile(body: CreateProfileRequest):
             ).items()
             if value is not None
         }
+        source_profile = pm.get_profile(body.copy_from)
+        if (
+            body.command is not None
+            and source_profile is not None
+            and str(source_profile.provider).lower() == "acp"
+        ):
+            overrides["command"] = tuple(
+                _restore_masked_acp_arguments(body.command, source_profile.command)
+            )
         if not str(overrides.get("api_key", "")).strip():
             overrides.pop("api_key", None)
         try:
