@@ -22,3 +22,34 @@ def test_api_key_provider_includes_env_toggle_and_space_toggles_it():
     assert view._env_key_name() == "KOLLAB_WORK_CLAUDE_API_KEY"
     asyncio.run(view._connect_input("Space", " "))
     assert not view._api_key_env_enabled
+
+
+def _anthropic():
+    return SimpleNamespace(
+        provider="anthropic", needs_key=True, base_url_required=False,
+        key="anthropic", default_base_url="", default_model="claude",
+        oauth=False,
+    )
+
+
+def test_editing_keeps_the_saved_variable_name():
+    view = AddProviderAltView()
+    view._provider = _anthropic()
+    view._name = "Renamed Claude"
+    view._existing_profile = SimpleNamespace(name="Work Claude", api_key_env="TEAM_CLAUDE_KEY")
+    assert view._env_key_name() == "TEAM_CLAUDE_KEY"
+
+
+def test_unticking_the_variable_on_edit_needs_a_key():
+    calls = []
+    view = AddProviderAltView()
+    view._provider = _anthropic()
+    view._name = "Work Claude"
+    view._existing_profile = SimpleNamespace(name="Work Claude", api_key_env="TEAM_CLAUDE_KEY")
+    view._profile_manager = SimpleNamespace(update_profile=lambda *a, **k: calls.append(k) or True)
+    view._api_key_env_enabled = False
+    view._values = {"model": "claude", "api_key": ""}
+    asyncio.run(view._save())
+    assert view._error == "Enter an API key."
+    assert calls == []
+

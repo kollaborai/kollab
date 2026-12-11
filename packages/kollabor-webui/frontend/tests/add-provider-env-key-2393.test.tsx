@@ -15,6 +15,7 @@ let host: HTMLDivElement;
 let root: Root;
 const api = {
   createProfile: vi.fn().mockResolvedValue({ name: "Work Claude", provider: "anthropic" }),
+  updateProfile: vi.fn().mockResolvedValue({ name: "Work Claude", provider: "anthropic" }),
   checkProvider: vi.fn().mockResolvedValue({ success: false, message: "CLAUDE_KEY is not set on this computer. Set it and restart Kollab, or paste the key instead.", models: [] }),
   listModelChoices: vi.fn().mockResolvedValue({ choices: [] }), createLoadout: vi.fn(), listLoadouts: vi.fn().mockResolvedValue({ loadouts: [] }),
   putJobs: vi.fn(), getJobs: vi.fn().mockResolvedValue({ default: { use: "", fallback: "" }, voice: { use: "", fallback: "" }, utility: { use: "", fallback: "" } }),
@@ -66,5 +67,18 @@ describe("provider key environment choice (#2393)", () => {
     await act(async () => root.render(<AddProviderDialog api={api as unknown as EngineApi} profiles={[]} open profile={{ name: "Work Claude", provider: "anthropic", model: "claude", api_key_env: "KOLLAB_WORK_CLAUDE_API_KEY" }} onOpenChange={() => {}} onSaved={() => {}} initialStep="connect" />));
     expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
     expect(host.querySelector<HTMLInputElement>('[aria-label="API Key"]')?.disabled).toBe(true);
+  });
+  it("keeps a saved variable name when the Provider is edited", async () => {
+    await act(async () => root.render(<AddProviderDialog api={api as unknown as EngineApi} profiles={[]} open profile={{ name: "Work Claude", provider: "anthropic", model: "claude", api_key_env: "TEAM_CLAUDE_KEY" }} onOpenChange={() => {}} onSaved={() => {}} initialStep="connect" />));
+    expect(host.textContent).toContain("Read the key from TEAM_CLAUDE_KEY instead");
+    await click("Save Provider");
+    expect(api.updateProfile).toHaveBeenCalledWith("Work Claude", expect.objectContaining({ api_key_env: "TEAM_CLAUDE_KEY" }));
+  });
+  it("asks for a key when the variable is unticked on edit", async () => {
+    await act(async () => root.render(<AddProviderDialog api={api as unknown as EngineApi} profiles={[]} open profile={{ name: "Work Claude", provider: "anthropic", model: "claude", api_key_env: "TEAM_CLAUDE_KEY" }} onOpenChange={() => {}} onSaved={() => {}} initialStep="connect" />));
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await click("Save Provider");
+    expect(host.textContent).toContain("Enter an API key.");
+    expect(api.updateProfile).not.toHaveBeenCalled();
   });
 });
