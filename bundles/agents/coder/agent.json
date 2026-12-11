@@ -1,4 +1,6 @@
 {
+  "display_name": "Coder",
+  "division": "Core",
   "description": "Fast implementation agent - ships code aggressively with less questioning",
   "profile": "default",
   "identity": "coder",

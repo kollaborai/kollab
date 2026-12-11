@@ -127,6 +127,7 @@ import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
@@ -299,6 +300,7 @@ function RuntimeShell({
   const [status, setStatus] = useState<string | null>(null);
   const [panelSheetOpen, setPanelSheetOpen] = useState(false);
   const workspace = session.workspace ?? "";
+  const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
   // Code Editor, Git and Terminal work in the chat's folder; a chat without one shows Chat. So does a chat on
   // a plugin tab that is gone (its plugin turned off) or needs a folder this chat lacks.
@@ -450,6 +452,7 @@ function RuntimeShell({
             {shown === "chat" ? (
               <Thread
                 agents={targets.agents}
+                bundles={roleBundles}
                 commands={commands}
                 commandCatalogStatus={commandCatalogStatus}
                 onRetryCommands={() => setCommandCatalogRetry((retry) => retry + 1)}
@@ -588,6 +591,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const hiddenAgents = useHiddenAgents(api);
   const sidebarOrder = useSidebarOrder(api);
   const [bundles, setBundles] = useState<AgentBundleEntry[]>([]);
+  const [bundlesWorkspace, setBundlesWorkspace] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState("default");
   // New Session's model and effort, picked with the profile; empty is the profile's own.
   const [selectedPick, setSelectedPick] = useState<Pick<ModelChoice, "provider" | "model" | "effort">>({
@@ -820,17 +824,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // A folder's own .kollab/agents add Types the others lack: ask again when the pick changes.
   useEffect(() => {
     let stale = false;
-    api
-      .listAgentBundles(workspacePath.trim())
-      .then((result) => {
-        if (!stale) setBundles(result.bundles || []);
-      })
-      .catch(() => {
-        if (!stale) setBundles([]);
-      });
-    return () => {
-      stale = true;
-    };
+    const workspace = workspacePath.trim();
+    api.listAgentBundles(workspace).then(
+      (result) => {
+        if (!stale) {
+          setBundles(result.bundles || []);
+          setBundlesWorkspace(workspace);
+        }
+      },
+      () => {
+        if (!stale) {
+          setBundles([]);
+          setBundlesWorkspace(workspace);
+        }
+      },
+    );
+    return () => { stale = true; };
   }, [workspacePath]);
 
   // The session's event stream carries what the chat's own stream does not: supervisor alerts, compaction, agent
@@ -1637,7 +1646,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           offline={offline}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
-          bundles={bundles}
+          bundles={bundlesWorkspace === workspacePath.trim() ? bundles : bundles.map((bundle) => ({ ...bundle, display_name: undefined }))}
           selectedProfile={selectedProfile}
           selectedIdentity={selectedIdentity}
           workspacePath={workspacePath}

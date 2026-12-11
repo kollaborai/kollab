@@ -73,12 +73,18 @@ def _read_agent_type(slug: str) -> Optional[Dict[str, Any]]:
         return store.get(slug)
 
 # Cache settings
-CACHE_VERSION = 7  # Type snapshot versions invalidate resolved type defaults
+CACHE_VERSION = 8  # Cached definitions include role display metadata.
 CACHE_TTL_SECONDS = 86400  # 24 hours
 AGENT_CACHE_NAME = "agent_metadata.cache"  # under get_config_directory(), read at use so HOME can change
 
 
 _SKILL_NAME_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+
+
+def default_display_name(name: str) -> str:
+    """Give a bundle ID the same label the web UI used before metadata."""
+    words = re.sub(r"[-_]+", " ", name or "default").strip()
+    return re.sub(r"\b\w", lambda match: match.group().upper(), words, flags=re.ASCII)
 
 
 def validate_skill_name(name: str) -> bool:
@@ -532,6 +538,8 @@ def _save_cached_agents(
                 "name": agent.name,
                 "directory": str(agent.directory),
                 "description": agent.description,
+                "display_name": agent.display_name,
+                "division": agent.division,
                 "profile": agent.profile,
                 "skills": {
                     name: skill.to_dict() for name, skill in agent.skills.items()
@@ -585,6 +593,8 @@ class Agent:
         active_skills: Currently loaded skill names
         profile: Optional preferred LLM profile
         description: Human-readable description
+        display_name: Human-readable role title
+        division: Role's organizational division
         default_skills: Skills to auto-load when agent is activated
         source: 'local', 'global' or 'bundled' - where the agent was loaded from
         overrides_global: True if local agent overrides a global agent with same name
@@ -600,6 +610,8 @@ class Agent:
     active_skills: List[str] = field(default_factory=list)
     profile: Optional[str] = None
     description: str = ""
+    display_name: str = ""
+    division: str = ""
     default_skills: List[str] = field(default_factory=list)
     source: str = "global"
     overrides_global: bool = False
@@ -658,6 +670,8 @@ class Agent:
         # Load optional config
         profile = None
         description = ""
+        display_name = default_display_name(agent_dir.name)
+        division = ""
         default_skills: List[str] = []
         skill_spec: List[str] = []
         identity = ""
@@ -690,6 +704,14 @@ class Agent:
                         raise ValueError("sections must be a list of names or null")
                 profile = config.get("profile")
                 description = config.get("description", "")
+                display_value = config.get("display_name")
+                division_value = config.get("division")
+                if display_value is not None and not isinstance(display_value, str):
+                    raise ValueError("display_name must be a string or null")
+                if division_value is not None and not isinstance(division_value, str):
+                    raise ValueError("division must be a string or null")
+                display_name = display_value or display_name
+                division = division_value or ""
                 default_skills = config.get("default_skills", [])
                 skill_spec = config.get("skills", [])
                 identity = config.get("identity", "")
@@ -732,6 +754,8 @@ class Agent:
             skills=skills,
             profile=profile,
             description=description,
+            display_name=display_name,
+            division=division,
             default_skills=default_skills,
             source=source,
             overrides_global=overrides_global,
@@ -1029,6 +1053,8 @@ class Agent:
             "name": self.name,
             "directory": str(self.directory),
             "description": self.description,
+            "display_name": self.display_name,
+            "division": self.division,
             "profile": self.profile,
             "skills": [s.to_dict() for s in self.skills.values()],
             "active_skills": self.active_skills,
@@ -1208,6 +1234,8 @@ class AgentManager:
                         active_skills=[],
                         profile=cached.get("profile"),
                         description=cached.get("description", ""),
+                        display_name=cached.get("display_name") or default_display_name(agent_name),
+                        division=cached.get("division", ""),
                         default_skills=cached.get("default_skills", []),
                         source=cached.get("source", "global"),
                         overrides_global=cached.get("overrides_global", False),
@@ -1554,6 +1582,10 @@ class AgentManager:
             agent_json: Dict[str, Any] = {}
             if agent.description:
                 agent_json["description"] = agent.description
+            if agent.display_name:
+                agent_json["display_name"] = agent.display_name
+            if agent.division:
+                agent_json["division"] = agent.division
             if agent.profile:
                 agent_json["profile"] = agent.profile
             if agent.default_skills:
@@ -2067,6 +2099,15 @@ You are a specialized assistant.
 
             # Update or create agent.json for description, profile, and default_skills
             agent_json: Dict[str, Any] = {}
+            json_file = agent_dir / "agent.json"
+            try:
+                previous = json.loads(json_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                previous = {}
+            if isinstance(previous, dict):
+                for key in ("display_name", "division"):
+                    if key in previous:
+                        agent_json[key] = previous[key]
             if description or profile or default_skills:
                 agent_json["description"] = description or f"Agent: {new_name}"
                 if profile:
@@ -2075,7 +2116,6 @@ You are a specialized assistant.
                     agent_json["default_skills"] = default_skills
 
             if agent_json:
-                json_file = agent_dir / "agent.json"
                 json_file.write_text(
                     json.dumps(agent_json, indent=4, ensure_ascii=False),
                     encoding="utf-8",

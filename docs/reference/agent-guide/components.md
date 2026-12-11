@@ -34,6 +34,15 @@ this page holds the reference for one area. Read it before you change that area.
   - `hook.py` - Event bus integration at SECURITY priority (approval modes, risk assessment, response handling)
   - `README.md` - Permission system docs
 
+### Agent role labels
+
+`AgentManager` loads optional `display_name` and `division` from each bundle's
+`agent.json` and keeps them through runtime serialization and the metadata
+cache. The ID-derived title and an empty division are the defaults. The engine's
+`GET /prompts` and `GET /agents/bundles` carry both fields. Web UI role labels
+use the title for the applicable folder; IDs still drive commands, settings,
+and launches. Division grouping is separate from this metadata contract.
+
 ### Workspace filename discovery (`kollabor_agent`)
 
 Workspace filename discovery uses the agent package's `file-find` tool and

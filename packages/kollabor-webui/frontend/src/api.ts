@@ -533,6 +533,8 @@ export type AgentPoolResponse = {
 export type AgentBundleEntry = {
   name: string;
   description?: string;
+  display_name?: string;
+  division?: string;
   profile?: string | null;
   skills?: string[];
 };

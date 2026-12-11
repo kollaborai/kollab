@@ -45,7 +45,7 @@ import {
   useMediaViewer,
   useSessionMedia,
 } from "@/components/media/media-view";
-import { agentStatus, bundleName } from "@/components/panels/panel-model";
+import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -79,7 +79,7 @@ import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
 import { composerAction, isWaitingRow } from "@/queue-state";
-import type { AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
+import type { AgentBundleEntry, AgentPoolEntry, MediaEntry, NetworkAgent, SlashCommand } from "@/api";
 import {
   matchPluginCommand,
   pluginCommandCatalogReady,
@@ -247,7 +247,7 @@ export const ComposerPlaceholderContext = createContext("Send a message...");
 export const ComposerLockContext = createContext("");
 
 /** The chat's project folder and the agents on the network's other computers (agent@device), for @. */
-export const ComposerHubContext = createContext<{ workspace: string; remote: readonly NetworkAgent[] }>({
+export const ComposerHubContext = createContext<{ workspace: string; remote: readonly NetworkAgent[]; bundles?: readonly AgentBundleEntry[] }>({
   workspace: "",
   remote: [],
 });
@@ -581,7 +581,7 @@ const Composer: FC<{
   // A delayed submit can outlive the render that scheduled it.
   const lockRef = useRef(lock);
   lockRef.current = lock;
-  const { workspace, remote: remoteAgents } = useContext(ComposerHubContext);
+  const { workspace, remote: remoteAgents, bundles = [] } = useContext(ComposerHubContext);
   // The mic only exists where the session's live command list has /voice.
   const voiceAvailable = commands.some(
     (command) => command.name === "voice" && command.enabled !== false,
@@ -1424,13 +1424,14 @@ const Composer: FC<{
         description:
           agent.personality ||
           agent.role_aliases?.filter(Boolean).join(" · ") ||
-          (agent.agent_type && bundleName(agent.agent_type)) ||
+          (agent.agent_type && roleNameFromBundles(agent.agent_type, bundles)) ||
           "Online Kollab agent",
         type: "agent" as const,
         searchText: [
           agent.name,
           agent.identity,
           agent.agent_type,
+          agent.agent_type && roleNameFromBundles(agent.agent_type, bundles),
           agent.personality,
           ...(agent.role_aliases ?? []),
         ]
@@ -1480,7 +1481,7 @@ const Composer: FC<{
       ...onlineAgents,
       ...networkAgents,
     ];
-  }, [agents, remoteAgents, workspace]);
+  }, [agents, remoteAgents, workspace, bundles]);
 
   return (
     <ComposerPrimitive.Unstable_TriggerPopoverRoot>

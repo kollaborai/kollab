@@ -34,6 +34,7 @@ describe("Prompts and PhoneLink match the settings design (#2038, round 5)", () 
     const roles = ["default", ...Array.from({ length: 12 }, (_, index) => `role-${index}`)];
     const api = {
       listLibraries: async () => ({ libraries, roles }),
+      listPrompts: async () => ({ prompts: [] }),
       listSections: async () => ({ sections: [] }),
       getComposition: async () => ({ variants: { all: { exclude: [], add: [] } } }),
     } as unknown as PromptsApi;

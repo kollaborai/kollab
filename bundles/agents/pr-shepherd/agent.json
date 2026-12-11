@@ -1,4 +1,6 @@
 {
+  "display_name": "PR Shepherd",
+  "division": "Kollab Maintainers",
   "description": "PR shepherd - keeps kollaborai/kollab pull requests moving: hygiene checks, issue links, labels, review routing, stale drafts. Never merges, approves, or un-drafts.",
   "tools": [
     "terminal",

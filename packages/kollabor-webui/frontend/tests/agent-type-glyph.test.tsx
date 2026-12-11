@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { bundleName } from "@/components/panels/panel-model";
 import {
   AGENT_TYPE_GLYPHS,
   AgentTypeGlyph,
@@ -82,8 +83,8 @@ describe("AgentTypeGlyph", () => {
   it("labels the glyph for assistive technology and hover at muted 0.75em", () => {
     const markup = renderToStaticMarkup(<AgentTypeGlyph type="research" />);
     expect(markup).toContain('role="img"');
-    expect(markup).toContain('title="research"');
-    expect(markup).toContain('aria-label="research"');
+    expect(markup).toContain('title="Research"');
+    expect(markup).toContain('aria-label="Research"');
     expect(markup).toContain("text-[0.75em]");
     expect(markup).toContain("text-muted-foreground");
   });
@@ -91,15 +92,15 @@ describe("AgentTypeGlyph", () => {
   it.each(["constructor", "__proto__"])("treats %s as an unknown type", (type) => {
     const markup = renderToStaticMarkup(<AgentTypeGlyph type={type} />);
     expect(markup).toContain("◇");
-    expect(markup).toContain(`title="${type}"`);
-    expect(markup).toContain(`aria-label="${type}"`);
+    expect(markup).toContain(`title="${bundleName(type)}"`);
+    expect(markup).toContain(`aria-label="${bundleName(type)}"`);
   });
 
   it("uses a generic labeled glyph for unknown types and omits missing types", () => {
     const unknown = renderToStaticMarkup(<AgentTypeGlyph type="custom-agent-v2" />);
     expect(unknown).toContain("◇");
-    expect(unknown).toContain('title="custom-agent-v2"');
-    expect(unknown).toContain('aria-label="custom-agent-v2"');
+    expect(unknown).toContain('title="Custom Agent V2"');
+    expect(unknown).toContain('aria-label="Custom Agent V2"');
     expect(renderToStaticMarkup(<AgentTypeGlyph />)).toBe("");
     expect(renderToStaticMarkup(<AgentTypeGlyph type="   " />)).toBe("");
   });

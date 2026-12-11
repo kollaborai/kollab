@@ -157,7 +157,7 @@ async function main() {
           await trigger.click();
         }
         await glyphsLocator.first().waitFor({ state: "visible" });
-        const expectedTypes = agentTypes;
+        const expectedTypes = agentTypes.map(displayName);
         await view.page.waitForFunction((expected) => {
           const labels = Array.from(document.querySelectorAll("[data-agent-type-glyph]"))
             .map((glyph) => glyph.getAttribute("aria-label"));
@@ -216,7 +216,7 @@ async function main() {
           {
             "Open Remote Coordinator on remote-build": null,
             "Open Remote Only Agent on remote-build": null,
-            "Open Remote Typed Agent on remote-build": "research",
+            "Open Remote Typed Agent on remote-build": "Research",
           },
           "a remote row shows the type its device reported and never one inferred from local roster names",
         );

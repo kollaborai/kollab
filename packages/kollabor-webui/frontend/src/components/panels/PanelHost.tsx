@@ -905,7 +905,7 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "system-prompt" && hasAgentTypeTarget ? (
         <div role="tabpanel" aria-label="System Prompt" className="flex min-h-0 flex-1 flex-col">
-          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
+          <AgentSystemPrompt api={api} agent={session.agent!} workspace={session.workspace!} remote={Boolean(session.device)} onAgentTypeTab={(next) => onAgentTabChange?.(next)} />
         </div>
       ) : shownAgentTab === "appearance" && appearance ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden"><Suspense fallback={null}><AgentAppearance agents={appearance.agents} focus={appearance.focus} onDone={() => onOpenChange(false)} /></Suspense></div>

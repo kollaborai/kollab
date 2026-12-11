@@ -8,7 +8,8 @@ import { PathText } from "@/components/ui/path-text";
 import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { agentName, sessionHeading } from "@/utils/session-display";
-import { bundleName, titleCase } from "./panel-model";
+import { roleNameFromBundles, titleCase } from "./panel-model";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { VersionsSection } from "./VersionsSection";
 
 /**
@@ -31,6 +32,7 @@ export function SessionSettings({
   onSessionUpdated: (session: Session) => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
 }) {
+  const bundles = useRoleBundles(api, session.workspace || "", !session.device);
   const [settings, setSettings] = useState<SessionState | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [editProfile, setEditProfile] = useState(
@@ -141,7 +143,7 @@ export function SessionSettings({
             {session.identity ? agentName(session.identity, displayName) : "Unassigned"}
           </span>
           <span className="text-muted-foreground">Type</span>
-          <span className="break-words">{bundleName(session.agent)}</span>
+          <span className="break-words">{roleNameFromBundles(session.agent, bundles)}</span>
           <span className="text-muted-foreground">Workspace</span>
           <PathText path={workspace} />
         </div>
