@@ -290,6 +290,7 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -347,6 +348,7 @@ export type ProfileWrite = {
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  api_key_env?: string;
   /** ACP executable and arguments. */
   command?: string[];
   /** ACP environment values; the engine returns names only. */
