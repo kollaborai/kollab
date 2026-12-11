@@ -1203,14 +1203,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setBusyMessage("Connecting to kollab…");
       await api.loadConfig();
       const folder = workspacePathRef.current.trim();
-      const [result, profileResult, agentResult] = await Promise.all([
+      const [result, profileResult, loadoutResult, agentResult] = await Promise.all([
         loadSessions(),
         api.listProfiles(folder).catch(() => ({ profiles: [], active: undefined, default_loadout: undefined })),
+        api.listLoadouts().catch(() => ({ loadouts: [], count: 0 })),
         refreshAgentPool(false),
       ]);
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
       // New Session starts on the default loadout when there is one, else the active profile's own model.
