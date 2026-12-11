@@ -1,6 +1,7 @@
 """Per-member Profile selection when launching a team (#2339)."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -152,16 +153,39 @@ async def test_team_profile_loadout_starts_every_member_on_provider_then_applies
 
 
 @pytest.mark.asyncio
-async def test_unknown_profile_and_loadout_is_rejected_before_any_member_starts(team_client):
+async def test_unknown_team_profile_goes_to_each_member_session(team_client):
+    """A shared profile the engine cannot resolve is not refused up front: each member's
+    session start gets it and reports a failure for that member, as before #2339."""
     client, hub, folder, _active_profiles, _fail_apply = team_client
     response = await client.post(
         "/teams/crew/launch",
         json={"workspace": folder, "profile": "missing-profile"},
     )
 
-    assert response.status_code == 400
-    assert "Profile 'missing-profile' not found" in response.text
-    assert hub.calls == []
+    assert response.status_code == 200
+    assert [call.profile for call in hub.calls] == ["missing-profile", "missing-profile"]
+
+
+@pytest.mark.asyncio
+async def test_stale_saved_profile_does_not_block_the_other_members(team_client):
+    client, hub, folder, _active_profiles, _fail_apply = team_client
+    (Path(folder) / ".kollab" / "teams" / "stale.json").write_text(
+        json.dumps(
+            {
+                "name": "stale",
+                "lead": "lead",
+                "members": [
+                    {"persona": {"name": "lead", "agent": "coder", "profile": "deleted-profile"}},
+                    {"persona": {"name": "member", "agent": "research", "profile": "saved-member"}},
+                ],
+            }
+        )
+    )
+    response = await client.post("/teams/stale/launch", json={"workspace": folder})
+
+    assert response.status_code == 200
+    started_on = {call.identity.split("/")[-1]: call.profile for call in hub.calls}
+    assert started_on == {"lead": "deleted-profile", "member": "saved-member"}
 
 
 @pytest.mark.asyncio
