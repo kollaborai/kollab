@@ -40,7 +40,7 @@ _SEED_DIR_FD_SUPPORTED = all(
 
 def get_provider_env_value(name: str) -> str | None:
     """Read a provider credential without falling back to a stable shell key."""
-    if is_dev_runtime() and os.environ.get("KOLLAB_RUNTIME_ENV_PREPARED") != "1":
+    if is_dev_runtime():
         return os.environ.get(f"KOLLAB_DEV_{name}")
     return os.environ.get(name)
 
@@ -53,11 +53,9 @@ def prepare_runtime_environment() -> None:
     """
     if not is_dev_runtime():
         return
-    # Children inherit the prepared environment, including already mapped dev
-    # credentials. Preparing it again must not erase those credentials.
-    if os.environ.get("KOLLAB_RUNTIME_ENV_PREPARED") == "1":
-        return
-
+    # Keep explicitly dev-prefixed credentials in the environment so repeated
+    # preparation can discard inherited standard names and rebuild only the
+    # values owned by this channel.
     original_home = Path(os.environ.get("KOLLAB_RUNTIME_ORIGINAL_HOME") or Path.home())
     dev_home = original_home / DEV_CONFIG_DIR_NAME
     from .private_fs import check_private_dir, ensure_private_dir
@@ -90,7 +88,7 @@ def prepare_runtime_environment() -> None:
         and _is_provider_credential_env(name.removeprefix("KOLLAB_DEV_"))
     }
     for name in tuple(os.environ):
-        if name.startswith("KOLLAB_DEV_") or _is_provider_credential_env(name):
+        if not name.startswith("KOLLAB_DEV_") and _is_provider_credential_env(name):
             os.environ.pop(name, None)
     for name, value in credentials.items():
         os.environ[name.removeprefix("KOLLAB_DEV_")] = value

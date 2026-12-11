@@ -2430,7 +2430,7 @@ class ProfileManager:
         base_url = os.environ.get(f"{prefix}BASE_URL", "").strip()
         if base_url:
             set_fields["base_url"] = base_url
-        api_key = os.environ.get(f"{prefix}API_KEY", "").strip()
+        api_key = (get_provider_env_value(f"{prefix}API_KEY") or "").strip()
         if api_key:
             set_fields["api_key"] = api_key
         provider_env = os.environ.get(f"{prefix}PROVIDER", "").strip()

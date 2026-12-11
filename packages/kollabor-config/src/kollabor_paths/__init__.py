@@ -19,8 +19,6 @@ def is_dev_runtime() -> bool:
 def get_config_directory() -> Path:
     """Resolve the same global root before and after dev-home preparation."""
     if is_dev_runtime():
-        if os.environ.get("KOLLAB_RUNTIME_ENV_PREPARED") == "1":
-            return Path.home() / APP_CONFIG_DIR_NAME
         original_home = Path(os.environ.get("KOLLAB_RUNTIME_ORIGINAL_HOME") or Path.home())
         return original_home / DEV_CONFIG_DIR_NAME / APP_CONFIG_DIR_NAME
     return Path.home() / APP_CONFIG_DIR_NAME
