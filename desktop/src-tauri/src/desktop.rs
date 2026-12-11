@@ -386,13 +386,54 @@ fn hidden(command: Command) -> Command {
     command
 }
 
-/// What a child must not inherit from the AppImage mounted at `appdir` (#2567).
-#[allow(dead_code)]
+/// A command for kollab, or for the shell that finds it, without the AppImage's
+/// environment. The AppImage's AppRun points PYTHONHOME, PYTHONPATH and
+/// LD_LIBRARY_PATH into the mounted image; a kollab runtime started with them
+/// looks for its standard library there and dies with "No module named
+/// 'encodings'", so neither the bundled nor an installed kollab ever started.
+fn child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    without_appimage_env(hidden(Command::new(program)))
+}
+
+/// `command` without what AppRun added to this process's environment; unchanged
+/// outside an AppImage. The browser opener needs this too: a browser started
+/// with the image's LD_LIBRARY_PATH loads the image's libraries.
+fn without_appimage_env(mut command: Command) -> Command {
+    if let Some(appdir) = std::env::var("APPDIR").ok().filter(|dir| !dir.is_empty()) {
+        let vars = std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+        for (name, value) in appimage_env_changes(&appdir, vars) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+    }
+    command
+}
+
+/// What a child must not inherit from the AppImage mounted at `appdir`: a path
+/// list keeps its entries outside the image, any other value pointing into the
+/// image is dropped, and so is APPIMAGE, which tells a program it runs from one.
+/// `None` removes the variable.
 fn appimage_env_changes(
-    _appdir: &str,
-    _vars: impl Iterator<Item = (String, String)>,
+    appdir: &str,
+    vars: impl Iterator<Item = (String, String)>,
 ) -> Vec<(String, Option<String>)> {
-    Vec::new()
+    let appdir = appdir.trim_end_matches('/');
+    let inside = |path: &str| path == appdir || path.starts_with(&format!("{appdir}/"));
+    vars.filter_map(|(name, value)| {
+        if name == "APPIMAGE" {
+            return Some((name, None));
+        }
+        if !value.contains(appdir) {
+            return None;
+        }
+        let kept: Vec<&str> = value.split(':').filter(|entry| !entry.is_empty() && !inside(entry)).collect();
+        let changed = (!kept.is_empty() && value.contains(':')).then(|| kept.join(":"));
+        Some((name, changed))
+    })
+    .collect()
 }
 
 /// The user's home folder, where a spawned runtime starts.
@@ -403,7 +444,7 @@ fn home_dir() -> String {
 /// The version `kollab --version` prints ("<name> X.Y.Z"), or None if it doesn't run.
 /// A runtime that fails is logged, so "no kollab found" beside a bundled runtime says why.
 fn kollab_version(bin: &Path) -> Option<Vec<u32>> {
-    let out = match hidden(Command::new(bin)).arg("--version").stdin(Stdio::null()).output() {
+    let out = match child_command(bin).arg("--version").stdin(Stdio::null()).output() {
         Ok(out) => out,
         Err(error) => {
             eprintln!("kollab-desktop: {} --version did not start: {error}", bin.display());
@@ -430,7 +471,7 @@ fn kollab_version(bin: &Path) -> Option<Vec<u32>> {
 }
 
 fn kollab_is_nightly(bin: &Path) -> bool {
-    let out = match hidden(Command::new(bin)).arg("--version").stdin(Stdio::null()).output() {
+    let out = match child_command(bin).arg("--version").stdin(Stdio::null()).output() {
         Ok(out) => out,
         Err(_) => return false,
     };
@@ -502,7 +543,7 @@ fn installed_kollab() -> Option<PathBuf> {
 fn installed_kollab() -> Option<PathBuf> {
     let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
     let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell.into());
-    let from_shell = Command::new(shell)
+    let from_shell = child_command(shell)
         .args(["-lc", "command -v kollab"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -606,7 +647,7 @@ fn webui_command(
     channel: DesktopChannel,
 ) -> std::io::Result<Command> {
     let out = std::fs::File::create(log)?;
-    let mut command = Command::new(kollab);
+    let mut command = child_command(kollab);
     command
         .arg("--web-ui")
         .env("KOLLAB_WEBUI_NO_BROWSER", "1") // no browser tab: this window is the browser
@@ -1125,7 +1166,7 @@ pub(crate) fn open_external(url: &Url) {
         let opener = "xdg-open";
         #[cfg(target_os = "windows")]
         let opener = "explorer.exe";
-        std::thread::spawn(move || Command::new(opener).arg(url).status());
+        std::thread::spawn(move || without_appimage_env(Command::new(opener)).arg(url).status());
     }
 }
 
