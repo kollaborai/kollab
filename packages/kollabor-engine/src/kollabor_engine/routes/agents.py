@@ -1,6 +1,8 @@
 """Agent identity pool routes for the web UI."""
 
+import asyncio
 import hashlib
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -23,6 +25,7 @@ COORDINATOR_IDENTITY = "koordinator"
 router = APIRouter(prefix="/agents", tags=["agents"])
 skills_router = APIRouter(tags=["agents"])
 _bridge = HubBridge()
+logger = logging.getLogger(__name__)
 
 
 def _agent_name(name: str) -> str:
@@ -205,6 +208,55 @@ def _write_scope(scope: Any, workspace: Optional[str]) -> tuple[Path, Path, str]
     return root, source_workspace, layer
 
 
+async def _reload_definition_in_running_sessions(
+    name: str, scope: str, workspace: Path
+) -> tuple[bool, int]:
+    """Reload definitions and recompose matching local chats' engine prompts."""
+    from ..server import get_session_registry
+
+    failed = False
+    skipped = 0
+    target_folder = await asyncio.to_thread(os.path.realpath, workspace)
+    for session in get_session_registry().values():
+        if not await asyncio.to_thread(lambda: getattr(session, "alive", False)):
+            continue
+        daemon = getattr(session, "daemon", None)
+        session_agent = getattr(session, "agent", None) or getattr(
+            daemon, "agent_name", ""
+        )
+        if session_agent != name:
+            continue
+        session_folder = getattr(session, "workspace", None) or ""
+        if scope == "project" and await asyncio.to_thread(
+            os.path.realpath, session_folder
+        ) != target_folder:
+            continue
+        try:
+            if scope == "global":
+                active = await session.state.get_active_agent()
+                if getattr(active, "source", "") == "local":
+                    continue
+            if getattr(session, "device", ""):
+                skipped += 1
+                continue
+            await session.state.reload_agent(name)
+            from .sessions import _rebuild_agent_session_prompt
+
+            result = await _rebuild_agent_session_prompt(
+                session, getattr(session, "session_id", "?")
+            )
+            if result is not None and result.get("warning"):
+                failed = True
+        except Exception as exc:
+            failed = True
+            logger.warning(
+                "Session %s agent definition reload failed: %s",
+                getattr(session, "session_id", "?"),
+                type(exc).__name__,
+            )
+    return failed, skipped
+
+
 def _hub_dir(folder: str) -> Path:
     """The hub (presence, vaults) an agent started in ``folder`` joins.
 
@@ -371,11 +423,12 @@ async def list_agent_pool(
     folder's wins when a name runs in several). ``live`` lists every running
     agent in that scope, one per process, so a row finds its own by ``agent_id``.
     """
-    folder = folder_or_400(workspace)
-    pool = pool_identities(folder)
+    folder = await asyncio.to_thread(folder_or_400, workspace)
+    pool = await asyncio.to_thread(pool_identities, folder)
+    live_agents = await asyncio.to_thread(_bridge.get_agents, use_cache=not refresh)
     live = [
         agent
-        for agent in _bridge.get_agents(use_cache=not refresh)
+        for agent in live_agents
         if isinstance(agent, dict) and agent.get("identity")
     ]
     in_folder = agents_in_folder(live, folder)
@@ -385,7 +438,8 @@ async def list_agent_pool(
 
     # The first agent in a folder is its koordinator, as with a plain `kollab`
     # (the hub's flock winner): offer it first while this folder has none.
-    last_ran = ran_in(folder).get
+    ran_history = await asyncio.to_thread(ran_in, folder)
+    last_ran = ran_history.get
     agents = [
         _pool_entry(
             COORDINATOR_IDENTITY,
@@ -430,7 +484,8 @@ async def list_agent_pool(
     # A gem's first time alive is its birth: it gets the random look it keeps.
     alive = [agent["name"] for agent in agents if agent["active"]]
     if alive:
-        record_births(alive, crew=crew_names(folder))
+        crew = await asyncio.to_thread(crew_names, folder)
+        await asyncio.to_thread(record_births, alive, crew=crew)
 
     # Live agents the pool does not name (numbered gems like lapis-2, a persona
     # of another roster) are listed too, so the sidebar shows every agent.
@@ -441,7 +496,7 @@ async def list_agent_pool(
         if name in by_name:
             continue
         base = by_name.get(name.rsplit("-", 1)[0], {})
-        known = persona_in(name, folder)
+        known = await asyncio.to_thread(persona_in, name, folder)
         agents.append(
             {
                 "name": name,
@@ -479,8 +534,8 @@ async def list_agent_pool(
         "active": [agent["name"] for agent in agents if agent["active"]],
         "count": len(agents),
         "live": running,
-        # Whether a chat whose agent runs an older version offers Restart Agent (else it points at /restart).
-        "restart_agents": restart_agents_enabled(),
+        # The configured preference; the user-requested restart route accepts clicks either way.
+        "restart_agents": await asyncio.to_thread(restart_agents_enabled),
     }
 
 
@@ -490,17 +545,26 @@ async def get_gem_appearance() -> Dict[str, Any]:
 
     ``home`` is this engine's folder: a bare gem name is the agent there.
     """
-    return {**load_appearance(), "home": os.path.realpath(os.getcwd()), "crew": sorted(crew_names())}
+    appearance, home, crew = await asyncio.gather(
+        asyncio.to_thread(load_appearance),
+        asyncio.to_thread(os.path.realpath, os.getcwd()),
+        asyncio.to_thread(crew_names),
+    )
+    return {**appearance, "home": home, "crew": sorted(crew)}
 
 
 @router.put("/appearance")
 async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Replace the user's picks and season; born looks stay. Returns what was stored."""
     try:
-        stored = save_appearance(body)
+        stored = await asyncio.to_thread(save_appearance, body)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Could not save gem appearance: {exc}") from exc
-    return {**stored, "home": os.path.realpath(os.getcwd()), "crew": sorted(crew_names())}
+    home, crew = await asyncio.gather(
+        asyncio.to_thread(os.path.realpath, os.getcwd()),
+        asyncio.to_thread(crew_names),
+    )
+    return {**stored, "home": home, "crew": sorted(crew)}
 
 
 def _headshot_path(key: str) -> Path:
@@ -514,7 +578,8 @@ def _headshot_path(key: str) -> Path:
 @router.get("/headshot")
 async def get_gem_headshot(key: str = Query(...)) -> Response:
     try:
-        data = _headshot_path(key).read_bytes()
+        path = _headshot_path(key)
+        data = await asyncio.to_thread(path.read_bytes)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Headshot not found")
     return Response(content=data, media_type="image/png", headers={"Cache-Control": "no-store"})
@@ -530,15 +595,18 @@ async def put_gem_headshot(request: Request, key: str = Query(...)) -> Response:
             raise HTTPException(status_code=413, detail="Headshot too large")
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         raise HTTPException(status_code=400, detail="Expected PNG")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
-        temp_path = Path(temp.name)
-        try:
-            temp.write(data)
-            temp.close()
-            os.replace(temp_path, path)
-        finally:
-            temp_path.unlink(missing_ok=True)
+    def write_headshot() -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp_path = Path(temp.name)
+            try:
+                temp.write(data)
+                temp.close()
+                os.replace(temp_path, path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+
+    await asyncio.to_thread(write_headshot)
     return Response(status_code=204)
 
 
@@ -560,11 +628,13 @@ async def list_agent_bundles(
     except ImportError:
         return {"bundles": [], "count": 0}
 
-    folder = folder_or_400(workspace) if workspace else None
+    folder = await asyncio.to_thread(folder_or_400, workspace) if workspace else None
     bundles: list = []
     try:
-        manager = AgentManager(project_path=Path(folder) if folder else None)
-        for agent in manager.list_agents():
+        listed_agents = await asyncio.to_thread(
+            lambda: AgentManager(project_path=Path(folder) if folder else None).list_agents()
+        )
+        for agent in listed_agents:
             description = str(getattr(agent, "description", "") or "")
             profile = getattr(agent, "profile", None)
             bundles.append(
@@ -588,25 +658,31 @@ async def get_agent_definition(
     workspace: Optional[str] = Query(None, description="Workspace whose project-local agent takes precedence"),
 ) -> Dict[str, Any]:
     """Return the effective prompt and editable metadata for one bundle."""
-    name, agent_dir, tier, tier_root, _manager = _resolved_agent(name, workspace)
-    metadata_path = _within(agent_dir / "agent.json", tier_root, "agent metadata")
-    metadata = _read_agent_metadata(metadata_path)
+    name, agent_dir, tier, tier_root, _manager = await asyncio.to_thread(
+        _resolved_agent, name, workspace
+    )
+    metadata_path = await asyncio.to_thread(
+        _within, agent_dir / "agent.json", tier_root, "agent metadata"
+    )
+    metadata = await asyncio.to_thread(_read_agent_metadata, metadata_path)
     description = metadata.get("description")
     tools = metadata.get("tools")
     skills = metadata.get("skills", [])
     assigned_type = metadata.get("type")
     if assigned_type is not None and not isinstance(assigned_type, str):
         raise HTTPException(status_code=500, detail="Agent type must be a string or null")
-    type_data = _type_snapshot(assigned_type)
+    type_data = await asyncio.to_thread(_type_snapshot, assigned_type)
     if description is not None and not isinstance(description, str):
         raise HTTPException(status_code=500, detail="Agent description must be a string")
     if tools is not None and (not isinstance(tools, list) or not all(isinstance(item, str) for item in tools)):
         raise HTTPException(status_code=500, detail="Agent tools must be a list of strings")
     if not isinstance(skills, list) or not all(isinstance(item, str) for item in skills):
         raise HTTPException(status_code=500, detail="Agent skills must be a list of strings")
-    prompt_path = _within(agent_dir / "system_prompt.md", tier_root, "agent prompt")
+    prompt_path = await asyncio.to_thread(
+        _within, agent_dir / "system_prompt.md", tier_root, "agent prompt"
+    )
     try:
-        prompt = prompt_path.read_text(encoding="utf-8")
+        prompt = await asyncio.to_thread(prompt_path.read_text, encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise HTTPException(status_code=500, detail="Could not read agent prompt") from exc
     layer = {"local": "project", "global": "global", "bundled": "bundled"}[tier]
@@ -628,18 +704,31 @@ async def put_agent_prompt(name: str, body: Dict[str, Any] = Body(...)) -> Dict[
     text = body.get("text")
     if not isinstance(text, str):
         raise HTTPException(status_code=400, detail="text must be a string")
-    root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
-    source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
-    source_prompt = _within(source_dir / "system_prompt.md", source_root, "agent prompt")
+    root, workspace, layer = await asyncio.to_thread(
+        _write_scope, body.get("scope"), body.get("workspace")
+    )
+    source_name, source_dir, _source_tier, source_root, _manager = await asyncio.to_thread(
+        _resolved_agent, name, str(workspace)
+    )
+    source_prompt = await asyncio.to_thread(
+        _within, source_dir / "system_prompt.md", source_root, "agent prompt"
+    )
     try:
-        source_prompt.read_text(encoding="utf-8")
+        await asyncio.to_thread(source_prompt.read_text, encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise HTTPException(status_code=500, detail="Could not read agent prompt") from exc
-    target_prompt = root / source_name / "system_prompt.md"
-    target_prompt = _within(target_prompt, root, "agent prompt")
-    if not target_prompt.exists():
-        _copy_agent_definition(source_dir, source_root, target_prompt.parent, root)
-    _atomic_agent_write(target_prompt, root, text.encode("utf-8"), lock_dir=target_prompt.parent)
+    target_prompt = await asyncio.to_thread(
+        _within, root / source_name / "system_prompt.md", root, "agent prompt"
+    )
+
+    def write_prompt() -> None:
+        if not target_prompt.exists():
+            _copy_agent_definition(source_dir, source_root, target_prompt.parent, root)
+        _atomic_agent_write(
+            target_prompt, root, text.encode("utf-8"), lock_dir=target_prompt.parent
+        )
+
+    await asyncio.to_thread(write_prompt)
     return {"name": source_name, "system_prompt": text, "layer": layer}
 
 
@@ -673,15 +762,24 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
     ):
         raise HTTPException(status_code=400, detail="sections must contain unique valid section IDs")
 
-    root, workspace, layer = _write_scope(body.get("scope"), body.get("workspace"))
-    source_name, source_dir, _source_tier, source_root, _manager = _resolved_agent(name, str(workspace))
-    target_dir = _within(root / source_name, root, "agent")
-    target_metadata = _within(target_dir / "agent.json", root, "agent metadata")
+    root, workspace, layer = await asyncio.to_thread(
+        _write_scope, body.get("scope"), body.get("workspace")
+    )
+    source_name, source_dir, _source_tier, source_root, _manager = await asyncio.to_thread(
+        _resolved_agent, name, str(workspace)
+    )
+    target_dir = await asyncio.to_thread(_within, root / source_name, root, "agent")
+    target_metadata = await asyncio.to_thread(
+        _within, target_dir / "agent.json", root, "agent metadata"
+    )
     merged: Dict[str, Any] = {}
 
-    source_metadata = _within(source_dir / "agent.json", source_root, "agent metadata")
-    current_metadata = _read_agent_metadata(
-        target_metadata if target_metadata.exists() else source_metadata
+    source_metadata = await asyncio.to_thread(
+        _within, source_dir / "agent.json", source_root, "agent metadata"
+    )
+    target_exists = await asyncio.to_thread(target_metadata.exists)
+    current_metadata = await asyncio.to_thread(
+        _read_agent_metadata, target_metadata if target_exists else source_metadata
     )
     assigned_type = body.get("type", current_metadata.get("type"))
     if assigned_type is not None and not isinstance(assigned_type, str):
@@ -693,7 +791,7 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
             raise HTTPException(status_code=400, detail="type must be a valid slug or null")
         store = AgentTypeStore()
         try:
-            type_folder = store._type_dir(assigned_type)
+            type_folder = await asyncio.to_thread(store._type_dir, assigned_type)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=400, detail="Unknown agent type") from exc
         type_lock = type_folder / ".lock"
@@ -742,26 +840,44 @@ async def put_agent_definition(name: str, body: Dict[str, Any] = Body(...)) -> D
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="Invalid agent metadata") from exc
 
-    if type_lock is not None:
-        try:
+    def write_definition() -> Optional[dict[str, Any]]:
+        nonlocal type_data
+        if type_lock is not None:
             with locked_file(type_lock, "a+", private=True):
                 type_data = store.get(assigned_type)
                 if not (target_dir / "system_prompt.md").exists():
                     _copy_agent_definition(source_dir, source_root, target_dir, root)
-                _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=400, detail="Unknown agent type") from exc
-    else:
+                _atomic_agent_write(
+                    target_metadata, root, serialize_metadata, lock_dir=target_dir
+                )
+                return type_data
         if not (target_dir / "system_prompt.md").exists():
             _copy_agent_definition(source_dir, source_root, target_dir, root)
-        _atomic_agent_write(target_metadata, root, serialize_metadata, lock_dir=target_dir)
+        _atomic_agent_write(
+            target_metadata, root, serialize_metadata, lock_dir=target_dir
+        )
+        return None
+
+    try:
+        type_data = await asyncio.to_thread(write_definition)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail="Unknown agent type") from exc
     metadata = merged
-    return {
+    response = {
         "name": source_name,
         **{key: metadata.get(key) for key in editable},
         **_type_fields(metadata, type_data),
         "layer": layer,
     }
+    reload_failed, reload_skipped = await _reload_definition_in_running_sessions(
+        source_name, body["scope"], workspace
+    )
+    response["reload_skipped"] = reload_skipped
+    if reload_failed:
+        response["reload_warning"] = (
+            "Some running chats could not be updated; start a new chat or retry."
+        )
+    return response
 
 
 @skills_router.get("/skills")
@@ -776,39 +892,45 @@ async def list_skills(
         get_local_skills_dir,
     )
 
-    project = _workspace_path(workspace)
-    tiers = [
-        ("bundled", get_bundled_skills_dir()),
-        ("global", get_global_skills_dir()),
-        ("project", get_local_skills_dir(project)),
-    ]
-    skills: Dict[str, Dict[str, str]] = {}
-    for layer, root in tiers:
-        if root is None or not root.is_dir():
-            continue
-        try:
-            resolved_root = root.resolve()
-            directories = sorted(root.iterdir(), key=lambda entry: entry.name)
-        except OSError:
-            continue
-        for directory in directories:
-            if directory.name.startswith(".") or not directory.is_dir():
+    project = await asyncio.to_thread(_workspace_path, workspace)
+    def scan_skills() -> Dict[str, Dict[str, str]]:
+        tiers = [
+            ("bundled", get_bundled_skills_dir()),
+            ("global", get_global_skills_dir()),
+            ("project", get_local_skills_dir(project)),
+        ]
+        skills: Dict[str, Dict[str, str]] = {}
+        for layer, root in tiers:
+            if root is None or not root.is_dir():
                 continue
             try:
-                checked_directory = _within(directory, resolved_root, "skill")
-                skill_file = _within(checked_directory / "SKILL.md", resolved_root, "skill file")
-                if not skill_file.is_file():
+                resolved_root = root.resolve()
+                directories = sorted(root.iterdir(), key=lambda entry: entry.name)
+            except OSError:
+                continue
+            for directory in directories:
+                if directory.name.startswith(".") or not directory.is_dir():
                     continue
-                skill = Skill.from_file(skill_file, source=layer)
-            except (OSError, ValueError, HTTPException):
-                continue
-            if skill is None:
-                continue
-            skills[skill.name] = {
-                "name": skill.name,
-                "description": skill.description,
-                "layer": layer,
-            }
+                try:
+                    checked_directory = _within(directory, resolved_root, "skill")
+                    skill_file = _within(
+                        checked_directory / "SKILL.md", resolved_root, "skill file"
+                    )
+                    if not skill_file.is_file():
+                        continue
+                    skill = Skill.from_file(skill_file, source=layer)
+                except (OSError, ValueError, HTTPException):
+                    continue
+                if skill is None:
+                    continue
+                skills[skill.name] = {
+                    "name": skill.name,
+                    "description": skill.description,
+                    "layer": layer,
+                }
+        return skills
+
+    skills = await asyncio.to_thread(scan_skills)
     result = sorted(skills.values(), key=lambda item: item["name"])
     return {"skills": result, "count": len(result)}
 

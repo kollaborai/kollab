@@ -18,7 +18,7 @@ export function SelectableRow({ row, selected, onClick }: { row: ChoiceRow; sele
       disabled={row.disabled}
       onClick={onClick}
       className={cn(
-        "hover:bg-white/[0.04] flex min-w-0 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors",
+        "hover:bg-foreground/[0.04] flex min-w-0 w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors",
         row.disabled && "disabled:cursor-default disabled:hover:bg-transparent",
       )}
     >
@@ -34,7 +34,7 @@ export function SelectableRow({ row, selected, onClick }: { row: ChoiceRow; sele
 export function ChoiceList({ rows, selected, onToggle }: { rows: ChoiceRow[]; selected: Set<string>; onToggle: (id: string) => void }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
-      <div className="flex flex-col rounded-xl bg-white/[0.035] p-1">
+      <div className="flex flex-col rounded-xl bg-foreground/[0.035] p-1">
         {rows.map((row) => (
           <SelectableRow key={row.id} row={row} selected={selected.has(row.id)} onClick={() => onToggle(row.id)} />
         ))}

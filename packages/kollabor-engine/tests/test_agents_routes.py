@@ -523,7 +523,9 @@ class TestHubFeedSocket:
     def test_snapshot_then_task_change_over_the_wire(self, bridge):
         bridge.agents = [presence("a1", "lapis", "working", "fix tests")]
 
-        with TestClient(create_app()).websocket_connect("/ws/hub/feed") as ws:
+        with TestClient(create_app()).websocket_connect(
+            "/ws/hub/feed?token=pytest-bypass"
+        ) as ws:
             snapshot = ws.receive_json()
             assert snapshot["type"] == "hub_snapshot"
             assert snapshot["agents"][0]["current_task"] == "fix tests"

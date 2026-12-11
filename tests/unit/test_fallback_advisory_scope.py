@@ -20,7 +20,7 @@ def _setup(tmp_path, shared, target_provider="openai", same_profile=False):
     path = tmp_path / "config.json"
     original = b'{"active_profile":"primary","profiles":{"backup":{"model":"saved"}}}\n'
     path.write_bytes(original)
-    config = _Config({"plugins.model_fallback.loadout": "recovery"})
+    config = _Config({"kollabor.llm.jobs": {"default": {"fallback": "recovery"}}})
     # Use the actual manager's accessors without startup discovery or user state.
     profiles = object.__new__(ProfileManager)
     profiles._profiles = {
@@ -34,17 +34,27 @@ def _setup(tmp_path, shared, target_provider="openai", same_profile=False):
     profiles.update_profile = Mock(side_effect=AssertionError("profile mutation"))
     profiles.set_active_profile = Mock(side_effect=AssertionError("shared activation"))
     config.save_key = Mock(side_effect=AssertionError("config write"))
-    loadout = Loadout("recovery", "primary" if same_profile else "backup", "replacement")
+    loadout = Loadout(
+        "recovery", "primary" if same_profile else "backup", "replacement"
+    )
     tap = DisplayTap()
     api = SimpleNamespace(model="limited", reinitialize_provider=AsyncMock())
     harness = SimpleNamespace(
-        runner=SimpleNamespace(busy=False), closing_reason="", active=True,
-        hold_observations=Mock(), release_observations=Mock(),
-        close=AsyncMock(), start=AsyncMock(),
+        runner=SimpleNamespace(busy=False),
+        closing_reason="",
+        active=True,
+        hold_observations=Mock(),
+        release_observations=Mock(),
+        close=AsyncMock(),
+        start=AsyncMock(),
     )
     state = SimpleNamespace(set_active_profile=AsyncMock())
-    services = {"profile_manager": profiles, "display_tap": tap,
-                "llm_service": SimpleNamespace(api_service=api), "acp_orchestrator": harness}
+    services = {
+        "profile_manager": profiles,
+        "display_tap": tap,
+        "llm_service": SimpleNamespace(api_service=api),
+        "acp_orchestrator": harness,
+    }
     if shared:
         services["state_service"] = state
     bus = _Bus(services)
@@ -54,10 +64,14 @@ def _setup(tmp_path, shared, target_provider="openai", same_profile=False):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("shared", [False, True], ids=["direct-manager", "shared-state"])
+@pytest.mark.parametrize(
+    "shared", [False, True], ids=["direct-manager", "shared-state"]
+)
 @pytest.mark.parametrize("source", ["native", "acp"])
 @pytest.mark.parametrize("target_provider", ["openai", "acp"])
-@pytest.mark.parametrize("same_profile", [False, True], ids=["different-profile", "same-profile"])
+@pytest.mark.parametrize(
+    "same_profile", [False, True], ids=["different-profile", "same-profile"]
+)
 async def test_failure_advises_manual_selection_without_any_routing_window(
     tmp_path, shared, source, target_provider, same_profile
 ):
@@ -69,7 +83,9 @@ async def test_failure_advises_manual_selection_without_any_routing_window(
         await case.plugin._on_request_error(data, None)
         assert data.get("retry") is not True
     else:
-        case.tap.publish({"type": "error", "message": "Rate limit exceeded.", "generation": 1})
+        case.tap.publish(
+            {"type": "error", "message": "Rate limit exceeded.", "generation": 1}
+        )
         case.tap.publish({"type": "turn_complete"})
         for _ in range(5):
             await asyncio.sleep(0)
@@ -99,7 +115,9 @@ async def test_failure_advises_manual_selection_without_any_routing_window(
     case.tap.publish({"type": "turn_complete"})
     await asyncio.sleep(0)
     assert case.profiles._profiles == case.snapshot
-    assert len([e for e in case.tap.get_snapshot() if e["type"] == "model_fallback"]) == 1
+    assert (
+        len([e for e in case.tap.get_snapshot() if e["type"] == "model_fallback"]) == 1
+    )
     await case.plugin.shutdown()
 
 
@@ -112,23 +130,31 @@ def test_activation_has_no_temporary_or_current_run_capability():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streamed", [False, True])
-async def test_native_notice_is_once_per_failure_and_does_not_request_a_retry(tmp_path, streamed):
+async def test_native_notice_is_once_per_failure_and_does_not_request_a_retry(
+    tmp_path, streamed
+):
     case = _setup(tmp_path, False)
     await case.plugin.initialize()
     await case.plugin.register_hooks()
     data = {"message": "Usage limit reached.", "streamed": streamed}
     await case.plugin._on_request_error(data, None)
     assert data.get("retry") is not True
-    assert len([e for e in case.tap.get_snapshot() if e["type"] == "model_fallback"]) == 1
+    assert (
+        len([e for e in case.tap.get_snapshot() if e["type"] == "model_fallback"]) == 1
+    )
     await case.plugin.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_busy_harness_is_untouched_and_notice_waits_only_for_failed_turn_end(tmp_path):
+async def test_busy_harness_is_untouched_and_notice_waits_only_for_failed_turn_end(
+    tmp_path,
+):
     case = _setup(tmp_path, False)
     case.harness.runner.busy = True
     await case.plugin.initialize()
-    case.tap.publish({"type": "error", "message": "Rate limit exceeded.", "generation": 1})
+    case.tap.publish(
+        {"type": "error", "message": "Rate limit exceeded.", "generation": 1}
+    )
     assert not [e for e in case.tap.get_snapshot() if e["type"] == "model_fallback"]
     case.tap.publish({"type": "turn_complete"})
     for _ in range(5):
@@ -153,11 +179,15 @@ async def test_late_and_replaced_taps_receive_advice_only_on_current_tap(tmp_pat
     case.bus.services["display_tap"] = current
     await case.bus.fire(EventType.SYSTEM_STARTUP)
     for tap in (old, current):
-        tap.publish({"type": "error", "message": "Rate limit exceeded.", "generation": 1})
+        tap.publish(
+            {"type": "error", "message": "Rate limit exceeded.", "generation": 1}
+        )
         tap.publish({"type": "turn_complete"})
     for _ in range(5):
         await asyncio.sleep(0)
-    assert len([e for e in current.get_snapshot() if e["type"] == "model_fallback"]) == 1
+    assert (
+        len([e for e in current.get_snapshot() if e["type"] == "model_fallback"]) == 1
+    )
     assert not [e for e in old.get_snapshot() if e["type"] == "model_fallback"]
     await case.plugin.shutdown()
 
@@ -177,8 +207,8 @@ async def test_missing_target_and_profile_resolution_remain_visible(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("query", ["", "recovery"])
-async def test_command_explains_that_fallback_is_advisory(tmp_path, query):
+@pytest.mark.parametrize("query", [""])
+async def test_command_reports_default_job_fallback(tmp_path, query):
     from kollabor.commands.system_commands.handlers.loadout import LoadoutCommandHandler
 
     case = _setup(tmp_path, True)
@@ -188,5 +218,6 @@ async def test_command_explains_that_fallback_is_advisory(tmp_path, query):
     handler._get_manager = Mock(return_value=None)
     result = await handler._fallback(query)
     assert result.success
-    assert "Automatic switching is disabled" in result.message
+    assert "Default fallback:" in result.message
+    assert "/profiles fallback <name>" in result.message
     await case.plugin.shutdown()

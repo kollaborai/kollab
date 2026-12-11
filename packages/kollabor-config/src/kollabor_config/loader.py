@@ -26,7 +26,11 @@ from .config_utils import (
     get_system_prompt_content,
     get_system_prompt_path,
 )
-from .manager import ConfigManager
+from .manager import (
+    ConfigManager,
+    ConfigurationVersionError,
+    _parse_config_version,
+)
 
 # Configuration version tracking
 CONFIG_VERSION = 2  # Current version
@@ -312,6 +316,10 @@ def _read_config_file(
         return {}, "malformed", snapshot
     if not isinstance(config, dict):
         return {}, "malformed", snapshot
+    try:
+        _parse_config_version(config.get(VERSION_KEY, 1))
+    except ConfigurationVersionError:
+        return {}, "malformed", snapshot
     return config, "valid", snapshot
 
 
@@ -435,7 +443,7 @@ class ConfigLoader:
         Returns:
             Configuration version (defaults to 1 if not present)
         """
-        return int(config.get(VERSION_KEY, 1))
+        return _parse_config_version(config.get(VERSION_KEY, 1))
 
     def set_config_version(self, config: Dict[str, Any], version: int) -> None:
         """
@@ -602,6 +610,14 @@ class ConfigLoader:
         system_prompt = self._load_system_prompt(skip_render=self.fast_mode)
 
         return {
+            "goals": {
+                "auto_turn_limit": 0,
+                "auto_time_limit_s": 0,
+                "token_budget": 0,
+                "reviewer_enabled": True,
+                "reviewer_prompt": "",
+                "reviewer_profile": "",
+            },
             # Promotion gate (#725): protected shared checkouts, off by default.
             "sandbox_gate": {
                 "enabled": False,
@@ -1061,7 +1077,11 @@ class ConfigLoader:
         return result
 
     def save_merged_config(
-        self, config: Dict[str, Any], save_target: Optional[str] = None
+        self,
+        config: Dict[str, Any],
+        save_target: Optional[str] = None,
+        *,
+        save_path: Optional[Path] = None,
     ) -> bool:
         """Save only user-modified configuration values to file.
 
@@ -1077,6 +1097,8 @@ class ConfigLoader:
             config: Configuration dictionary to save.
             save_target: Optional target override ("local" or "global").
                          None uses existing auto-detect behavior.
+            save_path: Optional exact path override for writes that must target
+                       the config file that was explicitly opened.
 
         Returns:
             True if save successful, False otherwise.
@@ -1130,33 +1152,37 @@ class ConfigLoader:
             logger.warning(f"Could not compute config defaults for diff: {e}")
 
         # Determine save path based on explicit target or auto-detect
-        if save_target == "local":
-            save_path = get_local_config_path()
+        if save_path is not None:
+            target_path = save_path
+        elif save_target == "local":
+            target_path = get_local_config_path()
         elif save_target == "global":
-            save_path = get_global_config_path()
+            target_path = get_global_config_path()
         else:
             # CRITICAL FIX: Always determine save path dynamically based on existing files
             # Never use config_manager.config_path for save operations because it was
             # initialized before we knew which config files actually exist.
             # This prevents saving changes to the wrong layer (e.g., saving to
             # global config when local .kollab/config.json exists).
-            save_path = self._get_config_save_path()
+            target_path = self._get_config_save_path()
         try:
             from .file_lock import locked_file
 
-            save_path.parent.mkdir(parents=True, exist_ok=True)
-            with locked_file(save_path.with_name(save_path.name + ".lock"), private=True):
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with locked_file(
+                target_path.with_name(target_path.name + ".lock"), private=True
+            ):
                 load_error = self.config_load_error
-                allowed, _ = self._check_file_for_write(save_path)
+                allowed, _ = self._check_file_for_write(target_path)
                 if not allowed:
                     logger.warning("Config save refused: %s", self.config_load_error)
                     return False
                 # 0600 and whole-file (write_text_atomic): API keys live in this
                 # file, and a file an older version left loose is tightened here.
                 write_text_atomic(
-                    save_path, json.dumps(config_to_save, indent=2, ensure_ascii=False)
+                    target_path, json.dumps(config_to_save, indent=2, ensure_ascii=False)
                 )
-                if not self._record_file_snapshot(save_path):
+                if not self._record_file_snapshot(target_path):
                     return False
                 if load_error:
                     self.config_load_error = load_error

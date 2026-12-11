@@ -90,7 +90,7 @@ function useAvatarPicture(avatar: AvatarSpec | null | undefined, folder: string)
 export function MascotAvatar({ spot, maxScale, size = 32, ...props }: AvatarProps & { spot: string; maxScale?: number }) {
   const [shown, ref] = useWheelSize<HTMLSpanElement>(spot, size, maxScale);
   return (
-    <span ref={ref} className="contents">
+    <span ref={ref} className="inline-flex shrink-0">
       <Avatar {...props} size={shown} />
     </span>
   );
@@ -103,9 +103,13 @@ export function MascotAvatar({ spot, maxScale, size = 32, ...props }: AvatarProp
  * picked in the studio (Properties → Avatar) replaces the roster's.
  */
 export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
-  const look = useGemLook(useLookKey(gem.gem, gem.where));
+  // New Session gives us its selected workspace as `folder` (also used to fetch
+  // roster images); key the shared look by that folder unless the caller names
+  // another location explicitly.
+  const where = gem.where ?? folder;
+  const look = useGemLook(useLookKey(gem.gem, where));
   const shown = look.avatar ?? avatar;
-  if (isGemAvatar(shown)) return <GemAvatar {...gem} />;
+  if (isGemAvatar(shown)) return <GemAvatar {...gem} where={where} />;
   return (
     <FlatAvatar
       avatar={shown}

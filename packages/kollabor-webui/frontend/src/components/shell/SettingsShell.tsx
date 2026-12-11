@@ -27,7 +27,7 @@ export function SettingsShell<T extends string>({ areas, selected, onSelect, tit
         const Icon = area.icon;
         return <button key={area.id} type="button" aria-current={active ? "page" : undefined}
           onClick={() => { onSelect(area.id); if (mobile) setView("content"); }}
-          className={cn("flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-white/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", active && !mobile && "bg-white/[0.1] font-medium text-foreground hover:bg-white/[0.1]", mobile && "h-11 text-sm text-foreground")}>
+          className={cn("flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", active && !mobile && "bg-foreground/[0.1] font-medium text-foreground hover:bg-foreground/[0.1]", mobile && "h-11 text-sm text-foreground")}>
           {Icon ? <Icon aria-hidden="true" className={cn("size-4 shrink-0", active && !mobile ? "text-highlight" : "text-muted-foreground/60")} /> : null}
           {area.label}{mobile ? <ArrowRight2Filled aria-hidden="true" className="text-muted-foreground/60 ml-auto size-4" /> : null}
         </button>;

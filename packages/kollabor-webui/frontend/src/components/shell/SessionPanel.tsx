@@ -52,7 +52,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { HoverHelp } from "@/components/ui/hover-help";
 import { Input } from "@/components/ui/input";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -97,6 +99,9 @@ const VIEWS = [
   ["terminal", "Terminal", Code1Filled],
   ["gallery", "Gallery", GalleryFilled],
 ] as const;
+
+// Ctrl+` (App.tsx) is the only view shortcut currently bound on main.
+const VIEW_SHORTCUTS: Partial<Record<string, string>> = { terminal: "⌃`" };
 
 function viewCard(id: string, label: string, Icon: ComponentType<{ className?: string }>): MenuCard {
   if (id in MENU_CARDS) return MENU_CARDS[id as keyof typeof MENU_CARDS];
@@ -204,7 +209,7 @@ export function FoldedRail({ rail, panel }: { rail: ReactNode; panel: ReactNode 
         onBlur={(event) => {
           if (!box.current?.contains(event.relatedTarget as Node | null)) setPeek(false);
         }}
-        className="bg-sidebar text-sidebar-foreground absolute top-0 right-0 z-30 max-h-[calc(100svh-1rem)] overflow-x-hidden overflow-y-auto rounded-xl shadow-lg transition-[width,height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+        className="bg-sidebar dark:bg-black text-sidebar-foreground absolute top-0 right-0 z-30 max-h-[calc(100svh-1rem)] overflow-x-hidden overflow-y-auto rounded-xl shadow-lg dark:shadow-none transition-[width,height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
         style={{ width: peek ? "15rem" : "2.5rem", height: height || undefined }}
       >
         <div
@@ -236,13 +241,8 @@ function storeOpen(open: boolean) {
   }
 }
 
-// A panel row: small text, the width of the panel. 44px tall on a touch screen.
-const ROW = "h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11";
-const CONTEXT_MENU_CARD = {
-  ...MENU_CARDS.context,
-  description: "How full this agent's context is, when it compacts, and its hard limit. Compact the context now from the details card.",
-};
-
+// A panel row: small text, the width of the panel. Phone sheets compact this in styles.css.
+const ROW = "session-panel-row h-7 w-full justify-start gap-2 px-2 text-xs font-normal pointer-coarse:min-h-11";
 /**
  * The session's own column: who it is, Chat or Trajectory, and its controls.
  * Docked at the chat's right edge and open by default; closed, it leaves a
@@ -545,13 +545,15 @@ export function SessionPanel({
   };
 
   const body = (action: ReactNode, cardSurface: "sheet" | "panel" | "peek" = "peek") => (
-    <div className="flex min-w-0 flex-col gap-3 text-xs">
+    <div className={cn("flex min-w-0 flex-col text-xs", cardSurface === "sheet" ? "gap-2 md:gap-3" : "gap-3")}>
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold" title={sessionLabel}>{sessionLabel}</h2>
-          <p className="text-muted-foreground truncate" title={session.session_id}>
-            {formatSessionName(session.name, session.session_id)}
-          </p>
+          <h2 className="break-words text-sm font-semibold">{sessionLabel}</h2>
+          <TooltipProvider>
+            <HoverHelp text={session.session_id} className="text-muted-foreground min-w-0 truncate">
+              {formatSessionName(session.name, session.session_id)}
+            </HoverHelp>
+          </TooltipProvider>
         </div>
         {action}
       </div>
@@ -561,7 +563,7 @@ export function SessionPanel({
       {usage && <p className="text-muted-foreground break-words tabular-nums" title="Current harness context usage">{usage}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">
         {views.map(([id, label, Icon]) => (
-          <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
+          <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
             <Button
               type="button"
               variant="ghost"
@@ -686,8 +688,8 @@ export function SessionPanel({
             <MessageAddFilled className="size-3.5" /><span>New Chat</span>
           </Button>
         </MenuHoverCard>
-        <MenuHoverCard card={CONTEXT_MENU_CARD}>
-          <div className="contents"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
+        <MenuHoverCard card={MENU_CARDS.context}>
+          <div className="w-full"><SessionContextMeter api={api} sessionId={session.session_id} refreshSignal={refreshSignal} cardHost={contextCardHost} cardSurface={cardSurface} /></div>
         </MenuHoverCard>
       </div>
     </div>
@@ -698,7 +700,7 @@ export function SessionPanel({
       <span className="sr-only" role={statusError ? "alert" : "status"}>{status || (session.acp_waiting ? "Waiting for Approval" : "")}</span>
       {isMobile ? (
         <Sheet open={sheetOpen} onOpenChange={onSheetOpenChange}>
-          <SheetContent side="right" className="bg-sidebar top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg">
+          <SheetContent side="right" data-session-controls-sheet className="bg-sidebar dark:bg-black top-2 right-2 bottom-auto h-auto max-h-[calc(100%-1rem)] w-72 max-w-[85vw] gap-0 overflow-y-auto rounded-xl p-4 pt-10 pointer-coarse:pt-14 shadow-lg dark:shadow-none">
             <SheetTitle className="sr-only">Session Controls</SheetTitle>
             <SheetDescription className="sr-only">{sessionLabel}</SheetDescription>
             {body(null, "sheet")}
@@ -712,7 +714,7 @@ export function SessionPanel({
         // below) and the negative margin that leaves the panel and the card where they were: the column still
         // takes 248px beside the chat, 240px of it the panel's own width.
         <div className="mt-2 -ml-2 flex max-h-[calc(100%-0.5rem)] w-64 shrink-0 flex-col gap-2 self-start overflow-y-auto px-2 pb-6">
-          <aside aria-label="Session Controls" className="bg-sidebar text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg">
+          <aside aria-label="Session Controls" className="bg-sidebar dark:bg-black text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg dark:shadow-none">
             {body(
               <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
                 <SidebarRightFilled className="size-4" />
@@ -737,7 +739,7 @@ export function SessionPanel({
                 {statusError ? <InfoCircleFilled className="text-destructive size-4" /> : <SidebarRightFilled className="size-4" />}
               </TooltipIconButton>
               {views.map(([id, label, Icon]) => (
-                <MenuHoverCard key={id} card={viewCard(id, label, Icon)}>
+                <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
                   <Button
                     type="button"
                     variant="ghost"

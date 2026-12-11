@@ -135,20 +135,14 @@ class LoadoutManager:
     """Resolves, persists, and activates loadouts on top of a ProfileManager."""
 
     CONFIG_KEY = "kollabor.llm.loadouts"
-    DEFAULT_CONFIG_KEY = "kollabor.llm.default_loadout"
 
     def get_default(self) -> Optional[str]:
-        """Return the persisted default loadout name, if configured."""
+        """Return the Default job's Profile name, if it resolves."""
         if self.config is None:
             return None
-        raw = self.config.get(self.DEFAULT_CONFIG_KEY)
-        if isinstance(raw, dict):
-            name = raw.get("name")
-        else:
-            name = raw
-        if not name:
-            return None
-        name = str(name).strip()
+        from kollabor_ai.jobs import get_jobs
+
+        name = get_jobs(self.config)["default"].use
         if not name:
             return None
         if (
@@ -156,7 +150,7 @@ class LoadoutManager:
             and self.profile_manager.get_profile(name) is None
         ):
             logger.warning(
-                "Configured default_loadout %r does not match a saved loadout "
+                "Configured Default Profile %r does not match a saved loadout "
                 "or available profile; ignoring it",
                 name,
             )
@@ -164,20 +158,22 @@ class LoadoutManager:
         return name
 
     def set_default(self, name: str, level: str = "global") -> bool:
-        """Persist a loadout name as the startup default at global/project level."""
+        """Set the Default job's Profile at global/project config level."""
         if not name or not name.strip() or self.resolve(name)[0] is None:
-            logger.error("Cannot set unknown loadout as default: %s", name)
+            logger.error("Cannot set unknown Default Profile: %s", name)
             return False
         if self.config is None:
-            logger.error("No config available to persist default loadout")
+            logger.error("No config available to save the Default job")
             return False
         if level not in {"global", "project"}:
             raise ValueError("level must be 'global' or 'project'")
-        return bool(self.config.save_key(
-            self.DEFAULT_CONFIG_KEY,
-            {"name": name.strip(), "level": level},
-            save_target="local" if level == "project" else "global",
-        ))
+        try:
+            from kollabor_ai.jobs import set_job
+
+            set_job(self.config, "default", use=name.strip(), level=level)
+            return True
+        except (RuntimeError, ValueError):
+            return False
 
     def __init__(self, profile_manager: Any, config: Optional[Any] = None) -> None:
         """
@@ -644,6 +640,21 @@ class LoadoutManager:
             return False
 
         del raw[name]
+        from kollabor_ai.jobs import JOBS, get_jobs
+
+        changes: Dict[str, Any] = {self.CONFIG_KEY: raw}
+        jobs = get_jobs(self.config)
+        for job in JOBS:
+            for field in ("use", "fallback"):
+                if getattr(jobs[job], field) == name:
+                    changes[f"kollabor.llm.jobs.{job}.{field}"] = ""
+
+        save_keys = getattr(self.config, "save_keys", None)
+        if callable(save_keys):
+            return bool(save_keys(changes))
+        if len(changes) > 1:
+            logger.error("Cannot atomically clear jobs while deleting Profile %s", name)
+            return False
         return bool(self.config.save_key(self.CONFIG_KEY, raw))
 
     # ------------------------------------------------------------------

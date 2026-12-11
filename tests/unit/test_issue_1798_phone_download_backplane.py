@@ -17,6 +17,7 @@ from kollabor_engine import phone_link
 from plugins.hub.relay_backend import (
     MAX_BACKPLANE_MESSAGE_BYTES,
     RelayBackendError,
+    RelayRouteTooLargeError,
     _bounded_json,
 )
 from tests.unit.test_phone_link import secure_phone
@@ -89,7 +90,7 @@ async def test_download_replies_fit_the_relay_backplane_bound(
     for reply in replies:
         try:
             _bounded_json(_relayed_route(reply))
-        except RelayBackendError:
+        except (RelayBackendError, RelayRouteTooLargeError):
             refused.append(len(reply))
     assert not refused, (
         f"{len(refused)} of {len(replies)} download replies exceed the "
@@ -98,5 +99,5 @@ async def test_download_replies_fit_the_relay_backplane_bound(
 
 
 def test_relay_refuses_a_route_over_the_backplane_bound():
-    with pytest.raises(RelayBackendError):
+    with pytest.raises(RelayRouteTooLargeError):
         _bounded_json(_relayed_route("A" * MAX_BACKPLANE_MESSAGE_BYTES))

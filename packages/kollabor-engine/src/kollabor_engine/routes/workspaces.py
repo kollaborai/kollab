@@ -1,5 +1,6 @@
 """Folders a new web session can run in: the recent ones, and a folder browser."""
 
+import asyncio
 import json
 import logging
 import os
@@ -55,21 +56,27 @@ async def list_workspaces() -> Dict[str, Any]:
     Recent: folders an agent on this computer runs in now, then the ones web
     sessions started in, newest first. Folders that no longer exist are left out.
     """
-    home = os.path.realpath(os.getcwd())
+    home = await asyncio.to_thread(os.path.realpath, os.getcwd())
     live: Dict[str, int] = {}
-    for agent in HubBridge().get_agents(use_cache=False):
+    agents = await asyncio.to_thread(HubBridge().get_agents, use_cache=False)
+    for agent in agents:
         folder = agent.get("project") if isinstance(agent, dict) else None
         if folder:
-            key = os.path.realpath(str(folder))
+            key = await asyncio.to_thread(os.path.realpath, str(folder))
             live[key] = live.get(key, 0) + 1
     for session in get_session_registry().values():
         folder = getattr(session, "workspace", None)
-        if folder and getattr(session, "alive", False):
-            live.setdefault(os.path.realpath(folder), 1)
+        if folder and await asyncio.to_thread(lambda: getattr(session, "alive", False)):
+            live.setdefault(await asyncio.to_thread(os.path.realpath, folder), 1)
 
     order: List[str] = []
-    for folder in [*sorted(live, key=lambda f: -live[f]), *_stored()]:
-        if folder != home and folder not in order and os.path.isdir(folder):
+    stored = await asyncio.to_thread(_stored)
+    for folder in [*sorted(live, key=lambda f: -live[f]), *stored]:
+        if (
+            folder != home
+            and folder not in order
+            and await asyncio.to_thread(os.path.isdir, folder)
+        ):
             order.append(folder)
 
     def row(folder: str) -> Dict[str, Any]:
@@ -85,11 +92,19 @@ async def browse(path: str = Query("", description="Folder to list; empty is the
     Only a folder the engine's folder rule allows (workspace_folder.py) opens, and ``parent`` is null
     once going up would leave it, so the picker's Up button stops there.
     """
-    folder = folder_or_400(path or os.path.expanduser("~"))
+    folder = await asyncio.to_thread(
+        folder_or_400, path or os.path.expanduser("~")
+    )
     try:
-        names = sorted(
-            (entry.name for entry in os.scandir(folder) if entry.is_dir() and not entry.name.startswith(".")),
-            key=str.lower,
+        names = await asyncio.to_thread(
+            lambda: sorted(
+                (
+                    entry.name
+                    for entry in os.scandir(folder)
+                    if entry.is_dir() and not entry.name.startswith(".")
+                ),
+                key=str.lower,
+            )
         )
     except OSError as exc:
         reason = exc.strerror or exc
@@ -97,6 +112,6 @@ async def browse(path: str = Query("", description="Folder to list; empty is the
     return {
         "path": folder,
         "name": os.path.basename(folder) or folder,
-        "parent": parent_folder(folder),
+        "parent": await asyncio.to_thread(parent_folder, folder),
         "dirs": names[:500],
     }

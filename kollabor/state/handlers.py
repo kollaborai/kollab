@@ -86,6 +86,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.get_active_agent        (phase 4.5 read)
         state.list_agents             (phase 4.5 read)
         state.set_agent               (phase 4.5 write)
+        state.reload_agent            (definition hot-reload)
         state.clear_agent             (phase 4.5 write)
         state.list_skills             (phase 4.5 read)
         state.activate_skill          (phase 4.5 write)
@@ -335,6 +336,16 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": str(e)}
         return snapshot.to_dict()
 
+    async def _reload_agent(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name", "")
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "agent name is required"}
+        try:
+            snapshot = await state_service.reload_agent(name.strip())
+        except ValueError as e:
+            return {"error": str(e)}
+        return snapshot.to_dict()
+
     async def _clear_agent(params: dict[str, Any]) -> dict[str, Any]:
         try:
             snapshot = await state_service.clear_agent()
@@ -487,6 +498,16 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": "server name is required"}
         try:
             snapshot = await state_service.disable_mcp_server(name.strip())
+        except ValueError as e:
+            return {"error": str(e)}
+        return snapshot.to_dict()
+
+    async def _disconnect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name", "")
+        if not isinstance(name, str) or not name.strip():
+            return {"error": "server name is required"}
+        try:
+            snapshot = await state_service.disconnect_mcp_server(name.strip())
         except ValueError as e:
             return {"error": str(e)}
         return snapshot.to_dict()
@@ -725,7 +746,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         if not target or not content:
             return {"error": "target and content are required"}
         try:
-            text = await state_service.hub_send_msg(target, content)
+            input_source = params.get("input_source")
+            kwargs = {"input_source": input_source} if input_source is not None else {}
+            text = await state_service.hub_send_msg(target, content, **kwargs)
         except (ValueError, Exception) as e:
             return _error_result(e)
         return {"text": text}
@@ -784,6 +807,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
                 "thread_id": params.get("thread_id"),
                 "origin_context": params.get("origin_context"),
             }
+            if params.get("input_source") is not None:
+                kwargs["input_source"] = params["input_source"]
             if params.get("private_goal_reply") is True:
                 kwargs["private_goal_reply"] = True
                 kwargs["private_goal_reply_id"] = params.get("private_goal_reply_id")
@@ -950,6 +975,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.get_active_agent": _get_active_agent,
         "state.list_agents": _list_agents,
         "state.set_agent": _set_agent,
+        "state.reload_agent": _reload_agent,
         "state.clear_agent": _clear_agent,
         "state.list_skills": _list_skills,
         "state.activate_skill": _activate_skill,
@@ -968,6 +994,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         # Phase 4.5 step 7: MCP writes (file-only, no hot-reload)
         "state.enable_mcp_server": _enable_mcp_server,
         "state.disable_mcp_server": _disable_mcp_server,
+        "state.disconnect_mcp_server": _disconnect_mcp_server,
         "state.test_mcp_server": _test_mcp_server,
         "state.get_mcp_tools": _get_mcp_tools,
         "state.reload_mcp_servers": _reload_mcp_servers,

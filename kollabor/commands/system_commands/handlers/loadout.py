@@ -70,78 +70,88 @@ class LoadoutCommandHandler(BaseCommandHandler):
         return self.event_bus.get_service("renderer")
 
     def register_commands(self) -> None:
-        loadout_command = CommandDefinition(
-            name="llm",
-            description="Model loadouts — switch provider/model/param presets",
-            handler=self.handle_loadout,
+        profile_command = CommandDefinition(
+            name="profiles",
+            description="Choose Profiles and set Default, Voice, or Utility",
+            handler=self.handle_profiles,
             plugin_name="system",
             category=CommandCategory.SYSTEM,
             mode=CommandMode.INSTANT,
-            aliases=["loadout", "ld"],
-            icon="[LOAD]",
+            aliases=["llm"],
+            icon="[PROF]",
             subcommands=[
-                SubcommandInfo("", "", "Open the loadout picker"),
-                SubcommandInfo("new", "", "Create a loadout"),
-                SubcommandInfo("default <name>", "", "Set startup default loadout"),
-                SubcommandInfo("fallback <name|off>", "", "Loadout suggested when the model can't serve"),
-                SubcommandInfo("<name>", "", "Activate a loadout by name"),
+                SubcommandInfo("", "", "Open the Profiles picker"),
+                SubcommandInfo("new", "", "Create a Profile"),
+                SubcommandInfo("default <name>", "", "Set the Default job Profile"),
+                SubcommandInfo("voice <name>", "", "Set the Voice job Profile"),
+                SubcommandInfo(
+                    "fallback <name|off>", "", "Set the Default fallback Profile"
+                ),
+                SubcommandInfo("<name>", "", "Activate a Profile by name"),
             ],
         )
-        self.command_registry.register_command(loadout_command)
+        self.command_registry.register_command(profile_command)
 
     async def handle_loadout(self, command: SlashCommand) -> CommandResult:
-        """Route `/llm`, `/llm new`, and `/llm <name>`."""
+        """Route `/profiles`, its job picks, and Profile activation."""
         args = command.args or []
         if not args:
             return await self._open_list()
         if args[0].lower() == "new":
             return await self._open_new()
         if args[0].lower() == "default":
-            return await self._set_default(" ".join(args[1:]))
+            return await self._set_job_profile("default", " ".join(args[1:]))
+        if args[0].lower() == "voice":
+            return await self._set_job_profile("voice", " ".join(args[1:]))
         if args[0].lower() == "fallback":
             return await self._fallback(" ".join(args[1:]).strip())
         return await self._activate_by_name(" ".join(args))
 
     async def _fallback(self, query: str) -> CommandResult:
-        """`/llm fallback [<name>|off]`: show or set this agent's fallback loadout."""
-        fallback = self.event_bus.get_service("model_fallback")
-        if fallback is None:
-            return CommandResult(
-                success=False,
-                message="Model fallback unavailable: its plugin is not loaded.",
-                display_type="error",
-            )
+        """Show or set the Default job's fallback Profile."""
+        from kollabor_ai.jobs import get_jobs, set_job
+
+        config = self.config_manager
+        jobs = get_jobs(config)
         if not query:
             return CommandResult(
                 success=True,
-                message=f"Fallback: {fallback.choice() or 'none'}. "
-                "Automatic switching is disabled. "
-                "Set it with /llm fallback <name>, or /llm fallback off.",
+                message=f"Default fallback: {jobs['default'].fallback or 'none'}. "
+                "Set it with /profiles fallback <name>, or /profiles fallback off.",
                 display_type="info",
             )
         if query.lower() in {"off", "none"}:
-            if not fallback.set_choice("off"):
+            try:
+                set_job(config, "default", fallback="", level="global")
+            except RuntimeError:
                 return CommandResult(
-                    success=False, message="Could not save the fallback setting.", display_type="error"
+                    success=False,
+                    message="Could not save the fallback Profile.",
+                    display_type="error",
                 )
-            return CommandResult(success=True, message="Fallback: none.", display_type="success")
-        loadout = fallback.resolve(query)
+            return CommandResult(
+                success=True, message="Default fallback: none.", display_type="success"
+            )
         manager = self._get_manager()
-        suggestions = manager.resolve(query)[1] if loadout is None and manager is not None else []
-        if loadout is None:
-            message = f"No loadout matching '{query}'."
+        profile, suggestions = (
+            manager.resolve(query) if manager is not None else (None, [])
+        )
+        if profile is None:
+            message = f"No Profile matching '{query}'."
             if suggestions:
                 message += "\n  did you mean:\n    " + "\n    ".join(suggestions)
             return CommandResult(success=False, message=message, display_type="error")
-        if not fallback.set_choice(loadout.name):
+        try:
+            set_job(config, "default", fallback=profile.name, level="global")
+        except RuntimeError:
             return CommandResult(
-                success=False, message="Could not save the fallback setting.", display_type="error"
+                success=False,
+                message="Could not save the fallback Profile.",
+                display_type="error",
             )
         return CommandResult(
             success=True,
-            message=f"Fallback: {loadout.name}. Automatic switching is disabled. "
-            "After a usage limit or expired login, the agent suggests this loadout "
-            "for explicit selection before you send the message again.",
+            message=f"Default fallback: {profile.name}.",
             display_type="success",
         )
 
@@ -181,19 +191,23 @@ class LoadoutCommandHandler(BaseCommandHandler):
     @staticmethod
     def _activated_message(loadout: Any, verb: str = "active") -> str:
         if loadout is None:
-            return f"loadout {verb}."
-        return f"Loadout '{loadout.name}' {verb} — {loadout.model} via {loadout.provider_profile}"
+            return f"Profile {verb}."
+        return f"Profile '{loadout.name}' {verb} — {loadout.model} via {loadout.provider_profile}"
+
+    async def handle_profiles(self, command: SlashCommand) -> CommandResult:
+        """Public command method retained while internal class names settle."""
+        return await self.handle_loadout(command)
 
     # -- list / form orchestration --------------------------------------
 
     async def _open_list(self) -> CommandResult:
         try:
-            from plugins.altview.loadout_altview import LoadoutListAltView
+            from plugins.altview.profiles_altview import ProfilesAltView
         except Exception as exc:  # pragma: no cover - import guard
-            logger.error("Loadout picker unavailable: %s", exc)
+            logger.error("Profiles picker unavailable: %s", exc)
             return CommandResult(
                 success=False,
-                message=f"Loadout picker unavailable: {exc}",
+                message=f"Profiles picker unavailable: {exc}",
                 display_type="error",
             )
 
@@ -201,7 +215,7 @@ class LoadoutCommandHandler(BaseCommandHandler):
         if stack_mgr is None:
             return CommandResult(
                 success=False,
-                message="Loadout UI unavailable (no AltView stack manager).",
+                message="Profiles UI unavailable (no AltView stack manager).",
                 display_type="error",
             )
 
@@ -209,20 +223,21 @@ class LoadoutCommandHandler(BaseCommandHandler):
         if manager is None:
             return CommandResult(
                 success=False,
-                message="Loadout manager unavailable — configure a provider with /setup.",
+                message="Profile manager unavailable — configure a provider with /setup.",
                 display_type="error",
             )
 
         for _ in range(_MAX_ROUNDTRIPS):
-            view = LoadoutListAltView()
+            view = ProfilesAltView()
+            # reuse=False: one-shot flow -- always run the fresh view we
+            # built and read its own result flags below.
             view.set_context(
                 manager=manager,
                 profile_manager=self.profile_manager,
                 event_bus=self.event_bus,
+                config=self.config_manager,
             )
-            # reuse=False: one-shot flow -- always run the fresh view we
-            # built and read its own result flags below.
-            await stack_mgr.push(view, "loadout-list", reuse=False)
+            await stack_mgr.push(view, "profiles", reuse=False)
 
             if getattr(view, "result_activated", False):
                 return CommandResult(
@@ -245,13 +260,13 @@ class LoadoutCommandHandler(BaseCommandHandler):
 
             return CommandResult(
                 success=True,
-                message="loadout cancelled — no changes made.",
+                message="Profiles closed — no changes made.",
                 display_type="info",
             )
 
         return CommandResult(
             success=False,
-            message="loadout picker exited unexpectedly.",
+            message="Profiles picker exited unexpectedly.",
             display_type="error",
         )
 
@@ -295,7 +310,7 @@ class LoadoutCommandHandler(BaseCommandHandler):
         if manager is None:
             return CommandResult(
                 success=False,
-                message="Loadout manager unavailable — configure a provider with /setup.",
+                message="Profile manager unavailable — configure a provider with /setup.",
                 display_type="error",
             )
 
@@ -305,7 +320,7 @@ class LoadoutCommandHandler(BaseCommandHandler):
         if base is None:
             return CommandResult(
                 success=False,
-                message="No active model to base a new loadout on — configure a provider with /setup.",
+                message="No active model to base a Profile on — configure a provider with /setup.",
                 display_type="error",
             )
 
@@ -313,7 +328,7 @@ class LoadoutCommandHandler(BaseCommandHandler):
         if stack_mgr is None:
             return CommandResult(
                 success=False,
-                message="Loadout UI unavailable (no AltView stack manager).",
+                message="Profile UI unavailable (no AltView stack manager).",
                 display_type="error",
             )
 
@@ -327,60 +342,67 @@ class LoadoutCommandHandler(BaseCommandHandler):
 
     # -- direct activation (no UI) ----------------------------------------
 
-    async def _set_default(self, query: str) -> CommandResult:
-        """Persist a loadout as the startup default (global by default)."""
+    async def _set_job_profile(self, job: str, query: str) -> CommandResult:
+        """Set a job's Profile in the shared jobs block."""
+        from kollabor_ai.jobs import get_jobs, set_job
+
+        label = job.title()
         manager = self._get_manager()
         if manager is None:
-            return CommandResult(False, "Loadout manager unavailable.", "error")
+            return CommandResult(False, "Profile manager unavailable.", "error")
         if not query.strip():
             loadouts = manager.list_loadouts()
             if not loadouts:
-                return CommandResult(False, "No loadouts available.", "error")
-            current = manager.get_default()
-            lines = ["Choose a loadout to set as the startup default:"]
+                return CommandResult(False, "No Profiles available.", "error")
+            current = get_jobs(self.config_manager)[job].use
+            lines = [f"Choose a Profile for the {label} job:"]
             for loadout in loadouts:
-                marker = " (current default)" if loadout.name == current else ""
+                marker = " (current)" if loadout.name == current else ""
                 lines.append(f"  {loadout.name}{marker}")
-            lines.append("Use: /llm default <loadout-name>")
-            return CommandResult(True, "\\n".join(lines), "info")
-        if manager is None:
-            return CommandResult(False, "Loadout manager unavailable.", "error")
-        loadout, suggestions = manager.resolve(query)
-        if loadout is None:
-            message = f"No loadout matching '{query}'."
+            lines.append(f"Use: /profiles {job} <name>")
+            return CommandResult(True, "\n".join(lines), "info")
+        profile, suggestions = manager.resolve(query)
+        if profile is None:
+            message = f"No Profile matching '{query}'."
             if suggestions:
                 message += "\n  did you mean:\n    " + "\n    ".join(suggestions)
             return CommandResult(False, message, "error")
-        if not manager.set_default(loadout.name):
-            return CommandResult(False, f"Could not set '{loadout.name}' as default.", "error")
-        return CommandResult(
-            True,
-            f"Loadout '{loadout.name}' set as startup default.",
-            "success",
-        )
+        if job == "voice":
+            try:
+                from kollabor.panels.profiles import ensure_voice_direct_connection
 
+                ensure_voice_direct_connection(
+                    profile.provider_profile or profile.name, self.profile_manager
+                )
+            except ValueError as exc:
+                return CommandResult(False, str(exc), "error")
+        try:
+            set_job(self.config_manager, job, use=profile.name, level="global")
+        except RuntimeError:
+            return CommandResult(False, f"Could not save the {label} job Profile.", "error")
+        return CommandResult(True, f"{label}: {profile.name}.", "success")
 
     async def _activate_by_name(self, query: str) -> CommandResult:
         manager = self._get_manager()
         if manager is None:
             return CommandResult(
                 success=False,
-                message="Loadout manager unavailable — configure a provider with /setup.",
+                message="Profile manager unavailable — configure a provider with /setup.",
                 display_type="error",
             )
 
         try:
             loadout, suggestions = manager.resolve(query)
         except Exception as exc:
-            logger.error("Loadout resolve('%s') failed: %s", query, exc)
+            logger.error("Profile resolve('%s') failed: %s", query, exc)
             return CommandResult(
                 success=False,
-                message=f"Could not resolve loadout '{query}': {exc}",
+                message=f"Could not resolve Profile '{query}': {exc}",
                 display_type="error",
             )
 
         if loadout is None:
-            message = f"No loadout matching '{query}'."
+            message = f"No Profile matching '{query}'."
             if suggestions:
                 message += "\n  did you mean:\n    " + "\n    ".join(suggestions)
             return CommandResult(success=False, message=message, display_type="error")
@@ -391,14 +413,14 @@ class LoadoutCommandHandler(BaseCommandHandler):
             logger.error("Loadout activate('%s') failed: %s", loadout.name, exc)
             return CommandResult(
                 success=False,
-                message=f"Could not activate loadout '{loadout.name}': {exc}",
+                message=f"Could not activate Profile '{loadout.name}': {exc}",
                 display_type="error",
             )
 
         if not activated:
             return CommandResult(
                 success=False,
-                message=f"Could not activate loadout '{loadout.name}'.",
+                message=f"Could not activate Profile '{loadout.name}'.",
                 display_type="error",
             )
 

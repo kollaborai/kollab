@@ -236,6 +236,10 @@ not evidence that an agent supplied the server; edit and delete controls stay
 disabled until global configuration is known. Connection controls stay available
 when session state is known.
 
+Disconnecting a server from the session panel closes it for that session and
+removes its tools from the live agent. The saved MCP settings are unchanged, so
+later sessions can still use the server.
+
 ## Tool Execution
 
 MCP tools integrate with the permission system:

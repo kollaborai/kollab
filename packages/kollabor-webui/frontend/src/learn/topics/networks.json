@@ -73,7 +73,7 @@
           "action": "On the inviter, run /connect revoke <device>; on the joining computer, /connect leave. This stops future settings sync but does not revoke provider API keys already received; rotate those with the provider if needed."
         }
       ],
-      "note": "Joining trusts the computer and shares sealed managed settings, including API keys, loadouts, MCP servers, agents and skills. Project folders, vaults, conversations and ChatGPT OAuth sign-ins do not transfer; sign in locally. Settings continue syncing while joined. Revoke stops future updates; rotate provider keys separately if they must stop working."
+      "note": "Joining trusts the computer and shares sealed managed settings, including API keys, Profiles, MCP servers, agents and skills. Project folders, vaults, conversations and ChatGPT OAuth sign-ins do not transfer; sign in locally. Settings continue syncing while joined. Revoke stops future updates; rotate provider keys separately if they must stop working."
     },
     {
       "id": "answer-a-knock",

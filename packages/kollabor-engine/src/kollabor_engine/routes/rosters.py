@@ -1,5 +1,6 @@
 """Persona roster routes: the JSON libraries behind agent names (docs/specs/rosters-and-teams.md)."""
 
+import asyncio
 import mimetypes
 from typing import Any, Dict, Optional
 
@@ -83,11 +84,12 @@ async def list_rosters(
     """Every roster with its personas, plus the one this folder draws agent names from."""
     from plugins.hub.rosters import folder_roster_name
 
-    folder = folder_of(workspace)
-    lib = load(folder)
+    folder = await asyncio.to_thread(folder_of, workspace)
+    lib = await asyncio.to_thread(load, folder)
+    default = await asyncio.to_thread(folder_roster_name, folder)
     return {
         "workspace": folder,
-        "default": folder_roster_name(folder),
+        "default": default,
         "rosters": [
             {
                 "name": roster.name,
@@ -111,15 +113,17 @@ async def get_avatar(
     workspace: Optional[str] = Query(None),
 ) -> FileResponse:
     """An image avatar, served from the folder the roster file lives in (nothing outside it)."""
-    roster = load(folder_of(workspace)).rosters.get(name)
+    folder = await asyncio.to_thread(folder_of, workspace)
+    lib = await asyncio.to_thread(load, folder)
+    roster = lib.rosters.get(name)
     if roster is None:
         raise HTTPException(status_code=404, detail=f"roster '{name}' not found")
-    base = roster.path.parent.resolve()
-    target = (base / file).resolve()
+    base = await asyncio.to_thread(roster.path.parent.resolve)
+    target = await asyncio.to_thread((roster.path.parent / file).resolve)
     if (
         target.suffix.lower() not in AVATAR_TYPES
         or base not in target.parents
-        or not target.is_file()
+        or not await asyncio.to_thread(target.is_file)
     ):
         raise HTTPException(status_code=404, detail="avatar not found")
     return FileResponse(
