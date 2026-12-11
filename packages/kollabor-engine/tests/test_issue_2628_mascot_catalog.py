@@ -518,3 +518,85 @@ def test_missing_asset_is_reported_as_missing_not_unsafe(mascot_root):
 
     assert snapshot.items == ()
     assert [(error["file"], error["code"]) for error in snapshot.errors] == [("local.puddle.json", "missing_asset")]
+
+
+# Clean-room review of d2a30f3b4: each test below failed before its fix.
+
+
+def _walker(activities: dict) -> dict:
+    return {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.clay-walker",
+        "label": "Clay Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 1, 0], "size": [2, 2, 1]},
+            "activities": activities,
+        },
+    }
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "mkfifo"), reason="needs named pipes")
+def test_fifo_manifest_is_refused_without_blocking_the_scan(mascot_root):
+    import os
+
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    fifo = mascot_root / "parts" / "local.pipe.json"
+    os.mkfifo(fifo)
+    pool = ThreadPoolExecutor(1)
+    future = pool.submit(mascot_catalog.build_catalog, mascot_root)
+    try:
+        snapshot = future.result(timeout=10)
+    finally:
+        if not future.done():
+            # Let a scan stuck in open() go, so a failing run ends instead of hanging the suite.
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        pool.shutdown(wait=True)
+    assert [item["id"] for item in snapshot.items] == ["local.hamburger-hat"]
+    assert {"file": "local.pipe.json", "code": "unsafe_file", "field": "asset"} in snapshot.errors
+
+
+def test_oversized_json_integer_is_a_diagnostic_not_a_crash(mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    (mascot_root / "parts" / "local.big.json").write_text('{"n": ' + "9" * 5000 + "}", encoding="utf-8")
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+    assert [item["id"] for item in snapshot.items] == ["local.hamburger-hat"]
+    assert {"file": "local.big.json", "code": "invalid_json", "field": "manifest"} in snapshot.errors
+
+
+def test_symlinked_root_is_refused_without_listing_its_target(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "parts").mkdir(parents=True)
+    (outside / "parts" / "secret-name.json").write_text("{}", encoding="utf-8")
+    root = tmp_path / "mascots"
+    root.symlink_to(outside, target_is_directory=True)
+    snapshot = mascot_catalog.build_catalog(root)
+    assert snapshot.items == ()
+    assert snapshot.errors == ({"file": "mascots", "code": "unsafe_path", "field": "root"},)
+
+
+def test_truncated_png_poster_is_refused():
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(_tiny_png()[:24], "poster.png")
+    broken_crc = bytearray(_tiny_png())
+    broken_crc[-5] ^= 0xFF
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(bytes(broken_crc), "poster.png")
+
+
+def test_gltf_activity_without_a_clip_is_refused(mascot_root):
+    activities = {"idle": {"clip": "Stroll", "loop": True}, "working": {"loop": True}}
+    _install(mascot_root, "local.clay-walker.json", _walker(activities), {"poster.png": _tiny_png(), "body.glb": _minimal_glb()})
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+    assert snapshot.items == ()
+    assert {"file": "local.clay-walker.json", "code": "missing_clip", "field": "visual.activities.working.clip"} in snapshot.errors
+
+
+def test_catalog_revision_changes_when_only_diagnostics_change(mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    before = mascot_catalog.build_catalog(mascot_root).revision
+    (mascot_root / "parts" / "local.broken.json").write_text("{", encoding="utf-8")
+    assert mascot_catalog.build_catalog(mascot_root).revision != before
