@@ -33,7 +33,8 @@ Select **Add Provider** to open the three steps:
 3. **Connect**: provide the connection details. Depending on the choice, this
    can be an API key, sign-in, server address, custom endpoint details, or an
    ACP command and environment variables. Use **Check Connection** where
-   available, then select **Add Provider**.
+   available, then select **Add Provider**. For an API key connection, you can
+   read the key from a named environment variable instead of pasting it.
 
 The **Profiles** table lists saved model choices. Its **Default**, **Voice**,
 and **Utility** columns show each Profile's job assignment. A job cell cycles

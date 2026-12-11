@@ -623,7 +623,12 @@ class APICommunicationService:
                 return
 
             self._provider = None
-            self._provider_error = str(e)
+            self._provider_error = (
+                f"{self._profile.api_key_env} is not set on this computer. Set it and restart Kollab, "
+                "or paste the key instead."
+                if getattr(self._profile, "api_key_env", "") and not self._profile.get_api_key()
+                else str(e)
+            )
             logger.warning(
                 "Profile '%s' has configuration error (%s). "
                 "Use /setup to fix the configuration.",
