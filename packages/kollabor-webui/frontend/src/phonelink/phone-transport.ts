@@ -1382,7 +1382,34 @@ export class PhoneTransport {
       : new Uint8Array(await crypto.subtle.sign("Ed25519", signer, new Uint8Array(message)));
   }
 
+  private relayOrigin() {
+    if (location.origin !== "tauri://localhost" && location.origin !== "http://tauri.localhost")
+      return location.origin;
+
+    let directory: string | null = null;
+    try {
+      directory = localStorage.getItem("kollab.phone.directory");
+    } catch {
+      // Treat unavailable storage like an invalid or missing invite.
+    }
+    let url: URL | null = null;
+    try {
+      if (directory) url = new URL(directory);
+    } catch {
+      // The checks below return one clear message for every invalid directory.
+    }
+    if (
+      !directory || !url || url.protocol !== "https:" ||
+      url.pathname !== "/relay/v1/phone/" || url.search !== "" || url.hash !== "" ||
+      url.username !== "" || url.password !== "" ||
+      directory !== url.origin + "/relay/v1/phone/"
+    )
+      throw new Error("PhoneLink needs a valid saved relay directory. Scan the invite again.");
+    return url.origin;
+  }
+
   private async open() {
+    const relayOrigin = this.relayOrigin();
     await sodium.ready;
     if (!this.hostBox) await this.loadKeys();
     if (this.closed) throw lost();
@@ -1392,16 +1419,17 @@ export class PhoneTransport {
     this.clearHostMissingTimer();
     this.hostMissingSince = 0;
     this.onState("connecting", this.pairingCode);
-    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+    const relay = new URL(relayOrigin);
+    const scheme = relay.protocol === "https:" ? "wss:" : "ws:";
     if (
-      location.protocol !== "https:" &&
-      !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+      relay.protocol !== "https:" &&
+      !["localhost", "127.0.0.1", "[::1]"].includes(relay.hostname)
     )
       throw new Error("PhoneLink needs a secure HTTPS connection.");
     // The native protocol name contains '/', which browsers forbid in a
     // Sec-WebSocket-Protocol token. Validate it in the signed challenge instead.
     const socket = new WebSocket(
-      `${scheme}//${location.host}/relay/v1/phone/ws`,
+      `${scheme}//${relay.host}/relay/v1/phone/ws`,
     );
     this.socket = socket;
     await new Promise<void>((resolve, reject) => {
@@ -1421,14 +1449,14 @@ export class PhoneTransport {
           if (frame.type === "challenge") {
             if (
               frame.protocol !== PROTOCOL ||
-              frame.origin !== location.origin ||
+              frame.origin !== relayOrigin ||
               !KEY.test(frame.nonce)
             )
               throw lost();
             const key = this.key;
             const message = [
               PROTOCOL,
-              location.origin,
+              relayOrigin,
               frame.nonce,
               key,
               this.identity.room,

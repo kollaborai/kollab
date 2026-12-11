@@ -93,7 +93,7 @@ async def test_an_adopted_agent_is_detached_and_never_signalled(monkeypatch):
     monkeypatch.setattr(daemon_pool.os, "kill", kill)
     pool = daemon_pool.DaemonPool()
     try:
-        handle = await pool.adopt("a1b2c3", _row(pid=os.getpid(), socket_path=sock))
+        handle, _ = await pool.adopt("a1b2c3", _row(pid=os.getpid(), socket_path=sock))
         assert handle.alive
         assert frames[0]["action"] == "attach"
         assert frames[0]["client_id"] == f"engine-{os.getpid()}-a1b2c3"
@@ -303,7 +303,7 @@ async def test_adopt_does_not_await_slow_history_refresh(monkeypatch):
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
             assert owned is False
             assert webui_owned is False
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
@@ -351,7 +351,7 @@ async def test_an_adopted_row_keeps_what_presence_says_until_the_daemon_answers(
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
             assert owned is False
             assert webui_owned is False
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
@@ -394,7 +394,7 @@ async def test_an_adopted_harness_row_keeps_its_harness_name(monkeypatch):
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
             assert owned is False
             assert webui_owned is False
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
@@ -441,7 +441,7 @@ async def test_adopted_approval_mode_failure_is_unknown_and_recovers(monkeypatch
 
     class Pool:
         async def adopt(self, session_id, found, *, owned=False, webui_owned=False):
-            return handle
+            return handle, False
 
         async def stop(self, session_id):
             return True
@@ -473,7 +473,8 @@ async def test_adopted_approval_mode_failure_is_unknown_and_recovers(monkeypatch
         await session.shutdown(stop_daemon=False)
 
 
-def test_persistence_warning_is_actionable_and_clears_after_retry():
+@pytest.mark.asyncio
+async def test_persistence_warning_is_actionable_and_clears_after_retry():
     session = EngineSession(session_id="persist-warning", profile=None)
     attempts = 0
 
@@ -484,14 +485,14 @@ def test_persistence_warning_is_actionable_and_clears_after_retry():
             raise OSError("private manifest location")
 
     session.on_persistence_changed = persist
-    session._notify_persistence_changed()
+    await session._notify_persistence_changed()
     failed = session.to_dict()
     assert failed["persistence_warning"]
     assert "private manifest location" not in repr(failed)
 
     # A later metadata change invokes the same callback again and clears the
     # warning once its durable write succeeds.
-    session._notify_persistence_changed()
+    await session._notify_persistence_changed()
     assert session.to_dict()["persistence_warning"] is None
     assert attempts == 2
 
@@ -1075,6 +1076,10 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
             self.enabled[name] = True
 
         async def disable_mcp_server(self, name):
+            self.enabled[name] = False
+            self.connected[name] = False
+
+        async def disconnect_mcp_server(self, name):
             self.enabled[name] = False
             self.connected[name] = False
 

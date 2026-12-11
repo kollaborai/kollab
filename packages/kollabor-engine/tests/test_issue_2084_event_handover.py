@@ -37,6 +37,8 @@ async def test_session_shutdown_cancels_handover_expiry_handles_and_clears_ledge
     session._event_task = None
     session._history_refresh_task = None
     session._active_turn_task = None
+    session._cancel_tasks = set()
+    session._turn_completion_tasks = set()
     session._borrowed_daemon = True
     session.daemon = None
 

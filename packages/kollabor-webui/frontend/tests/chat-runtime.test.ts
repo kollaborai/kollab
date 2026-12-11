@@ -488,9 +488,12 @@ describe("toRepository", () => {
     expect(ids).toEqual(["cut-off", "sent"]);
   });
 
-  it("a failed reply row still marks its message as an error", () => {
-    const failedReply = { ...row("reply-x", [{ type: "text" as const, text: "partial" }]), status: "failed" } as ChatRow;
-    expect(toRepository([failedReply]).messages[0].message.status.type).toBe("incomplete");
+  it("keeps the failed reply explanation in its row without a generic error state", () => {
+    const explanation = "The engine could not finish this turn.";
+    const failedReply = { ...row("reply-x", [{ type: "text" as const, text: explanation }]), status: "failed" } as ChatRow;
+    const message = toRepository([failedReply]).messages[0].message;
+    expect(message.content).toEqual([{ type: "text", text: explanation }]);
+    expect(message.status.type).toBe("complete");
   });
 
   it("puts a turn's consecutive tool rows in one message so the thread groups them (#1451)", () => {

@@ -655,7 +655,8 @@ Telegram bridge setup (run inside interactive mode):
         help=(
             "Hub CLI: status, agents, stop <name|all>, capture <name> [lines] [--cursor N] [--follow] [--raw], "
             "msg <name> <text>, broadcast <text>, where <name>, user [name], on/off, "
-            "org <name> [mission] [--dir FOLDER] [--only a,b | --without a,b]. "
+            "org <name> [mission] [--dir FOLDER] [--only a,b | --without a,b] "
+            "[--member-profile NAME=PROFILE]. "
             "Pass '--hub help' for the full list. "
             "Telegram bridge and notifications are configured interactively "
             "via /hub bridge setup and /hub notify."
@@ -683,6 +684,14 @@ Telegram bridge setup (run inside interactive mode):
         action="append",
         default=None,
         metavar="PERSONA,...",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--member-profile",
+        dest="hub_org_member_profile",
+        action="append",
+        default=None,
+        metavar="NAME=PROFILE",
         help=argparse.SUPPRESS,
     )
 
@@ -958,9 +967,10 @@ Telegram bridge setup (run inside interactive mode):
         args.hub_org_dir is not None
         or args.hub_org_without is not None
         or args.hub_org_only is not None
+        or args.hub_org_member_profile is not None
     )
     if hub_org_options_used and (not args.hub or args.hub[0].lower() != "org"):
-        parser.error("--dir, --only, and --without are only valid with --hub org")
+        parser.error("--dir, --only, --without, and --member-profile are only valid with --hub org")
     if args.hub_org_without is not None and args.hub_org_only is not None:
         parser.error("--only and --without are mutually exclusive")
     if args.hub_org_dir is not None and not args.hub_org_dir.strip():
@@ -1247,6 +1257,7 @@ def _hub_args_with_org_options(args: argparse.Namespace) -> list[str]:
     for flag, values in (
         ("--without", args.hub_org_without),
         ("--only", args.hub_org_only),
+        ("--member-profile", args.hub_org_member_profile),
     ):
         for value in values or []:
             hub_args.extend([flag, value])
@@ -1833,6 +1844,7 @@ def _print_hub_help() -> None:
     print("  kollab --hub capture koordinator 200 --raw")
     print("  kollab --hub org engineering 'ship the billing flow'")
     print("  kollab --hub org engineering --dir ./project --without designer")
+    print("  kollab --hub org engineering --member-profile lead=Opus-Max")
     print()
     print("interactive equivalents (run these inside a kollab session):")
     print("  /hub status        /hub msg <name> <text>    /hub broadcast <text>")
@@ -3018,7 +3030,7 @@ async def _handle_cli_hub(hub_args: list) -> None:
     elif subcmd == "org":
         if not rest:
             print("usage: kollab --hub org <name> [mission] [--dir FOLDER] "
-                  "[--only a,b | --without a,b]", file=sys.stderr)
+                  "[--only a,b | --without a,b] [--member-profile NAME=PROFILE]", file=sys.stderr)
             sys.exit(1)
 
         org_parser = argparse.ArgumentParser(
@@ -3029,6 +3041,7 @@ async def _handle_cli_hub(hub_args: list) -> None:
         org_parser.add_argument("--dir", dest="folder")
         org_parser.add_argument("--without", action="append", default=None)
         org_parser.add_argument("--only", action="append", default=None)
+        org_parser.add_argument("--member-profile", action="append", default=None)
         parsed = org_parser.parse_intermixed_args(rest)
         if parsed.without is not None and parsed.only is not None:
             org_parser.error("--only and --without are mutually exclusive")
@@ -3045,6 +3058,13 @@ async def _handle_cli_hub(hub_args: list) -> None:
         mission = " ".join(parsed.mission)
         members = parse_member_names(parsed.only, "--only")
         exclude = parse_member_names(parsed.without, "--without")
+        member_profiles = {}
+        for item in parsed.member_profile or []:
+            name, separator, profile_name = item.partition("=")
+            if not separator or not name.strip():
+                print(f"--member-profile requires NAME=PROFILE; got '{item}'", file=sys.stderr)
+                sys.exit(2)
+            member_profiles[name.strip()] = profile_name.strip()
         folder = parsed.folder
 
         from plugins.hub.org_launcher import OrgLauncher, load_organization
@@ -3059,6 +3079,27 @@ async def _handle_cli_hub(hub_args: list) -> None:
             print(f"team '{org_name}' not found")
             sys.exit(1)
 
+        team_member_names = {member.persona.name for member in team.members}
+        for member_name in member_profiles:
+            if member_name not in team_member_names:
+                print(f"unknown team member '{member_name}'", file=sys.stderr)
+                sys.exit(2)
+        if member_profiles:
+            from kollabor_ai import ProfileManager
+            from kollabor_ai.loadout_manager import LoadoutManager
+
+            profile_manager = (
+                ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
+            )
+            loadout_manager = LoadoutManager(profile_manager)
+            for profile_name in member_profiles.values():
+                if profile_name and not (
+                    profile_manager.get_profile(profile_name)
+                    or loadout_manager.get(profile_name)
+                ):
+                    print(f"Profile '{profile_name}' not found", file=sys.stderr)
+                    sys.exit(2)
+
         launcher = OrgLauncher(folder or "")
         try:
             if members is not None or exclude is not None:
@@ -3067,10 +3108,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
                     mission=mission,
                     members=members,
                     exclude=exclude,
+                    **({"member_profiles": member_profiles} if member_profiles else {}),
+                )
+            elif member_profiles:
+                launch = launcher.launch_org(
+                    org_name, mission=mission, member_profiles=member_profiles
                 )
             else:
                 launch = launcher.launch_org(org_name, mission=mission)
-        except LibraryError as exc:
+        except ValueError as exc:
             print(f"invalid selection for team '{org_name}': {exc}", file=sys.stderr)
             sys.exit(2)
 
@@ -3837,7 +3883,7 @@ def _update_before_launch() -> None:
     from .updates import run_auto_update
 
     print(f"kollab: updating v{__version__} -> v{latest}...", flush=True)
-    result = run_auto_update()
+    result = run_auto_update(latest_version=latest)
     if not (result.success and result.changed):
         logging.getLogger(__name__).info(f"Launch auto-update did not install v{latest}: {result.message}")
         return

@@ -20,7 +20,7 @@ async def test_late_completion_keeps_newer_turn_busy_during_restart_wait(monkeyp
         workspace=str(tmp_path),
         identity="lapis",
     )
-    session.daemon = None
+    session.daemon = SimpleNamespace(alive=True, unsubscribe=lambda queue: None)
     session.subscribe = lambda: events
 
     async def refresh_history(**kwargs):
@@ -82,7 +82,7 @@ async def test_completion_with_same_turn_id_and_other_request_id_ends_turn(tmp_p
         workspace=str(tmp_path),
         identity="lapis",
     )
-    session.daemon = None
+    session.daemon = SimpleNamespace(alive=True, unsubscribe=lambda queue: None)
     session.subscribe = lambda: events
 
     async def refresh_history(**kwargs):

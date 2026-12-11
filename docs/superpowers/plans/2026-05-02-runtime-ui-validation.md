@@ -219,7 +219,7 @@ Expected: `openai-oauth` auto-registers, `/login status` still authenticated, pr
 ### Task 4: Existing OAuth Token Mount
 
 **Files:**
-- Read: `docs/features/profiles.md`
+- Read: `docs/features/providers.md`
 - Read: `packages/kollabor-ai/src/kollabor_ai/profile_manager.py`
 - Evidence: mounted token, profile auto-registration, prompt request metadata
 
@@ -433,7 +433,7 @@ Expected: process exits, presence disappears, hub status updates.
 ### Task 11: Restart Persistence
 
 **Files:**
-- Read: `docs/features/profiles.md`
+- Read: `docs/features/providers.md`
 - Read: `docs/guides/hub-quick-start.md`
 - Evidence: active profile, cached OAuth token, hub vault/presence cleanup, conversation persistence
 

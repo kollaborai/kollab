@@ -403,11 +403,11 @@ jobs:
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
+            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new
           - lane: learn
             suites: learn,learn-loadouts
           - lane: topics
-            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,trajectory-records,failed-turn-label
+            suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,chat-follow,trajectory-records,failed-turn-label,failed-turn-error
           - lane: notices
             suites: learn-notices,learn-retries
 

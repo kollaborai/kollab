@@ -183,7 +183,7 @@ export const HubNoteView: FC<{
         <div className="text-muted-foreground mb-1 flex flex-wrap items-center gap-1 text-xs font-medium">
           <span>{label}</span>
         </div>
-        <div className="text-foreground leading-relaxed whitespace-pre-wrap wrap-break-word pointer-fine:text-sm">{children}</div>
+        <div data-slot="kollab_hub-note-content" className="text-foreground leading-relaxed whitespace-pre-wrap wrap-anywhere pointer-fine:text-sm">{children}</div>
         {footer}
       </div>
     </div>
