@@ -34,3 +34,28 @@ def test_cost_still_prices_cache_reads(monkeypatch):
     monkeypatch.setattr(usage_ledger, "resolve_pricing", lambda *a: pricing)
     row = {"model": "m", "provider": "p", "input": 3, "cached": 10, "output": 4}
     assert _cost(row) == 3 + 8 + 10 * pricing.cache_discount
+
+
+def test_fully_cached_run_still_has_a_cost(monkeypatch):
+    from kollabor_ai import usage_ledger
+    from kollabor_ai.pricing_registry import ModelPricing
+
+    pricing = ModelPricing(prompt_per_token=1.0, completion_per_token=2.0)
+    monkeypatch.setattr(usage_ledger, "resolve_pricing", lambda *a: pricing)
+    assert _cost({"model": "m", "provider": "p", "input": 0, "cached": 10, "output": 0}) == 10 * pricing.cache_discount
+
+
+def test_run_usage_reports_cached_tokens(tmp_path):
+    from types import SimpleNamespace
+
+    from kollabor_engine import plugin_agent_runs
+
+    path = tmp_path / "run" / "runs.json"
+    path.parent.mkdir()
+    plugin_runs.add_row(path, {"run_id": "r1", "session_id": "s", "status": "running", "created_at": time.time(),
+                               "deadline": time.time() + 30, "max_tokens": 10**6, "input": 0, "output": 0, "pid": 0})
+    plugin_runs.RunGuard(path, "r1").add(37041, 200, cached=35712)
+    plugin_runs.finish_row(path, "r1", "done")
+    context = SimpleNamespace(data=tmp_path)
+    usage = plugin_agent_runs.get_run(context, "r1")["usage"]
+    assert (usage["input"], usage["cached"], usage["output"]) == (1329, 35712, 200)
