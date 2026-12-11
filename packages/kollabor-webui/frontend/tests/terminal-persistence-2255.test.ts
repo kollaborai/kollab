@@ -109,4 +109,14 @@ describe("terminal persistence (#2255)", () => {
     expect(retainOutputHistory(history, "dd", 10)).toBe(false);
     expect(history).toEqual(["bbbb", "cccc", "dd"]);
   });
+
+  it("retains many small output frames without rescanning the full history", () => {
+    const history: string[] = [];
+    const started = performance.now();
+    for (let i = 0; i < 10_000; i += 1) retainOutputHistory(history, "x");
+    const elapsedMs = performance.now() - started;
+
+    expect(history.join("")).toBe("x".repeat(10_000));
+    expect(elapsedMs).toBeLessThan(1_000);
+  }, 20_000);
 });
