@@ -424,7 +424,7 @@ Passed to `make_router(ctx)`:
 | `ctx.events.publish(topic, data)` | SSE to its web code |
 | `ctx.notify(text, button=None)` | a NoticeBar notice in every open web UI |
 | `await ctx.agents.run(**request)`, `ctx.agents.get(run_id)`, `ctx.agents.cancel(run_id)` | agent runs (below); in the engine only |
-| `ctx.secrets.get(name)` | a secret from this plugin's own slot in kollab's secret store, saved with `kollab plugin secret <id> <name>`; needs `secret:<name>` |
+| `ctx.secrets.get(name)` | a secret from this plugin's own slot in kollab's secret store, saved in Settings > Plugins or with `kollab plugin secret <id> <name>`; needs `secret:<name>` |
 | `ctx.services.status()` | its own background processes |
 | `ctx.lock(name)` | a `kollabor_config.file_lock` lock in its data folder |
 

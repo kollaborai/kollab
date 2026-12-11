@@ -9,6 +9,7 @@ export interface TerminalSocket {
   onclose: SocketHandler<CloseEvent>;
   onerror: SocketHandler<Event>;
   send(data: string): void;
+  setPollingEnabled?(enabled: boolean): void;
   close(code?: number): void;
 }
 
@@ -47,9 +48,23 @@ export class TerminalHttpSocket implements TerminalSocket {
   private flushPromise: Promise<void> | null = null;
   private closed = false;
   private failed = false;
+  private pollingEnabled = true;
   private pollController: AbortController | null = null;
+  private get pageHidden(): boolean {
+    return typeof document !== "undefined" && document.hidden;
+  }
+
+  private readonly handleVisibilityChange = () => {
+    if (this.pageHidden) {
+      this.pollController?.abort();
+    } else if (!this.closed && !this.failed && this.readyState === OPEN) {
+      void this.poll();
+    }
+  };
 
   constructor(private readonly sessionId: string) {
+    if (typeof document !== "undefined")
+      document.addEventListener("visibilitychange", this.handleVisibilityChange);
     void this.start();
   }
 
@@ -70,6 +85,13 @@ export class TerminalHttpSocket implements TerminalSocket {
     this.readyState = CLOSING;
     this.pollController?.abort();
     void this.finish(code);
+  }
+
+  setPollingEnabled(enabled: boolean): void {
+    if (this.pollingEnabled === enabled) return;
+    this.pollingEnabled = enabled;
+    if (!enabled) this.pollController?.abort();
+    else if (!this.pageHidden && !this.closed && !this.failed && this.readyState === OPEN) void this.poll();
   }
 
   private async start(): Promise<void> {
@@ -111,19 +133,25 @@ export class TerminalHttpSocket implements TerminalSocket {
   }
 
   private async poll(): Promise<void> {
+    if (!this.pollingEnabled || this.pageHidden || this.pollController || this.closed || this.failed) return;
     const controller = new AbortController();
     this.pollController = controller;
-    while (!this.closed && !this.failed && this.readyState < CLOSING && this.link) {
-      try {
-        const response = await readJson<PollResponse>(`/terminal/links/${encodeURIComponent(this.link)}/poll`, "POST", this.sessionId, { ack: this.ack }, controller.signal);
-        if (typeof response.ack === "number" && Number.isSafeInteger(response.ack)) this.ack = response.ack;
-        this.deliver(response);
-      } catch {
-        if (!this.closed && !controller.signal.aborted) this.fail();
-        return;
+    try {
+      while (!this.closed && !this.failed && this.pollingEnabled && this.readyState < CLOSING && this.link && !this.pageHidden) {
+        try {
+          const response = await readJson<PollResponse>(`/terminal/links/${encodeURIComponent(this.link)}/poll`, "POST", this.sessionId, { ack: this.ack }, controller.signal);
+          if (typeof response.ack === "number" && Number.isSafeInteger(response.ack)) this.ack = response.ack;
+          this.deliver(response);
+        } catch {
+          if (!this.closed && !controller.signal.aborted) this.fail();
+          return;
+        }
       }
+    } finally {
+      if (this.pollController === controller) this.pollController = null;
+      if (controller.signal.aborted && this.pollingEnabled && !this.pageHidden && !this.closed && !this.failed && this.readyState === OPEN)
+        void this.poll();
     }
-    if (this.pollController === controller) this.pollController = null;
   }
 
   /** Hands the answer's messages to the hook. `closed` is the bridge saying what a WebSocket says by closing. */
@@ -137,6 +165,8 @@ export class TerminalHttpSocket implements TerminalSocket {
 
   private async finish(code: number): Promise<void> {
     await this.flush();
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
     await this.deleteLink();
     this.emitClose(code);
   }
@@ -155,6 +185,8 @@ export class TerminalHttpSocket implements TerminalSocket {
   private fail(): void {
     if (this.failed || this.closed) return;
     this.failed = true;
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
     this.pollController?.abort();
     this.readyState = CLOSING;
     this.onerror?.(new Event("error"));

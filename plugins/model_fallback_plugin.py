@@ -178,17 +178,40 @@ class ModelFallbackPlugin(BasePlugin):
             return
         kind = kind or failure_kind(message)
         target = self.choice(job=job)
-        if kind is None or not target:
+        if kind is None:
             return
         profile_manager = self.event_bus.get_service("profile_manager")
         if profile_manager is None:
+            return
+        active = profile_manager.get_active_profile()
+        failing = active.get_model() if active is not None else "This model"
+        if job == "voice":
+            from kollabor_ai.jobs import get_jobs
+
+            voice_use = get_jobs(self.config)["voice"].use
+            voice_loadout = self.resolve(voice_use) if voice_use else None
+            voice_profile = (
+                profile_manager.get_profile(voice_loadout.provider_profile)
+                if voice_loadout is not None
+                else None
+            )
+            if voice_loadout is not None:
+                failing = (
+                    voice_loadout.model
+                    or (voice_profile.get_model() if voice_profile is not None else "")
+                ) or failing
+        if not target:
+            if job == "voice":
+                self._say(
+                    f"{failing} {REASONS[kind]}. Automatic switching is disabled. "
+                    "No Voice fallback Profile is set.",
+                    reason=kind, failed_model=failing,
+                )
             return
         loadout = self.resolve(target)
         if loadout is None:
             self._say(f"Fallback Profile '{target}' not found; staying on this model.")
             return
-        active = profile_manager.get_active_profile()
-        failing = active.get_model() if active is not None else "This model"
         target_profile = profile_manager.get_profile(loadout.provider_profile)
         target_model = loadout.model or (
             target_profile.get_model() if target_profile is not None else ""
@@ -197,6 +220,13 @@ class ModelFallbackPlugin(BasePlugin):
             self._say(
                 f"{failing} {REASONS[kind]}, and fallback Profile {loadout.name} "
                 "uses the same model. Staying on this model.",
+                reason=kind, failed_model=failing, loadout=loadout.name,
+            )
+            return
+        if job == "voice":
+            self._say(
+                f"{failing} {REASONS[kind]}. Automatic switching is disabled. "
+                f"Switch Voice with /profiles voice {loadout.name}, then speak again.",
                 reason=kind, failed_model=failing, loadout=loadout.name,
             )
             return

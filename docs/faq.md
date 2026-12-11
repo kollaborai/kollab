@@ -72,26 +72,20 @@ Encoded path: `/home/user/myproject` becomes `home_user_myproject`. Global confi
 
 ### How do I switch models?
 
-Use the loadout picker interactively:
-  /llm
+Use the Profiles picker interactively:
+  /profiles
 
-Or specify a configured profile or loadout via flag:
+Or choose a configured Profile at startup with:
   kollab --llm my-profile
 
-Browse and switch loadouts:
-  /llm
-
-Create a loadout preset:
-  /llm new
-
-See [features/profiles.md](features/profiles.md) for profile management.
+See [Providers and Profiles](features/providers.md) for provider and Profile management.
 
 ### What is the difference between an agent name and a hub identity?
 
 `--agent` selects a behavior bundle such as `coder` or `research`. `--as`
 selects the hub identity, such as `lapis`, used for messages, capture, vaults,
-and offline inbox delivery. `--llm` selects the provider connection; a
-loadout can add a model and parameter preset. See [features/agents.md](features/agents.md).
+and offline inbox delivery. `--llm` selects the configured Profile. See
+[Providers and Profiles](features/providers.md) and [features/agents.md](features/agents.md).
 
 ### How do I open the browser UI?
 
@@ -135,7 +129,7 @@ In pipe mode, stdin is context, query is instruction.
 
 Type / to see the menu. Common commands:
 
-  /llm         Switch model loadouts
+  /profiles    Choose Profiles and job assignments
   /save        Export conversation (markdown, jsonl, clipboard)
   /permissions Configure tool approvals
   /login       OAuth login
@@ -231,7 +225,7 @@ creates:
   /setup
   kollab --llm my-anthropic-profile
 
-Profiles are stored in config.json. Switch anytime via /llm.
+Profiles are stored in config.json. Choose one with /profiles.
 
 ## Troubleshooting
 

@@ -71,6 +71,7 @@ import {
 } from "@/voice-mode";
 import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
+import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -134,6 +135,12 @@ import {
 } from "react";
 
 const PLUGIN_COMMAND_SUBMISSION_WAIT_MS = 2_000;
+const hasPendingApproval = (rows: readonly ChatRow[]) => rows.some((row) => row.parts.some((part) => {
+  if (part.type === "tool-call") return part.tool_name === "request_permission" && part.result === undefined;
+  return part.type === "prompt" && row.kind === "prompt" && row.role === "system" && row.status === "open" &&
+    !(typeof part.data === "object" && part.data !== null && "resolution" in part.data);
+}));
+
 type PendingPluginSubmission = {
   text: string;
   session: string | null;
@@ -342,9 +349,9 @@ const ThreadRoot: FC<{
   const userScrollRef = useRef(false);
   const touchStartYRef = useRef<number | null>(null);
 
-  // A voice room's turns arrive from the room, not from this composer's runs,
-  // so the top anchor never moves for them: while the room is live the chat
-  // follows the bottom, from the latest turn when the room starts.
+  // A voice room's turns arrive from the room, not from this composer's runs:
+  // when the room starts the chat jumps to the latest turn, and from there it
+  // follows the bottom like any other reply.
   const voiceLive = useVoiceRoomLive();
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -376,7 +383,7 @@ const ThreadRoot: FC<{
 
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root bg-background dark:bg-transparent @container flex h-full flex-col"
+      className="aui-root aui-thread-root bg-transparent @container flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
@@ -422,8 +429,6 @@ const ThreadRoot: FC<{
           if (viewport && viewport.scrollTop <= 64) requestLoadOlder(viewport);
         }}
         onScroll={(event) => requestLoadOlder(event.currentTarget)}
-        turnAnchor="top"
-        autoScroll={voiceLive || undefined}
         data-slot="aui_thread-viewport"
         className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll"
       >
@@ -454,7 +459,7 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer bg-background dark:bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
+              "aui-thread-viewport-footer safe-bottom bg-transparent flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
               isEmpty
                 ? "mb-auto"
                 : "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
@@ -582,6 +587,7 @@ const Composer: FC<{
     (command) => command.name === "voice" && command.enabled !== false,
   );
   const permissionStop = usePendingPermissionCancellation();
+  const respondToPermission = useContext(PermissionResponseContext);
   const store = useChatStore();
   const sendNowAllowed = useContext(SendNowAllowedContext);
   // The store always exposes sendNow; only a harness session turns Send Now off.
@@ -609,6 +615,8 @@ const Composer: FC<{
   const lastRestoredDraftKey = useRef<string | null | undefined>(undefined);
   const skipEmptyDraftPersist = useRef<{ key: string } | null>(null);
   const [busySubmitError, setBusySubmitError] = useState<string | null>(null);
+  const [queuedForApproval, setQueuedForApproval] = useState(false);
+  const pendingApprovalSeen = useRef(false);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -991,6 +999,12 @@ const Composer: FC<{
     if (sendInFlight.current) return;
     const state = aui.composer.getState();
     const hasContent = state.text.trim().length > 0 || state.attachments.length > 0;
+    if (hasPendingApproval(store.rows) && hasContent) {
+      pendingApprovalSeen.current = true;
+      setQueuedForApproval(true);
+      setBusySubmitError(null);
+      return;
+    }
     const action = composerAction({ running: store.running, hasContent });
     if (action !== "send" && action !== "queue") return;
     const fingerprint = JSON.stringify({
@@ -1072,6 +1086,43 @@ const Composer: FC<{
       sendInFlight.current = false;
     }
   };
+
+  useEffect(() => {
+    if (hasPendingApproval(store.rows)) pendingApprovalSeen.current = true;
+    if (!hasPendingApproval(store.rows) && queuedForApproval && pendingApprovalSeen.current) {
+      pendingApprovalSeen.current = false;
+      setQueuedForApproval(false);
+      void sendThroughStore(false);
+    }
+  }, [store.rows, queuedForApproval]);
+
+  const pendingApproval = store.rows.flatMap((row) => row.parts.flatMap((part) => {
+    if (part.type === "tool-call" && part.tool_name === "request_permission" && part.result === undefined &&
+        part.chat_stream_args_preview === undefined && typeof part.args === "object" && part.args !== null) {
+      return [{ id: part.tool_call_id, args: part.args as PermissionArgs }];
+    }
+    if (part.type === "prompt" && row.kind === "prompt" && row.role === "system" && row.status === "open" &&
+        typeof part.data === "object" && part.data !== null && !Array.isArray(part.data) && !("resolution" in part.data)) {
+      return [{ id: part.prompt_id, args: part.data as PermissionArgs }];
+    }
+    return [];
+  }));
+  const answerAndSend = async (decision: "approve" | "deny") => {
+    if (!respondToPermission || pendingApproval.length !== 1) return;
+    const { id, args } = pendingApproval[0];
+    try {
+      const outcome = await respondToPermission(id, args, {
+        decision, scope: "once",
+        ...(args.tool_id ? { tool_id: args.tool_id } : {}),
+        ...(args.permission_id ? { permission_id: args.permission_id } : {}),
+      });
+      if (outcome !== "answered") setBusySubmitError("The approval changed before it could be answered. Try again.");
+    } catch {
+      setBusySubmitError("Could not answer the pending approval. Try again.");
+    }
+  };
+  const queuedMessageHasContent = aui.composer.getState().text.trim().length > 0 ||
+    aui.composer.getState().attachments.length > 0;
 
   /** A failed send returns its text and images, unless the box has new content. */
   const putDraftBack = async (
@@ -1474,6 +1525,46 @@ const Composer: FC<{
           <p role="alert" className="text-destructive px-2 text-xs">
             {busySubmitError}
           </p>
+        ) : null}
+        {pendingApproval.length === 1 ? (
+          <section
+            data-slot="pending-approval-dock"
+            aria-label="Pending approval"
+            className="bg-muted/60 mx-auto flex w-full max-w-(--thread-max-width) items-center justify-between gap-3 rounded-lg px-3 py-2"
+          >
+            <div className="min-w-0 text-xs">
+              <p className="font-medium text-foreground">
+                Permission required: {pendingApproval[0].args.tool_name || "tool"}
+              </p>
+              {queuedForApproval ? (
+                <p role="status" aria-live="polite" className="text-muted-foreground">
+                  Answer the approval first, or tap Deny and Send.
+                </p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!respondToPermission}
+                onClick={() => { void answerAndSend("approve"); }}
+                className="pointer-coarse:min-h-11"
+              >
+                Allow once
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={!respondToPermission || (queuedForApproval && !queuedMessageHasContent)}
+                onClick={() => { void answerAndSend("deny"); }}
+                className="pointer-coarse:min-h-11"
+              >
+                {queuedForApproval ? "Deny and Send" : "Deny"}
+              </Button>
+            </div>
+          </section>
         ) : null}
         <ComposerPrimitive.AttachmentDropzone
           asChild

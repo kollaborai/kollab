@@ -216,7 +216,7 @@ class RegistryTargetResolver:
             raise RuntimeHostError(
                 "session_not_found", 404, "Voice session target was not found."
             )
-        if not session.alive:
+        if not await asyncio.to_thread(lambda: session.alive):
             raise RuntimeHostError(
                 "session_busy",
                 409,
