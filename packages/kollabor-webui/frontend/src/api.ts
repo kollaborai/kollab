@@ -2005,7 +2005,13 @@ export class EngineApi {
     name: string,
     workspace: string,
     profile?: string,
-    selection?: { members?: string[]; exclude?: string[]; lead?: string; mission?: string },
+    selection?: {
+      members?: string[];
+      memberProfiles?: Record<string, string>;
+      exclude?: string[];
+      lead?: string;
+      mission?: string;
+    },
   ) {
     return this.json<TeamLaunchResult>(`/teams/${encodeURIComponent(name)}/launch`, {
       method: "POST",
@@ -2013,6 +2019,7 @@ export class EngineApi {
         workspace,
         ...(profile ? { profile } : {}),
         ...(selection?.members !== undefined ? { members: selection.members } : {}),
+        ...(selection?.memberProfiles !== undefined ? { member_profiles: selection.memberProfiles } : {}),
         ...(selection?.exclude !== undefined ? { exclude: selection.exclude } : {}),
         ...(selection?.lead ? { lead: selection.lead } : {}),
         ...(selection?.mission !== undefined ? { mission: selection.mission } : {}),

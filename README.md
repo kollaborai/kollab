@@ -64,7 +64,7 @@ were approved, and which hooks or plugins changed the flow.
 | Terminal chat | Streaming responses, command menu, status layout, themes, widgets, conversation history, and resume |
 | Providers and profiles | Anthropic, OpenAI, Google Gemini, Azure OpenAI, OpenRouter, Ollama, LM Studio, and custom OpenAI-compatible endpoints |
 | OpenAI sign-in | `kollab --login openai` signs in with a browser instead of an API key |
-| Model registry and loadouts | Catalog metadata, context windows, pricing, provider-aware sampling, reasoning effort, and named `/llm` presets |
+| Model registry and Profiles | Catalog metadata, context windows, pricing, provider-aware sampling, reasoning effort, and named model choices |
 | Pipe mode | `git diff \| kollab "review this" -p --timeout 5min` for scripts, CI, shell workflows, and automation |
 | Tool permissions | Approval modes, risk assessment, session/project approvals, blocked tools, trusted tools, and safe wildcard matching |
 | Tools and MCP | Native/XML tool parity, `workspace-set`, `web-search`/`web-fetch`, on-demand `tool-search`/`tool-load`, project/global MCP configs, and approval-aware external calls |
@@ -89,9 +89,9 @@ Keep these three names separate:
   `/hub status`, `/hub msg`, and `/hub capture` address.
 - **bundle** — the behavior package, such as `coder` or `research`: system
   prompt, prompt sections, allowed tools, and declared skills.
-- **provider profile/loadout** — the model connection and tuning. A profile owns
-  credentials; a loadout combines a profile with a model and parameters such as
-  effort or output budget.
+- **Provider/Profile** — the Provider is the model connection; a Profile names
+  that connection with a model and effort. See
+  [Providers and Profiles](docs/features/providers.md).
 
 Copy a saved profile in the terminal with `/model copy <source-profile> <new-name>`,
 then switch with `/model set <new-name>`. The Web UI Profiles panel also has a
@@ -106,8 +106,8 @@ is redacted in the edit form, saving other fields
 preserves it; a separate control explicitly replaces it with the visible URL.
 Environment-backed API keys are not copied: set
 `KOLLAB_<NEW_PROFILE>_API_KEY` (or `KOLLAB_API_KEY`) before copying an
-environment-backed profile. See [provider profiles](docs/features/profiles.md)
-for the full setup and failure behavior.
+environment-backed profile. See [Providers and Profiles](docs/features/providers.md)
+for setup and job selection.
 
 This launch runs the `coder` bundle under the `lapis` identity with the
 `openai-oauth` provider profile:
@@ -752,10 +752,9 @@ architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob
 
 - [Getting Started](https://github.com/kollaborai/kollab/blob/main/docs/getting-started.md)
 - [Configuration](https://github.com/kollaborai/kollab/blob/main/docs/configuration.md)
-- [Provider Profiles](https://github.com/kollaborai/kollab/blob/main/docs/providers.md)
-- [Models and Loadouts](https://github.com/kollaborai/kollab/blob/main/docs/features/loadouts.md)
+- [Providers and Profiles](https://github.com/kollaborai/kollab/blob/main/docs/features/providers.md)
+- [Provider Reference](https://github.com/kollaborai/kollab/blob/main/docs/providers.md)
 - [Reasoning Effort](https://github.com/kollaborai/kollab/blob/main/docs/features/reasoning-effort.md)
-- [Setup Wizard](https://github.com/kollaborai/kollab/blob/main/docs/features/setup-wizard.md)
 - [Agent System](https://github.com/kollaborai/kollab/blob/main/docs/features/agents.md)
 - [ACP Agents](https://github.com/kollaborai/kollab/blob/main/docs/features/acp.md) — Claude Code and Codex as agents, Kollab inside Zed and other ACP clients
 - [Apps](https://github.com/kollaborai/kollab/blob/main/docs/features/apps.md)
