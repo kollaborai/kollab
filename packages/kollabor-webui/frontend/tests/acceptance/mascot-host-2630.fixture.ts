@@ -55,6 +55,10 @@ const stroll = mountMascotHost(strollCanvas, input("idle"), loader);
 const startled = mountMascotHost(startledCanvas, input("error"), loader);
 const puddle = mountMascotHost(document.querySelector<HTMLCanvasElement>("#puddle")!, puddleInput, puddleLoader);
 const still = mountMascotHost(document.querySelector<HTMLCanvasElement>("#still")!, stillInput, loader);
+// The editor adds a hat to a character that is already on screen.
+const bareStill: MascotRenderInput = { ...stillInput, appearance: { character: stillInput.appearance.character } };
+const hatLater = mountMascotHost(document.querySelector<HTMLCanvasElement>("#hat-later")!, bareStill, loader);
+window.setTimeout(() => hatLater.update(stillInput), 900);
 const injected = mountMascotHost(
   document.querySelector<HTMLCanvasElement>("#injected")!,
   input("idle"),
@@ -79,5 +83,6 @@ window.addEventListener("pagehide", () => {
   startled.dispose();
   puddle.dispose();
   still.dispose();
+  hatLater.dispose();
   injected.dispose();
 });
