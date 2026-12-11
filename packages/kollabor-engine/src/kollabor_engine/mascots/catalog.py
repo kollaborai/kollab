@@ -1,0 +1,1284 @@
+"""Strict package discovery and bounded asset reads for engine mascots.
+
+Mascot packages are data, never executable code. This module validates and
+retains the exact bytes later returned by the asset route, so a replacement
+cannot turn a validated path into a different response.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import stat
+import struct
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from kollabor_config.config_utils import get_config_directory
+
+MAX_ENTRIES = 256
+MAX_MANIFEST_BYTES = 256 * 1024
+MAX_GLB_BYTES = 8 * 1024 * 1024
+MAX_POSTER_BYTES = 512 * 1024
+MAX_CATALOG_ASSET_BYTES = 64 * 1024 * 1024
+MAX_JSON_DEPTH = 48
+_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
+_ACTIVITIES = {
+    "idle",
+    "thinking",
+    "speaking",
+    "typing",
+    "reading",
+    "searching",
+    "messaging",
+    "tasking",
+    "error",
+    "waiting",
+    "dreaming",
+    "dance",
+    "booting",
+    "offline",
+    "working",
+}
+_SLOTS = {"face", "eyes", "hair", "fur", "headwear", "eyewear", "clothing", "hands"}
+_FORMATS = {"overlay2d", "coat", "mesh3d", "skinnedMesh3d", "gltf", "frames2d"}
+_PROFILES = {"gem.crown.v1", "gem.face.v1", "gem.coat.v1"}
+_SAFE_ASSET = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+_MAX_CACHED_ROOTS = 2
+_CATALOGS: OrderedDict[str, MascotCatalog] = OrderedDict()
+_CATALOG_LOCK = threading.RLock()
+
+
+class MascotValidationError(ValueError):
+    def __init__(self, code: str, field: str):
+        super().__init__(f"{code}:{field}")
+        self.code = code
+        self.field = field
+
+
+@dataclass(frozen=True)
+class MascotCatalog:
+    revision: str
+    items: tuple[dict[str, Any], ...]
+    errors: tuple[dict[str, str], ...]
+    assets: dict[tuple[str, str, str], tuple[bytes, str]]
+    contracts: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+def _fail(code: str, field: str) -> None:
+    raise MascotValidationError(code, field)
+
+
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            _fail("duplicate_key", key[:80])
+        out[key] = value
+    return out
+
+
+def _parse_json(data: bytes, field: str) -> Any:
+    try:
+        text = data.decode("utf-8", errors="strict")
+        value = json.loads(text, object_pairs_hook=_object, parse_constant=lambda _: _fail("invalid_number", field))
+    except MascotValidationError:
+        raise
+    except UnicodeDecodeError, json.JSONDecodeError:
+        _fail("invalid_json", field)
+    if _depth(value) > MAX_JSON_DEPTH:
+        _fail("too_deep", field)
+    return value
+
+
+def _depth(value: Any) -> int:
+    if isinstance(value, dict):
+        return 1 + max((_depth(v) for v in value.values()), default=0)
+    if isinstance(value, list):
+        return 1 + max((_depth(v) for v in value), default=0)
+    return 0
+
+
+def _keys(value: Any, allowed: set[str], field: str, required: set[str] = frozenset()) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        _fail("expected_object", field)
+    extra = set(value) - allowed
+    if extra:
+        _fail("unknown_key", f"{field}.{sorted(extra)[0]}")
+    missing = required - set(value)
+    if missing:
+        _fail("missing_key", f"{field}.{sorted(missing)[0]}")
+    return value
+
+
+def _finite(value: Any, field: str, low: float, high: float, *, positive: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        _fail("invalid_number", field)
+    number = float(value)
+    if number < low or number > high or (positive and number <= 0):
+        _fail("out_of_range", field)
+    return number
+
+
+def _label(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not (1 <= len(value) <= 80):
+        _fail("invalid_label", field)
+    return value
+
+
+def _color(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?", value):
+        _fail("invalid_color", field)
+    return value
+
+
+def _safe_asset(value: Any, field: str, suffixes: set[str]) -> str:
+    if not isinstance(value, str) or not _SAFE_ASSET.fullmatch(value) or value in {".", ".."}:
+        _fail("invalid_asset_name", field)
+    if Path(value).name != value or Path(value).suffix.lower() not in suffixes:
+        _fail("invalid_asset_name", field)
+    return value
+
+
+def _validate_shapes(shapes: Any, field: str, normalized: bool = False) -> list[dict[str, Any]]:
+    if not isinstance(shapes, list) or len(shapes) > 64:
+        _fail("invalid_pose", field)
+    out: list[dict[str, Any]] = []
+    bound_low, bound_high = (0.0, 1.0) if normalized else (-2.0, 2.0)
+    for index, shape in enumerate(shapes):
+        at = f"{field}[{index}]"
+        if not isinstance(shape, dict):
+            _fail("invalid_shape", at)
+        kind = shape.get("shape")
+        if kind == "ellipse":
+            _keys(shape, {"shape", "cx", "cy", "rx", "ry", "fill"}, at, {"shape", "cx", "cy", "rx", "ry", "fill"})
+            for key in ("cx", "cy"):
+                _finite(shape[key], f"{at}.{key}", bound_low, bound_high)
+            for key in ("rx", "ry"):
+                _finite(shape[key], f"{at}.{key}", 0, 2, positive=True)
+        elif kind == "roundedRect":
+            _keys(
+                shape,
+                {"shape", "x", "y", "width", "height", "radius", "fill"},
+                at,
+                {"shape", "x", "y", "width", "height", "radius", "fill"},
+            )
+            for key in ("x", "y"):
+                _finite(shape[key], f"{at}.{key}", bound_low, bound_high)
+            for key in ("width", "height"):
+                _finite(shape[key], f"{at}.{key}", 0, 2, positive=True)
+            _finite(shape["radius"], f"{at}.radius", 0, 2)
+        elif kind == "polygon":
+            _keys(shape, {"shape", "points", "fill"}, at, {"shape", "points", "fill"})
+            points = shape["points"]
+            if not isinstance(points, list) or not 3 <= len(points) <= 32:
+                _fail("invalid_polygon", f"{at}.points")
+            for point in points:
+                if not isinstance(point, list) or len(point) != 2:
+                    _fail("invalid_polygon", f"{at}.points")
+                for coordinate in point:
+                    _finite(coordinate, f"{at}.points", bound_low, bound_high)
+        else:
+            _fail("invalid_shape", f"{at}.shape")
+        _color(shape["fill"], f"{at}.fill")
+        out.append(shape)
+    return out
+
+
+def _validate_activity_map(value: Any, field: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or "idle" not in value or len(value) > len(_ACTIVITIES):
+        _fail("invalid_activities", field)
+    out: dict[str, Any] = {}
+    for activity, row in value.items():
+        if activity not in _ACTIVITIES:
+            _fail("invalid_activity", f"{field}.{activity}")
+        if not isinstance(row, dict):
+            _fail("invalid_activity", f"{field}.{activity}")
+        _keys(row, {"clip", "loop", "frames"}, f"{field}.{activity}", {"loop"})
+        if not isinstance(row["loop"], bool):
+            _fail("invalid_activity", f"{field}.{activity}.loop")
+        if "clip" in row and (not isinstance(row["clip"], str) or not row["clip"] or len(row["clip"]) > 128):
+            _fail("invalid_activity", f"{field}.{activity}.clip")
+        if "frames" in row and (type(row["frames"]) is not int or not 1 <= row["frames"] <= 60):
+            _fail("invalid_activity", f"{field}.{activity}.frames")
+        out[activity] = row
+    return out
+
+
+def _validate_visual(kind: str, visual: Any) -> tuple[dict[str, Any], dict[str, tuple[str, int]]]:
+    assets: dict[str, tuple[str, int]] = {}
+    if not isinstance(visual, dict):
+        _fail("invalid_visual", "visual")
+    fmt = visual.get("format")
+    if fmt not in _FORMATS:
+        _fail("invalid_format", "visual.format")
+    if kind == "part":
+        if fmt == "overlay2d":
+            _keys(visual, {"format", "fit", "poses"}, "visual", {"format", "poses"})
+            if "fit" in visual:
+                fit = _keys(
+                    visual["fit"],
+                    {"band", "fit", "rise", "coat"},
+                    "visual.fit",
+                    {"band", "fit", "rise", "coat"},
+                )
+                _finite(fit["band"], "visual.fit.band", 0, 1, positive=True)
+                _finite(fit["fit"], "visual.fit.fit", 0, 1, positive=True)
+                _finite(fit["rise"], "visual.fit.rise", 0, 1, positive=True)
+                if fit["coat"] not in {"perch", "press"}:
+                    _fail("invalid_fit", "visual.fit.coat")
+            poses = visual["poses"]
+            if not isinstance(poses, dict) or "default" not in poses:
+                _fail("invalid_pose", "visual.poses")
+            if set(poses) - (_ACTIVITIES | {"default"}):
+                _fail("invalid_activity", "visual.poses")
+            for activity, shapes in poses.items():
+                _validate_shapes(shapes, f"visual.poses.{activity}")
+        elif fmt == "coat":
+            _keys(visual, {"format", "preset", "color", "knobs"}, "visual", {"format", "preset"})
+            if not isinstance(visual["preset"], str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", visual["preset"]):
+                _fail("invalid_preset", "visual.preset")
+            if "color" in visual:
+                if visual["color"] != "gem" and (
+                    not isinstance(visual["color"], list)
+                    or len(visual["color"]) != 3
+                    or any(type(c) is not int or not 0 <= c <= 255 for c in visual["color"])
+                ):
+                    _fail("invalid_color", "visual.color")
+            if "knobs" in visual:
+                knobs = _keys(visual["knobs"], set(visual["knobs"]), "visual.knobs")
+                if len(knobs) > 16:
+                    _fail("too_many_knobs", "visual.knobs")
+                for name, number in knobs.items():
+                    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
+                        _fail("invalid_knob", f"visual.knobs.{name}")
+                    _finite(number, f"visual.knobs.{name}", -10, 10)
+        elif fmt in {"mesh3d", "skinnedMesh3d"}:
+            _keys(visual, {"format", "model"}, "visual", {"format", "model"})
+            visual["model"] = _safe_asset(visual["model"], "visual.model", {".glb"})
+            assets["model"] = (visual["model"], MAX_GLB_BYTES)
+        else:
+            _fail("invalid_format", "visual.format")
+    else:
+        if fmt == "gltf":
+            _keys(
+                visual, {"format", "model", "frame", "activities"}, "visual", {"format", "model", "frame", "activities"}
+            )
+            visual["model"] = _safe_asset(visual["model"], "visual.model", {".glb"})
+            assets["model"] = (visual["model"], MAX_GLB_BYTES)
+            frame = _keys(visual["frame"], {"center", "size"}, "visual.frame", {"center", "size"})
+            if (
+                not isinstance(frame["center"], list)
+                or len(frame["center"]) != 3
+                or not isinstance(frame["size"], list)
+                or len(frame["size"]) != 3
+            ):
+                _fail("invalid_frame", "visual.frame")
+            for n in frame["center"]:
+                _finite(n, "visual.frame.center", -1000, 1000)
+            for n in frame["size"]:
+                _finite(n, "visual.frame.size", 0, 1000, positive=True)
+            _validate_activity_map(visual["activities"], "visual.activities")
+        elif fmt == "frames2d":
+            _keys(
+                visual, {"format", "activities", "defaultAnchors"}, "visual", {"format", "activities", "defaultAnchors"}
+            )
+            anchors = _keys(visual["defaultAnchors"], set(visual["defaultAnchors"]), "visual.defaultAnchors")
+            if len(anchors) > 32 or any(not isinstance(k, str) or not k for k in anchors):
+                _fail("invalid_anchors", "visual.defaultAnchors")
+            for name, value in anchors.items():
+                _anchor(value, f"visual.defaultAnchors.{name}")
+            activities = visual["activities"]
+            if not isinstance(activities, dict) or "idle" not in activities or len(activities) > len(_ACTIVITIES):
+                _fail("invalid_activities", "visual.activities")
+            for activity, sequence in activities.items():
+                if activity not in _ACTIVITIES or not isinstance(sequence, dict):
+                    _fail("invalid_activity", f"visual.activities.{activity}")
+                _keys(sequence, {"loop", "frames"}, f"visual.activities.{activity}", {"loop", "frames"})
+                if (
+                    not isinstance(sequence["loop"], bool)
+                    or not isinstance(sequence["frames"], list)
+                    or not 1 <= len(sequence["frames"]) <= 60
+                ):
+                    _fail("invalid_frames", f"visual.activities.{activity}")
+                total_ms = 0
+                for index, frame in enumerate(sequence["frames"]):
+                    at = f"visual.activities.{activity}.frames[{index}]"
+                    _keys(frame, {"durationMs", "shapes", "anchors"}, at, {"durationMs", "shapes"})
+                    duration = frame["durationMs"]
+                    if type(duration) is not int or not 33 <= duration <= 2000:
+                        _fail("invalid_duration", f"{at}.durationMs")
+                    total_ms += duration
+                    _validate_shapes(frame["shapes"], f"{at}.shapes", normalized=True)
+                    for anchor, value in _keys(
+                        frame.get("anchors", {}), set(frame.get("anchors", {})), f"{at}.anchors"
+                    ).items():
+                        if anchor not in anchors:
+                            _fail("unknown_anchor", f"{at}.anchors.{anchor}")
+                        _anchor(value, f"{at}.anchors.{anchor}")
+                if total_ms > 30_000:
+                    _fail("sequence_too_long", f"visual.activities.{activity}")
+        else:
+            _fail("invalid_format", "visual.format")
+    return visual, assets
+
+
+def _anchor(value: Any, field: str) -> None:
+    if not isinstance(value, list) or len(value) != 4:
+        _fail("invalid_anchor", field)
+    _finite(value[0], field, 0, 1)
+    _finite(value[1], field, 0, 1)
+    _finite(value[2], field, -math.tau * 4, math.tau * 4)
+    _finite(value[3], field, 0, 8, positive=True)
+
+
+def _validate_manifest(
+    raw: Any,
+    relative: str,
+    asset_read: Callable[[str, str, int], bytes],
+    allow_reserved_ids: bool = False,
+) -> tuple[dict[str, Any], dict[str, tuple[bytes, str]], dict[str, Any]]:
+    _keys(
+        raw,
+        {"schemaVersion", "kind", "id", "label", "slot", "profile", "visual", "poster", "slots"},
+        "manifest",
+        {"schemaVersion", "kind", "id", "label", "visual"},
+    )
+    if raw["schemaVersion"] != 1 or type(raw["schemaVersion"]) is not int:
+        _fail("unsupported_schema", "schemaVersion")
+    kind = raw["kind"]
+    if kind not in {"part", "character"}:
+        _fail("invalid_kind", "kind")
+    item_id = raw["id"]
+    if (
+        not isinstance(item_id, str)
+        or not _ID.fullmatch(item_id)
+        or len(item_id) > 64
+        or (not allow_reserved_ids and item_id.startswith("kollab."))
+    ):
+        _fail("invalid_id", "id")
+    if not relative.endswith(f"/{item_id}.json"):
+        _fail("filename_mismatch", "id")
+    _label(raw["label"], "label")
+    file_assets: dict[str, tuple[bytes, str]] = {}
+    visual, visual_assets = _validate_visual(kind, raw["visual"])
+    if kind == "part":
+        _keys(
+            raw,
+            {"schemaVersion", "kind", "id", "label", "slot", "profile", "visual"},
+            "manifest",
+            {"schemaVersion", "kind", "id", "label", "slot", "profile", "visual"},
+        )
+        if raw["slot"] not in _SLOTS:
+            _fail("invalid_slot", "slot")
+        profile = raw["profile"]
+        if not isinstance(profile, str) or not re.fullmatch(r"[a-z][a-z0-9.-]{1,63}", profile):
+            _fail("invalid_profile", "profile")
+        gem_profile_contract = {
+            "gem.crown.v1": ({"headwear"}, "overlay2d"),
+            "gem.face.v1": ({"face", "eyes", "eyewear"}, "overlay2d"),
+            "gem.coat.v1": ({"hair", "fur"}, "coat"),
+        }
+        expected = gem_profile_contract.get(profile)
+        if expected and (raw["slot"] not in expected[0] or visual["format"] != expected[1]):
+            _fail("profile_slot_mismatch", "profile")
+        if profile == "gem.crown.v1" and "fit" not in visual:
+            _fail("missing_key", "visual.fit")
+    else:
+        _keys(
+            raw,
+            {"schemaVersion", "kind", "id", "label", "poster", "visual", "slots"},
+            "manifest",
+            {"schemaVersion", "kind", "id", "label", "poster", "visual"},
+        )
+        poster = _safe_asset(raw["poster"], "poster", {".png", ".jpg", ".jpeg"})
+        poster_data = asset_read(item_id, poster, MAX_POSTER_BYTES)
+        poster_mime = validate_poster(poster_data, poster)
+        file_assets["poster"] = (poster_data, poster_mime)
+        slots = raw.get("slots", {})
+        if not isinstance(slots, dict) or len(slots) > len(_SLOTS):
+            _fail("invalid_slots", "slots")
+        for slot, spec in slots.items():
+            if slot not in _SLOTS:
+                _fail("invalid_slot", f"slots.{slot}")
+            _keys(spec, {"profile", "format", "anchor", "layer", "skin"}, f"slots.{slot}", {"profile", "format"})
+            if not isinstance(spec["profile"], str) or not re.fullmatch(r"[a-z][a-z0-9.-]{1,63}", spec["profile"]):
+                _fail("invalid_profile", f"slots.{slot}.profile")
+            if spec["format"] not in {"overlay2d", "mesh3d", "skinnedMesh3d"}:
+                _fail("invalid_slot_format", f"slots.{slot}.format")
+            if spec["format"] == "overlay2d":
+                anchor = spec.get("anchor")
+                if not isinstance(anchor, str) or not anchor:
+                    _fail("invalid_anchor", f"slots.{slot}.anchor")
+                if raw["visual"]["format"] == "frames2d" and anchor not in raw["visual"].get("defaultAnchors", {}):
+                    _fail("invalid_anchor", f"slots.{slot}.anchor")
+                if "layer" not in spec:
+                    _fail("missing_key", f"slots.{slot}.layer")
+            if spec["format"] == "skinnedMesh3d" and (
+                not isinstance(spec.get("skin"), str) or not spec["skin"]
+            ):
+                _fail("invalid_skin", f"slots.{slot}.skin")
+            if "layer" in spec and spec["layer"] not in {"behind", "front"}:
+                _fail("invalid_layer", f"slots.{slot}.layer")
+    model_info: dict[str, Any] = {"nodes": set(), "clips": set(), "skins": {}}
+    for role, (filename, limit) in visual_assets.items():
+        data = asset_read(raw["id"], filename, limit)
+        mime = "model/gltf-binary"
+        if filename.lower().endswith(".glb"):
+            model_info = validate_glb(data)
+        file_assets[role] = (data, mime)
+    if kind == "part" and visual["format"] == "skinnedMesh3d":
+        if len(model_info["skins"]) != 1 or model_info["clips"] or not model_info["skinnedNodes"]:
+            _fail("invalid_skinned_part", "visual.model")
+    if kind == "character":
+        if visual["format"] == "gltf":
+            for activity, row in visual["activities"].items():
+                clip = row.get("clip")
+                if activity == "idle" and not clip:
+                    _fail("missing_clip", f"visual.activities.{activity}.clip")
+                if clip and clip not in model_info["clips"]:
+                    _fail("missing_clip", f"visual.activities.{activity}.clip")
+        for slot, spec in raw.get("slots", {}).items():
+            if spec["format"] == "mesh3d":
+                if not isinstance(spec.get("anchor"), str) or spec["anchor"] not in model_info["nodes"]:
+                    _fail("invalid_anchor", f"slots.{slot}.anchor")
+            elif spec["format"] == "overlay2d" and visual["format"] == "gltf" \
+                and spec["anchor"] not in model_info["nodes"]:
+                _fail("invalid_anchor", f"slots.{slot}.anchor")
+            if spec["format"] == "skinnedMesh3d" and spec["skin"] not in model_info["usedSkins"]:
+                _fail("invalid_skin", f"slots.{slot}.skin")
+    return raw, file_assets, model_info
+
+
+def validate_glb(data: bytes) -> dict[str, Any]:
+    """Validate the bounded GLB container and its self-contained glTF references."""
+    if len(data) < 20 or len(data) > MAX_GLB_BYTES:
+        _fail("invalid_glb", "visual.model")
+    magic, version, total = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF" or version != 2 or total != len(data):
+        _fail("invalid_glb", "visual.model")
+    offset, json_chunk, bin_chunk = 12, None, None
+    while offset < total:
+        if offset + 8 > total:
+            _fail("invalid_glb", "visual.model")
+        length, chunk_type = struct.unpack_from("<I4s", data, offset)
+        offset += 8
+        if length % 4 or length > total - offset:
+            _fail("invalid_glb", "visual.model")
+        chunk = data[offset : offset + length]
+        if chunk_type == b"JSON" and json_chunk is None:
+            json_chunk = chunk
+        elif chunk_type == b"BIN\x00" and bin_chunk is None and json_chunk is not None:
+            bin_chunk = chunk
+        else:
+            _fail("invalid_glb", "visual.model")
+        offset += length
+    if offset != total or json_chunk is None or bin_chunk is None:
+        _fail("invalid_glb", "visual.model")
+    gltf = _parse_json(json_chunk.rstrip(b" \t\r\n\x00"), "visual.model")
+    if not isinstance(gltf, dict):
+        _fail("invalid_gltf", "visual.model")
+    allowed_top = {
+        "asset",
+        "scene",
+        "scenes",
+        "nodes",
+        "meshes",
+        "accessors",
+        "bufferViews",
+        "buffers",
+        "skins",
+        "animations",
+        "materials",
+        "textures",
+        "images",
+        "samplers",
+        "cameras",
+        "extensionsUsed",
+        "extensionsRequired",
+        "extensions",
+        "extras",
+    }
+    if set(gltf) - allowed_top or not isinstance(gltf.get("asset"), dict) or gltf["asset"].get("version") != "2.0":
+        _fail("invalid_gltf", "visual.model")
+    if gltf.get("cameras"):
+        _fail("invalid_scene", "visual.model")
+    allowed_extensions = {"KHR_materials_unlit"}
+    if (
+        set(gltf.get("extensionsUsed", [])) - allowed_extensions
+        or set(gltf.get("extensionsRequired", [])) - allowed_extensions
+    ):
+        _fail("unsupported_extension", "visual.model")
+    scenes, nodes = gltf.get("scenes"), gltf.get("nodes")
+    if not isinstance(scenes, list) or len(scenes) != 1 or not isinstance(nodes, list) or len(nodes) > 128:
+        _fail("invalid_scene", "visual.model")
+    if gltf.get("scene", 0) != 0:
+        _fail("invalid_scene", "visual.model")
+    if not isinstance(gltf.get("buffers"), list) or len(gltf["buffers"]) != 1 or "uri" in gltf["buffers"][0]:
+        _fail("external_resource", "visual.model")
+    if type(gltf["buffers"][0].get("byteLength")) is not int or gltf["buffers"][0]["byteLength"] > MAX_GLB_BYTES:
+        _fail("invalid_buffer", "visual.model")
+    buffer_length = gltf["buffers"][0]["byteLength"]
+    if buffer_length < 0 or buffer_length > len(bin_chunk):
+        _fail("invalid_buffer", "visual.model")
+
+    def no_uris(value: Any) -> None:
+        if isinstance(value, dict):
+            if "uri" in value:
+                _fail("external_resource", "visual.model")
+            for child in value.values():
+                no_uris(child)
+        elif isinstance(value, list):
+            for child in value:
+                no_uris(child)
+
+    no_uris(gltf)
+    views = gltf.get("bufferViews", [])
+    if not isinstance(views, list) or len(views) > 4096:
+        _fail("invalid_buffer_view", "visual.model")
+    for view in views:
+        if not isinstance(view, dict) or set(view) - {
+            "buffer",
+            "byteOffset",
+            "byteLength",
+            "byteStride",
+            "target",
+            "name",
+            "extensions",
+            "extras",
+        }:
+            _fail("invalid_buffer_view", "visual.model")
+        if view.get("buffer") != 0 or type(view.get("byteLength")) is not int or view["byteLength"] < 0:
+            _fail("invalid_buffer_view", "visual.model")
+        byte_offset = view.get("byteOffset", 0)
+        if type(byte_offset) is not int or byte_offset < 0 or byte_offset + view["byteLength"] > buffer_length:
+            _fail("invalid_buffer_view", "visual.model")
+    accessors = gltf.get("accessors", [])
+    if not isinstance(accessors, list) or len(accessors) > 8192:
+        _fail("invalid_accessor", "visual.model")
+    component_bytes = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
+    type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
+    total_accessor_values = 0
+    for accessor in accessors:
+        if not isinstance(accessor, dict) or set(accessor) - {
+            "bufferView",
+            "byteOffset",
+            "componentType",
+            "normalized",
+            "count",
+            "type",
+            "min",
+            "max",
+            "sparse",
+            "name",
+            "extensions",
+            "extras",
+        }:
+            _fail("invalid_accessor", "visual.model")
+        component_type, count, data_type = accessor.get("componentType"), accessor.get("count"), accessor.get("type")
+        if (
+            component_type not in component_bytes
+            or type(count) is not int
+            or count < 1
+            or count > 1_000_000
+            or data_type not in type_width
+        ):
+            _fail("invalid_accessor", "visual.model")
+        total_accessor_values += count * type_width[data_type]
+        if total_accessor_values > 1_000_000:
+            _fail("too_many_accessor_values", "visual.model")
+        if "bufferView" in accessor:
+            view_index = accessor["bufferView"]
+            if type(view_index) is not int or not 0 <= view_index < len(views):
+                _fail("invalid_accessor", "visual.model")
+            stride = views[view_index].get("byteStride", component_bytes[component_type] * type_width[data_type])
+            if type(stride) is not int or stride < component_bytes[component_type] * type_width[data_type]:
+                _fail("invalid_accessor", "visual.model")
+            offset_in_view = accessor.get("byteOffset", 0)
+            if (
+                type(offset_in_view) is not int
+                or offset_in_view < 0
+                or offset_in_view + (count - 1) * stride + component_bytes[component_type] * type_width[data_type]
+                > views[view_index]["byteLength"]
+            ):
+                _fail("invalid_accessor", "visual.model")
+        elif "sparse" not in accessor:
+            _fail("invalid_accessor", "visual.model")
+        if "sparse" in accessor:
+            sparse = accessor["sparse"]
+            if (
+                not isinstance(sparse, dict)
+                or set(sparse) != {"count", "indices", "values"}
+                or type(sparse["count"]) is not int
+                or not 1 <= sparse["count"] <= count
+            ):
+                _fail("invalid_accessor", "visual.model")
+            for key in ("indices", "values"):
+                ref = sparse[key]
+                if (
+                    not isinstance(ref, dict)
+                    or type(ref.get("bufferView")) is not int
+                    or not 0 <= ref["bufferView"] < len(views)
+                ):
+                    _fail("invalid_accessor", "visual.model")
+        if "min" in accessor or "max" in accessor:
+            for bound in (accessor.get("min", []), accessor.get("max", [])):
+                if not isinstance(bound, list) or len(bound) != type_width[data_type]:
+                    _fail("invalid_accessor", "visual.model")
+                for number in bound:
+                    _finite(number, "visual.model.accessors", -1e30, 1e30)
+        if component_type == 5126 and "bufferView" in accessor:
+            view = views[accessor["bufferView"]]
+            stride = view.get("byteStride", 4 * type_width[data_type])
+            start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            for sample in range(count):
+                for component in range(type_width[data_type]):
+                    value = struct.unpack_from("<f", bin_chunk, start + sample * stride + component * 4)[0]
+                    if not math.isfinite(value):
+                        _fail("invalid_binary_number", "visual.model")
+    for image in gltf.get("images", []):
+        if (
+            "uri" in image
+            or not isinstance(image.get("bufferView"), int)
+            or image.get("mimeType") not in {"image/png", "image/jpeg"}
+        ):
+            _fail("external_resource", "visual.model")
+        view_index = image["bufferView"]
+        if type(view_index) is not int or not 0 <= view_index < len(views):
+            _fail("invalid_image", "visual.model")
+        image_view = views[view_index]
+        start = image_view.get("byteOffset", 0)
+        image_bytes = bin_chunk[start : start + image_view["byteLength"]]
+        image_name = "embedded.png" if image["mimeType"] == "image/png" else "embedded.jpg"
+        validate_poster(image_bytes, image_name)
+    if len(gltf.get("textures", [])) > 4 or len(gltf.get("images", [])) > 4:
+        _fail("too_many_textures", "visual.model")
+    images, samplers = gltf.get("images", []), gltf.get("samplers", [])
+    if not isinstance(images, list) or not isinstance(samplers, list):
+        _fail("invalid_texture", "visual.model")
+    for texture in gltf.get("textures", []):
+        if not isinstance(texture, dict) or set(texture) - {"sampler", "source", "name", "extensions", "extras"}:
+            _fail("invalid_texture", "visual.model")
+        if type(texture.get("source")) is not int or not 0 <= texture["source"] < len(images):
+            _fail("invalid_texture", "visual.model")
+        if "sampler" in texture and (
+            type(texture["sampler"]) is not int or not 0 <= texture["sampler"] < len(samplers)
+        ):
+            _fail("invalid_texture", "visual.model")
+    meshes = gltf.get("meshes", [])
+    if not isinstance(meshes, list) or len(meshes) > 128:
+        _fail("invalid_mesh", "visual.model")
+    triangle_count = 0
+    for mesh in meshes:
+        if not isinstance(mesh, dict) or not isinstance(mesh.get("primitives"), list):
+            _fail("invalid_mesh", "visual.model")
+        for primitive in mesh["primitives"]:
+            if not isinstance(primitive, dict) or set(primitive) - {
+                "attributes", "indices", "material", "mode", "targets", "extensions", "extras"
+            }:
+                _fail("invalid_mesh", "visual.model")
+            attributes = primitive.get("attributes")
+            if not isinstance(attributes, dict) or "POSITION" not in attributes:
+                _fail("invalid_mesh", "visual.model")
+            position = attributes["POSITION"]
+            if type(position) is not int or not 0 <= position < len(accessors):
+                _fail("invalid_mesh", "visual.model")
+            vertex_count = accessors[position]["count"]
+            element_count = vertex_count
+            if "indices" in primitive:
+                index = primitive["indices"]
+                if type(index) is not int or not 0 <= index < len(accessors):
+                    _fail("invalid_mesh", "visual.model")
+                element_count = accessors[index]["count"]
+            mode = primitive.get("mode", 4)
+            if mode not in {4, 5, 6}:
+                _fail("invalid_primitive_mode", "visual.model")
+            triangles = max(0, element_count - (2 if mode in {5, 6} else 0))
+            triangle_count += triangles // (1 if mode in {5, 6} else 3)
+    if triangle_count > 50_000:
+        _fail("too_many_triangles", "visual.model")
+    skins = gltf.get("skins", [])
+    if not isinstance(skins, list) or len(skins) > 16:
+        _fail("invalid_skin", "visual.model")
+    skin_names: set[str] = set()
+    skin_contracts: dict[str, dict[str, Any]] = {}
+    for skin in skins:
+        allowed_skin_keys = {"inverseBindMatrices", "skeleton", "joints", "name", "extensions", "extras"}
+        if not isinstance(skin, dict) or set(skin) - allowed_skin_keys:
+            _fail("invalid_skin", "visual.model")
+        joints = skin.get("joints")
+        if not isinstance(joints, list) or not 1 <= len(joints) <= 64 or len(set(joints)) != len(joints):
+            _fail("invalid_skin", "visual.model")
+        if any(type(joint) is not int or not 0 <= joint < len(nodes) for joint in joints):
+            _fail("invalid_skin", "visual.model")
+        skin_name = skin.get("name")
+        if not isinstance(skin_name, str) or not skin_name or skin_name in skin_names:
+            _fail("invalid_skin", "visual.model")
+        skin_names.add(skin_name)
+        if "inverseBindMatrices" in skin and (
+            type(skin["inverseBindMatrices"]) is not int
+            or not 0 <= skin["inverseBindMatrices"] < len(accessors)
+            or accessors[skin["inverseBindMatrices"]]["type"] != "MAT4"
+            or accessors[skin["inverseBindMatrices"]]["componentType"] != 5126
+            or accessors[skin["inverseBindMatrices"]]["count"] != len(joints)
+            or "bufferView" not in accessors[skin["inverseBindMatrices"]]
+        ):
+            _fail("invalid_skin", "visual.model")
+        joint_names: list[str] = []
+        joint_rest: dict[str, tuple[Any, ...]] = {}
+        for joint in joints:
+            joint_node = nodes[joint]
+            joint_name = joint_node.get("name")
+            if not isinstance(joint_name, str) or not joint_name:
+                _fail("invalid_skin", "visual.model")
+            joint_names.append(joint_name)
+            joint_rest[joint_name] = (
+                tuple(joint_node.get("matrix", ())),
+                tuple(joint_node.get("translation", (0, 0, 0))),
+                tuple(joint_node.get("rotation", (0, 0, 0, 1))),
+                tuple(joint_node.get("scale", (1, 1, 1))),
+            )
+        if len(set(joint_names)) != len(joint_names):
+            _fail("invalid_skin", "visual.model")
+        bind_matrices: dict[str, tuple[float, ...]] = {}
+        if "inverseBindMatrices" in skin:
+            accessor = accessors[skin["inverseBindMatrices"]]
+            view = views[accessor["bufferView"]]
+            byte_start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            stride = view.get("byteStride", 64)
+            if type(stride) is not int or stride < 64:
+                _fail("invalid_skin", "visual.model")
+            for index, joint_name in enumerate(joint_names):
+                bind_matrices[joint_name] = tuple(
+                    struct.unpack_from("<16f", bin_chunk, byte_start + index * stride)
+                )
+        else:
+            identity = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+            bind_matrices = {joint_name: identity for joint_name in joint_names}
+        skin_contracts[skin_name] = {
+            "joints": frozenset(joint_names),
+            "rest": joint_rest,
+            "inverseBind": bind_matrices,
+        }
+    animations = gltf.get("animations", [])
+    if not isinstance(animations, list) or len(animations) > 16:
+        _fail("invalid_animation", "visual.model")
+    clip_names: set[str] = set()
+    animation_samples = 0
+    for animation in animations:
+        if not isinstance(animation, dict) or set(animation) - {"channels", "samplers", "name", "extensions", "extras"}:
+            _fail("invalid_animation", "visual.model")
+        name = animation.get("name")
+        if not isinstance(name, str) or not name or name in clip_names:
+            _fail("duplicate_clip_name", "visual.model")
+        clip_names.add(name)
+        samplers_for_clip = animation.get("samplers")
+        channels = animation.get("channels")
+        if not isinstance(samplers_for_clip, list) or not isinstance(channels, list):
+            _fail("invalid_animation", "visual.model")
+        for channel in channels:
+            if not isinstance(channel, dict) or set(channel) - {"sampler", "target", "extensions", "extras"}:
+                _fail("invalid_animation", "visual.model")
+            sampler_index = channel.get("sampler")
+            target = channel.get("target")
+            if (
+                type(sampler_index) is not int
+                or not 0 <= sampler_index < len(samplers_for_clip)
+                or not isinstance(target, dict)
+                or target.get("path") not in {"translation", "rotation", "scale", "weights"}
+                or type(target.get("node")) is not int
+                or not 0 <= target["node"] < len(nodes)
+            ):
+                _fail("invalid_animation", "visual.model")
+            sampler = samplers_for_clip[sampler_index]
+            sampler_keys = {"input", "output", "interpolation", "extensions", "extras"}
+            if not isinstance(sampler, dict) or set(sampler) - sampler_keys:
+                _fail("invalid_animation", "visual.model")
+            input_index, output_index = sampler.get("input"), sampler.get("output")
+            if (
+                type(input_index) is not int
+                or type(output_index) is not int
+                or not 0 <= input_index < len(accessors)
+                or not 0 <= output_index < len(accessors)
+                or accessors[input_index]["componentType"] != 5126
+                or accessors[input_index]["type"] != "SCALAR"
+            ):
+                _fail("invalid_animation", "visual.model")
+            time_accessor = accessors[input_index]
+            if not isinstance(time_accessor.get("min"), list) or not isinstance(time_accessor.get("max"), list):
+                _fail("invalid_animation", "visual.model")
+            if time_accessor["min"][0] < 0 or time_accessor["max"][0] > 20:
+                _fail("animation_too_long", "visual.model")
+            animation_samples += accessors[output_index]["count"]
+    if animation_samples > 20_000:
+        _fail("too_many_animation_samples", "visual.model")
+    names: set[str] = set()
+    skinned_nodes = 0
+    for node in nodes:
+        if not isinstance(node, dict) or set(node) - {
+            "name",
+            "mesh",
+            "skin",
+            "matrix",
+            "translation",
+            "rotation",
+            "scale",
+            "children",
+            "weights",
+            "camera",
+            "extensions",
+            "extras",
+        }:
+            _fail("invalid_node", "visual.model")
+        if "camera" in node:
+            _fail("invalid_node", "visual.model")
+        if "mesh" in node and (type(node["mesh"]) is not int or not 0 <= node["mesh"] < len(meshes)):
+            _fail("invalid_node", "visual.model")
+        if "skin" in node:
+            if (
+                "mesh" not in node
+                or type(node["skin"]) is not int
+                or not 0 <= node["skin"] < len(skins)
+            ):
+                _fail("invalid_node", "visual.model")
+            skinned_nodes += 1
+        if "matrix" in node and any(key in node for key in ("translation", "rotation", "scale")):
+            _fail("invalid_node", "visual.model")
+        for key, size, default in (
+            ("matrix", 16, None),
+            ("translation", 3, (0, 0, 0)),
+            ("rotation", 4, (0, 0, 0, 1)),
+            ("scale", 3, (1, 1, 1)),
+        ):
+            values = node.get(key, default)
+            if values is None:
+                continue
+            if not isinstance(values, (list, tuple)) or len(values) != size:
+                _fail("invalid_node", "visual.model")
+            for value in values:
+                _finite(value, f"visual.model.nodes.{key}", -1e30, 1e30)
+        name = node.get("name")
+        if name is not None:
+            if not isinstance(name, str) or name in names:
+                _fail("duplicate_node_name", "visual.model")
+            names.add(name)
+        for child in node.get("children", []):
+            if type(child) is not int or child < 0 or child >= len(nodes):
+                _fail("invalid_node", "visual.model")
+    edges = [node.get("children", []) for node in nodes]
+    visiting: set[int] = set()
+    visited: set[int] = set()
+
+    def visit(index: int) -> None:
+        if index in visiting:
+            _fail("cyclic_nodes", "visual.model")
+        if index in visited:
+            return
+        visiting.add(index)
+        for child in edges[index]:
+            visit(child)
+        visiting.remove(index)
+        visited.add(index)
+
+    for index in range(len(nodes)):
+        visit(index)
+    root_nodes = scenes[0].get("nodes", [])
+    if not isinstance(root_nodes, list) or any(type(n) is not int or not 0 <= n < len(nodes) for n in root_nodes):
+        _fail("invalid_scene", "visual.model")
+    reachable: set[int] = set()
+
+    def mark(index: int) -> None:
+        if index in reachable:
+            return
+        reachable.add(index)
+        for child in edges[index]:
+            mark(child)
+
+    for node in root_nodes:
+        mark(node)
+    if len(reachable) != len(nodes):
+        _fail("unreachable_node", "visual.model")
+    used_skins = {
+        skins[node["skin"]]["name"] for node in nodes if isinstance(node, dict) and "skin" in node
+    }
+
+    # No external buffer/image URIs and no non-finite numbers anywhere.
+    def finite_tree(value: Any) -> None:
+        if isinstance(value, float) and not math.isfinite(value):
+            _fail("invalid_number", "visual.model")
+        if isinstance(value, dict):
+            for child in value.values():
+                finite_tree(child)
+        elif isinstance(value, list):
+            for child in value:
+                finite_tree(child)
+
+    finite_tree(gltf)
+    return {
+        "nodes": names,
+        "clips": clip_names,
+        "skins": skin_contracts,
+        "skinnedNodes": skinned_nodes,
+        "usedSkins": used_skins,
+    }
+
+
+def validate_poster(data: bytes, filename: str) -> str:
+    """Check poster signature and dimensions before a client allocates a bitmap."""
+    if len(data) > MAX_POSTER_BYTES:
+        _fail("file_too_large", "poster")
+    if filename.lower().endswith(".png"):
+        if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+            _fail("invalid_poster", "poster")
+        width, height = struct.unpack_from(">II", data, 16)
+        mime = "image/png"
+    else:
+        if len(data) < 4 or data[:2] != b"\xff\xd8":
+            _fail("invalid_poster", "poster")
+        width = height = 0
+        cursor = 2
+        while cursor + 4 <= len(data):
+            if data[cursor] != 0xFF:
+                cursor += 1
+                continue
+            marker = data[cursor + 1]
+            cursor += 2
+            if marker in {0xD8, 0xD9} or 0xD0 <= marker <= 0xD7:
+                continue
+            if cursor + 2 > len(data):
+                break
+            length = int.from_bytes(data[cursor : cursor + 2], "big")
+            if length < 2 or cursor + length > len(data):
+                break
+            if marker in {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}:
+                if length < 7:
+                    break
+                height, width = struct.unpack_from(">HH", data, cursor + 3)
+                break
+            cursor += length
+        if not width or not height:
+            _fail("invalid_poster", "poster")
+        mime = "image/jpeg"
+    if not (1 <= width <= 512 and 1 <= height <= 512):
+        _fail("poster_dimensions", "poster")
+    return mime
+
+
+def _root() -> Path:
+    return get_config_directory() / "mascots"
+
+
+def _safe_read(path: Path, root: Path, limit: int) -> bytes:
+    """Read one regular descendant without following symlinks/reparse points."""
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        _fail("invalid_asset_path", "asset")
+    if not rel.parts:
+        _fail("invalid_asset_path", "asset")
+    root_info = root.lstat()
+    if not stat.S_ISDIR(root_info.st_mode) or _is_reparse(root_info):
+        _fail("unsafe_path", "asset")
+    if os.open not in getattr(os, "supports_dir_fd", set()):
+        current = root
+        for component in rel.parts[:-1]:
+            current = current / component
+            try:
+                info = current.lstat()
+            except FileNotFoundError:
+                _fail("missing_asset", "asset")
+            except OSError:
+                _fail("unsafe_path", "asset")
+            if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+                _fail("unsafe_path", "asset")
+        target = current / rel.parts[-1]
+        try:
+            try:
+                before = target.lstat()
+            except FileNotFoundError:
+                _fail("missing_asset", "asset")
+            if not stat.S_ISREG(before.st_mode) or _is_reparse(before) or before.st_size > limit:
+                _fail("unsafe_file", "asset")
+            with target.open("rb") as handle:
+                after = os.fstat(handle.fileno())
+                if (
+                    not stat.S_ISREG(after.st_mode)
+                    or _is_reparse(after)
+                    or (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
+                ):
+                    _fail("unsafe_file", "asset")
+                data = handle.read(limit + 1)
+            if len(data) > limit:
+                _fail("file_too_large", "asset")
+            return data
+        except OSError:
+            _fail("unsafe_path", "asset")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    current_fd = os.open(root, flags | getattr(os, "O_DIRECTORY", 0) | nofollow)
+    try:
+        for component in rel.parts[:-1]:
+            try:
+                directory_flags = flags | getattr(os, "O_DIRECTORY", 0) | nofollow
+                current_fd_next = os.open(component, directory_flags, dir_fd=current_fd)
+            except FileNotFoundError:
+                _fail("missing_asset", "asset")
+            os.close(current_fd)
+            current_fd = current_fd_next
+            info = os.fstat(current_fd)
+            if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+                _fail("unsafe_path", "asset")
+        try:
+            fd = os.open(rel.parts[-1], flags | nofollow, dir_fd=current_fd)
+        except FileNotFoundError:
+            _fail("missing_asset", "asset")
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or _is_reparse(info) or info.st_size > limit:
+                _fail("unsafe_file", "asset")
+            chunks: list[bytes] = []
+            remaining = limit + 1
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b"".join(chunks)
+            if len(data) > limit:
+                _fail("file_too_large", "asset")
+            return data
+        finally:
+            os.close(fd)
+    except OSError, NotImplementedError:
+        _fail("unsafe_path", "asset")
+    finally:
+        os.close(current_fd)
+
+
+def _is_reparse(info: os.stat_result) -> bool:
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(getattr(info, "st_file_attributes", 0) & reparse)
+
+
+def build_catalog(root: Path | None = None) -> MascotCatalog:
+    root = root or _root()
+    errors: list[dict[str, str]] = []
+    candidates: list[tuple[str, Path, str, Path]] = []
+    try:
+        if _is_reparse(root.lstat()) or not root.is_dir():
+            return MascotCatalog(
+                hashlib.sha256(b"").hexdigest(), (), ({"file": "mascots", "code": "unsafe_path", "field": "root"},), {}
+            )
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return MascotCatalog(
+            hashlib.sha256(b"").hexdigest(),
+            (),
+            ({"file": "mascots", "code": "unreadable_directory", "field": "root"},),
+            {},
+        )
+    for dirname, directory, source, containment_root in _catalog_directories(root):
+        try:
+            _safe_read_marker_dir(directory, containment_root)
+        except MascotValidationError as exc:
+            errors.append({"file": dirname, "code": exc.code, "field": exc.field})
+            continue
+        if not directory.exists():
+            continue
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            errors.append({"file": dirname, "code": "unreadable_directory", "field": dirname})
+            continue
+        for filename in names:
+            if not filename.lower().endswith(".json"):
+                continue
+            candidates.append((dirname, directory / filename, source, containment_root))
+    if len(candidates) > MAX_ENTRIES:
+        errors.append({"file": "mascots", "code": "too_many_entries", "field": "catalog"})
+        candidates = candidates[:MAX_ENTRIES]
+    items: list[dict[str, Any]] = []
+    assets: dict[tuple[str, str, str], tuple[bytes, str]] = {}
+    contracts: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
+    total_asset_bytes = 0
+    revision_parts: list[bytes] = []
+    for dirname, manifest_path, source, containment_root in candidates:
+        filename = manifest_path.name
+        try:
+            manifest_bytes = _safe_read(manifest_path, containment_root, MAX_MANIFEST_BYTES)
+            raw = _parse_json(manifest_bytes, "manifest")
+            item_id = raw.get("id") if isinstance(raw, dict) else ""
+            if isinstance(item_id, str) and item_id in seen:
+                _fail("duplicate_id", "id")
+
+            def asset_read(item: str, name: str, limit: int) -> bytes:
+                if not _ID.fullmatch(item) or not _SAFE_ASSET.fullmatch(name) or Path(name).name != name:
+                    _fail("invalid_asset_path", "asset")
+                if source == "local":
+                    return _safe_read(root / "assets" / item / name, root, limit)
+                return _safe_read(containment_root / "assets" / item / name, containment_root, limit)
+
+            normalized, item_assets, model_info = _validate_manifest(
+                raw, f"{dirname}/{filename}", asset_read, allow_reserved_ids=source == "bundled"
+            )
+            item_bytes = sum(len(data) for data, _ in item_assets.values())
+            if total_asset_bytes + item_bytes > MAX_CATALOG_ASSET_BYTES:
+                _fail("catalog_asset_budget", "assets")
+            total_asset_bytes += item_bytes
+            if isinstance(item_id, str):
+                seen.add(item_id)
+                contracts[item_id] = model_info
+            digest_payload = bytearray(manifest_bytes)
+            for role, (data, mime) in sorted(item_assets.items()):
+                digest_payload.extend(role.encode() + b"\x00" + data)
+            item_revision = hashlib.sha256(digest_payload).hexdigest()
+            item = {**normalized, "source": source, "revision": item_revision}
+            role_urls = {role: f"/agents/mascots/{item_id}/{item_revision}/{role}" for role in item_assets}
+            if role_urls:
+                item["assets"] = role_urls
+            items.append(item)
+            for role, payload in item_assets.items():
+                assets[(item_id, item_revision, role)] = payload
+            revision_parts.append(item_id.encode() + b"\x00" + item_revision.encode())
+        except MascotValidationError as exc:
+            # Diagnostics contain only the safe basename/ID, never an absolute path.
+            safe_name = filename[:128]
+            errors.append({"file": safe_name, "code": exc.code, "field": exc.field[:128]})
+        except OSError:
+            errors.append({"file": filename[:128], "code": "unreadable_file", "field": "manifest"})
+        except (
+            TypeError,
+            KeyError,
+            IndexError,
+            AttributeError,
+            OverflowError,
+            RecursionError,
+            struct.error,
+        ):
+            errors.append({"file": filename[:128], "code": "invalid_manifest", "field": "schema"})
+    items.sort(key=lambda item: item["id"])
+    revision = hashlib.sha256(b"\n".join(revision_parts)).hexdigest()
+    return MascotCatalog(revision, tuple(items), tuple(errors[:MAX_ENTRIES]), assets, contracts)
+
+
+def _safe_read_marker_dir(directory: Path, root: Path) -> None:
+    try:
+        info = directory.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode) or _is_reparse(info) or root not in directory.parents:
+        _fail("unsafe_path", "directory")
+
+
+def _catalog_directories(root: Path) -> list[tuple[str, Path, str, Path]]:
+    """Find installed manifests plus optional package-owned bundle manifests."""
+    result = [(name, root / name, "local", root) for name in ("parts", "characters")]
+    bundled_roots: list[Path] = []
+    try:
+        from kollabor_config import config_utils
+
+        bundled = config_utils._get_bundled_dir("mascots")
+    except (ImportError, AttributeError):
+        bundled = None
+    if bundled is not None:
+        bundled_roots.append(Path(bundled).resolve())
+    try:
+        from importlib.resources import files
+
+        resource = files("kollabor_engine").joinpath("mascots", "bundled")
+        if resource.is_dir():
+            resource_root = Path(str(resource)).resolve()
+            if resource_root not in bundled_roots:
+                bundled_roots.append(resource_root)
+    except (ImportError, ModuleNotFoundError, TypeError, OSError):
+        pass
+    for bundled_root in bundled_roots:
+        result.extend(
+            (name, bundled_root / name, "bundled", bundled_root)
+            for name in ("parts", "characters")
+        )
+    return result
+
+
+def _cache_key(root: Path) -> str:
+    return str(root.expanduser().resolve(strict=False))
+
+
+def refresh_catalog() -> MascotCatalog:
+    """Build and atomically publish a complete snapshot for the active config root."""
+    root = _root()
+    key = _cache_key(root)
+    with _CATALOG_LOCK:
+        snapshot = build_catalog(root)
+        _CATALOGS[key] = snapshot
+        _CATALOGS.move_to_end(key)
+        while len(_CATALOGS) > _MAX_CACHED_ROOTS:
+            _CATALOGS.popitem(last=False)
+        return snapshot
+
+
+def get_catalog() -> MascotCatalog:
+    key = _cache_key(_root())
+    with _CATALOG_LOCK:
+        snapshot = _CATALOGS.get(key)
+        if snapshot is not None:
+            _CATALOGS.move_to_end(key)
+            return snapshot
+        snapshot = build_catalog(_root())
+        _CATALOGS[key] = snapshot
+        _CATALOGS.move_to_end(key)
+        while len(_CATALOGS) > _MAX_CACHED_ROOTS:
+            _CATALOGS.popitem(last=False)
+        return snapshot
+
+
+def read_asset(item_id: str, revision: str, role: str) -> tuple[bytes, str]:
+    if not _ID.fullmatch(item_id) or not re.fullmatch(r"[a-f0-9]{64}", revision) or role not in {"model", "poster"}:
+        raise KeyError((item_id, revision, role))
+    with _CATALOG_LOCK:
+        catalog = _CATALOGS.get(_cache_key(_root()))
+        if catalog is None:
+            raise KeyError((item_id, revision, role))
+        try:
+            return catalog.assets[(item_id, revision, role)]
+        except KeyError:
+            raise KeyError((item_id, revision, role)) from None
+
+
+def compatible_skin(part: dict[str, Any], character: dict[str, Any], skin_name: str) -> bool:
+    """Require equal named joints, rest transforms and inverse bind matrices."""
+    part_skins = part.get("skins", {})
+    character_skins = character.get("skins", {})
+    if len(part_skins) != 1 or skin_name not in character_skins:
+        return False
+    left = next(iter(part_skins.values()))
+    right = character_skins[skin_name]
+    if left["joints"] != right["joints"]:
+        return False
+
+    def scalars(value: Any):
+        if isinstance(value, (list, tuple)):
+            for child in value:
+                yield from scalars(child)
+        else:
+            yield float(value)
+
+    for joint in left["joints"]:
+        for category in ("rest", "inverseBind"):
+            first, second = left[category][joint], right[category][joint]
+            first_values, second_values = tuple(scalars(first)), tuple(scalars(second))
+            if len(first_values) != len(second_values) or any(
+                not math.isclose(a, b, rel_tol=1e-5, abs_tol=1e-5)
+                for a, b in zip(first_values, second_values, strict=True)
+            ):
+                return False
+    return True
