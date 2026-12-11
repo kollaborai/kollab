@@ -3427,14 +3427,13 @@ class ProfileManager:
             profile.model = model
         if api_key is not None:
             profile.api_key = api_key
-            if api_key:
+            if api_key.strip():
                 profile.api_key_env = ""
+                profile.api_key_invalidated = False
         if api_key_env is not None:
             profile.api_key_env = api_key_env
             if api_key_env:
                 profile.api_key = ""
-            if api_key and api_key.strip():
-                profile.api_key_invalidated = False
         if temperature is not None:
             profile.temperature = temperature
         if max_tokens is not None:
