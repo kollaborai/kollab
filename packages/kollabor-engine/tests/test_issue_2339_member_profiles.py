@@ -38,8 +38,8 @@ async def team_client(tmp_path, monkeypatch):
         def __init__(self, session_id):
             self.session_id = session_id
 
-        async def set_active_profile(self, name):
-            active_profiles.append((self.session_id, name))
+        async def set_active_profile(self, name, *, model=None, effort=None):
+            active_profiles.append((self.session_id, name, model, effort))
             if name == fail_apply[0]:
                 raise RuntimeError("apply failed")
 
@@ -76,7 +76,16 @@ async def team_client(tmp_path, monkeypatch):
             self.config = config
 
         def get(self, name):
-            return SimpleNamespace(name=name, provider_profile="provider") if name == "Opus Max" else None
+            return (
+                SimpleNamespace(
+                    name=name,
+                    provider_profile="provider",
+                    model="gpt-test",
+                    effort="high",
+                )
+                if name == "Opus Max"
+                else None
+            )
 
     monkeypatch.setattr(teams_routes, "LoadoutManager", Loadouts, raising=False)
     monkeypatch.setattr(teams_routes, "_get_config", lambda: object(), raising=False)
@@ -137,7 +146,7 @@ async def test_member_profile_loadout_starts_provider_then_applies_loadout(team_
     assert response.status_code == 200
     member_call = next(call for call in hub.calls if call.identity == "member")
     assert member_call.profile == "provider"
-    assert ("s-2", "Opus Max") in active_profiles
+    assert ("s-2", "provider", "gpt-test", "high") in active_profiles
 
 
 @pytest.mark.asyncio
@@ -149,7 +158,10 @@ async def test_team_profile_loadout_starts_every_member_on_provider_then_applies
 
     assert response.status_code == 200
     assert [call.profile for call in hub.calls] == ["provider", "provider"]
-    assert [name for _session_id, name in active_profiles] == ["Opus Max", "Opus Max"]
+    assert active_profiles == [
+        ("s-1", "provider", "gpt-test", "high"),
+        ("s-2", "provider", "gpt-test", "high"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -191,7 +203,7 @@ async def test_stale_saved_profile_does_not_block_the_other_members(team_client)
 @pytest.mark.asyncio
 async def test_failed_loadout_apply_adds_note_and_keeps_member_started(team_client):
     client, hub, folder, _active_profiles, fail_apply = team_client
-    fail_apply[0] = "Opus Max"
+    fail_apply[0] = "provider"
     response = await client.post(
         "/teams/crew/launch",
         json={"workspace": folder, "member_profiles": {"member": "Opus Max"}},

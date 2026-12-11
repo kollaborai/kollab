@@ -57,4 +57,4 @@ async def test_team_loadout_activates_provider_profile_with_model_and_effort(
     body = response.json()
     assert "member" in body["started"]
     assert activate_calls == [("provider", "gpt-test", "high")]
-    assert not any("member" in note and "Opus Max" in note for note in body["notes"])
+    assert not any("member" in note and "Opus Max" in note for note in body.get("notes", []))
