@@ -108,6 +108,9 @@ sleep 8
 # A random file name only that container holds; a name, unlike a file's
 # contents, does not look like a secret to the agent, so it shares it.
 NONCE_M1=$(dx m1 ls /root/work/e2e-check); NONCE_M2=$(dx m2 ls /root/work/e2e-check)
+# An empty or odd name would match any reply below, so the proof needs this shape.
+[[ "$NONCE_M1" =~ ^entry-[0-9a-f]{8}$ ]] && [[ "$NONCE_M2" =~ ^entry-[0-9a-f]{8}$ ]] \
+  || abort check-files "a machine has no single entry-<8 hex> file in /root/work/e2e-check"
 
 # From `kollab --hub status`: the local agent is the row marked `*`, and the
 # device line reads `this device: <name>` (the configured name plus the folder).
