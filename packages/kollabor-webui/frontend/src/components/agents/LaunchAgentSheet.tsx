@@ -82,7 +82,7 @@ export function LaunchAgentSheet({
         </p>
         {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
       </div>
-      <DialogFooter className="shrink-0 border-t px-5 py-3">
+      <DialogFooter className="bg-foreground/[0.04] shrink-0 px-5 py-3">
         <Button type="button" disabled={launching} onClick={() => void launch()} className="pointer-coarse:min-h-11">
           {launching ? "Launching…" : "Launch Agent"}
         </Button>
