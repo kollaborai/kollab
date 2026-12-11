@@ -41,7 +41,13 @@ provider's details. Profiles sit under it as a table with a Default, a Voice and
 column; a cell reads Use, Fallback or a dash, and choosing it steps Use, then Fallback, then off.
 Add Provider is three steps: Provider, Name, Connect. When a job's Profile hits a usage limit, a
 rate limit or an expired sign-in, Kollab says so and offers that job's fallback; it never
-switches on its own. Launching an agent or a team picks a Profile per member.
+switches on its own. In the Agents library, Launch opens a sheet for one agent with its name,
+role and type, a Folder picker and a Profile picker. The Profile picker starts at Default and
+lists each saved Profile with its provider connection, model and effort. Launch Agent starts
+that agent in the chosen folder. Choosing a Profile starts its provider connection, then applies
+its model and effort. Choosing Default uses the Profile assigned to the Default job; if no
+Default job Profile is set, the active provider connection supplies its own model. The New
+Session model picker is unchanged. Team launch continues to choose a Profile per member.
 
 ## Design images
 
@@ -76,7 +82,7 @@ Each lane builds to these; "Not built yet" labels mark the non-goals above.
 | Engine routes | `/profiles` (connections) | plus `/loadouts` CRUD and `/jobs` |
 | Web Settings | Loadouts, Model, Setup areas | one Providers area (custom component), Add Provider dialog |
 | Terminal | `/llm`, `/model`, `/setup` panels | `/providers`, `/profiles` (alias `/llm`), `/setup` opens Add Provider; `/loadout` and `/ld` removed; no "loadout" in any label |
-| Launch | one Profile for the whole launch | a Profile per member (web and terminal) |
+| Launch | one Profile for the whole launch | one agent: a Profile or Default in the launch sheet; team: a Profile per member (web and terminal) |
 | CLI | `--profile` resolves profiles then loadouts | unchanged flag; help text says Profile |
 | Fallback plugin | suggests `plugins.model_fallback.loadout` | suggests the failing job's fallback |
 | Voice | `kollabor.voice.responder_model` | Voice job (Use and Fallback) |
@@ -106,6 +112,11 @@ Engine routes (same auth as `/profiles`):
 - `GET /loadouts`, `POST /loadouts`, `PUT /loadouts/{name}`, `DELETE /loadouts/{name}`
 - `GET /jobs` -> `{"default": {"use", "fallback"}, "voice": {...}, "utility": {...}}`
 - `PUT /jobs` with any subset; 400 names the field when a Profile does not exist
+- `POST /sessions` accepts a provider connection name or a Profile name. A provider connection
+  name takes precedence if both have the same name. A Profile name starts the session on its
+  provider connection and then applies that Profile's model and effort; an unknown name returns
+  404. With no profile named by the caller or agent, the Default job Profile is applied, or the
+  active provider connection is used when no Default job Profile resolves.
 
 Web provider management (#2330, #2347) uses the existing `/profiles` routes.
 ACP `command` and `env` are write-only launch inputs. All profile responses
@@ -152,7 +163,10 @@ secrets. Harness environment values show masked, as today.
 4. Delete a Profile used as Voice fallback: the cell clears; Voice keeps its Use.
 5. Launch a team in the web UI or terminal: choose one Profile for the lead and another for
    the members; each session uses that Profile's provider connection, model and effort.
-6. Terminal: `/profiles` lists the same table with job marks; the same picks change both UIs.
+6. In the Agents library, launch one agent with a named Profile: its session uses that Profile's
+   connection, model and effort. Launch with Default: its session uses the Default job Profile,
+   or the active connection's own model if the Default job is unset.
+7. Terminal: `/profiles` lists the same table with job marks; the same picks change both UIs.
 
 ## Failure modes
 
@@ -203,8 +217,9 @@ Lane 1: unit tests for `jobs` (get, set, resolve, delete cascade), migration (ea
 missing Profile, an existing jobs block left alone), the four routes, and the fallback plugin
 choosing the failing job's fallback. Lanes 2 and 4: vitest for each table and dialog state,
 screenshots at 1280, 820 and 390 in both themes. Lane 4 also tests that a team's chosen Profile
-activates its provider connection, model and effort in that member's session. Lane 3: a tmux spec
-per panel.
+activates its provider connection, model and effort in that member's session; single-agent launch
+tests Profile selection, Default job resolution and fallback to the active connection. Lane 3: a
+tmux spec per panel.
 
 ## Measuring success
 
