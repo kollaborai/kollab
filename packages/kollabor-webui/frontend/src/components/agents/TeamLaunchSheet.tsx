@@ -1,7 +1,7 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useEffect, useState } from "react";
 import { ArrowCircleLeftFilled, RefreshFilled, FlashFilled, RotateLeftFilled } from "@aliimam/icons";
-import type { EngineApi, Profile, Team, TeamLaunchResult } from "@/api";
+import type { EngineApi, Loadout, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
 import type { TeamSelectionPreference } from "@/components/agents/team-preferences";
@@ -23,7 +23,7 @@ export function TeamLaunchSheet({
   team,
   folder,
   onFolderChange,
-  profiles,
+  loadouts,
   preference,
   onPreferenceChange,
   onResetSelection,
@@ -37,7 +37,7 @@ export function TeamLaunchSheet({
   team: Team;
   folder: string;
   onFolderChange: (folder: string) => void;
-  profiles: Profile[];
+  loadouts: Loadout[];
   preference: TeamSelectionPreference;
   onPreferenceChange: (preference: TeamSelectionPreference) => void;
   onResetSelection: () => void;
@@ -177,10 +177,9 @@ export function TeamLaunchSheet({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={TEAM_DEFAULT_PROFILE}>Use each member's profile</SelectItem>
-              {profiles.map((entry) => (
+              {loadouts.map((entry) => (
                 <SelectItem key={entry.name} value={entry.name}>
-                  {entry.model || entry.name}
-                  {entry.model && entry.name !== entry.model ? ` · ${entry.name}` : ""}
+                  {entry.name}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -284,10 +283,10 @@ export function TeamLaunchSheet({
                     </SelectTrigger>
                     <SelectContent>
                       {!savedProfile ? <SelectItem value={TEAM_NO_PROFILE}>No Profile</SelectItem> : null}
-                      {selectedMemberProfile && !profiles.some((entry) => entry.name === selectedMemberProfile) ? (
+                      {selectedMemberProfile && !loadouts.some((entry) => entry.name === selectedMemberProfile) ? (
                         <SelectItem value={selectedMemberProfile}>{selectedMemberProfile} · Saved</SelectItem>
                       ) : null}
-                      {profiles.map((entry) => (
+                      {loadouts.map((entry) => (
                         <SelectItem key={entry.name} value={entry.name}>{entry.name}</SelectItem>
                       ))}
                     </SelectContent>

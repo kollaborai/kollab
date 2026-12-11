@@ -4,8 +4,8 @@ import {
   errorText,
   type EngineApi,
   type LibraryProblem,
+  type Loadout,
   type Persona,
-  type Profile,
   type Roster,
   type RostersResponse,
   type Team,
@@ -222,14 +222,14 @@ function LibraryBody({
   api,
   workspace,
   profile,
-  profiles,
+  loadouts,
   initialTab,
   onLaunched,
 }: {
   api: EngineApi;
   workspace: string;
   profile: string;
-  profiles: Profile[];
+  loadouts: Loadout[];
   initialTab: "rosters" | "teams";
   onLaunched: () => void;
 }) {
@@ -340,7 +340,7 @@ function LibraryBody({
       team={activeTeam}
       folder={launchFolder}
       onFolderChange={setLaunchFolder}
-      profiles={profiles}
+      loadouts={loadouts}
       preference={currentPreference}
       onPreferenceChange={updatePreference}
       onResetSelection={resetPreference}
@@ -416,7 +416,7 @@ export function AgentLibrary({
   onOpenChange,
   workspace,
   profile,
-  profiles,
+  loadouts,
   initialTab = "rosters",
   onLaunched,
 }: {
@@ -427,7 +427,7 @@ export function AgentLibrary({
   workspace: string;
   /** The Model New Session has chosen; every member of a team starts on it, as a New Session chat would. */
   profile: string;
-  profiles: Profile[];
+  loadouts: Loadout[];
   initialTab?: "rosters" | "teams";
   /** A team was started: the sidebar should list its agents now. */
   onLaunched: () => void;
@@ -440,7 +440,7 @@ export function AgentLibrary({
           api={api}
           workspace={workspace}
           profile={profile}
-          profiles={profiles}
+          loadouts={loadouts}
           initialTab={initialTab}
           onLaunched={onLaunched}
         />

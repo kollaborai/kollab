@@ -103,6 +103,7 @@ import {
   DEFAULT_SLASH_COMMANDS,
   errorText,
   isAgentTooOld,
+  type Loadout,
   type ModelChoice,
   type Profile,
   type SlashCommand,
@@ -574,6 +575,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
   // kollabor.updates.restart_agents, as GET /agents last said it.
@@ -762,6 +764,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
     } catch {
       // Keep last known profiles if unavailable.
+    }
+    try {
+      const result = await api.listLoadouts();
+      setLoadouts((current) => reuseIfEqual(current, result.loadouts || []));
+    } catch {
+      // Keep last known loadouts if unavailable.
     }
   }, []);
 
@@ -1619,6 +1627,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
+          loadouts={loadouts}
           api={api}
           agents={agents}
           liveAgents={liveAgents}
@@ -1696,7 +1705,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           onOpenChange={setAgentsOpen}
           workspace={workspacePath.trim()}
           profile={selectedProfile}
-          profiles={profiles}
+          loadouts={loadouts}
           initialTab={agentLibraryInitialTab}
           onLaunched={() => {
             void loadSessions();
