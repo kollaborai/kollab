@@ -117,7 +117,7 @@ export function TeamLaunchSheet({
           <p role="alert" className="text-destructive text-xs">{teamLookupError}</p>
         ) : null}
       </DialogHeader>
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-4">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pb-4 sm:space-y-5">
         <div className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5">
           <Label htmlFor="team-launch-folder" className="text-muted-foreground text-xs font-normal">
             Folder
