@@ -1,7 +1,7 @@
 # Per-Agent MCP Servers and Plugins
 
-Issue: #2129
-Status: Implemented
+Issue: #2129  
+Status: Implemented  
 Owner: Web UI
 
 ## Problem

@@ -1,7 +1,7 @@
 # Web UI refresh leftovers
 
-Issue: #2140
-Status: Implemented
+Issue: #2140  
+Status: Implemented  
 Owner: Web UI
 
 ## Problem

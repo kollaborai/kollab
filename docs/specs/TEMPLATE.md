@@ -1,8 +1,8 @@
 # <Feature name>
 
-Issue: #<number>
-Status: Draft | Approved | Implemented
-Owner: <role or team>
+Issue: #<number>  
+Status: Draft | Approved | Implemented  
+Owner: <role or team>  
 Priority score: <from "Value and priority"> | Blocks go-live: yes / no
 
 Answer every section. Write "N/A: <why>" when a section does not apply; a blank
