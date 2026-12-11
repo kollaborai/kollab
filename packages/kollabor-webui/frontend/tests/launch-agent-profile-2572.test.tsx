@@ -50,3 +50,9 @@ test("session creation transmits the chosen Profile and folder", async () => {
     fetch.mockRestore();
   }
 });
+
+test("the Launch Agent footer sits on the same band as the team sheet footer", () => {
+  const team = readFileSync(new URL("../src/components/agents/TeamLaunchSheet.tsx", import.meta.url), "utf8");
+  assert.match(team, /bg-foreground\/\[0\.04\]/);
+  assert.match(sheet, /<DialogFooter className="[^"]*bg-foreground\/\[0\.04\]/);
+});
