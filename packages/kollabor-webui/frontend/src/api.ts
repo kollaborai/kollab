@@ -73,6 +73,8 @@ export type GemLook = {
   cut?: string;
   color?: number[];
   avatar?: AvatarSpec;
+  /** Per-character extension picks; null explicitly means no item in that slot. */
+  partsByCharacter?: Record<string, Record<string, string | null>>;
   /** Hair and fur styles (gem-face.ts HAIR_STYLES, FUR_STYLES) or "none", and their colors. */
   hair?: string;
   hairColor?: LookColor;
@@ -89,6 +91,8 @@ export type GemLook = {
 
 /** The Gem Studio's saved looks (engine: ~/.kollab/hub/appearance.json). */
 export type GemAppearance = {
+  /** Engine-issued optimistic concurrency token for editable appearance fields. */
+  revision?: string;
   /** "auto" follows the calendar (Halloween in October, Christmas in December). */
   season?: string;
   /** The random eyes and hat each pool gem got the first time it came alive in `home`; the engine rolls them. */
@@ -391,6 +395,7 @@ export type Jobs = Record<JobName, JobAssignment>;
 export type AvatarSpec =
   | { kind: "gem" }
   | { kind: "initials" }
+  | { kind: "mascot"; id: string }
   | { kind: "emoji"; value: string }
   /** `url` is a path the engine serves (it needs the bearer token) or an https address. */
   | { kind: "image"; url: string };
@@ -1091,6 +1096,24 @@ export class ApiError extends Error {
     this.status = status;
     this.body = body;
   }
+}
+
+/** The appearance route's stable stale-revision response. */
+export function isAppearanceConflictError(error: unknown): error is ApiError {
+  if (!(error instanceof ApiError) || error.status !== 409 || !error.body || typeof error.body !== "object") return false;
+  const body = error.body as { code?: unknown; detail?: unknown };
+  const detail = typeof body.detail === "string"
+    ? body.detail
+    : body.detail && typeof body.detail === "object"
+      ? (body.detail as { code?: unknown }).code
+      : undefined;
+  return body.code === "appearance_conflict" || detail === "appearance_conflict";
+}
+
+/** Build the only allowed mascot asset paths; manifests never supply a URL or filesystem path. */
+export function mascotAssetPath(id: string, revision: string, role: "model" | "poster"): string {
+  if (!id || !revision || (role !== "model" && role !== "poster")) throw new Error("Invalid mascot asset reference");
+  return `/agents/mascots/${encodeURIComponent(id)}/${encodeURIComponent(revision)}/${role}`;
 }
 
 /** The engine's 409 for an agent that cannot restart itself: it started before Restart Agent existed (#968). */
@@ -2029,6 +2052,14 @@ export class EngineApi {
 
   getGemAppearance() {
     return this.json<GemAppearance>("/agents/appearance");
+  }
+
+  getMascotCatalog<T>() {
+    return this.json<T>("/agents/mascots");
+  }
+
+  async getMascotAsset(id: string, revision: string, role: "model" | "poster") {
+    return (await this.request(mascotAssetPath(id, revision, role))).blob();
   }
 
   async getGemHeadshot(key: string) {

@@ -176,7 +176,9 @@ function StudioBody({
   const studio = useGemAppearance();
   // It opens as what the agent is then: one that exits while it is open leaves the pool.
   const [pinned] = useState(pooled);
-  const [draft, setDraft] = useState<GemAppearance>(() => studio?.appearance ?? {});
+  // What the editor opened on: a save that meets a newer copy merges only what changed since then.
+  const [base] = useState<GemAppearance>(() => studio?.appearance ?? {});
+  const [draft, setDraft] = useState<GemAppearance>(base);
   const [selected, setSelected] = useState(focus?.gem ?? "");
   const [activity, setActivity] = useState<Activity>("idle");
   const [saving, setSaving] = useState(false);
@@ -219,7 +221,7 @@ function StudioBody({
     setSaving(true);
     setError(null);
     try {
-      await studio.save(draft);
+      await studio.saveDraft(base, draft);
       onDone();
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : String(err) });
