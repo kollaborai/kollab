@@ -602,3 +602,76 @@ def test_catalog_revision_changes_when_only_diagnostics_change(mascot_root):
     before = mascot_catalog.build_catalog(mascot_root).revision
     (mascot_root / "parts" / "local.broken.json").write_text("{", encoding="utf-8")
     assert mascot_catalog.build_catalog(mascot_root).revision != before
+
+
+# Second clean-room round, on 3e1b9a03c: each test below failed before its fix.
+
+
+def _glb(document: dict, binary: bytes) -> bytes:
+    chunk = json.dumps(document, separators=(",", ":")).encode()
+    chunk += b" " * (-len(chunk) % 4)
+    binary += b"\x00" * (-len(binary) % 4)
+    total = 12 + 8 + len(chunk) + 8 + len(binary)
+    return (
+        struct.pack("<4sII", b"glTF", 2, total)
+        + struct.pack("<I4s", len(chunk), b"JSON")
+        + chunk
+        + struct.pack("<I4s", len(binary), b"BIN\x00")
+        + binary
+    )
+
+
+def test_lone_surrogate_in_a_manifest_is_a_diagnostic(mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    text = json.dumps({**_hat(), "id": "local.surrogate"}).replace('"Hamburger Hat"', '"\\ud800"')
+    (mascot_root / "parts" / "local.surrogate.json").write_text(text, encoding="utf-8")
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+    assert [item["id"] for item in snapshot.items] == ["local.hamburger-hat"]
+    assert {"file": "local.surrogate.json", "code": "invalid_json", "field": "manifest"} in snapshot.errors
+    json.dumps(snapshot.items, ensure_ascii=False).encode("utf-8")
+
+
+def test_folder_swapped_for_a_link_after_its_check_is_not_listed(mascot_root, tmp_path, monkeypatch):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private-name.json").write_text("{}", encoding="utf-8")
+    checked = mascot_catalog._safe_read_marker_dir
+
+    def check_then_swap(directory, root):
+        checked(directory, root)
+        if directory == mascot_root / "parts":
+            directory.rename(mascot_root / "parts-saved")
+            directory.symlink_to(outside, target_is_directory=True)
+
+    monkeypatch.setattr(mascot_catalog, "_safe_read_marker_dir", check_then_swap)
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+    assert all(error["file"] != "private-name.json" for error in snapshot.errors)
+    assert snapshot.items == ()
+
+
+def test_keyframe_times_are_read_from_the_data_not_the_declared_max():
+    lying = bytearray(_minimal_glb())
+    struct.pack_into("<f", lying, len(lying) - 16, 100.0)  # the one keyframe time; the accessor still says max 0
+    with pytest.raises(mascot_catalog.MascotValidationError, match="animation_too_long"):
+        mascot_catalog.validate_glb(bytes(lying))
+
+
+def test_triangle_budget_counts_every_node_that_draws_a_mesh():
+    vertices = 30_000  # 10,000 triangles, drawn by six nodes
+    binary = bytes(vertices * 12)
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(6))}],
+        "nodes": [{"name": f"copy{n}", "mesh": 0} for n in range(6)],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(binary)}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": vertices, "type": "VEC3"}],
+    }
+    with pytest.raises(mascot_catalog.MascotValidationError, match="too_many_triangles"):
+        mascot_catalog.validate_glb(_glb(document, binary))
+    document["nodes"] = document["nodes"][:5]
+    document["scenes"][0]["nodes"] = list(range(5))
+    mascot_catalog.validate_glb(_glb(document, binary))
