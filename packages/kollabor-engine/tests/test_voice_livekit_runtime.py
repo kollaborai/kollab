@@ -380,6 +380,8 @@ async def test_full_voice_turn(rig):
             :2
         ] == ["Sure thing, done.", "Sure thing, done. All good now."]
         assert [p["revision"] for p in partials] == sorted(p["revision"] for p in partials)
+        assert finals[0]["transcript_id"] == partials[-1]["transcript_id"]
+        assert finals[0]["revision"] > max(p["revision"] for p in partials)
         seqs = [e["sequence"] for e in events if e["event"] != "voice.state" or e["sequence"]]
         assert seqs == sorted(seqs)
         # past admission the worker reports states from LiveKit's own; the model's

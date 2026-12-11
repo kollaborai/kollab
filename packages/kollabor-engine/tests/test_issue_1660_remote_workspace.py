@@ -113,7 +113,7 @@ async def test_remote_workspace_refreshes_during_session_list_reconnect(monkeypa
     registry[session.session_id] = session
     monkeypatch.setattr(sessions_route.HubBridge, "discover_sessions", lambda self, use_cache=False: [])
 
-    async def no_network(_registry):
+    async def no_network(_registry, **_kwargs):
         return {"device": "", "remote": []}
 
     monkeypatch.setattr(sessions_route, "_network_snapshot", no_network)

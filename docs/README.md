@@ -10,10 +10,8 @@ status: active
 
 - [Getting Started](getting-started.md) - Installation, first run, quick start
 - [Configuration](configuration.md) - Config files, environment variables, settings
-- [Profiles](features/profiles.md) - LLM profile management and switching
-- [Loadouts](features/loadouts.md) - Named provider/model/parameter presets
+- [Providers and Profiles](features/providers.md) - Connections, model choices, and jobs
 - [Reasoning Effort](features/reasoning-effort.md) - Provider-aware effort levels and sampling rules
-- [Setup Wizard](features/setup-wizard.md) - Guided provider connection setup
 - [Providers](providers.md) - Anthropic, OpenAI, Gemini, Azure, OpenRouter, Ollama, custom
 - [Release Process](release-process.md) - Maintainer checklist for public releases
 

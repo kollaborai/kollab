@@ -52,7 +52,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 
 describe("Agent Settings Tools tab (#2112)", () => {
   it("lists Tools before Skills and hides it without an agent/workspace, falling back to Session", () => {
-    expect(AGENT_SETTINGS_TABS.map(({ id }) => id)).toEqual(["appearance", "session", "tools", "skills"]);
+    expect(AGENT_SETTINGS_TABS.map(({ id }) => id)).toEqual(["appearance", "session", "system-prompt", "agent-type", "tools", "skills", "mcp-servers", "plugins"]);
     const source = readFileSync(path.resolve(process.cwd(), "src/components/panels/PanelHost.tsx"), "utf8");
     expect(source).toMatch(/const hasToolTarget\s*=\s*!!session\.agent\s*&&\s*!!session\.workspace/);
     expect(source).toMatch(/area\.id\s*!==\s*"tools"\s*\|\|\s*hasToolTarget/);

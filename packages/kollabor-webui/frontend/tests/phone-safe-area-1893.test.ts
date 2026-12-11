@@ -16,7 +16,7 @@ test("the pages iOS draws under the status bar get the inset from the stylesheet
 
 test.each([
   ["the app shell", "src/App.tsx", /<SidebarProvider className=\{`safe-top /],
-  ["the chat pane's height", "src/App.tsx", /h-\[calc\(100svh-1rem-var\(--safe-top\)\)\]/],
+  ["the chat pane's height", "src/App.tsx", /h-\[calc\(var\(--visual-viewport-height,100svh\)-1rem-var\(--safe-top\)\)\]/],
   ["a right sheet", "src/components/ui/sheet.tsx", /side === "right" &&\s*"safe-top /],
   ["a left sheet", "src/components/ui/sheet.tsx", /side === "left" &&\s*"safe-top /],
   ["a centered dialog", "src/components/ui/dialog.tsx", /"fixed top-\[50%\][^"]* max-h-\[calc\(100dvh-2\*var\(--safe-top\)\)\] /],

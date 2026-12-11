@@ -135,7 +135,7 @@ function FooterButton({ card, className = "", off, ...props }: { card: MenuCard;
 
 // The open agent's row has no tile: its name turns green (ROW_NAME).
 const ROW_CLASS =
-  "group/row h-auto gap-2.5 overflow-visible rounded-lg px-2.5 py-2.5 transition-colors data-[active=true]:bg-transparent data-[active=true]:hover:bg-sidebar-accent";
+  "group/row h-auto pointer-coarse:min-h-11 gap-2.5 overflow-visible rounded-lg px-2.5 py-2.5 transition-colors data-[active=true]:bg-transparent data-[active=true]:hover:bg-sidebar-accent";
 const ROW_NAME = "min-w-0 truncate transition-colors group-data-[active=true]/row:text-highlight";
 const AVATAR_SIZE = 40;
 
@@ -668,7 +668,7 @@ export function AppSidebar({
                 onAgents();
               }}
               aria-label={MENU_CARDS.agents.title}
-              className="text-muted-foreground hover:text-foreground size-8 shrink-0"
+              className="text-muted-foreground hover:text-foreground size-8 shrink-0 pointer-coarse:size-11"
             >
               <PeopleFilled className="size-4" />
             </Button>

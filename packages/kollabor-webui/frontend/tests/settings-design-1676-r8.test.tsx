@@ -52,7 +52,7 @@ describe("settings design (#1676, round 8)", () => {
     );
     expect(infoGrid?.className).toContain("gap-x-3");
     expect(infoGrid?.className).toContain("rounded-xl");
-    expect(infoGrid?.className).toContain("bg-white/[0.035]");
+    expect(infoGrid?.className).toContain("bg-foreground/[0.035]");
   });
 
   it("renders picker rows inside one list surface with actions beside the name", () => {
@@ -66,7 +66,7 @@ describe("settings design (#1676, round 8)", () => {
 
     const list = rowName?.closest("li")?.parentElement;
     expect(list?.tagName).toBe("UL");
-    expect(list?.className).toContain("bg-white/[0.035]");
+    expect(list?.className).toContain("bg-foreground/[0.035]");
 
     let common = rowName?.parentElement ?? null;
     while (common && !common.contains(action)) common = common.parentElement;

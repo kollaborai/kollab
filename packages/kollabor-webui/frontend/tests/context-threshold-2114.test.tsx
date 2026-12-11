@@ -118,7 +118,7 @@ describe("context threshold control (#2114)", () => {
       "session",
     );
     expect(host.textContent).toContain("This Agent");
-    expect(host.textContent).toContain("Loadout");
+    expect(host.textContent).toContain("Profile");
     expect(host.textContent).toContain("Reset To Automatic");
   });
 
@@ -162,7 +162,7 @@ describe("context threshold control (#2114)", () => {
       ),
     );
     const loadout = [...host.querySelectorAll("button")].find(
-      (item) => item.textContent === "Loadout",
+      (item) => item.textContent === "Profile",
     );
     await act(async () => loadout?.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -191,7 +191,7 @@ describe("context threshold control (#2114)", () => {
       ),
     );
     await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
-    expect(host.textContent).toContain("Loadout threshold save failed");
+    expect(host.textContent).toContain("Profile threshold save failed");
     expect(slider?.getAttribute("aria-valuenow")).toBe("150000");
   });
 
@@ -200,7 +200,7 @@ describe("context threshold control (#2114)", () => {
     setContextThreshold.mockRejectedValueOnce(new Error("No active loadout"));
     await mount();
     const loadout = [...host.querySelectorAll("button")].find((item) =>
-      item.textContent?.includes("Loadout"),
+      item.textContent?.includes("Profile"),
     );
     await act(async () => {
       loadout?.click();
@@ -210,7 +210,7 @@ describe("context threshold control (#2114)", () => {
       item.textContent?.includes("This Agent"),
     );
     expect(thisAgent?.getAttribute("aria-pressed")).toBe("true");
-    expect(host.textContent).toContain("No active loadout");
+    expect(host.textContent).toContain("No active Profile");
   });
 
   it("runs overlapping saves in order and leaves the last response visible", async () => {

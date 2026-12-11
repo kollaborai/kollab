@@ -19,6 +19,8 @@ The mic in the message box starts voice in the browser, with the browser's
 microphone. The agent greets you, hears you through Parakeet, and speaks its
 answer sentence by sentence with the selected speech engine (Kokoro or VibeVoice)
 while the rest is still being written. Talk over it to stop it: the voice pauses as you start, and once your words come through its turn is cancelled and your words become the next turn. A cough or a short noise only pauses it; after 2 s it carries on.
+The assistant transcript updates while it speaks, then the final text replaces that
+partial line. Responses before and after tool calls remain separate transcript lines.
 The strip above the message box shows what voice is doing (Listening, Hearing,
 Thinking, Speaking, Interrupted), model downloads and how long each step took
 (Hear, Think, Speak, Total). Use **Mute microphone** to pause local microphone
