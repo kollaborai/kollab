@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-11
+
+### Added
+- The profile API now configures ACP harness commands and environment values while returning redacted arguments and environment names only (#2347).
+- Team launches now let people choose a Profile per member in the web UI or set repeatable terminal `--member-profile NAME=PROFILE` flags. Members without an override keep their saved Profile (#2339).
+- Settings now includes Providers and a Profiles table for managing Default, Voice, and Utility job assignments, with an Add Provider dialog and no separate Loadouts, Model, or Setup areas. (#2330)
+
+### Changed
+- The docs now have one Providers and Profiles page in place of the loadout, profile and setup pages (#2348).
+- The Networks Learn walkthrough and captions now reflect the current settings navigation (#2305)
+
+### Fixed
+- Long member names and roles wrap in the team launch reporting tree on narrow screens (#2581).
+- Reloading an empty config now clears previously loaded settings (#2570).
+- Project sweeps recheck workspace provenance before purging quarantined state (#2563).
+- The mobile store app now opens the chat after it connects, instead of showing that the phone app did not render (#2557).
+
+### Security
+- Saved harness commands and arguments stay private; edits preserve them unchanged or replace the complete command (#2347).
+
 ## [0.29.1] - 2026-12-10
 
 ### Fixed
