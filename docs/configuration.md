@@ -42,16 +42,19 @@ Profile names are case-insensitive but typically use uppercase for consistency.
 
 ### Managing Profiles Interactively
 
-Provider connections are created with `/setup`; day-to-day switching happens
-through `/llm` (model loadouts — see [features/loadouts.md](features/loadouts.md)):
+Manage provider connections with `/providers` or add one with `/setup`. Use
+`/profiles` to choose Profiles and set the Default, Voice, and Utility jobs; see
+[Providers and Profiles](features/providers.md):
 
 ```
-/llm                             # Browse and switch loadouts
-/llm <name>                      # Activate a loadout by name
-/llm new                         # Create a loadout (pre-filled form)
+/providers                       # Browse provider connections
+/profiles                        # Browse and choose Profiles
+/setup                           # Add a provider connection
 ```
 
-Profiles are stored in `config.json` under the `kollabor.llm.profiles` key.
+Provider connections are stored in `config.json` under
+`kollabor.llm.profiles`. Job selections are stored under
+`kollabor.llm.jobs`.
 
 ## Config File Locations
 
