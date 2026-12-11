@@ -50,7 +50,12 @@ class ConfigManager:
         Returns:
             Configuration version (defaults to 1 if not set)
         """
-        return int(self.config.get(VERSION_KEY, 1))
+        try:
+            return int(self.config.get(VERSION_KEY, 1))
+        except (TypeError, ValueError) as e:
+            raise ConfigurationVersionError(
+                "Configuration version must be an integer"
+            ) from e
 
     def set_config_version(self, version: int) -> None:
         """
@@ -144,7 +149,13 @@ class ConfigManager:
         logger.info("Loaded configuration from file")
 
         # Log configuration version
-        version = self.get_config_version()
+        try:
+            version = self.get_config_version()
+        except ConfigurationVersionError:
+            self.config = {}
+            self._loaded_config_snapshot = _UNREADABLE_CONFIG
+            logger.warning("Configuration file has an invalid version")
+            return {}
         logger.debug(f"Configuration version: {version}")
 
         return config  # type: ignore[no-any-return]
