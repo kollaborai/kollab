@@ -1,7 +1,9 @@
 """Explicit environment-backed API keys for profiles (#2393)."""
 
+import asyncio
 import json
 
+import kollabor_ai.api_communication_service as api_module
 from kollabor_ai.profile_manager import LLMProfile, ProfileManager
 
 
@@ -54,3 +56,37 @@ def test_pasting_a_new_key_clears_the_rejected_key_mark(tmp_path, monkeypatch):
     updated = manager._profiles["Work Claude"]
     assert updated.api_key_invalidated is False
     assert updated.get_api_key(migrate_plaintext=False) == "new-key"
+
+
+def test_chat_reports_missing_environment_key_setup_message(monkeypatch):
+    profile = LLMProfile(name="Work Claude", provider="anthropic", api_key="stored")
+    profile.api_key_env = "TEAM_KEY"
+    monkeypatch.delenv("TEAM_KEY", raising=False)
+
+    service = api_module.APICommunicationService.__new__(
+        api_module.APICommunicationService
+    )
+    service._profile = profile
+    service._provider = None
+    service._provider_error = None
+
+    monkeypatch.setattr(
+        api_module,
+        "create_config_from_profile",
+        lambda _: {"api_key": profile.get_api_key()},
+    )
+
+    class MissingKeyRegistry:
+        @staticmethod
+        async def get_provider(config):
+            assert config["api_key"] == ""
+            raise ValueError("API key is required")
+
+    monkeypatch.setattr(api_module, "ProviderRegistry", MissingKeyRegistry)
+
+    asyncio.run(service._initialize_provider())
+
+    assert service.get_provider_error() == (
+        "TEAM_KEY is not set on this computer. Set it and restart Kollab, "
+        "or paste the key instead."
+    )
