@@ -2133,13 +2133,12 @@ const UserTextBody: FC<{ text?: string }> = ({ text }) => {
   return (
     <>
       {segments.map((segment, index) => {
-        // A live row shows its pictures as image parts, so its token
-        // segments render as nothing instead of duplicating the attached
-        // picture next to them (#1140 review). Typed [[imageN]] escapes
-        // keep their literal text. The check runs before resolving: a live
-        // row carries no media list, so resolving would misclassify.
-        if (imageParts > 0 && segment.kind === "token") return null;
         const resolved = resolveMediaSegment(segment, media);
+        // Image parts already display successful slots. Keep a failed or
+        // missing slot literal when the engine supplies its dense media list;
+        // older live rows without that metadata still suppress token text.
+        if (imageParts > 0 && segment.kind === "token" &&
+            (!media?.length || resolved.kind === "thumb")) return null;
         if (resolved.kind === "text") {
           return (
             <span key={index} className="whitespace-pre-wrap">

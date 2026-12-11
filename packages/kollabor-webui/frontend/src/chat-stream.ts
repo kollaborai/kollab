@@ -105,6 +105,7 @@ export type ChatRow = {
   turn_id: string | null;
   status: string;
   parts: ChatPart[];
+  media?: Array<{ ref: string; mime: string; failed?: boolean }>;
   created_at: string;
   chat_stream_parts_preview?: ChatStreamPartsPreviewMarker;
 };
@@ -243,6 +244,9 @@ const isPart = (value: unknown): boolean => {
   }
 };
 
+const isMediaSlot = (value: unknown): boolean =>
+  isRecord(value) && isStr(value.ref) && isStr(value.mime) && optional(value, "failed", isBool);
+
 // Validate the engine-materialized ChatRow shape: Python `_row_problems` rules
 // plus the engine-added `session_id` on each preview marker.
 const isRow = (value: unknown): boolean =>
@@ -250,6 +254,7 @@ const isRow = (value: unknown): boolean =>
   ROLES.has(value.role as string) && (value.turn_id === null || isId(value.turn_id)) &&
   typeof value.status === "string" && Array.isArray(value.parts) && value.parts.every(isPart) &&
   typeof value.created_at === "string" &&
+  optional(value, "media", (slots) => Array.isArray(slots) && slots.every(isMediaSlot)) &&
   optional(value, "chat_stream_parts_preview", (preview) =>
     isChatStreamPartsPreviewMarker(preview) && preview.row_id === value.id) &&
   value.parts.every((part) => isRecord(part) &&
