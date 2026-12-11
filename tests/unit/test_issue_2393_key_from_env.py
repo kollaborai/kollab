@@ -38,3 +38,19 @@ def test_saving_api_key_env_profile_persists_name_and_no_key(tmp_path, monkeypat
     saved = config["kollabor"]["llm"]["profiles"]["Work Claude"]
     assert saved["api_key_env"] == "CLAUDE_SECRET"
     assert "api_key" not in saved
+
+
+def test_pasting_a_new_key_clears_the_rejected_key_mark(tmp_path, monkeypatch):
+    """A key update alone still clears api_key_invalidated, as before #2393."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("KOLLAB_NO_KEYRING", "1")
+    manager = ProfileManager()
+    profile = LLMProfile(name="Work Claude", provider="anthropic", model="claude", api_key="old")
+    profile.api_key_invalidated = True
+    manager._profiles["Work Claude"] = profile
+
+    assert manager.update_profile("Work Claude", api_key="new-key")
+
+    updated = manager._profiles["Work Claude"]
+    assert updated.api_key_invalidated is False
+    assert updated.get_api_key(migrate_plaintext=False) == "new-key"
