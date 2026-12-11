@@ -260,7 +260,7 @@ export function TeamLaunchSheet({
                       </span>
                     </span>
                   </div>
-                  <span className="order-3 text-muted-foreground truncate text-xs sm:order-2">
+                  <span className="order-1 text-muted-foreground truncate text-xs sm:order-2">
                     {bundleName(member.agent || member.persona.agent)}
                   </span>
                   <span className="order-2 text-muted-foreground text-xs sm:hidden">Profile</span>
