@@ -140,7 +140,14 @@ async function main() {
       assert.equal(await locator.evaluate((node) => node.scrollWidth <= node.clientWidth), true, `full ${label} must be visible without clipping`);
       assert.equal(await locator.evaluate((node) => getComputedStyle(node).textOverflow), "clip", `full ${label} must not be ellipsized`);
     }
-    await role.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    const roleBottom = await role.evaluate((node) => node.getBoundingClientRect().bottom);
+    const footerTop = await page
+      .getByRole("button", { name: "Launch Team", exact: true })
+      .evaluate((button) => button.parentElement.getBoundingClientRect().top);
+    assert.ok(
+      roleBottom <= footerTop,
+      `complete reporting-tree role must remain above the launch footer (${roleBottom} > ${footerTop})`,
+    );
     await page.evaluate(() => {
       document.documentElement.classList.remove("dark");
       document.body.classList.remove("dark");
