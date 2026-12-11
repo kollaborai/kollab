@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -174,6 +175,7 @@ class CreateProfileRequest(BaseModel):
         description="Copy an eligible stored profile; hidden fields are copied server-side.",
     )
     api_key: str = Field(default="", description="API key (optional, can use env vars)")
+    api_key_env: str = ""
     command: Optional[list[str]] = Field(
         default=None, description="ACP executable and arguments"
     )
@@ -218,6 +220,7 @@ class UpdateProfileRequest(BaseModel):
     provider: Optional[str] = Field(default=None, min_length=1)
     model: Optional[str] = None
     api_key: Optional[str] = None
+    api_key_env: Optional[str] = None
     command: Optional[list[str]] = None
     env: Optional[Dict[str, str]] = None
     env_remove: Optional[list[str]] = None
@@ -239,6 +242,11 @@ def _get_profile_manager() -> ProfileManager:
     ProfileManager reads from ~/.kollab/config.json by default.
     """
     return ProfileManager()
+
+
+def _validate_api_key_env(value: Optional[str]) -> None:
+    if value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+        raise HTTPException(status_code=400, detail="api_key_env must be a valid environment variable name")
 
 
 def _folder_profile_manager(raw_workspace: str) -> ProfileManager:
@@ -541,6 +549,17 @@ async def check_provider(body: CreateProfileRequest):
     """Check an unsaved provider and return model ids when available."""
     provider = (body.provider or "").strip().lower()
     api_key = body.api_key
+    if body.api_key_env:
+        api_key = os.environ.get(body.api_key_env, "").strip()
+        if not api_key:
+            return {
+                "success": False,
+                "error": "missing_api_key_env",
+                "message": (
+                    f"{body.api_key_env} is not set on this computer. Set it and restart Kollab, "
+                    "or paste the key instead."
+                ),
+            }
     saved_profile = (
         _get_profile_manager().get_profile(body.profile_name)
         if body.profile_name else None
@@ -843,6 +862,7 @@ async def get_profile(name: str):
 async def create_profile(body: CreateProfileRequest):
     """Create a new profile or copy every stored setting from another profile."""
     pm = _get_profile_manager()
+    _validate_api_key_env(body.api_key_env)
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Profile name cannot be blank")
@@ -908,6 +928,7 @@ async def create_profile(body: CreateProfileRequest):
             command=tuple(body.command or ()) if is_acp else (),
             env=dict(body.env) if is_acp else {},
             api_key=body.api_key,
+            api_key_env=body.api_key_env,
             base_url=body.base_url,
             temperature=body.temperature,
             max_tokens=body.max_tokens,
@@ -947,6 +968,7 @@ async def create_profile(body: CreateProfileRequest):
 async def update_profile(name: str, body: UpdateProfileRequest):
     """Update an existing profile. Can also rename via new_name field."""
     pm = _get_profile_manager()
+    _validate_api_key_env(body.api_key_env)
 
     # Get existing profile
     profile = pm.get_profile(name)
@@ -992,6 +1014,8 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         kwargs["model"] = body.model
     if body.api_key is not None:
         kwargs["api_key"] = body.api_key
+    if body.api_key_env is not None:
+        kwargs["api_key_env"] = body.api_key_env
     if body.command is not None:
         kwargs["command"] = _restore_masked_acp_arguments(
             body.command, profile.command
