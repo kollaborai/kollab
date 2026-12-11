@@ -149,8 +149,21 @@ export default defineConfig(({ mode }) => {
     ...mainConfig,
     plugins: phone.plugins,
     publicDir: false,
+    ...(mode === "phone-app"
+      ? {
+          resolve: {
+            ...mainConfig.resolve,
+            alias: {
+              "@/components/gems/GemAvatar": path.resolve(frontendDir, "src/components/gems/LazyGemAvatar.tsx"),
+              ...(mainConfig.resolve?.alias as Record<string, string>),
+              "livekit-client": path.resolve(frontendDir, "src/phonelink/livekit-phone-stub.ts"),
+            },
+          },
+        }
+      : {}),
     define: {
       __APP_VERSION__: __APP_VERSION__,
+      __KOLLAB_STORE_BUILD__: JSON.stringify(process.env.KOLLAB_STORE_BUILD === "1"),
       ...(mode === "phone-app"
         ? {
             __KOLLAB_BUILD_BRANCH__: JSON.stringify(BUILD_IDENTITY.branch),
@@ -164,8 +177,18 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       assetsInlineLimit: 100_000_000,
       cssCodeSplit: false,
-      lib: { entry: path.resolve(frontendDir, phone.entry), name: phone.name, formats: ["iife"], fileName: () => "out.js" },
-      rollupOptions: { output: { inlineDynamicImports: true } },
+      modulePreload: mode !== "phone-app",
+      lib: {
+        entry: path.resolve(frontendDir, phone.entry),
+        name: phone.name,
+        formats: [mode === "phone-app" ? "es" : "iife"],
+        fileName: mode === "phone-app" ? "phone-app.js" : () => "out.js",
+      },
+      rollupOptions: {
+        output: mode === "phone-app"
+          ? { codeSplitting: true, entryFileNames: "phone-app.js", chunkFileNames: "[name]-[hash].js", assetFileNames: "[name]-[hash][extname]" }
+          : { inlineDynamicImports: true },
+      },
     },
   };
 });
@@ -175,6 +198,7 @@ const mainConfig = defineConfig({
   base: "./",
   define: {
     __APP_VERSION__: __APP_VERSION__,
+    __KOLLAB_STORE_BUILD__: JSON.stringify(process.env.KOLLAB_STORE_BUILD === "1"),
     __KOLLAB_BUILD_BRANCH__: JSON.stringify(BUILD_IDENTITY.branch),
     __KOLLAB_BUILD_SHA__: JSON.stringify(BUILD_IDENTITY.sha),
   },

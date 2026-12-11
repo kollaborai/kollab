@@ -26,6 +26,7 @@ def test_kill_unix_process_group_uses_session_leader_pid_after_exit():
     killpg.assert_any_call(process.pid, 15)
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 @pytest.mark.skipif(os.name == "nt", reason="Unix process groups are required")
 def test_timeout_kills_background_child_that_ignores_sigterm(tmp_path: Path):
     pidfile = tmp_path / "child.pid"

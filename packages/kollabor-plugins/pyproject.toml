@@ -4,13 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kollabor-plugins"
-version = "0.26.3"
+version = "0.29.1"
 description = "Plugin infrastructure for Kollabor"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "Apache-2.0"
 dependencies = [
-    "kollabor-events>=0.26.3",
+    "kollabor-events>=0.29.1",
+    "tinycss2>=1.4,<2",
 ]
 
 [tool.hatch.build.targets.wheel]

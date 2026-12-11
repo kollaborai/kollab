@@ -33,10 +33,13 @@ import json
 import logging
 import math
 import os
+import random
 import re
 import signal
 import subprocess
 import time
+from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -86,6 +89,7 @@ SPAWN_TIMEOUT_SECONDS = 45.0
 # An agent on another device answers over the relay, where its replies wait
 # behind the attach stream's frame budget: give its state calls longer (#880).
 REMOTE_STATE_TIMEOUT_SECONDS = 60.0
+
 
 # Events the daemon publishes for terminal windows only. Most are rendered ANSI
 # rather than structured data: web clients cannot use them, and forwarding them
@@ -283,9 +287,16 @@ class DaemonHandle:
         self._writer: Optional[asyncio.StreamWriter] = None
         self._read_task: Optional[asyncio.Task] = None
         self._subscribers: Set[asyncio.Queue] = set()
+        self._terminal_subscribers: Dict[str, Set[asyncio.Queue]] = {}
+        self._terminal_history: Dict[str, deque[Dict[str, Any]]] = {}
+        self._terminal_history_overflow: Set[str] = set()
 
         self._subscriber_contexts: Dict[asyncio.Queue, SessionReadContext] = {}
         self._closed = False
+        self._transport_closed = False
+        self._connecting = False
+        self._connected_at: Optional[float] = None
+        self._consecutive_short_sessions = 0
         self.startup_error: str = ""
         # The daemon replays its recent events on every attach. After a reattach
         # the ones already passed on are dropped by their seq, or the last turn's
@@ -314,62 +325,88 @@ class DaemonHandle:
         from kollabor.state import RemoteStateService
         from kollabor_rpc import RpcClient, open_unix_connection_with_large_buffer
 
-        self.socket_path = socket_path
-        if os.name == "nt":
-            # An endpoint file naming a loopback port; local_ipc checks it is ours
-            # and runs the handshake (#268).
-            from kollabor_config import local_ipc
-            from kollabor_rpc.transport import LARGE_BUFFER_LIMIT
+        if self._closed:
+            raise RuntimeError("cannot attach a closed daemon handle")
+        if self._connecting or (
+            self._read_task is not None
+            and not self._read_task.done()
+            and self._read_task is not asyncio.current_task()
+        ):
+            raise RuntimeError("daemon handle already has an active attach")
 
-            try:
-                self._reader, self._writer = await local_ipc.connect(
-                    socket_path, limit=LARGE_BUFFER_LIMIT
+        # An attempt owns its socket until the entire transport is ready. Close
+        # and failed/reentrant attaches must never replace that attempt's writer.
+        self._connecting = True
+        writer = None
+        rpc = None
+        try:
+            if os.name == "nt":
+                # An endpoint file naming a loopback port; local_ipc checks it is ours
+                # and runs the handshake (#268).
+                from kollabor_config import local_ipc
+                from kollabor_rpc.transport import LARGE_BUFFER_LIMIT
+
+                try:
+                    reader, writer = await local_ipc.connect(
+                        socket_path, limit=LARGE_BUFFER_LIMIT
+                    )
+                except (ConnectionError, TimeoutError, PermissionError) as exc:
+                    # The spawn loop retries while the endpoint is starting.
+                    raise ConnectionRefusedError(str(exc)) from exc
+            else:
+                reader, writer = await open_unix_connection_with_large_buffer(
+                    socket_path
                 )
-            except (ConnectionError, TimeoutError, PermissionError) as exc:
-                # Not listening yet, reset mid-handshake, or the endpoint file being
-                # replaced: the spawn loop retries ConnectionRefusedError until its
-                # deadline.
-                raise ConnectionRefusedError(str(exc)) from exc
-        else:
-            self._reader, self._writer = await open_unix_connection_with_large_buffer(
-                socket_path
-            )
 
-        request = (
-            json.dumps(
-                {
-                    "action": "attach",
-                    "mode": "interactive",
-                    # The daemon keys subscribers by this id: two engines
-                    # attached to one agent must not replace each other.
-                    "client_id": f"engine-{os.getpid()}-{self.session_id}",
-                }
+            request = (
+                json.dumps(
+                    {
+                        "action": "attach",
+                        "mode": "interactive",
+                        # The daemon keys subscribers by this id: two engines
+                        # attached to one agent must not replace each other.
+                        "client_id": f"engine-{os.getpid()}-{self.session_id}",
+                    }
+                )
+                + "\n"
             )
-            + "\n"
-        )
-        self._writer.write(request.encode())
-        await self._writer.drain()
+            writer.write(request.encode())
+            await writer.drain()
 
-        ack_line = await asyncio.wait_for(self._reader.readline(), timeout=10.0)
-        if not ack_line:
-            raise RuntimeError(f"daemon {self.identity} closed during attach")
-        ack = json.loads(ack_line.decode().strip())
-        if ack.get("type") != "attach_ack":
-            raise RuntimeError(
-                f"daemon {self.identity} refused attach: {ack.get('msg', ack)}"
+            ack_line = await asyncio.wait_for(reader.readline(), timeout=10.0)
+            if not ack_line:
+                raise RuntimeError(f"daemon {self.identity} closed during attach")
+            ack = json.loads(ack_line.decode().strip())
+            if ack.get("type") != "attach_ack":
+                raise RuntimeError(
+                    f"daemon {self.identity} refused attach: {ack.get('msg', ack)}"
+                )
+            rpc = RpcClient(writer)
+            state = RemoteStateService(rpc_client=rpc, timeout=self.state_timeout)
+            if self._closed:
+                raise RuntimeError("daemon handle closed during attach")
+
+            image = ack.get("agent_id")
+            if image != self._daemon_image:
+                self._last_seq = None  # a new daemon image starts its seq over
+                self._daemon_image = image
+
+            # No await between the closed check and transferring ownership to
+            # the reader task. It owns cleanup on every terminal exit below.
+            self.socket_path = socket_path
+            self._reader, self._writer = reader, writer
+            self.rpc, self.state = rpc, state
+            self._connected_at = time.monotonic()
+            self._read_task = asyncio.create_task(
+                self._read_loop(), name=f"daemon-read-{self.session_id}"
             )
-        image = ack.get("agent_id")
-        if image != self._daemon_image:
-            self._last_seq = None  # another image of this daemon: its seq starts over
-            self._daemon_image = image
-
-        # RPC replies and display events share this one connection, so the read
-        # loop below is the only thing allowed to consume the reader.
-        self.rpc = RpcClient(self._writer)
-        self.state = RemoteStateService(rpc_client=self.rpc, timeout=self.state_timeout)
-        self._read_task = asyncio.create_task(
-            self._read_loop(), name=f"daemon-read-{self.session_id}"
-        )
+            writer = None
+        finally:
+            self._connecting = False
+            if writer is not None:
+                if rpc is not None:
+                    rpc.close()
+                await self._close_writer(writer)
         logger.info(
             "engine session %s attached to daemon %s (pid %s)",
             self.session_id,
@@ -379,6 +416,25 @@ class DaemonHandle:
 
     async def _read_loop(self) -> None:
         """Split the socket into RPC replies and display events."""
+        reattached = False
+        try:
+            reattached = await self._pump_events()
+        finally:
+            if not reattached:
+                self._closed = True
+                if self.rpc is not None:
+                    self.rpc.close()
+                try:
+                    await self._close_writer()
+                finally:
+                    self._transport_closed = True
+                    self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+                    self._fan_out_terminal_all(
+                        {"type": "daemon_closed", "session_id": self.session_id}
+                    )
+
+    async def _pump_events(self) -> bool:
+        """Return True only after ownership transfers to a new reader task."""
         assert self._reader is not None
         try:
             while True:
@@ -403,25 +459,34 @@ class DaemonHandle:
 
                 if message.get("type") in _TERMINAL_ONLY_EVENT_TYPES:
                     continue
+                if message.get("type") in {"terminal_output", "terminal_exit"}:
+                    link = message.get("link")
+                    if isinstance(link, str):
+                        self._fan_out_terminal(link, message)
+                    continue
 
                 if message.get("type") == "error" and message.get("phase") == "startup":
                     self.startup_error = str(message.get("message") or "ACP startup failed")
                 self._fan_out(_normalize_event(message))
         except asyncio.CancelledError:
-            self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
             raise
         except Exception as e:  # any read failure takes the reattach path below
             logger.info("daemon %s stream closed: %s", self.identity, e)
         else:
             logger.info("daemon %s closed the stream", self.identity)
+        if self._connected_at is not None:
+            if time.monotonic() - self._connected_at >= 5.0:
+                self._consecutive_short_sessions = 0
+            else:
+                self._consecutive_short_sessions += 1
+            self._connected_at = None
         # A live local daemon that dropped us (its hub socket was re-created) takes
         # us back on the same path; without this every later call is a
         # BrokenPipeError until the engine restarts.
-        if not self._closed and self.socket_path and self.pid and self.alive:
+        if not self._closed and self.socket_path and self.pid and await self._is_alive():
             if await self._reattach():
-                return
-        # Wake every SSE consumer so requests don't hang on a dead daemon.
-        self._fan_out({"type": "daemon_closed", "session_id": self.session_id})
+                return True
+        return False
 
     async def _read_line(self) -> bytes:
         """The next line from the daemon; ``b""`` once the stream ends.
@@ -514,23 +579,27 @@ class DaemonHandle:
         """Attach again to the same socket. True once a new read loop runs.
 
         A daemon that stays alive is retried for as long as it lives: ``attempts``
-        quick tries, then one every ``slow_delay`` seconds. Giving up while it
+        tries before a warning, with a delay capped at ``slow_delay``. Giving up while it
         lived left a handle whose every call failed "client closed" until the
         engine restarted (#541). False only once the handle closes or the
         daemon dies.
         """
         if self.rpc is not None:
             self.rpc.close()  # pending calls fail now instead of hanging
-        if self._writer is not None:
-            try:
-                self._writer.close()
-            except Exception:
-                pass
+        await self._close_writer()
         tries = 0
+        wait = min(delay, slow_delay)
+        # Cap before exponentiation: a daemon may drop connections indefinitely.
+        # Stop doubling as soon as the cap is reached, regardless of the count.
+        remaining = self._consecutive_short_sessions
+        while remaining > 0 and wait < slow_delay:
+            wait = min(wait * 2, slow_delay)
+            remaining -= 1
         while True:
-            await asyncio.sleep(delay if tries < attempts else slow_delay)
-            tries += 1
-            if self._closed or not self.alive:
+            await asyncio.sleep(random.uniform(wait * 0.8, min(wait * 1.2, slow_delay)))
+            tries = min(tries + 1, attempts + 1)
+            wait = min(wait * 2, slow_delay)
+            if self._closed or not await self._is_alive():
                 return False
             try:
                 await self.connect(self.socket_path)
@@ -549,6 +618,23 @@ class DaemonHandle:
                 continue
             logger.info("engine session %s reattached to daemon %s", self.session_id, self.identity)
             return True
+
+    async def _close_writer(self, writer: Optional[asyncio.StreamWriter] = None) -> None:
+        """Close the current socket and wait for its transport to release."""
+        if writer is None:
+            writer = self._writer
+        if writer is None:
+            return
+        try:
+            writer.close()
+        except Exception:
+            return
+        wait_closed = getattr(writer, "wait_closed", None)
+        if wait_closed is not None:
+            try:
+                await wait_closed()
+            except (ConnectionError, OSError, RuntimeError):
+                pass
 
     def _fan_out(self, event: Dict[str, Any]) -> None:
         event.setdefault("session_id", self.session_id)
@@ -589,6 +675,109 @@ class DaemonHandle:
         if context is not None:
             self._subscriber_contexts[queue] = context
         return queue
+
+    def subscribe_terminal(self, link: str, after_seq: int | None = None) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=1001)
+        self._terminal_subscribers.setdefault(link, set()).add(queue)
+        history = getattr(self, "_terminal_history", {}).get(link, ())
+        overflowed = link in getattr(self, "_terminal_history_overflow", set())
+        first_seq: int | None = None
+        for event in history:
+            if event.get("type") == "terminal_output":
+                for message in event.get("messages", ()):
+                    if message.get("type") == "gap":
+                        first_seq = message.get("nextSeq")
+                        break
+                    if message.get("type") == "output":
+                        first_seq = message.get("seq")
+                        break
+                if first_seq is not None:
+                    break
+            elif event.get("type") == "terminal_exit" and type(event.get("ack")) is int:
+                first_seq = event["ack"]
+                break
+        if (
+            overflowed
+            and type(first_seq) is int
+            and (after_seq is None or after_seq < first_seq)
+            and not any(
+                message.get("type") == "gap"
+                for event in history
+                if event.get("type") == "terminal_output"
+                for message in event.get("messages", ())
+            )
+        ):
+            queue.put_nowait({
+                "type": "terminal_output",
+                "link": link,
+                "ack": first_seq,
+                "messages": [{"type": "gap", "nextSeq": first_seq}],
+            })
+        for event in history:
+            ack = event.get("ack")
+            if (
+                after_seq is None
+                or event.get("type") == "terminal_exit"
+                or not isinstance(ack, int)
+                or ack > after_seq
+            ):
+                queue.put_nowait(event)
+        return queue
+
+    def unsubscribe_terminal(self, link: str, queue: asyncio.Queue) -> None:
+        subscribers = self._terminal_subscribers.get(link)
+        if subscribers is None:
+            return
+        subscribers.discard(queue)
+        if not subscribers:
+            self._terminal_subscribers.pop(link, None)
+
+    def _fan_out_terminal(self, link: str, event: Dict[str, Any]) -> None:
+        history = getattr(self, "_terminal_history", None)
+        if history is None:
+            history = self._terminal_history = {}
+        frames = history.setdefault(link, deque(maxlen=1000))
+        if len(frames) == frames.maxlen:
+            overflowed = getattr(self, "_terminal_history_overflow", None)
+            if overflowed is None:
+                overflowed = self._terminal_history_overflow = set()
+            overflowed.add(link)
+        frames.append(event)
+        for queue in tuple(self._terminal_subscribers.get(link, ())):
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                while not queue.empty():
+                    queue.get_nowait()
+                if event.get("type") in {"terminal_output", "terminal_exit"}:
+                    next_seq = None
+                    for message in event.get("messages", ()):
+                        if message.get("type") == "gap" and type(message.get("nextSeq")) is int:
+                            next_seq = message["nextSeq"]
+                            break
+                        if message.get("type") == "output" and type(message.get("seq")) is int:
+                            next_seq = message["seq"]
+                            break
+                    if next_seq is None and type(event.get("ack")) is int:
+                        next_seq = event["ack"]
+                    if next_seq is not None:
+                        queue.put_nowait({
+                            "type": "terminal_output",
+                            "link": link,
+                            "ack": next_seq,
+                            "messages": [{"type": "gap", "nextSeq": next_seq}],
+                        })
+                queue.put_nowait(event)
+                logger.warning("terminal event queue overflow for slow subscriber on session %s", self.session_id)
+
+    def discard_terminal_history(self, link: str) -> None:
+        getattr(self, "_terminal_history", {}).pop(link, None)
+        getattr(self, "_terminal_history_overflow", set()).discard(link)
+
+    def _fan_out_terminal_all(self, event: Dict[str, Any]) -> None:
+        links = set(self._terminal_subscribers) | set(getattr(self, "_terminal_history", {}))
+        for link in links:
+            self._fan_out_terminal(link, event)
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._subscribers.discard(queue)
@@ -640,6 +829,16 @@ class DaemonHandle:
             return True
         return True
 
+    async def _is_alive(self) -> bool:
+        """Check process liveness without blocking the engine event loop."""
+        if not self.pid or (self.process_started_at is None and os.name != "nt"):
+            # With no PID this is a local transport-state check. On POSIX, the
+            # remaining fallback is the non-waiting os.kill(pid, 0) probe. Keep
+            # those cheap checks inline; dispatching them through the executor
+            # delays reconnects after short daemon sessions.
+            return self.alive
+        return await asyncio.to_thread(lambda: self.alive)
+
     async def close(self, timeout: float = 10.0, *, stop_process: bool = True) -> None:
         """Close this transport, optionally stop the owned daemon process.
 
@@ -648,43 +847,38 @@ class DaemonHandle:
         """
         process_handle: Optional[psutil.Process] = None
 
-        if self._closed:
-            return
-        self._closed = True
-
-        if self._read_task is not None:
-            self._read_task.cancel()
+        if not self._transport_closed:
+            self._closed = True
             try:
-                await self._read_task
-            except (asyncio.CancelledError, Exception):
-                pass
-
-        if self.rpc is not None:
-            self.rpc.close()
-
-        if self._writer is not None:
-            try:
-                self._writer.write((json.dumps({"type": "detach"}) + "\n").encode())
-                await self._writer.drain()
+                # Preserve the detach protocol before the reader's finalizer
+                # closes the socket. Failure still cancels and releases below.
+                if self._writer is not None:
+                    self._writer.write((json.dumps({"type": "detach"}) + "\n").encode())
+                    await self._writer.drain()
             except (ConnectionError, OSError):
                 pass
-            try:
-                self._writer.close()
-            except Exception:
-                pass
-            else:
-                # StreamWriter.close() only schedules transport shutdown. Await
-                # wait_closed() so the socket transport is fully released before
-                # the handle returns; otherwise asyncio debug mode reports
-                # unclosed transports (and close races with a subsequent spawn).
-                wait_closed = getattr(self._writer, "wait_closed", None)
-                if wait_closed is not None:
-                    try:
-                        await wait_closed()
-                    except (ConnectionError, OSError, RuntimeError):
-                        # The peer/event loop may already have gone away. The
-                        # daemon is still stopped below, so this is best effort.
-                        pass
+            finally:
+                try:
+                    if self._read_task is not None:
+                        self._read_task.cancel()
+                        try:
+                            await self._read_task
+                        except asyncio.CancelledError:
+                            # Consume the reader's cancellation, never the caller's.
+                            if asyncio.current_task().cancelling():
+                                raise
+                        except Exception:
+                            logger.debug("daemon reader failed during close", exc_info=True)
+                finally:
+                    # A reader cancelled before it started cannot run its own
+                    # finalizer, so close owns that case as well as unattached handles.
+                    if not self._transport_closed:
+                        if self.rpc is not None:
+                            self.rpc.close()
+                        try:
+                            await self._close_writer()
+                        finally:
+                            self._transport_closed = True
 
         if not stop_process or not self.owned:
             logger.info("detached from %s (session %s)", self.identity, self.session_id)
@@ -697,19 +891,24 @@ class DaemonHandle:
             try:
                 from .hub_bridge import HubBridge
 
-                agent = HubBridge().get_agent_by_identity(
-                    self.identity, use_cache=False, project=self.project
+                agent = await asyncio.to_thread(
+                    HubBridge().get_agent_by_identity,
+                    self.identity,
+                    use_cache=False,
+                    project=self.project,
                 )
                 if agent:
                     self.pid = int(agent.get("pid") or 0)
-                    self.process_started_at = _pid_start_time(self.pid)
+                    self.process_started_at = await asyncio.to_thread(
+                        _pid_start_time, self.pid
+                    )
             except Exception as e:
                 logger.debug("pid lookup during close failed: %s", e)
 
         # Never signal a recycled PID. Spawn and manifest-reown paths capture
         # creation time; an owned handle without that identity cannot safely kill.
-        if self.owned and self.pid and not _pid_matches_start_time(
-            self.pid, self.process_started_at
+        if self.owned and self.pid and not await asyncio.to_thread(
+            _pid_matches_start_time, self.pid, self.process_started_at
         ):
             logger.warning(
                 "not stopping daemon %s: pid %s no longer matches its recorded start time",
@@ -721,13 +920,13 @@ class DaemonHandle:
             try:
                 # psutil's Process handle also checks create time when sending a
                 # signal, closing the gap between validation and os.kill(pid).
-                process_handle = psutil.Process(self.pid)
+                process_handle = await asyncio.to_thread(psutil.Process, self.pid)
             except psutil.Error:
                 return
 
 
         # The launcher is long gone; signal the detached daemon by pid.
-        if self.pid and self.alive:
+        if self.pid and await self._is_alive():
             if process_handle is None:
                 return
             if os.name == "nt":
@@ -737,7 +936,7 @@ class DaemonHandle:
                 )
                 return
             try:
-                process_handle.send_signal(signal.SIGTERM)
+                await asyncio.to_thread(process_handle.send_signal, signal.SIGTERM)
             except psutil.NoSuchProcess:
                 return
             except psutil.Error as exc:
@@ -747,7 +946,7 @@ class DaemonHandle:
 
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
-                if not self.alive:
+                if not await self._is_alive():
                     break
                 await asyncio.sleep(0.1)
             else:
@@ -757,7 +956,7 @@ class DaemonHandle:
                     self.pid,
                 )
                 try:
-                    process_handle.send_signal(signal.SIGKILL)
+                    await asyncio.to_thread(process_handle.send_signal, signal.SIGKILL)
                 except psutil.NoSuchProcess:
                     pass
                 except psutil.Error as exc:
@@ -765,9 +964,9 @@ class DaemonHandle:
                         f"could not kill daemon {self.identity} (pid {self.pid}): {exc}"
                     ) from exc
                 kill_deadline = time.monotonic() + 2.0
-                while time.monotonic() < kill_deadline and self.alive:
+                while time.monotonic() < kill_deadline and await self._is_alive():
                     await asyncio.sleep(0.05)
-                if self.alive:
+                if await self._is_alive():
                     raise RuntimeError(
                         f"daemon {self.identity} (pid {self.pid}) remained alive after SIGKILL"
                     )
@@ -783,7 +982,9 @@ class DaemonHandle:
         and its children, such as stdio MCP servers, would outlive it (#268).
         """
         try:
-            children = process_handle.children(recursive=True)
+            children = await asyncio.to_thread(
+                process_handle.children, recursive=True
+            )
         except psutil.Error:
             children = []
         if self.socket_path:
@@ -796,21 +997,23 @@ class DaemonHandle:
             except Exception as exc:
                 logger.debug("shutdown request to %s failed: %s", self.identity, exc)
         deadline = time.monotonic() + timeout
-        while self.alive and time.monotonic() < deadline:
+        while await self._is_alive() and time.monotonic() < deadline:
             await asyncio.sleep(0.1)
-        if self.alive:
+        if await self._is_alive():
             logger.warning(
                 "daemon %s did not stop on request, ending pid %s",
                 self.identity,
                 self.pid,
             )
             try:  # and what it started since the snapshot
-                children += process_handle.children(recursive=True)
+                children += await asyncio.to_thread(
+                    process_handle.children, recursive=True
+                )
             except psutil.Error:
                 pass
         for process in (process_handle, *children):
             try:
-                process.kill()  # psutil refuses a pid that was reused
+                await asyncio.to_thread(process.kill)
             except psutil.NoSuchProcess:
                 pass
             except psutil.Error as exc:
@@ -821,9 +1024,9 @@ class DaemonHandle:
                     exc,
                 )
         kill_deadline = time.monotonic() + 2.0
-        while time.monotonic() < kill_deadline and self.alive:
+        while time.monotonic() < kill_deadline and await self._is_alive():
             await asyncio.sleep(0.05)
-        if self.alive:
+        if await self._is_alive():
             raise RuntimeError(
                 f"daemon {self.identity} (pid {self.pid}) remained alive after it was ended"
             )
@@ -836,8 +1039,31 @@ class DaemonPool:
         self._daemons: Dict[str, DaemonHandle] = {}
         # (identity, folder) of the daemons still starting, by session id.
         self._starting: Dict[str, tuple] = {}
+        self._session_operations: Dict[str, tuple[asyncio.Lock, int]] = {}
         self._bridge = HubBridge()
         self._spawn_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _session_operation(self, session_id: str):
+        """Serialize lifecycle changes for one session without blocking others."""
+        async with self._spawn_lock:
+            entry = self._session_operations.get(session_id)
+            if entry is None:
+                lock = asyncio.Lock()
+                users = 0
+            else:
+                lock, users = entry
+            self._session_operations[session_id] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            async with self._spawn_lock:
+                lock, users = self._session_operations[session_id]
+                if users == 1:
+                    self._session_operations.pop(session_id)
+                else:
+                    self._session_operations[session_id] = (lock, users - 1)
 
     def get(self, session_id: str) -> Optional[DaemonHandle]:
         return self._daemons.get(session_id)
@@ -870,7 +1096,11 @@ class DaemonPool:
         return [folder for _identity, folder in self._starting.values()]
 
     def _assign_identity(
-        self, preferred: Optional[str] = None, folder: Optional[str] = None
+        self,
+        preferred: Optional[str] = None,
+        folder: Optional[str] = None,
+        starting: Optional[tuple] = None,
+        handles: Optional[tuple] = None,
     ) -> str:
         """Choose a live hub identity using the same pool as the CLI.
 
@@ -906,12 +1136,19 @@ class DaemonPool:
         # which live processes it owns or has adopted in this hub.
         owned_rows = (
             {"identity": handle.identity, "project": handle.project}
-            for handle in self._daemons.values()
+            for handle in (handles if handles is not None else tuple(self._daemons.values()))
             if getattr(handle, "identity", "")
             and getattr(handle, "pid", 0)
             and getattr(handle, "alive", False)
         )
         taken.update(row["identity"] for row in agents_in_folder(owned_rows, here))
+        taken.update(
+            identity
+            for identity, starting_folder in (
+                starting if starting is not None else tuple(self._starting.values())
+            )
+            if os.path.realpath(starting_folder) == here
+        )
 
         if requested and requested in taken:
             raise ValueError(
@@ -962,115 +1199,235 @@ class DaemonPool:
         profile_env: Optional[Dict[str, str]] = None,
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
+        resume_conversation_id: Optional[str] = None,
+        base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
-        """Start a daemon for `session_id` and attach to it.
+        """Start a daemon while serializing lifecycle changes for its session."""
+        async with self._session_operation(session_id):
+            return await self._spawn(
+                session_id,
+                profile=profile,
+                agent=agent,
+                identity=identity,
+                workspace=workspace,
+                system_prompt=system_prompt,
+                launch_brief=launch_brief,
+                user_token=user_token,
+                solo=solo,
+                profile_env=profile_env,
+                stop_on_owner_exit=stop_on_owner_exit,
+                webui_owned=webui_owned,
+                resume_conversation_id=resume_conversation_id,
+                base_env=base_env,
+            )
 
-        Serialized: two daemons racing to claim hub identities at the same
-        moment is exactly the collision the hub's spawn guard rejects.
-        """
+    async def _spawn(
+        self,
+        session_id: str,
+        *,
+        profile: Optional[str] = None,
+        agent: Optional[str] = None,
+        identity: Optional[str] = None,
+        workspace: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        launch_brief: Optional[str] = None,
+        user_token: Optional[str] = None,
+        solo: bool = False,
+        profile_env: Optional[Dict[str, str]] = None,
+        stop_on_owner_exit: bool = False,
+        webui_owned: bool = False,
+        resume_conversation_id: Optional[str] = None,
+        base_env: Optional[Dict[str, str]] = None,
+    ) -> DaemonHandle:
+        """Start a daemon and reserve its identity only while startup is pending."""
+        existing = await self._live_handle(session_id)
+        if existing is not None:
+            return existing
+
+        cwd = workspace or os.getcwd()
+        if not await asyncio.to_thread(Path(cwd).is_dir):
+            raise ValueError(f"workspace does not exist: {cwd}")
+        folder = await asyncio.to_thread(os.path.realpath, cwd)
         async with self._spawn_lock:
-            existing = await self._live_handle(session_id)
-            if existing is not None:
-                return existing
+            if session_id in self._starting:
+                raise RuntimeError(f"daemon session {session_id} is already starting")
+        identity_name = await asyncio.to_thread(
+            self._assign_identity,
+            identity,
+            workspace,
+            tuple(self._starting.values()),
+            tuple(self._daemons.values()),
+        )
+        # Keep `roster/name` so the daemon picks that roster's persona.
+        as_arg = identity if identity and identity.endswith("/" + identity_name) else identity_name
+        from kollabor.binary import kollab_argv
 
-            identity_name = self._assign_identity(identity, workspace)
-            # Keep `roster/name` so the daemon picks that roster's persona.
-            as_arg = identity if identity and identity.endswith("/" + identity_name) else identity_name
-            # The kollab this engine runs from: a binary or Kollab.app launcher,
-            # else this interpreter. Never whichever `kollab` PATH finds first, or a
-            # checkout's engine starts an older install's daemons.
-            from kollabor.binary import kollab_argv
+        argv = [*kollab_argv(), "--detached", "--as", as_arg]
+        if agent:
+            argv += ["--agent", agent]
+        if profile:
+            argv += ["--llm", profile]
 
-            argv = [*kollab_argv(), "--detached", "--as", as_arg]
-            if agent:
-                argv += ["--agent", agent]
-            if profile:
-                argv += ["--llm", profile]
+        # Plugin agent runs can supply a deliberately filtered environment.
+        env = dict(os.environ if base_env is None else base_env)
+        if system_prompt:
+            env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
+        # Never inherit another agent's brief from the engine's environment.
+        env.pop("KOLLAB_LAUNCH_BRIEF", None)
+        if launch_brief:
+            env["KOLLAB_LAUNCH_BRIEF"] = launch_brief
+        # The daemon's MCP layer forwards these to MCP subprocesses (see
+        # MCPIntegration's ambient-env fallback); the session id routes UI
+        # effects back to this session. Never inherit another identity's token.
+        env["MENTIKO_SESSION_ID"] = session_id
+        if user_token:
+            env["MENTIKO_SESSION_TOKEN"] = user_token
+        else:
+            env.pop("MENTIKO_SESSION_TOKEN", None)
+        # Solo: keep presence and socket for this pool, off the mesh
+        # (kollabor.hub_env.hub_solo_by_env).
+        if solo:
+            env["KOLLAB_HUB_SOLO"] = "1"
+        else:
+            env.pop("KOLLAB_HUB_SOLO", None)
+        # An inline profile (request credentials) exists only in these vars.
+        env.update(profile_env or {})
+        if resume_conversation_id:
+            from kollabor.daemon import restart_env
 
-            env = dict(os.environ)
-            if system_prompt:
-                env["KOLLAB_SYSTEM_PROMPT"] = system_prompt
-            # Never inherit another agent's brief from the engine's own env.
-            env.pop("KOLLAB_LAUNCH_BRIEF", None)
-            if launch_brief:
-                env["KOLLAB_LAUNCH_BRIEF"] = launch_brief
-            # The daemon's MCP layer forwards these to MCP subprocesses (see
-            # MCPIntegration's ambient-env fallback); the session id routes UI
-            # effects back to this session. Never inherit another identity's
-            # token from the engine's own env.
-            env["MENTIKO_SESSION_ID"] = session_id
-            if user_token:
-                env["MENTIKO_SESSION_TOKEN"] = user_token
-            else:
-                env.pop("MENTIKO_SESSION_TOKEN", None)
-            # Solo: keep presence + socket for this pool, stay off the mesh
-            # (kollabor.hub_env.hub_solo_by_env).
-            if solo:
-                env["KOLLAB_HUB_SOLO"] = "1"
-            else:
-                env.pop("KOLLAB_HUB_SOLO", None)
-            # An inline profile (request credentials) exists only in these vars.
-            env.update(profile_env or {})
-            if stop_on_owner_exit:
-                import psutil
+            env = restart_env(resume_conversation_id, environ=env)
+        if stop_on_owner_exit:
+            # ACP's stdio process owns this daemon even when a client drops the
+            # process before its finally block can run. Web sessions stay
+            # independent.
+            env["KOLLAB_PARENT_PID"] = str(os.getpid())
+            env["KOLLAB_PARENT_CREATE_TIME"] = str(
+                await asyncio.to_thread(lambda: psutil.Process(os.getpid()).create_time())
+            )
 
-                # ACP's stdio process owns this daemon even when a client drops
-                # the process before its finally block can run. Ordinary
-                # detached/Web sessions keep their independent lifetime.
-                env["KOLLAB_PARENT_PID"] = str(os.getpid())
-                env["KOLLAB_PARENT_CREATE_TIME"] = str(
-                    psutil.Process(os.getpid()).create_time()
+        # Identity discovery may do git, filesystem, and psutil work. Resolve it
+        # outside the lock, then make the in-memory reservation atomic.
+        while True:
+            async with self._spawn_lock:
+                if session_id in self._starting:
+                    raise RuntimeError(f"daemon session {session_id} is already starting")
+                handles = tuple(self._daemons.items())
+            candidates = tuple(
+                (key, handle)
+                for key, handle in handles
+                if getattr(handle, "identity", "")
+                and getattr(handle, "project", "")
+            )
+            alive = await asyncio.gather(
+                *(
+                    asyncio.to_thread(
+                        lambda handle=handle: bool(getattr(handle, "alive", True))
+                    )
+                    for _key, handle in candidates
                 )
+            )
+            async with self._spawn_lock:
+                if session_id in self._starting:
+                    raise RuntimeError(f"daemon session {session_id} is already starting")
+                if len(handles) != len(self._daemons) or any(
+                    self._daemons.get(key) is not handle for key, handle in handles
+                ):
+                    continue
+                starting = tuple(self._starting.values())
+                active = tuple(
+                    (handle.identity, handle.project)
+                    for (_key, handle), is_alive in zip(candidates, alive)
+                    if is_alive
+                )
+                reservations = starting + active
 
-            cwd = workspace or os.getcwd()
-            if not Path(cwd).is_dir():
-                raise ValueError(f"workspace does not exist: {cwd}")
+            # Adopted handles can carry a non-canonical project path. Resolve
+            # reservation folders away from the event loop before checking the
+            # in-memory snapshot again under the lock.
+            reserved_folders = await asyncio.gather(
+                *(
+                    asyncio.to_thread(os.path.realpath, reserved_folder)
+                    for _reserved_identity, reserved_folder in reservations
+                )
+            )
+
+            async with self._spawn_lock:
+                if session_id in self._starting:
+                    raise RuntimeError(f"daemon session {session_id} is already starting")
+                if (
+                    len(handles) != len(self._daemons)
+                    or any(self._daemons.get(key) is not handle for key, handle in handles)
+                    or tuple(self._starting.values()) != starting
+                ):
+                    continue
+                collision = any(
+                    reserved_identity == identity_name and reserved_folder == folder
+                    for (reserved_identity, _), reserved_folder in zip(
+                        reservations, reserved_folders
+                    )
+                )
+                if not collision:
+                    self._starting[session_id] = (identity_name, folder)
+                    break
+            if identity:
+                raise ValueError(f"hub identity '{identity_name}' is already in use in {folder}")
+            identity_name = await asyncio.to_thread(
+                self._assign_identity,
+                None,
+                workspace,
+                reservations,
+                handles,
+            )
+            as_arg = identity_name
+            argv[argv.index("--as") + 1] = as_arg
+
+        try:
+            from kollabor_config import proc_ctl
 
             logger.info("spawning daemon %s for session %s", identity_name, session_id)
-            folder = os.path.realpath(cwd)
-            self._starting[session_id] = (identity_name, folder)
+            deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
+            # Its own session on POSIX; on Windows its own process group, outside
+            # the engine's job, so it outlives the engine as a setsid'd daemon does.
+            process = proc_ctl.start_child(
+                argv,
+                detached=True,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            handle = DaemonHandle(session_id, identity_name, process)
+            handle.webui_owned = webui_owned
+            handle.project = folder
             try:
-                from kollabor_config import proc_ctl
-
-                # Its own session on POSIX; on Windows its own process group, outside
-                # the engine's job, so it outlives the engine as a setsid'd daemon does (#268).
-                process = proc_ctl.start_child(
-                    argv,
-                    detached=True,
-                    cwd=cwd,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-
-                handle = DaemonHandle(session_id, identity_name, process)
-                handle.webui_owned = webui_owned
-                handle.project = folder
-                try:
-                    deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
-                    while True:
-                        socket_path = await self._await_socket(handle)
-                        try:
-                            await handle.connect(socket_path)
-                            break
-                        except (ConnectionRefusedError, FileNotFoundError):
-                            # The socket file can predate the listener: a dead
-                            # daemon of the same gem leaves it behind, and the
-                            # new one publishes presence before it binds.
-                            if time.monotonic() >= deadline:
-                                raise
-                            await asyncio.sleep(0.25)
-                except BaseException:
+                while True:
+                    socket_path = await self._await_socket(handle, deadline=deadline)
                     try:
-                        await handle.close()
-                    except BaseException as cleanup_error:
-                        logger.warning("failed daemon startup cleanup (%s)", type(cleanup_error).__name__)
-                    raise
+                        await handle.connect(socket_path)
+                        await self._reap_launcher(handle)
+                        break
+                    except (ConnectionRefusedError, FileNotFoundError):
+                        if time.monotonic() >= deadline:
+                            raise
+                        await asyncio.sleep(0.25)
+            except BaseException:
+                try:
+                    await handle.close()
+                except BaseException as cleanup_error:
+                    logger.warning("failed daemon startup cleanup (%s)", type(cleanup_error).__name__)
+                try:
+                    await self._reap_launcher(handle)
+                except BaseException as cleanup_error:
+                    logger.warning("failed launcher reap (%s)", type(cleanup_error).__name__)
+                raise
 
+            async with self._spawn_lock:
                 self._daemons[session_id] = handle
-                return handle
-            finally:
+                self._starting.pop(session_id, None)
+            return handle
+        finally:
+            async with self._spawn_lock:
                 self._starting.pop(session_id, None)
 
     async def adopt(
@@ -1080,69 +1437,95 @@ class DaemonPool:
         *,
         owned: bool = False,
         webui_owned: bool = False,
-    ) -> DaemonHandle:
+    ) -> tuple[DaemonHandle, bool]:
         """Attach to an existing daemon, optionally reowning a saved WebUI PID.
 
         Ordinary discovery defaults to unowned/detach-only. A validated
         WebUI-manifest reown explicitly sets process-kill authority so Delete
         can stop the same PID after the engine restarts.
         """
-        async with self._spawn_lock:
-            existing = await self._live_handle(session_id)
-            if existing is not None:
-                if owned:
-                    expected_pid = int(found.get("daemon_pid") or found.get("pid") or 0)
-                    stored_start_time = found.get("daemon_started_at")
-                    if not expected_pid or (existing.pid and existing.pid != expected_pid):
-                        raise RuntimeError(
-                            f"cannot reown session {session_id}: daemon PID does not match manifest"
-                        )
-                    expected_start = (
-                        float(stored_start_time)
-                        if isinstance(stored_start_time, (int, float))
-                        else existing.process_started_at or _pid_start_time(expected_pid)
-                    )
-                    if not _pid_matches_start_time(expected_pid, expected_start):
-                        raise RuntimeError(
-                            f"cannot reown session {session_id}: daemon process identity changed"
-                        )
-                    existing.pid = expected_pid
-                    existing.process_started_at = expected_start
-                    existing.owned = True
-                    existing.webui_owned = webui_owned
-                return existing
-
-            handle = DaemonHandle(session_id, str(found.get("identity") or ""), None)
-            handle.owned = owned
-            handle.webui_owned = webui_owned
-            handle.pid = int(found.get("daemon_pid") or found.get("pid") or 0)
-
-            stored_start_time = found.get("daemon_started_at")
-            handle.process_started_at = (
-                float(stored_start_time)
-                if isinstance(stored_start_time, (int, float))
-                else _pid_start_time(handle.pid)
+        async with self._session_operation(session_id):
+            return await self._adopt_handle(
+                session_id, found, owned=owned, webui_owned=webui_owned
             )
-            handle.project = str(found.get("workspace") or found.get("project") or "")
-            handle.agent_name = str(found.get("agent") or "")
-            if found.get("device"):
-                handle.state_timeout = REMOTE_STATE_TIMEOUT_SECONDS
+
+    async def _adopt_handle(
+        self,
+        session_id: str,
+        found: Dict[str, Any],
+        *,
+        owned: bool = False,
+        webui_owned: bool = False,
+    ) -> tuple[DaemonHandle, bool]:
+        """Attach to an existing daemon, optionally reowning a saved WebUI PID."""
+        existing = await self._live_handle(session_id)
+        if existing is not None:
+            if owned:
+                expected_pid = int(found.get("daemon_pid") or found.get("pid") or 0)
+                stored_start_time = found.get("daemon_started_at")
+                if not expected_pid or (existing.pid and existing.pid != expected_pid):
+                    raise RuntimeError(
+                        f"cannot reown session {session_id}: daemon PID does not match manifest"
+                    )
+                expected_start = (
+                    float(stored_start_time)
+                    if isinstance(stored_start_time, (int, float))
+                    else existing.process_started_at
+                    or await asyncio.to_thread(_pid_start_time, expected_pid)
+                )
+                matches = await asyncio.to_thread(
+                    _pid_matches_start_time, expected_pid, expected_start
+                )
+                if not matches:
+                    raise RuntimeError(
+                        f"cannot reown session {session_id}: daemon process identity changed"
+                    )
+                existing.pid = expected_pid
+                existing.process_started_at = expected_start
+                existing.owned = True
+                existing.webui_owned = webui_owned
+            return existing, True
+
+        handle = DaemonHandle(session_id, str(found.get("identity") or ""), None)
+        handle.owned = owned
+        handle.webui_owned = webui_owned
+        handle.pid = int(found.get("daemon_pid") or found.get("pid") or 0)
+        stored_start_time = found.get("daemon_started_at")
+        handle.process_started_at = (
+            float(stored_start_time)
+            if isinstance(stored_start_time, (int, float))
+            else await asyncio.to_thread(_pid_start_time, handle.pid)
+        )
+        handle.project = str(found.get("workspace") or found.get("project") or "")
+        handle.agent_name = str(found.get("agent") or found.get("name") or "")
+        if found.get("device"):
+            handle.state_timeout = REMOTE_STATE_TIMEOUT_SECONDS
+        try:
+            await handle.connect(str(found.get("socket_path") or ""))
+        except BaseException:
             try:
-                await handle.connect(str(found.get("socket_path") or ""))
-            except BaseException:
-                try:
-                    # Attach failure is not an explicit Delete or /quit request.
-                    await handle.close(stop_process=False)
-                except BaseException as cleanup_error:
-                    logger.warning("failed daemon attach cleanup (%s)", type(cleanup_error).__name__)
-                raise
-            self._daemons[session_id] = handle
-            return handle
+                await handle.close(stop_process=False)
+            except BaseException as cleanup_error:
+                logger.warning("failed daemon attach cleanup (%s)", type(cleanup_error).__name__)
+            raise
+        async with self._spawn_lock:
+            existing = self._daemons.get(session_id)
+            if existing is None:
+                self._daemons[session_id] = handle
+                return handle, False
+        await handle.close(stop_process=False)
+        return existing, True
 
     async def _live_handle(self, session_id: str) -> Optional[DaemonHandle]:
         """The session's handle if its daemon is alive; a dead one is closed."""
         existing = self._daemons.get(session_id)
-        if existing is None or existing.alive:
+        if existing is None:
+            return existing
+        if (
+            not getattr(existing, "_closed", False)
+            and not getattr(existing, "_transport_closed", False)
+            and await asyncio.to_thread(lambda: existing.alive)
+        ):
             return existing
 
         # A daemon can die outside this pool (for example after a Hub stop or
@@ -1156,14 +1539,38 @@ class DaemonPool:
             logger.debug("stale daemon handle cleanup failed for %s: %s", session_id, e)
         return None
 
-    async def _await_socket(self, handle: DaemonHandle) -> str:
+    async def _reap_launcher(self, handle: DaemonHandle) -> None:
+        """Wait for the detached launcher so its exited process is reaped."""
+        launcher = getattr(handle, "launcher", None)
+        wait = getattr(launcher, "wait", None)
+        if wait is None:
+            return
+        # The Popen is ours, unlike a discovered daemon PID. A launcher that
+        # never exits must not hold the pool lock or an executor thread forever,
+        # including when startup itself failed before publishing a daemon PID.
+        try:
+            await asyncio.to_thread(wait, timeout=SPAWN_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            logger.warning("daemon %s launcher did not exit; terminating it", handle.identity)
+            launcher.terminate()
+            try:
+                await asyncio.to_thread(wait, timeout=2.0)
+            except subprocess.TimeoutExpired:
+                launcher.kill()
+                await asyncio.to_thread(wait, timeout=2.0)
+        handle.launcher = None
+
+    async def _await_socket(
+        self, handle: DaemonHandle, *, deadline: Optional[float] = None
+    ) -> str:
         """Poll hub presence until the daemon publishes a live socket.
 
         Also records the real daemon pid: `kollab --detached` forks and the
         launcher exits 0 immediately, so a zero exit is success, not failure.
         Only a non-zero exit means the spawn actually failed.
         """
-        deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
+        if deadline is None:
+            deadline = time.monotonic() + SPAWN_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             code = handle.launcher.poll()
             if code is not None and code != 0:
@@ -1174,8 +1581,11 @@ class DaemonPool:
             # use_cache=False is essential: we are polling for an agent that
             # starts *after* the cached presence snapshot was taken, so a
             # cached lookup can never see it.
-            agent = self._bridge.get_agent_by_identity(
-                handle.identity, use_cache=False, project=handle.project
+            agent = await asyncio.to_thread(
+                self._bridge.get_agent_by_identity,
+                handle.identity,
+                use_cache=False,
+                project=handle.project,
             )
             if agent:
                 # Record the pid the moment presence reports it, before the
@@ -1183,12 +1593,14 @@ class DaemonPool:
                 # leaves close() with no pid and the daemon orphaned.
                 handle.pid = int(agent.get("pid") or 0) or handle.pid
 
-                handle.process_started_at = _pid_start_time(handle.pid)
+                handle.process_started_at = await asyncio.to_thread(
+                    _pid_start_time, handle.pid
+                )
                 handle.agent_name = str(
                     agent.get("agent_name") or agent.get("name") or ""
                 )
                 socket_path = self._bridge._socket_path_for_agent(agent)
-                if socket_path and Path(socket_path).exists():
+                if socket_path and await asyncio.to_thread(Path(socket_path).exists):
                     return str(socket_path)
 
             await asyncio.sleep(0.25)
@@ -1200,42 +1612,42 @@ class DaemonPool:
 
     async def detach(self, session_id: str) -> bool:
         """Close this engine's transport without signaling or killing the PID."""
-        async with self._spawn_lock:
-            handle = self._daemons.get(session_id)
-            if handle is None:
-                return False
+        async with self._session_operation(session_id):
+            async with self._spawn_lock:
+                handle = self._daemons.pop(session_id, None)
+                if handle is None:
+                    return False
             try:
                 await handle.close(stop_process=False)
             except BaseException:
-                handle._closed = False
+                async with self._spawn_lock:
+                    self._daemons.setdefault(session_id, handle)
                 raise
-            if self._daemons.get(session_id) is handle:
-                self._daemons.pop(session_id)
             return True
 
 
     async def stop(self, session_id: str) -> bool:
-        async with self._spawn_lock:
-            handle = self._daemons.get(session_id)
-            if handle is None:
-                return False
+        async with self._session_operation(session_id):
+            async with self._spawn_lock:
+                handle = self._daemons.pop(session_id, None)
+                if handle is None:
+                    return False
             try:
                 await handle.close()
             except BaseException:
-                # Keep the owner reachable for a later EOF/shutdown retry.
-                # close() reserves its closed flag before awaited cleanup.
-                handle._closed = False
+                async with self._spawn_lock:
+                    self._daemons.setdefault(session_id, handle)
                 raise
-            if self._daemons.get(session_id) is handle:
-                self._daemons.pop(session_id)
             return True
 
     async def stop_all(self) -> None:
-        for session_id in list(self._daemons):
+        async def stop_one(session_id: str) -> None:
             try:
                 await self.stop(session_id)
             except Exception as e:
                 logger.warning("error stopping daemon for %s: %s", session_id, e)
+
+        await asyncio.gather(*(stop_one(session_id) for session_id in list(self._daemons)))
 
 
 _pool: Optional[DaemonPool] = None

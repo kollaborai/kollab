@@ -25,7 +25,7 @@ const controlPort = await freePort();
 const origin = "https://relay.example";
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "phonelink-e2e-"));
 const packages = ["", ...["ai", "tui", "events", "config", "agent", "plugins", "engine"].map((n) => `packages/kollabor-${n}/src`), "packages/kollabor-webui/src"];
-const harness = spawn("python", ["tests/live/phonelink_harness.py", relayPort, controlPort, path.join(scratch, "s")], {
+const harness = spawn(process.env.PYTHON || "python", ["tests/live/phonelink_harness.py", relayPort, controlPort, path.join(scratch, "s")], {
   cwd: repo,
   env: { ...process.env, HOME: scratch, KOLLAB_NO_KEYRING: "1", PYTHONPATH: packages.map((p) => path.join(repo, p)).join(":") },
   stdio: ["ignore", "pipe", "inherit"],
@@ -55,6 +55,21 @@ try {
   const page = await context.newPage();
   await context.addInitScript(() => {
     window.__phoneAudioPlayed = 0;
+    window.__phoneMicTracks = [];
+    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (...args) => {
+      const stream = await getUserMedia(...args);
+      for (const track of stream.getTracks()) {
+        const record = { track, stopCount: 0 };
+        const stop = track.stop.bind(track);
+        track.stop = () => {
+          record.stopCount += 1;
+          return stop();
+        };
+        window.__phoneMicTracks.push(record);
+      }
+      return stream;
+    };
     const Native = window.AudioWorkletNode;
     window.AudioWorkletNode = class extends Native {
       constructor(...args) {
@@ -140,6 +155,44 @@ try {
       return { seed: typeof identity?.seed === "string", key: identity?.key ?? null, ...keys };
     });
   const shot = async (name) => shots && (fs.mkdirSync(shots, { recursive: true }), page.screenshot({ path: path.join(shots, `${name}.png`) }));
+  const readPhoneAppCache = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open("kollab-phonelink-app", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const get = db.transaction("app").objectStore("app").get("current");
+      get.onerror = () => reject(get.error);
+      get.onsuccess = () => {
+        const stored = get.result;
+        db.close();
+        resolve({
+          manifestFiles: stored?.manifest?.files?.map((file) => file.name) ?? [],
+          cachedFiles: Object.keys(stored?.files ?? {}),
+        });
+      };
+    };
+  }));
+  const waitForSignedPhoneAppChunk = async (fragment) => {
+    await page.waitForFunction((namePart) => new Promise((resolve, reject) => {
+      const open = indexedDB.open("kollab-phonelink-app", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const get = db.transaction("app").objectStore("app").get("current");
+        get.onerror = () => reject(get.error);
+        get.onsuccess = () => {
+          const found = Object.keys(get.result?.files ?? {}).some((file) => file.includes(namePart));
+          db.close();
+          resolve(found);
+        };
+      };
+    }), fragment, { timeout: 30000 });
+    const cache = await readPhoneAppCache();
+    const name = cache.cachedFiles.find((file) => file.includes(fragment));
+    assert.ok(name, `opening the ${fragment} view must cache its signed chunk`);
+    assert.ok(cache.manifestFiles.includes(name), `${name} must be listed in the verified manifest`);
+    return name;
+  };
 
   console.error("page ready");
   const offer = await control("POST", "/offer");
@@ -153,6 +206,11 @@ try {
   await shot("phonelink-pairing-390");
 
   await control("POST", "/approve");
+  const appTransfer = await waitForMetrics((metrics) =>
+    metrics.phone_app_completed > 0 || metrics.phone_app_errors.length > 0,
+  );
+  assert.deepEqual(appTransfer.phone_app_errors, [],
+    `PhoneLink app transfer failed: ${JSON.stringify(appTransfer.phone_app_errors)}`);
   await page.locator("#root > *").first().waitFor({ timeout: Number(process.env.PHONE_E2E_TIMEOUT_MS ?? 60000) }).catch(async (error) => {
     console.error("APP BODY:", await page.locator("body").innerText());
     console.error("APP HTML:", (await page.locator("#root").innerHTML()).slice(0, 4_000));
@@ -183,6 +241,35 @@ try {
   await page.getByRole("button", { name: "Start voice mode" }).click();
   await waitForMetrics((metrics) => metrics.voice_mic_frames >= 2 && metrics.voice_mic_nonzero);
   await page.waitForFunction(() => window.__phoneAudioPlayed > 0, null, { timeout: 15000 });
+  await page.getByText("Speaking", { exact: true }).waitFor();
+  const beforeMute = await control("GET", "/metrics");
+  await page.getByRole("button", { name: "Microphone" }).click();
+  await page.getByText("Microphone muted", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.__phoneMicTracks?.[0]?.stopCount > 0);
+  const muteStarted = await waitForMetrics((metrics) =>
+    metrics.voice_mic_silent_frames > beforeMute.voice_mic_silent_frames,
+  );
+  const playbackAtMuteStart = await page.evaluate(() => window.__phoneAudioPlayed);
+  // 27 silence frames at the 200 ms PhoneLink cadence keep the call muted for at least 5.4 s.
+  const mutedMetrics = await waitForMetrics((metrics) =>
+    metrics.voice_mic_silent_frames >= muteStarted.voice_mic_silent_frames + 27,
+  );
+  assert.equal(mutedMetrics.voice_closes, beforeMute.voice_closes, "the muted call survives beyond the three-second watchdog");
+  assert.equal(mutedMetrics.voice_mic_nonzero_frames, muteStarted.voice_mic_nonzero_frames,
+    "no live microphone frames are sent during sustained mute");
+  const playbackWhileMuted = await page.evaluate(() => window.__phoneAudioPlayed);
+  assert.ok(playbackWhileMuted > playbackAtMuteStart, "assistant audio keeps playing while the microphone is muted");
+  await shot("phonelink-call-muted-390");
+
+  await page.getByRole("button", { name: "Microphone" }).click();
+  await page.getByText("Microphone on", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.__phoneMicTracks?.length > 1 &&
+    window.__phoneMicTracks[1].track.readyState === "live");
+  const resumedMetrics = await waitForMetrics((metrics) =>
+    metrics.voice_mic_nonzero_frames > mutedMetrics.voice_mic_nonzero_frames,
+  );
+  assert.ok(resumedMetrics.voice_mic_frames > mutedMetrics.voice_mic_frames, "the live mic resumes after unmute");
+  await shot("phonelink-call-unmuted-390");
   await page.getByRole("button", { name: "Stop voice room" }).click();
   await waitForMetrics((metrics) => metrics.voice_closes > 0);
   const voiceMetrics = await control("GET", "/metrics");
@@ -285,18 +372,55 @@ try {
   assert.deepEqual([...new Set(scripts)], ["/relay/v1/phone/loader.js"], "relay supplied only the loader");
   assert.ok(await page.evaluate(() => [...document.querySelectorAll("style")].some((style) => style.textContent.length > 1000)), "app styles ran");
   await shot("phonelink-app-390");
+  const initialAppCache = await readPhoneAppCache();
+  const signedCodeChunk = initialAppCache.manifestFiles.find((name) => name.includes("CodeEditorView"));
+  const signedTerminalChunk = initialAppCache.manifestFiles.find((name) => name.includes("TerminalView"));
+  assert.ok(signedCodeChunk, "the host-signed manifest lists the Code view chunk");
+  assert.ok(signedTerminalChunk, "the host-signed manifest lists the Terminal view chunk");
+  assert.ok(!initialAppCache.cachedFiles.includes(signedCodeChunk), "Code stays unloaded during phone app boot");
+  assert.ok(!initialAppCache.cachedFiles.includes(signedTerminalChunk), "Terminal stays unloaded during phone app boot");
   for (const [w, h] of [[820, 1180], [1280, 800]]) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(400);
     await shot(`phonelink-app-${w}`);
   }
+  await page.getByTestId("code-tab").click();
+  assert.equal(await waitForSignedPhoneAppChunk("CodeEditorView"), signedCodeChunk);
+  const afterCodeCache = await readPhoneAppCache();
+  assert.ok(!afterCodeCache.cachedFiles.includes(signedTerminalChunk), "opening Code does not load Terminal");
   await page.setViewportSize({ width: 390, height: 844 });
+  await shot("phonelink-code-390");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByTestId("terminal-tab").click();
+  assert.equal(await waitForSignedPhoneAppChunk("TerminalView"), signedTerminalChunk);
+  console.log("PHONE_APP_CHUNKS", JSON.stringify({ code: signedCodeChunk, terminal: signedTerminalChunk }));
+  const attachedTerminal = page.locator('[data-terminal-view][data-status="attached"]');
+  await attachedTerminal.waitFor();
+  await waitForMetrics((metrics) => metrics.terminal_active === 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const terminalSidebar = page.getByRole("button", { name: "Terminals sidebar", exact: true });
+  if (await terminalSidebar.getAttribute("aria-pressed") === "false") await terminalSidebar.click();
+  await page.getByRole("button", { name: "New terminal", exact: true }).click();
+  await waitForMetrics((metrics) => metrics.terminal_active === 2);
+  for (const terminalNumber of [1, 2]) {
+    const tab = page.getByRole("tab", { name: `Terminal ${terminalNumber}`, exact: true });
+    await tab.click();
+    await attachedTerminal.waitFor();
+    await terminalSidebar.click();
+    await page.locator(".xterm-rows:visible").getByText(
+      `phone-terminal-${terminalNumber} ready`, { exact: false },
+    ).waitFor();
+    if (terminalNumber === 1) await terminalSidebar.click();
+  }
+  await shot("phonelink-terminals-390");
+  console.log("TERMINAL_E2E two concurrent tabs attached over the push channel");
   const seen = (await control("GET", "/status")).phones[0].last_seen;
   assert.ok(seen > 0, "computer records when the phone was last seen");
 
   // Next launch: no fragment, nothing new from the relay but the loader.
   sealKeys = true;
   fetched.length = 0;
+  const streamsBeforeReopen = (await control("GET", "/metrics")).chat_stream_starts.length;
   await page.goto(`${origin}/relay/v1/phone/`);
   await page.locator("#root > *").first().waitFor({ timeout: Number(process.env.PHONE_E2E_TIMEOUT_MS ?? 60000) }).catch(async (error) => {
     console.error("APP BODY:", await page.locator("body").innerText());
@@ -314,7 +438,6 @@ try {
   if (!seedLink) assert.equal(relaunched.key, paired.key, "the same link");
   assert.deepEqual([relaunched.sign, relaunched.box, relaunched.ids], [false, false, 1], "sealed, non-extractable");
 
-  const streamsBeforeReopen = (await control("GET", "/metrics")).chat_stream_starts.length;
   await page.getByText("synthetic-history-170", { exact: false }).first().waitFor({
     state: "attached",
     timeout: 15000,
@@ -396,7 +519,7 @@ try {
     /^Reconnecting to your computer/,
     "a removed phone waits on the reconnect bar",
   );
-  assert.ok(await phone.locator("#root > *").count(), "the saved app opened without the computer");
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
   if (shots) await phone.screenshot({ path: path.join(shots, "phonelink-removed-390.png") });
   await scan.click();
   assert.equal(await phone.evaluate(() => window.__e2eRelinked), true, "Scan QR Code opens the app's link screen");

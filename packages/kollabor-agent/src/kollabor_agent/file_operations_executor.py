@@ -198,7 +198,7 @@ class FileOperationsExecutor:
             return False, "Empty file path", filepath
 
         # Security: No path traversal
-        if ".." in filepath:
+        if ".." in Path(filepath).parts:
             return False, f"Path traversal detected: {filepath}", filepath
 
         # Expand tilde if present

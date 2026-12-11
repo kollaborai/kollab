@@ -14,7 +14,6 @@ holding.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import logging
@@ -284,6 +283,22 @@ class RemoteStateService(StateService):
             )
         return ContextCompactionSnapshot.from_dict(result)
 
+    async def set_context_threshold(
+        self, tokens: int | None, scope: str
+    ) -> ContextCompactionSnapshot:
+        result = await self._rpc.call(
+            "state.set_context_threshold",
+            {"tokens": tokens, "scope": scope},
+            timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("state.set_context_threshold expected dict")
+        if result.get("error_code") == "context_threshold_save_failed":
+            raise RuntimeError(str(result.get("error") or "Loadout threshold save failed"))
+        if result.get("error"):
+            _raise_for_error(result)
+        return ContextCompactionSnapshot.from_dict(result)
+
 
     # === Profile ===
 
@@ -547,6 +562,19 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return AgentSnapshot.from_dict(result)
 
+    async def reload_agent(self, name: str) -> AgentSnapshot:
+        """Ask the daemon to reload the active agent's definition."""
+        result = await self._rpc.call(
+            "state.reload_agent", {"name": name}, timeout=self._timeout
+        )
+        if not isinstance(result, dict):
+            raise TypeError(
+                f"state.reload_agent expected dict, got {type(result).__name__}"
+            )
+        if result.get("error"):
+            _raise_for_error(result)
+        return AgentSnapshot.from_dict(result)
+
     async def clear_agent(self) -> AgentSnapshot:
         """Ask the daemon to clear the active agent."""
         logger.debug("state rpc: clear_agent")
@@ -797,6 +825,20 @@ class RemoteStateService(StateService):
         if not isinstance(result, dict):
             raise TypeError(
                 f"state.disable_mcp_server expected dict, got {type(result).__name__}"
+            )
+        if "error" in result and result.get("error"):
+            _raise_for_error(result)
+        return McpSnapshot.from_dict(result)
+
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Ask the daemon to disconnect an MCP server for this session."""
+        logger.debug("state rpc: disconnect_mcp_server name=%r", name)
+        result = await self._rpc.call(
+            "state.disconnect_mcp_server", {"name": name}, timeout=self._timeout
+        )
+        if not isinstance(result, dict):
+            raise TypeError(
+                f"state.disconnect_mcp_server expected dict, got {type(result).__name__}"
             )
         if "error" in result and result.get("error"):
             _raise_for_error(result)
@@ -1094,9 +1136,9 @@ class RemoteStateService(StateService):
         timeout = max(
             self._timeout, self.CODE_CALL_TIMEOUT if op.startswith("terminal.") else self.BULK_CODE_CALL_TIMEOUT
         )
-        # RpcClient's own reply deadline starts after its writer lock and drain; bound those waits too.
-        async with asyncio.timeout(timeout):
-            result = await self._rpc.call("state.code_call", {"op": op, "params": params}, timeout=timeout)
+        result = await self._rpc.call(
+            "state.code_call", {"op": op, "params": params}, timeout=timeout
+        )
         answer = result.get("answer") if isinstance(result, dict) else None
         if (
             not isinstance(answer, dict)
@@ -1122,12 +1164,18 @@ class RemoteStateService(StateService):
             raise ValueError(detail)
         return str(result.get("text", ""))
 
-    async def hub_send_msg(self, target: str, content: str) -> str:
+    async def hub_send_msg(
+        self, target: str, content: str, *, input_source: str | None = None
+    ) -> str:
         """Ask the daemon to send a hub message to a specific agent."""
         logger.debug("state rpc: hub_send_msg target=%r", target)
         result = await self._rpc.call(
             "state.hub_send_msg",
-            {"target": target, "content": content},
+            {
+                "target": target,
+                "content": content,
+                **({"input_source": input_source} if input_source is not None else {}),
+            },
             timeout=self._timeout,
         )
         if not isinstance(result, dict):
@@ -1194,6 +1242,7 @@ class RemoteStateService(StateService):
         request_id: str | None = None,
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
+        input_source: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -1212,6 +1261,7 @@ class RemoteStateService(StateService):
                 "origin_context": origin_context,
                 **({"private_goal_reply": True, "private_goal_reply_id": private_goal_reply_id,
                     "goal_conversation_uid": goal_conversation_uid} if private_goal_reply else {}),
+                **({"input_source": input_source} if input_source is not None else {}),
             },
             timeout=self._timeout,
         )

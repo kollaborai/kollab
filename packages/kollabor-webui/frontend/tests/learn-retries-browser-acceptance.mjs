@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
+import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel } from "./learn-browser-acceptance.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -25,8 +25,7 @@ async function main() {
     await heldView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await heldView.page.getByTestId("new-session-options").click();
     await heldView.page.locator("#new-session-model").click();
-    await heldView.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(heldView.page, "review", /claude-haiku/);
     await heldView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
     const heldNotice = heldView.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
     await heldNotice.waitFor({ state: "visible", timeout: 60_000 });
@@ -72,8 +71,7 @@ async function main() {
     await manualView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await manualView.page.getByTestId("new-session-options").click();
     await manualView.page.locator("#new-session-model").click();
-    await manualView.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(manualView.page, "review", /claude-haiku/);
     await manualView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
     const manualNotice = manualView.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
     await manualNotice.waitFor({ state: "visible", timeout: 60_000 });
@@ -82,8 +80,7 @@ async function main() {
     const manualAnswer = manualView.page.waitForResponse(
       (response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/profile"),
     );
-    await manualView.page.getByRole("group", { name: "default", exact: true })
-      .getByRole("option", { name: /gpt-6-luna/ }).click();
+    await pickModel(manualView.page, "default", /gpt-6-luna/);
     assert.equal((await manualAnswer).status(), 502, "the model change made by hand was meant to fail");
     await manualView.page.waitForTimeout(400);
     await manualNotice.waitFor({ state: "visible", timeout: 5_000 });
@@ -98,8 +95,7 @@ async function main() {
     await partialView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await partialView.page.getByTestId("new-session-options").click();
     await partialView.page.locator("#new-session-model").click();
-    await partialView.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(partialView.page, "review", /claude-haiku/);
     await partialView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
     const partialNotice = partialView.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
     await partialNotice.waitFor({ state: "visible", timeout: 60_000 });
@@ -108,8 +104,7 @@ async function main() {
     const partialAnswer = partialView.page.waitForResponse(
       (response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/profile"),
     );
-    await partialView.page.getByRole("group", { name: "default", exact: true })
-      .getByRole("option", { name: /gpt-6-luna/ }).click();
+    await pickModel(partialView.page, "default", /gpt-6-luna/);
     assert.equal((await partialAnswer).status(), 200, "the profile switch itself was meant to apply");
     await partialNotice.waitFor({ state: "hidden", timeout: 5_000 });
     await partialView.context.close();

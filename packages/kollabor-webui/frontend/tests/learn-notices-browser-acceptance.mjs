@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { launchAcceptanceBrowser, makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
+import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel } from "./learn-browser-acceptance.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -51,8 +51,7 @@ async function main() {
     await failing.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await failing.page.getByTestId("new-session-options").click();
     await failing.page.locator("#new-session-model").click();
-    await failing.page.getByRole("group", { name: "review", exact: true })
-      .getByRole("option", { name: /claude-haiku/ }).click();
+    await pickModel(failing.page, "review", /claude-haiku/);
     await failing.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
     await failing.page.getByRole("complementary", { name: "Session Controls", exact: true })
       .getByText("Learn regression session", { exact: true }).waitFor({ state: "visible", timeout: 60_000 });

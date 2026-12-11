@@ -78,6 +78,22 @@ CONFIRMED_ACTIONS = frozenset({
 })
 CONFIRM_REFUSAL = "A person has to confirm this first: use the Halt and Resume view, or kollab --hub halt."
 
+WEBUI_PANEL_REFUSALS = {
+    ONE_MACHINE_REFUSAL: (
+        "A second device on this network must confirm the resume. To add one, open Settings → Network → Access "
+        "and select New Join Code. Use the code with Join With a Code on the other device, then select Accept "
+        "on its request here and try the resume again."
+    ),
+    CONFIRM_REFUSAL: "Confirm this action in the page before continuing.",
+}
+
+
+def panel_error_message(message: str, *, input_source: str | None = None) -> str:
+    """Use page guidance for WebUI requests and keep terminal refusals intact."""
+    if input_source != "webui":
+        return message
+    return WEBUI_PANEL_REFUSALS.get(message, message)
+
 
 def require_confirmed(action: str, payload: Any) -> None:
     """Refuse a halt, resume or revoke act whose payload lacks ``confirmed: true``."""
@@ -400,10 +416,12 @@ def count_machines(roster: Roster) -> Counting:
         return counting
 
     # F6 (S2): one member's signed opt-out cannot take a network from two counting machines to one,
-    # or the others could never halt. Applied in key order so every machine reaches the same answer.
+    # or the others could never halt, nor from one to none, or no machine could add a device (#2238).
+    # Applied in key order so every machine reaches the same answer.
     opted_out: set[str] = set()
     for m in sorted(wanted_out):
-        if len(count(opted_out | {m})) >= 2 or len(count(opted_out)) < 2:
+        after = len(count(opted_out | {m}))
+        if after >= 2 or (len(count(opted_out)) < 2 and after >= 1):
             opted_out.add(m)
     counting = count(opted_out)
     if founder and founder not in machines:

@@ -1,7 +1,7 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InfoCircleFilled, RefreshFilled, SearchNormal1Filled, Setting3Filled } from "@aliimam/icons";
-import type { EngineApi, SessionEvent } from "@/api";
+import type { EngineApi, HistoryMessage } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -14,23 +14,10 @@ function errorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-function waitForRetry(
-  signal: AbortSignal,
-  delayMs: number,
-  timerRef: { current: number | null },
-): Promise<void> {
-  return new Promise((resolve) => {
-    const finish = () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    timerRef.current = window.setTimeout(finish, delayMs);
-    signal.addEventListener("abort", finish, { once: true });
-  });
+function mergeHistoryPages(older: HistoryMessage[], newer: HistoryMessage[]): HistoryMessage[] {
+  const combined = [...older, ...newer];
+  const lastIndexByKey = new Map(combined.map((message, index) => [JSON.stringify(message), index]));
+  return combined.filter((message, index) => lastIndexByKey.get(JSON.stringify(message)) === index);
 }
 
 export function TrajectoryView({
@@ -54,29 +41,49 @@ export function TrajectoryView({
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useRef(false);
   const refreshSequenceRef = useRef(0);
-  const historyLimitRef = useRef(200);
+  const historyAbortRef = useRef<AbortController | null>(null);
+  const olderCursorRef = useRef<string | null>(null);
+  const historyMessagesRef = useRef<HistoryMessage[]>([]);
+  const handledRefreshSignalRef = useRef<number | null>(null);
 
   const refreshHistory = useCallback(
     async (initial = false) => {
+      historyAbortRef.current?.abort();
+      setLoadingEarlier(false);
+      const controller = new AbortController();
+      historyAbortRef.current = controller;
       const sequence = ++refreshSequenceRef.current;
       if (initial) setLoading(true);
       else setRefreshing(true);
       try {
-        const result = await api.getHistory(sessionId, historyLimitRef.current);
+        const result = await api.getHistoryPage(sessionId, {
+          limit: 50,
+          toolOutput: "full",
+          signal: controller.signal,
+        });
         if (
           !mountedRef.current ||
-          sequence !== refreshSequenceRef.current
+          sequence !== refreshSequenceRef.current ||
+          controller.signal.aborted
         ) {
           return;
         }
-        const history = result.history || [];
+        const hasExistingHistory = historyMessagesRef.current.length > 0;
+        const history = hasExistingHistory
+          ? mergeHistoryPages(historyMessagesRef.current, result.history || [])
+          : result.history || [];
+        historyMessagesRef.current = history;
+        if (!hasExistingHistory) {
+          olderCursorRef.current = result.has_more_older ? result.older_cursor : null;
+        }
         setRecords(projectTrajectory(history));
-        setCanLoadEarlier(history.length >= historyLimitRef.current);
+        setCanLoadEarlier(Boolean(olderCursorRef.current));
         setError(null);
       } catch (reason) {
         if (
           mountedRef.current &&
-          sequence === refreshSequenceRef.current
+          sequence === refreshSequenceRef.current &&
+          !controller.signal.aborted
         ) {
           setError(errorMessage(reason));
         }
@@ -88,72 +95,63 @@ export function TrajectoryView({
           setLoading(false);
           setRefreshing(false);
         }
+        if (historyAbortRef.current === controller) historyAbortRef.current = null;
       }
-  },
-  [api, sessionId],
+    },
+    [api, sessionId],
   );
 
   const loadEarlier = useCallback(async () => {
-    if (loadingEarlier || !canLoadEarlier) return;
-    const nextLimit = historyLimitRef.current + 200;
-    historyLimitRef.current = nextLimit;
+    const before = olderCursorRef.current;
+    if (loadingEarlier || !before) return;
+    historyAbortRef.current?.abort();
+    setRefreshing(false);
+    const controller = new AbortController();
+    historyAbortRef.current = controller;
+    const sequence = ++refreshSequenceRef.current;
     setLoadingEarlier(true);
     try {
-      await refreshHistory();
+      const result = await api.getHistoryPage(sessionId, {
+        limit: 50,
+        before,
+        toolOutput: "full",
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || sequence !== refreshSequenceRef.current || controller.signal.aborted) return;
+      const history = mergeHistoryPages(result.history || [], historyMessagesRef.current);
+      historyMessagesRef.current = history;
+      olderCursorRef.current = result.has_more_older ? result.older_cursor : null;
+      setRecords(projectTrajectory(history));
+      setCanLoadEarlier(Boolean(olderCursorRef.current));
+      setError(null);
+    } catch (reason) {
+      if (mountedRef.current && sequence === refreshSequenceRef.current && !controller.signal.aborted) {
+        setError(errorMessage(reason));
+      }
     } finally {
-      if (mountedRef.current) setLoadingEarlier(false);
+      if (mountedRef.current && sequence === refreshSequenceRef.current) setLoadingEarlier(false);
+      if (historyAbortRef.current === controller) historyAbortRef.current = null;
     }
-  }, [canLoadEarlier, loadingEarlier, refreshHistory]);
+  }, [api, loadingEarlier, sessionId]);
 
+  // App's session event stream bumps refreshSignal on turn ends and errors; this view opens none of its own (#2054).
   useEffect(() => {
     mountedRef.current = true;
-    const controller = new AbortController();
-    const retryTimerRef = { current: null as number | null };
-
-    void refreshHistory(true);
-
-    const followEvents = async () => {
-      while (mountedRef.current && !controller.signal.aborted) {
-        try {
-          await api.streamEvents(
-            sessionId,
-            controller.signal,
-            (event: SessionEvent) => {
-              if (event.type === "turn_complete" || event.type === "error") {
-                // History is a settled-view surface: token/tool events stay
-                // on the transport, while completed/error boundaries trigger
-                // one fresh projection.
-                void refreshHistory();
-              }
-            },
-          );
-        } catch (reason) {
-          if (controller.signal.aborted || !mountedRef.current) break;
-          setError(errorMessage(reason));
-          await waitForRetry(controller.signal, 1000, retryTimerRef);
-          continue;
-        }
-        if (!mountedRef.current || controller.signal.aborted) break;
-        // GET /events follows the session across turns and ends only after
-        // the engine's idle timeout or a daemon exit. Reconnect so a
-        // trajectory tab left open keeps observing.
-        await waitForRetry(controller.signal, 50, retryTimerRef);
-      }
-    };
-
-    void followEvents();
+    historyMessagesRef.current = [];
+    olderCursorRef.current = null;
+    handledRefreshSignalRef.current = null;
     return () => {
       mountedRef.current = false;
-      controller.abort();
-      if (retryTimerRef.current !== null) {
-        window.clearTimeout(retryTimerRef.current);
-        retryTimerRef.current = null;
-      }
+      historyAbortRef.current?.abort();
+      historyAbortRef.current = null;
     };
-  }, [api, refreshHistory, sessionId]);
+  }, [api, sessionId]);
 
   useEffect(() => {
-    if (refreshSignal > 0) void refreshHistory();
+    if (handledRefreshSignalRef.current === refreshSignal) return;
+    const initial = handledRefreshSignalRef.current === null;
+    handledRefreshSignalRef.current = refreshSignal;
+    void refreshHistory(initial);
   }, [refreshHistory, refreshSignal]);
 
   useEffect(() => {

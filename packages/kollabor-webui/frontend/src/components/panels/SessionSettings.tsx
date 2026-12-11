@@ -5,13 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { PathText } from "@/components/ui/path-text";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { bundleName, titleCase } from "./panel-model";
 import { VersionsSection } from "./VersionsSection";
@@ -43,6 +38,7 @@ export function SessionSettings({
   );
   const [editModel, setEditModel] = useState(session.model || "");
   const [editEffort, setEditEffort] = useState(session.effort || "");
+  const [profileSearch, setProfileSearch] = useState("");
   const [applyBusy, setApplyBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null,
@@ -132,27 +128,14 @@ export function SessionSettings({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto px-4 py-3 text-sm sm:px-6">
+      <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-4 pt-2 pb-4 text-sm sm:px-6">
         <p className="text-muted-foreground text-sm">
           Live settings for this session. They apply now and
           do not rewrite your saved profile.
         </p>
-        {hub ? (
-          <div className="flex items-start justify-between gap-3 rounded-lg bg-muted/30 px-3 py-3">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <label htmlFor="settings-hub" className="font-medium">Hub</label>
-              <p className="text-muted-foreground text-xs">
-                {hub.on === null ? "This session has no running agent, so there is nothing to switch."
-                  : hubOn ? "On the hub: it can see and message your other agents."
-                    : "Off the hub: your other agents can't see it or message it. Your chat with it keeps working."}
-              </p>
-            </div>
-            <Switch id="settings-hub" checked={hubOn} onCheckedChange={(next) => void switchHub(next)} disabled={hub.on === null || hubBusy} />
-          </div>
-        ) : null}
-        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-xl bg-foreground/[0.035] px-3.5 py-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <span className="text-muted-foreground">Session</span>
-          <span className="font-mono break-all">{sessionLabel}</span>
+          <span className="break-all">{sessionLabel}</span>
           <span className="text-muted-foreground">Agent</span>
           <span className="break-words">
             {session.identity ? agentName(session.identity, displayName) : "Unassigned"}
@@ -162,6 +145,26 @@ export function SessionSettings({
           <span className="text-muted-foreground">Workspace</span>
           <PathText path={workspace} />
         </div>
+        {hub ? (
+          <div className="flex items-start justify-between gap-3 rounded-xl bg-foreground/[0.035] px-3.5 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <label htmlFor="settings-hub" className="font-medium">Hub</label>
+              <p className="text-muted-foreground text-xs">
+                {hub.on === null
+                  ? "This session has no running agent, so there is nothing to switch."
+                  : hubOn
+                    ? "On the hub: it can see and message your other agents."
+                    : "Off the hub: your other agents can't see it or message it. Your chat with it keeps working."}
+              </p>
+            </div>
+            <Switch
+              id="settings-hub"
+              checked={hubOn}
+              onCheckedChange={(next) => void switchHub(next)}
+              disabled={hub.on === null || hubBusy}
+            />
+          </div>
+        ) : null}
         <div className="grid gap-2">
           <label
             className="text-muted-foreground text-xs font-medium"
@@ -169,31 +172,18 @@ export function SessionSettings({
           >
             Profile
           </label>
-          <Select
-            value={editProfile}
-            onValueChange={setEditProfile}
-            disabled={applyBusy}
-          >
-            <SelectTrigger
-              id="settings-profile"
-              className="w-full min-w-0"
-              aria-label="Session profile"
-            >
-              <SelectValue placeholder="default" />
-            </SelectTrigger>
-            <SelectContent>
-              {profiles.length ? (
-                profiles.map((profile) => (
-                  <SelectItem key={profile.name} value={profile.name}>
-                    {profile.name}
-                    {profile.model ? ` · ${profile.model}` : ""}
-                  </SelectItem>
-                ))
-              ) : (
-                <SelectItem value={editProfile}>{editProfile}</SelectItem>
-              )}
-            </SelectContent>
-          </Select>
+          {profiles.length <= 12 ? (
+            <div className={segmentedTrack} role="group" aria-label="Session profile">
+              {(profiles.length ? profiles : [{ name: editProfile, model: "" } as Profile]).map((profile) => <Button key={profile.name} type="button" size="sm" variant="ghost" disabled={applyBusy} aria-pressed={editProfile === profile.name} onClick={() => setEditProfile(profile.name)} className={segmentedItem(editProfile === profile.name, "max-w-full whitespace-normal")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              <Input aria-label="Search profiles" value={profileSearch} onChange={(event) => setProfileSearch(event.target.value)} placeholder="Search profiles…" disabled={applyBusy} />
+              <div role="listbox" aria-label="Session profile" className="grid max-h-48 gap-px overflow-y-auto rounded-xl bg-foreground/[0.035] p-1">
+                {profiles.filter((profile) => `${profile.name} ${profile.model || ""}`.toLowerCase().includes(profileSearch.toLowerCase())).map((profile) => <Button key={profile.name} type="button" role="option" aria-selected={editProfile === profile.name} variant="ghost" size="sm" disabled={applyBusy} onClick={() => setEditProfile(profile.name)} className={cn("justify-start whitespace-normal text-left", editProfile === profile.name && "bg-background shadow-sm")}>{profile.name}{profile.model ? ` · ${profile.model}` : ""}</Button>)}
+              </div>
+            </div>
+          )}
           {selectedACP ? (
             <p className="text-muted-foreground text-xs">
               Model and effort are managed in this harness. Choose another profile to use Kollab model overrides.
@@ -209,7 +199,7 @@ export function SessionSettings({
             id="settings-model"
             value={editModel}
             onChange={(event) => setEditModel(event.target.value)}
-            placeholder={session.model || "profile default"}
+            placeholder={session.model || "Profile Default"}
             disabled={applyBusy || selectedACP}
             className="font-mono text-xs"
           />
@@ -223,12 +213,12 @@ export function SessionSettings({
             id="settings-effort"
             value={editEffort}
             onChange={(event) => setEditEffort(event.target.value)}
-            placeholder={session.effort || "profile default"}
+            placeholder={session.effort || "Profile Default"}
             disabled={applyBusy}
-            className="font-mono text-xs"
+            className="text-[13px]"
           />
         </div>
-        <div className="bg-muted/30 rounded-md p-3 text-xs">
+        <div className="rounded-xl bg-foreground/[0.035] px-3.5 py-3 text-xs">
           {settingsBusy ? (
             <span className="text-muted-foreground">
               Refreshing…
@@ -244,7 +234,7 @@ export function SessionSettings({
                 {String(
                   settings.system?.daemon_pid || session.daemon_pid || "—",
                 )}{" "}
-                · {String(settings.system?.git_branch || "No git branch")}
+                · {String(settings.system?.git_branch || "No Git Branch")}
               </span>
               <span className="text-muted-foreground break-words">
                 Hub{" "}
@@ -268,7 +258,7 @@ export function SessionSettings({
         </div>
         <VersionsSection api={api} />
       </div>
-      <footer className="bg-muted/30 flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
+      <footer className="bg-foreground/[0.025] flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
         {message ? (
           <p
             role="status"
@@ -281,22 +271,25 @@ export function SessionSettings({
             {message.text}
           </p>
         ) : null}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <div className="flex items-center gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Refresh"
+            title="Refresh"
+            className="text-muted-foreground hover:text-foreground mr-auto -ml-2"
+            onClick={() => void loadSettings()}
+          >
+            <RefreshFilled className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
             onClick={reset}
             disabled={applyBusy}
           >
             Reset
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void loadSettings()}
-          >
-            <RefreshFilled className="size-4" />
-            Refresh
           </Button>
           <Button
             type="button"

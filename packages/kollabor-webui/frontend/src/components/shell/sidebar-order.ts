@@ -78,6 +78,7 @@ export type LocalSessionOrderSource = {
   identity?: string | null;
   agent?: string | null;
   workspace?: string | null;
+  plugin?: string | null;
 };
 
 export type LocalOfflineOrderSource = {
@@ -125,7 +126,7 @@ export function buildLocalOrderRows<Session extends LocalSessionOrderSource, Off
       : [];
     return {
       key: needsSessionKey ? sessionKey : personaKey,
-      folder,
+      folder: session.plugin ? PLUGIN_GROUP + session.plugin : folder,
       session,
       ...(aliases.length ? { fallbackKeys: aliases, persistAfter: aliases } : {}),
     };
@@ -149,7 +150,17 @@ export function buildLocalOrderRows<Session extends LocalSessionOrderSource, Off
   return [...sessionRows, ...offlineRows];
 }
 
+const PLUGIN_GROUP = "plugin:";
+
+export const isPluginGroup = (folder: string) => folder.startsWith(PLUGIN_GROUP);
+
+/** A group's count: plugin groups say what they count. */
+export function groupCount(folder: string, rows: number): string {
+  return isPluginGroup(folder) ? `${rows} Agent Run${rows === 1 ? "" : "s"}` : String(rows);
+}
+
 export function workspaceName(folder: string): string {
+  if (isPluginGroup(folder)) return folder.slice(PLUGIN_GROUP.length);
   return folder.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "No Folder";
 }
 

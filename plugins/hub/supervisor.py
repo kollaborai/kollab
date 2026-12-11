@@ -171,6 +171,29 @@ def unacked_handoffs(
     return [c for _, c in sorted(out, key=lambda p: p[0])]
 
 
+def runs_on_acp(agent: Any) -> bool:
+    """True for an agent whose harness speaks ACP (a roster dict or an AgentRuntime)."""
+    tags = agent.get("tags") if isinstance(agent, dict) else getattr(agent, "tags", None)
+    return str((tags or {}).get("provider", "")) == "acp"
+
+
+def task_report_calls(card_id: str, acp: bool) -> Tuple[str, str]:
+    """How a worker saves progress on a card and how it finishes it.
+
+    An ACP harness never reaches kollab's tag parser, so a written
+    <task_checkpoint> tag saves nothing; it has the kollab-hub tools instead (#2322).
+    """
+    if acp:
+        return (
+            f'the kollab-hub task_checkpoint tool (task_id "{card_id}", note)',
+            f'the kollab-hub task_complete tool (task_id "{card_id}", result)',
+        )
+    return (
+        f'<task_checkpoint id="{card_id}">note</task_checkpoint>',
+        f'<task_complete id="{card_id}">result</task_complete>',
+    )
+
+
 def _online(roster: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     return [
         a for a in (roster or []) if str(a.get("state", "")).lower() not in DEAD_STATES
@@ -345,6 +368,9 @@ def evaluate(
             # First stall: give the worker one nudge before taking the
             # card back. The nudge itself re-invokes the worker.
             minutes = max(1, int(stall_threshold / 60))
+            checkpoint, complete = task_report_calls(
+                card.id, runs_on_acp(worker_presence)
+            )
             decisions.append(
                 SupervisorDecision(
                     kind="nudge_worker",
@@ -353,10 +379,8 @@ def evaluate(
                     text=(
                         f"[idle-supervisor] task {card.id} has had no"
                         f" activity for over {minutes}m. Report progress"
-                        f' with <task_checkpoint id="{card.id}">note'
-                        "</task_checkpoint> or finish with"
-                        f' <task_complete id="{card.id}">result'
-                        "</task_complete>. If you are stuck, say so —"
+                        f" with {checkpoint} or finish with {complete}."
+                        " If you are stuck, say so —"
                         " otherwise the card will be requeued to the"
                         " open queue for reassignment."
                     ),

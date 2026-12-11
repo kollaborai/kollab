@@ -269,19 +269,22 @@ class ACPProfile:
             or not executable
             or not self._is_executable_file(executable)
         ):
-            executable = next(
-                (
-                    candidate
-                    for candidate in (
-                        self._login_shell_path(),
-                        shutil.which(self.command[0]) or "",
-                        preferred_managed,
-                        *previous_candidates,
-                    )
-                    if self._is_executable_file(candidate)
-                ),
-                "",
-            )
+            if os.path.isabs(self.command[0]) and self._is_executable_file(self.command[0]):
+                executable = self.command[0]
+            else:
+                executable = next(
+                    (
+                        candidate
+                        for candidate in (
+                            self._login_shell_path(),
+                            shutil.which(self.command[0]) or "",
+                            preferred_managed,
+                            *previous_candidates,
+                        )
+                        if self._is_executable_file(candidate)
+                    ),
+                    "",
+                )
         if not executable:
             raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
         executable = os.path.abspath(executable)
@@ -291,7 +294,8 @@ class ACPProfile:
         resolved_dir = os.path.dirname(executable)
         node_path = ""
         try:
-            first_line = Path(executable).read_text(errors="ignore").splitlines()[0]
+            with Path(executable).open("rb") as executable_file:
+                first_line = executable_file.readline(4096).decode(errors="ignore")
             if first_line.startswith("#!") and "env node" in first_line:
                 node_path = self._login_shell_node()
                 node_file = Path(node_path)
@@ -661,6 +665,11 @@ anchor, status = int(sys.argv[1]), int(sys.argv[2])
 pid = os.fork()
 if pid == 0:
     os.close(status)
+    # Let go of the adapter's pipes before the anchor's interpreter starts,
+    # so a failed exec reaches end-of-file at once, not after that startup.
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
     anchor_env = dict(os.environ)
     anchor_env.pop("KOLLAB_ACP_OWNER_TOKEN", None)
     anchor_script = '''
@@ -669,9 +678,6 @@ anchor = int(sys.argv[1])
 os.setpgid(0, 0)
 for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(signum, signal.SIG_IGN)
-null = os.open(os.devnull, os.O_RDWR)
-for fd in (0, 1, 2):
-    os.dup2(null, fd)
 try:
     while os.read(anchor, 1):
         pass
@@ -2452,6 +2458,14 @@ class ACPRunner:
                 while group_members_remain and loop.time() < deadline:
                     await asyncio.sleep(min(0.05, max(0, deadline - loop.time())))
                     group_members_remain = self._owned_process_group_exists()
+                if process is not None and connection is None and stderr_task is None:
+                    # Startup can fail before ACP or the stderr task owns the
+                    # pipes. Reap the process output before releasing it; a
+                    # process that still holds a pipe gets one second, not a hang.
+                    try:
+                        await asyncio.wait_for(process.communicate(), timeout=1.0)
+                    except (asyncio.TimeoutError, OSError, ValueError):
+                        pass
                 if tracker is not None:
                     tracker.cancel()
                     await asyncio.gather(tracker, return_exceptions=True)

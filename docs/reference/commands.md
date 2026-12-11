@@ -381,7 +381,9 @@ derived from its key; hand it out (copied, never typed). A stranger runs
 agent review a config?"` and reads `knocking on kollabor.ai/c/8f3a2c1d9e4b7a60,
 rings for 5:00`. Your main pane says `ana-laptop is knocking. /connect knocks
 to answer (4:58)` once, never while the knock screen is open, and never with the
-stranger's text: that shows on the knock screen only.
+stranger's text: that shows on the knock screen only. The relay handles up to
+16 incoming knock callbacks at once; while all are busy, additional knocks are
+dropped. The sender retries unanswered knocks on its normal redial schedule.
 
 ```text
  Knocks
