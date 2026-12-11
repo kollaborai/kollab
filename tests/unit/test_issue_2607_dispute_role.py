@@ -38,7 +38,7 @@ def test_rendered_prompt_has_the_header_and_no_engineering_pack():
     rendered = PromptRenderer(
         base_path=ROLE, prompt_bundle="dispute-resolution", skip_volatile=True
     ).render(prompt)
-    assert "You are the Dispute Resolution Specialist." in rendered
+    assert "I am the Dispute Resolution Specialist." in rendered
     assert rendered.count("DONE CHECK") == 1
 
 
