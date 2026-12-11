@@ -179,8 +179,7 @@ class AddProviderAltView(AltView):
                 )
                 cursor = "› " if idx == self._field_index else "  "
                 if key == "api_key_env":
-                    var_name = self._name.strip()
-                    var_name = "KOLLAB_" + re.sub(r"[^a-zA-Z0-9]", "_", var_name).upper() + "_API_KEY"
+                    var_name = self._env_key_name()
                     shown = "[✓]" if self._api_key_env_enabled else "[ ]"
                     label = f"Read the key from {var_name} instead"
                 line = (
