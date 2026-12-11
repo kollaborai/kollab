@@ -1,45 +1,32 @@
 # ACP agents
 
-Kollab can run an ACP harness as an agent and expose a Kollab daemon to an ACP
-client. Real Claude Code and Codex model/tool/permission/cancel/steering/resume
-runs, CLI/SDK lifecycle checks, Web UI saved-card flows and an isolated
-cross-device real Codex request/reply and revocation run pass. Gemini's
-missing-auth startup and clean runner-close checks
-also pass. Claude's full 300-second permission timeout and missing-login
-`-32000` checks pass; its normal empty-store session opens before the first
-controlled prompt rejects authentication. Full qualification remains open for
-Gemini's supported-auth positive rows. Real-provider Web UI and interactive
-terminal walkthroughs now pass. Actual Zed Preview
-client checks pass with a controlled local SDK backend: normal/approval/absolute
-diff, partial UI Stop, attached denial/retention and reconnect, then owned
-physical shutdown after `4d4ceff1`. The earlier orphaned-daemon failure remains
-recorded separately. Native tool wire IDs are session-unique in `79e13257`.
-A new private native Koordinator → Codex Zircon round trip now passes ordinary
-waited-message delivery, correlated final/end and native model feedback. The
-same configured Z.AI route returned two actual HTTP 200 responses. Independent
-offline validation qualifies that frozen runtime evidence; the controller's
-observer assertion remains recorded as failed. The earlier user B/B2 and
-restored histories were untouched. Fresh actual Claude browser approval/denial
-and Codex browser/attached-terminal permissions, typed reply and active Esc also
-pass. Terminal answer ownership and diagnostic overwrites were fixed in
-`917a434d` and `ad53626e`. Long permission choices now wrap in `d048763e`;
-`2b81ebf6` and `f128b4d0` keep Stop available for owned pending permissions and
-send the exact parent request to the daemon. Controlled browser Stop/reload,
-partial retention, a normal follow-up and 390px/820px layouts pass. Fresh actual
-Claude and Codex Web Stop/reload, exact approval/denial choices, recovery and
-Claude terminal input/permissions/active Escape also pass. Those runs used
-private sessions. The user's existing Web UI now runs the updated engine on
-`307390ce`; all six sessions were restored with their identities, profiles,
-approval modes and 43 MCP tools preserved. Fresh Claude and Codex requests sent
-through that Web UI each produced the exact requested reply. Original
-conversation messages and timestamps were preserved; the two native agents'
-dynamic Hub system context regenerated normally. This does not establish exact
-Claude vendor-session continuity: its vendor IDs rotated. Gemini's consumer
-sign-in was retired. Supported-auth positive qualification remains open; the
-available evidence covers the missing-auth path only and does not establish a
-live successful request.
-See the implementation checkpoint linked below for exact evidence and remaining
-gates.
+Kollab can run an ACP harness as a Hub agent and expose a Kollab daemon to an
+ACP client. The built-in ACP profiles are `claude-code` and `codex-cli`; their
+commands and pinned adapter install guidance are defined in
+[`acp-bridge.md`](../specs/acp-bridge.md). User-defined ACP profiles can run a
+configured command, but their support and qualification depend on that command
+and version.
+
+## Qualification status (2026-10-18)
+
+Qualification applies to the adapter and harness versions that were exercised.
+The recorded Claude resume run used Claude adapter 0.89.0 with Claude CLI
+2.1.302. After a normal stop and restart on the same host, the adapter resumed
+the original vendor session and recalled its context. This proves same-host
+continuity for that pinned run; cross-device vendor continuity is not established,
+nor is continuity across all adapter versions. The earlier 2026-10-14
+restore observation in the qualification record saw vendor IDs rotate during a
+different fallback path. The later run and its limits are documented in the
+[`phase-one evidence`](../specs/acp-bridge-phase1.md#claude-vendor-session-continuity-after-restore-2026-10-18).
+
+Antigravity CLI is not a built-in profile. Its ACP server can be launched with
+`agy acp` in a custom profile, but positive Antigravity support has not been
+qualified. The recorded Gemini CLI (since replaced by Antigravity CLI, #2163)
+evidence covers missing-auth rejection and clean shutdown; those results do not
+qualify Antigravity CLI, and its
+supported-auth positive qualification remains open. See the
+[`qualification gates`](../specs/acp-bridge.md#9-build-order-and-proof) and the
+[`phase-one evidence`](../specs/acp-bridge-phase1.md).
 
 ## Run a harness on the Hub
 
@@ -55,9 +42,9 @@ kollab --attach claude
 The related in-app overview is **Learn > Provider profiles** (topic ID
 `profiles`; route `/learn?topic=profiles`).
 
-Automated evidence currently covers missing-auth projection only. Positive
-authentication and prompt/tool/permission/cancel/shutdown qualification remain
-open; these instructions are not a live provider test.
+The qualification snapshot above summarizes the dated runs. It is evidence for
+the recorded adapter versions, not a live provider test or a claim about every
+user-defined ACP command.
 
 The harness owns its model, login, tools and context. Kollab owns the Hub name,
 windows, transcript, permission UI and routing. Provider API keys are stripped
@@ -76,8 +63,10 @@ Custom profile example:
 ```
 
 The harness receives `kollab mcp hub` as a stdio MCP server. Its tools are
-`hub_status`, `hub_agents`, `hub_msg`, `hub_ask`, and `hub_spawn`. Incoming
-requests carry an owned thread; their final answer is returned automatically.
+`hub_status`, `hub_agents`, `hub_msg`, `hub_ask`, `hub_spawn`, `task_checkpoint`
+and `task_complete`. A harness cannot run Kollab's XML tool tags, so Hub task
+reminders name the two task tools instead of the `<task_checkpoint>` tags.
+Incoming requests carry an owned thread; their final answer is returned automatically.
 Replies and broadcasts do not get automatic replies. Steering is used only
 when negotiated; otherwise follow-ups wait for a new turn.
 

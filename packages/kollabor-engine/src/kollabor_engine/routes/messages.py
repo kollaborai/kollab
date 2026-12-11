@@ -16,14 +16,16 @@ import uuid
 import weakref
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, NotRequired, Optional, TypedDict
 
 import anyio
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
 from pydantic import BaseModel, Field, StrictBool, StrictStr
 from sse_starlette.sse import EventSourceResponse  # type: ignore[import-not-found]
+from starlette.background import BackgroundTask
 
 from kollabor.state.remote import ReloadNeededError
+from kollabor.user_input_source import UserInputSource
 from kollabor_ai.message_content import (
     MessageContent,
     contains_image_content,
@@ -42,7 +44,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["messages"])
 
 
-_SentMediaSlot = Dict[str, Union[str, bool]]
+class MediaSlot(TypedDict):
+    """A stored image ref or a failed image slot in a history row."""
+
+    ref: str
+    mime: str
+    failed: NotRequired[bool]
+
 
 
 def _request_read_context(request: Request | None) -> SessionReadContext | None:
@@ -266,7 +274,7 @@ def _assistant_update_handover(
     entry = ledger.get(token)
     if entry is None or entry.get("claim_id") != claim_id:
         return
-    entry["record"] = copy.deepcopy(record)
+    entry["record"] = record
     if queue is not None:
         entry["queue"] = queue
         entry["context"] = context
@@ -490,7 +498,7 @@ async def send_message(
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     # Subscribe before submitting so no event can land in the gap.
@@ -501,7 +509,13 @@ async def send_message(
 
     try:
         private_goal = _is_goal_message(body.content)
-        kwargs = {"request_id": request_id, "thread_id": body.thread_id, "origin_context": body.origin_context}
+        kwargs = {
+            "request_id": request_id,
+            "thread_id": body.thread_id,
+            "origin_context": body.origin_context,
+        }
+        if request is not None:
+            kwargs["input_source"] = UserInputSource.WEBUI.value
         if private_goal:
             kwargs["private_goal_reply"] = True
             kwargs["goal_conversation_uid"] = body.conversation_uid
@@ -518,6 +532,9 @@ async def send_message(
         session.unsubscribe(queue)
         logger.error("send_message failed for %s: %s", session_id, e)
         raise HTTPException(status_code=502, detail=f"daemon unreachable: {e}")
+    except BaseException:
+        session.unsubscribe(queue)
+        raise
 
     if read_context and read_context.revoked:
         session.unsubscribe(queue)
@@ -610,7 +627,11 @@ async def send_message(
         headers["X-Kollab-Goal-Request"] = str(accepted["goal_request_id"])
     if reply_id:
         headers["X-Kollab-Goal-Reply"] = str(reply_id)
-    return EventSourceResponse(event_generator(), headers=headers)
+    return EventSourceResponse(
+        event_generator(),
+        headers=headers,
+        background=BackgroundTask(session.unsubscribe, queue),
+    )
 
 
 @router.get("/{session_id}/events")
@@ -631,7 +652,7 @@ async def stream_events(session_id: str, request: Request = None):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     queue = _subscribe(session, _request_read_context(request))
@@ -714,7 +735,7 @@ def _assistant_message_content(command: Dict[str, Any]) -> MessageContent:
     return ""
 
 
-def _save_sent_media(content: MessageContent, session_id: str) -> List[_SentMediaSlot]:
+def _save_sent_media(content: MessageContent, session_id: str) -> List[MediaSlot]:
     """Store image parts and return one dense media slot per attempted part.
 
     Empty for a text-only message or when this engine keeps no local
@@ -729,7 +750,7 @@ def _save_sent_media(content: MessageContent, session_id: str) -> List[_SentMedi
     from .. import media_store
 
     conversations_dir = get_project_data_dir() / "conversations"
-    slots: List[_SentMediaSlot] = []
+    saved: List[MediaSlot] = []
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "image":
             continue
@@ -747,11 +768,11 @@ def _save_sent_media(content: MessageContent, session_id: str) -> List[_SentMedi
             media_store.record_failed(
                 conversations_dir, session_id, mime or "application/octet-stream"
             )
-            slots.append({"ref": "", "mime": "", "failed": True})
+            saved.append({"ref": "", "mime": "", "failed": True})
             logger.warning("sent image not stored: %s", error)
             continue
-        slots.append({"ref": record.ref, "mime": record.mime})
-    return slots
+        saved.append({"ref": record.ref, "mime": record.mime})
+    return saved
 
 
 def _assistant_message_text(command: Dict[str, Any]) -> str:
@@ -819,8 +840,16 @@ async def _assistant_next_event(queue, controller, timeout=None):
     if controller.cancelled_event.is_set():
         return None
 
+    try:
+        event = queue.get_nowait()
+    except asyncio.QueueEmpty:
+        pass
+    else:
+        return None if event is PHONE_STREAM_REVOKED else event
+
     event_task = asyncio.create_task(queue.get())
     cancel_task = asyncio.create_task(controller.cancelled_event.wait())
+    event_consumed = False
     try:
         await asyncio.wait(
             {event_task, cancel_task},
@@ -828,17 +857,29 @@ async def _assistant_next_event(queue, controller, timeout=None):
             return_when=asyncio.FIRST_COMPLETED,
         )
         if event_task.done():
-            cancel_task.cancel()
             event = event_task.result()
+            event_consumed = True
             return None if event is PHONE_STREAM_REVOKED else event
         if cancel_task.done():
             event_task.cancel()
             return None
         return {}
     finally:
-        for task in (event_task, cancel_task):
-            if not task.done():
-                task.cancel()
+        if not event_task.done():
+            event_task.cancel()
+        elif not event_consumed:
+            try:
+                event = event_task.result()
+            except (asyncio.CancelledError, Exception):
+                pass
+            else:
+                # Queue.get() has removed the event, but the caller was
+                # cancelled before it could handle it. Put it back at the head
+                # so a reconnect sees it before every later event.
+                queue._queue.appendleft(event)
+                queue._wakeup_next(queue._getters)
+        if not cancel_task.done():
+            cancel_task.cancel()
 
 
 def _assistant_set_tool_result(tool_controller, result: Any) -> None:
@@ -943,7 +984,7 @@ def _assistant_update_message_state(
     submitted_contents: List[MessageContent],
     parts: List[Dict[str, Any]],
     status: Optional[Dict[str, str]],
-    submitted_media: Optional[List[List[_SentMediaSlot]]] = None,
+    submitted_media: Optional[List[List[MediaSlot]]] = None,
     submitted_request_ids: Optional[List[str]] = None,
     submitted_row_ids: Optional[List[Optional[str]]] = None,
 ) -> List[Dict[str, Any]]:
@@ -1508,7 +1549,7 @@ def _assistant_harness_tool_part(
 def _assistant_protocol_chunk(
     chunk_type: str, *, path: Optional[List[int]] = None, **fields: Any
 ) -> SimpleNamespace:
-    """Build a current assistant-stream chunk for the transport encoder."""
+    """Build a path-addressed chunk for the assistant transport encoder."""
     return SimpleNamespace(
         type=chunk_type,
         path=[] if path is None else path,
@@ -1516,29 +1557,8 @@ def _assistant_protocol_chunk(
     )
 
 
-def _assistant_finish_reason(value: Any) -> str:
-    """Map daemon completion names to assistant-stream finish reasons."""
-    normalized = str(value or "end_turn").lower()
-    return {
-        "end_turn": "stop",
-        "stop": "stop",
-        "tool_use": "tool-calls",
-        "tool_calls": "tool-calls",
-        "length": "length",
-        "content_filter": "content-filter",
-        "error": "error",
-        "cancelled": "stop",
-        "canceled": "stop",
-    }.get(normalized, "other")
-
-
 async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
-    """Adapt assistant-stream 0.0.x chunks to the current wire protocol.
-
-    The Python dependency still emits the original flat chunk vocabulary while
-    the React client consumes path-addressed parts. Keep the compatibility
-    adapter here so the daemon/event contract stays unchanged.
-    """
+    """Map SDK chunks to the assistant UI's path-addressed wire protocol."""
     next_part_index = 0
     append_part: Optional[tuple[str, Optional[str], List[int]]] = None
     tool_paths: Dict[str, List[int]] = {}
@@ -1611,9 +1631,7 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
             tool_call_id = str(getattr(chunk, "tool_call_id", "") or "")
             path = tool_paths.get(tool_call_id)
             if path is None:
-                logger.warning(
-                    "assistant stream args for unknown tool %s", tool_call_id
-                )
+                logger.warning("assistant stream args for unknown tool %s", tool_call_id)
                 continue
             yield _assistant_protocol_chunk(
                 "text-delta",
@@ -1626,9 +1644,7 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
             tool_call_id = str(getattr(chunk, "tool_call_id", "") or "")
             path = tool_paths.pop(tool_call_id, None)
             if path is None:
-                logger.warning(
-                    "assistant stream result for unknown tool %s", tool_call_id
-                )
+                logger.warning("assistant stream result for unknown tool %s", tool_call_id)
                 continue
             yield _assistant_protocol_chunk("tool-call-args-text-finish", path=path)
             result_fields: Dict[str, Any] = {
@@ -1652,8 +1668,7 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
         if chunk_type == "data":
             data = getattr(chunk, "data", None)
             yield _assistant_protocol_chunk(
-                "data",
-                data=data if isinstance(data, list) else [data],
+                "data", data=data if isinstance(data, list) else [data]
             )
             continue
 
@@ -1705,11 +1720,24 @@ async def _assistant_protocol_stream(stream, completion: Dict[str, Any]):
             },
         }
         if completion.get("error"):
-            # Structured run-status error record: class/code/provider/
-            # retryable/cause from the daemon event, display message along
-            # for the UI (#720). Older clients ignore the extra key.
             finish_fields["error"] = completion["error"]
         yield _assistant_protocol_chunk("message-finish", **finish_fields)
+
+
+def _assistant_finish_reason(value: Any) -> str:
+    """Map daemon completion names to assistant-stream finish reasons."""
+    normalized = str(value or "end_turn").lower()
+    return {
+        "end_turn": "stop",
+        "stop": "stop",
+        "tool_use": "tool-calls",
+        "tool_calls": "tool-calls",
+        "length": "length",
+        "content_filter": "content-filter",
+        "error": "error",
+        "cancelled": "stop",
+        "canceled": "stop",
+    }.get(normalized, "other")
 
 
 @router.post("/{session_id}/assistant")
@@ -1726,9 +1754,10 @@ async def assistant_transport(
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
+    input_source = UserInputSource.WEBUI.value if request is not None else None
     read_context = _request_read_context(request)
 
     try:
@@ -1820,7 +1849,7 @@ async def assistant_transport(
         submitted_contents: List[MessageContent] = []
         # Per-submission stored-image refs (#1088), parallel to
         # submitted_contents: saved at send time so the bytes outlive the turn.
-        submitted_media: List[List[_SentMediaSlot]] = []
+        submitted_media: List[List[MediaSlot]] = []
         # The request id of each submission, parallel to submitted_contents (#1359).
         submitted_request_ids: List[str] = []
         # The request ID the daemon says owns each submitted user row.
@@ -2112,20 +2141,42 @@ async def assistant_transport(
                     or getattr(shared_queue, "revoked", False)
                 )
 
-        def publish_progress() -> None:
-            """Publish the in-flight turn so its parts reach the browser.
-
-            The web client renders only ``state.messages``, so without this a
-            turn shows nothing until it ends. Rebuilt from the untouched base
-            each time (the final publishes below still mutate it in place);
-            ops carry per-message sets, not the whole history.
-            """
+        def publish_progress(
+            status: Optional[Dict[str, str]] = None, *, active_only: bool = False
+        ) -> None:
+            """Publish progress, re-rendering only the active row for token updates."""
             nonlocal sent_messages, last_publish, stream_held
             last_publish = time.monotonic()
             stream_held = False
             if not persist_message_state:
                 return
-            progress = build_messages_for_turn()
+
+            if active_only and (assistant_parts or status is not None):
+                published = controller.state["messages"]
+                active_ids = current_turn_request_ids - completed_request_ids
+                active_message = _assistant_turn_message(
+                    session_id,
+                    published,
+                    {
+                        "parts": assistant_parts,
+                        "status": status,
+                        "message_id": assistant_row_id(active_ids),
+                    },
+                )
+                existing_index = next(
+                    (
+                        index
+                        for index, message in enumerate(published)
+                        if message.get("id") == active_message["id"]
+                    ),
+                    None,
+                )
+                if existing_index is not None:
+                    published[existing_index] = active_message
+                    sent_messages = list(published)
+                    return
+
+            progress = build_messages_for_turn(status)
             published = controller.state["messages"]
             for index, message in enumerate(progress):
                 if index >= len(sent_messages):
@@ -2795,55 +2846,6 @@ async def assistant_transport(
                 f"Admission error: {reason}. No messages were resubmitted."
             )
 
-        def record_forced_admission(index: int, accepted: dict[str, Any]) -> None:
-            """Persist each batch receipt before the next member can await."""
-            nonlocal saw_action, turn_request_id
-            if (
-                accepted.get("accepted") is not True
-                or not (0 <= index < len(force_batch_items))
-                or index in force_recorded_indexes
-            ):
-                return
-            force_attempted_indexes.discard(index)
-            force_recorded_indexes.add(index)
-            item = force_batch_items[index]
-            request_id = str(item["request_id"])
-            message_content = item["content"]
-            command = item["command"]
-            accepted_request_id = str(accepted.get("request_id") or request_id)
-            saw_action = True
-            request_ids.add(request_id)
-            request_ids.add(accepted_request_id)
-            admitted_turn_request_ids.add(accepted_request_id)
-            submitted_turn_request_ids.append(accepted_request_id)
-            submitted_contents.append(message_content)
-            submitted_media.append(_save_sent_media(message_content, session_id))
-            submitted_request_ids.append(request_id)
-            submitted_row_ids.append(stable_user_row_id(command.get("rowId")))
-            turn_request_id = accepted_request_id
-            force_recorded_indexes.add(index)
-            if queue_from_ledger:
-                if accepted_request_id not in resumed_request_order:
-                    resumed_request_order.append(accepted_request_id)
-                resumed_rows[accepted_request_id] = {
-                    "request_id": accepted_request_id,
-                    "client_request_id": request_id,
-                    "row_id": submitted_row_ids[-1],
-                }
-            if isinstance(body.state, dict) and body.state.get("error"):
-                controller.state["error"] = ""
-            store_handover_snapshot()
-
-        def record_forced_attempt(index: int) -> None:
-            """Remember which member was in-flight if its RPC is canceled."""
-            if (read_context and read_context.revoked) or getattr(
-                shared_queue, "revoked", False
-            ):
-                raise asyncio.CancelledError
-            if 0 <= index < len(force_batch_items):
-                force_started_indexes.add(index)
-                force_attempted_indexes.add(index)
-
         def record_possibly_accepted_submission(
             request_id: str,
             message_content: MessageContent,
@@ -2908,6 +2910,54 @@ async def assistant_transport(
             )
             store_handover_snapshot()
 
+        def record_forced_admission(index: int, accepted: dict[str, Any]) -> None:
+            """Persist each batch receipt before processing the next message."""
+            nonlocal saw_action, turn_request_id
+            if (
+                accepted.get("accepted") is not True
+                or not (0 <= index < len(force_batch_items))
+                or index in force_recorded_indexes
+            ):
+                return
+            force_attempted_indexes.discard(index)
+            force_recorded_indexes.add(index)
+            item = force_batch_items[index]
+            request_id = str(item["request_id"])
+            message_content = item["content"]
+            command = item["command"]
+            accepted_request_id = str(accepted.get("request_id") or request_id)
+            saw_action = True
+            request_ids.add(request_id)
+            request_ids.add(accepted_request_id)
+            admitted_turn_request_ids.add(accepted_request_id)
+            submitted_turn_request_ids.append(accepted_request_id)
+            submitted_contents.append(message_content)
+            submitted_media.append(_save_sent_media(message_content, session_id))
+            submitted_request_ids.append(request_id)
+            submitted_row_ids.append(stable_user_row_id(command.get("rowId")))
+            turn_request_id = accepted_request_id
+            if queue_from_ledger:
+                if accepted_request_id not in resumed_request_order:
+                    resumed_request_order.append(accepted_request_id)
+                resumed_rows[accepted_request_id] = {
+                    "request_id": accepted_request_id,
+                    "client_request_id": request_id,
+                    "row_id": submitted_row_ids[-1],
+                }
+            if isinstance(body.state, dict) and body.state.get("error"):
+                controller.state["error"] = ""
+            store_handover_snapshot()
+
+        def record_forced_attempt(index: int) -> None:
+            """Remember which member may have reached the daemon if canceled."""
+            if (read_context and read_context.revoked) or getattr(
+                shared_queue, "revoked", False
+            ):
+                raise asyncio.CancelledError
+            if 0 <= index < len(force_batch_items):
+                force_started_indexes.add(index)
+                force_attempted_indexes.add(index)
+
         def add_streamed_text(part_type: str, text: str) -> None:
             """Grow the trailing text/reasoning part, or start one, and publish.
 
@@ -2922,7 +2972,7 @@ async def assistant_transport(
             else:
                 assistant_parts.append({"type": part_type, "text": text})
             if time.monotonic() - last_publish >= STREAM_PUBLISH_INTERVAL:
-                publish_progress()
+                publish_progress(active_only=True)
             else:
                 stream_held = True
 
@@ -3118,6 +3168,15 @@ async def assistant_transport(
                 return
             if body.force_next_turn:
                 try:
+                    batch_kwargs = {
+                        "expected_active_request_ids": tuple(
+                            body.force_after_request_ids
+                        ),
+                        "on_attempt": record_forced_attempt,
+                        "on_admission": record_forced_admission,
+                    }
+                    if input_source is not None:
+                        batch_kwargs["input_source"] = input_source
                     batch_result = await session.send_message_batch(
                         [
                             {
@@ -3126,11 +3185,7 @@ async def assistant_transport(
                             }
                             for item in force_batch_items
                         ],
-                        expected_active_request_ids=tuple(
-                            body.force_after_request_ids
-                        ),
-                        on_attempt=record_forced_attempt,
-                        on_admission=record_forced_admission,
+                        **batch_kwargs,
                     )
                 except asyncio.CancelledError:
                     if (read_context and read_context.revoked) or getattr(
@@ -3154,7 +3209,28 @@ async def assistant_transport(
                         "complete": False,
                         "accepted_count": len(force_recorded_indexes),
                         "reason": type(exc).__name__,
-                        "results": [],
+                        "results": [
+                            (
+                                {
+                                    "accepted": True,
+                                    "request_id": force_batch_items[index]["request_id"],
+                                }
+                                if index in force_recorded_indexes
+                                else (
+                                    {
+                                        "accepted": False,
+                                        "possibly_accepted": True,
+                                        "reason": type(exc).__name__,
+                                    }
+                                    if index in force_attempted_indexes
+                                    else {
+                                        "accepted": False,
+                                        "reason": type(exc).__name__,
+                                    }
+                                )
+                            )
+                            for index in range(len(force_batch_items))
+                        ],
                     }
                 if (read_context and read_context.revoked) or getattr(
                     shared_queue, "revoked", False
@@ -3184,7 +3260,9 @@ async def assistant_transport(
                     )
                 for index, result in enumerate(force_batch_results):
                     if result.get("accepted") is True:
-                        result.setdefault("request_id", force_batch_items[index]["request_id"])
+                        result.setdefault(
+                            "request_id", force_batch_items[index]["request_id"]
+                        )
                         if index not in force_recorded_indexes:
                             record_forced_admission(index, result)
                     elif index in force_attempted_indexes and result.get(
@@ -3228,11 +3306,17 @@ async def assistant_transport(
                     request_id = (
                         forced_item["request_id"]
                         if forced_item is not None
-                        else (client_id if isinstance(client_id, str)
-                              and _CLIENT_REQUEST_ID.fullmatch(client_id) else uuid.uuid4().hex)
+                        else (
+                            client_id
+                            if isinstance(client_id, str)
+                            and _CLIENT_REQUEST_ID.fullmatch(client_id)
+                            else uuid.uuid4().hex
+                        )
                     )
                     private_goal = _is_goal_message(message_content)
                     kwargs = {"request_id": request_id}
+                    if input_source is not None:
+                        kwargs["input_source"] = input_source
                     if private_goal:
                         uid = body.state.get("conversationUid") if isinstance(body.state, dict) else None
                         kwargs.update(private_goal_reply=True, goal_conversation_uid=uid)
@@ -3242,44 +3326,44 @@ async def assistant_transport(
                         shared_queue, "revoked", False
                     ):
                         return
-                    if body.force_next_turn:
-                        accepted = force_batch_results[command_index]
-                    else:
-                        try:
+                    try:
+                        if body.force_next_turn:
+                            accepted = force_batch_results[command_index]
+                        else:
                             accepted = await session.send_message(message_content, **kwargs)
-                        except asyncio.CancelledError:
-                            if read_context and read_context.revoked:
-                                raise
-                            admission_error = partial_admission_error(
-                                command_index,
-                                "admission wait was cancelled",
-                                attempted_request_id=request_id,
-                                attempt_may_be_accepted=True,
-                            )
-                            record_possibly_accepted_submission(
-                                request_id, message_content, command
-                            )
-                            completion["error"] = {"message": admission_error}
+                    except asyncio.CancelledError:
+                        if read_context and read_context.revoked:
                             raise
-                        except Exception as exc:
-                            if read_context and read_context.revoked:
-                                # Revocation wins over uncertain admission too: do
-                                # not copy private content into a handover snapshot,
-                                # media store, or response after access was removed.
-                                return
-                            admission_error = str(exc) or type(exc).__name__
-                            admission_error = partial_admission_error(
-                                command_index,
-                                admission_error,
-                                attempted_request_id=request_id,
-                                attempt_may_be_accepted=True,
-                            )
-                            record_possibly_accepted_submission(
-                                request_id, message_content, command
-                            )
-                            controller.add_error(admission_error)
-                            completion["error"] = {"message": admission_error}
-                            break
+                        admission_error = partial_admission_error(
+                            command_index,
+                            "admission wait was cancelled",
+                            attempted_request_id=request_id,
+                            attempt_may_be_accepted=True,
+                        )
+                        record_possibly_accepted_submission(
+                            request_id, message_content, command
+                        )
+                        completion["error"] = {"message": admission_error}
+                        raise
+                    except Exception as exc:
+                        if read_context and read_context.revoked:
+                            # Revocation wins over uncertain admission too: do
+                            # not copy private content into a handover snapshot,
+                            # media store, or response after access was removed.
+                            return
+                        admission_error = str(exc) or type(exc).__name__
+                        admission_error = partial_admission_error(
+                            command_index,
+                            admission_error,
+                            attempted_request_id=request_id,
+                            attempt_may_be_accepted=True,
+                        )
+                        record_possibly_accepted_submission(
+                            request_id, message_content, command
+                        )
+                        controller.add_error(admission_error)
+                        completion["error"] = {"message": admission_error}
+                        break
                     if read_context and read_context.revoked:
                         # Revocation wins before any admission receipt or
                         # private goal receipt is copied into client state.
@@ -3288,29 +3372,11 @@ async def assistant_transport(
                         admission_error = str(
                             accepted.get("message") or accepted.get("reason", "message rejected")
                         )
-                        if submitted_contents:
+                        if submitted_contents or body.force_next_turn:
                             admission_error = partial_admission_error(
                                 command_index,
                                 admission_error,
-                                attempted_request_id=(
-                                    request_id
-                                    if not body.force_next_turn
-                                    or command_index in force_started_indexes
-                                    else None
-                                ),
-                                attempt_may_be_accepted=(
-                                    accepted.get("possibly_accepted") is True
-                                ),
-                            )
-                        elif body.force_next_turn:
-                            admission_error = partial_admission_error(
-                                command_index,
-                                admission_error,
-                                attempted_request_id=(
-                                    request_id
-                                    if command_index in force_started_indexes
-                                    else None
-                                ),
+                                attempted_request_id=request_id,
                                 attempt_may_be_accepted=(
                                     accepted.get("possibly_accepted") is True
                                 ),
@@ -4468,7 +4534,47 @@ async def assistant_transport(
     stream = create_run(run_callback, state=body.state)
     protocol_stream = _assistant_protocol_stream(stream, completion)
 
+    async def preserve_message_finish(body):
+        pending_finish = None
+        try:
+            async for chunk in body:
+                is_bytes = isinstance(chunk, bytes)
+                payload = chunk.decode("utf-8") if is_bytes else str(chunk)
+                lines = payload.splitlines(keepends=True)
+                output = []
+                for line in lines:
+                    if line.startswith("data: [DONE]") and pending_finish is not None:
+                        output.append(pending_finish)
+                        pending_finish = None
+                    if not line.startswith("data: {"):
+                        output.append(line)
+                        continue
+                    frame = json.loads(line[6:].rstrip("\r\n"))
+                    if frame.get("type") != "step-finish":
+                        output.append(line)
+                        continue
+                    frame["type"] = "message-finish"
+                    frame["path"] = []
+                    frame.pop("isContinued", None)
+                    if completion.get("error"):
+                        frame["error"] = completion["error"]
+                    pending_finish = f"data: {json.dumps(frame)}\n\n"
+                encoded = "".join(output)
+                if encoded:
+                    yield encoded.encode("utf-8") if is_bytes else encoded
+            if pending_finish is not None:
+                yield pending_finish
+        finally:
+            close = getattr(body, "aclose", None)
+            if close is not None:
+                await close()
+
     class _OwnedAssistantTransportResponse(AssistantTransportResponse):
+        def __init__(self, chunks):
+            super().__init__(chunks)
+            if hasattr(self, "body_iterator"):
+                self.body_iterator = preserve_message_finish(self.body_iterator)
+
         async def stream_response(self, send):
             handover_delivery["enabled"] = True
 

@@ -61,12 +61,15 @@ class PermissionManager:
         self._risk_assessor = risk_assessor
         self._event_bus = event_bus
         self._config_service = config_service  # For persisting mode changes
+        self.pipe_mode = False
 
         # Session-scoped approvals (reset each session)
         self._session_approvals: Dict[str, ApprovalRecord] = {}
 
         # Project-scoped approvals (persistent, loaded from project data dir)
         self._project_approvals: Set[str] = set()
+        # A plugin run in "ask" mode turns this off: nothing saved earlier answers for the user.
+        self.use_saved_approvals = True
         # ACP grants are namespaced separately from native approval keys.
         self._acp_project_grants: Set[str] = set()
         self._acp_session_grants: Set[str] = set()
@@ -366,10 +369,7 @@ class PermissionManager:
         )
 
         # Step 0: Check if permission system is enabled
-        permission_enabled = safe_get(
-            self._config, "kollabor.permissions.enabled", True
-        )
-        if not permission_enabled:
+        if not self._permissions_enabled():
             self._stats["auto_approved"] += 1
             # Emit PERMISSION_CHECK with risk info
             await self._event_bus.emit_with_hooks(
@@ -455,8 +455,8 @@ class PermissionManager:
             return decision
 
         # Step 5: Check session approvals
-        if approval_key in self._session_approvals:
-            record = self._session_approvals[approval_key]
+        record = self._session_approval(approval_key)
+        if record is not None:
             if record.expires_at is None or record.expires_at > datetime.now():
                 self._stats["auto_approved"] += 1
                 decision = PermissionDecision(
@@ -504,6 +504,22 @@ class PermissionManager:
             return PermissionDecision(
                 allowed=False, reason=NEEDS_YES, risk_level=risk_result.level, needs_yes=True
             )
+
+        if self.pipe_mode:
+            # A pipe run has no person available to answer the confirmation
+            # callback. Return a tool error so the model can respond without
+            # holding the run open for an invisible prompt.
+            self._stats["denied"] += 1
+            decision = PermissionDecision(
+                allowed=False,
+                reason="Needs approval (pipe mode cannot prompt)",
+                risk_level=risk_result.level,
+                requires_user_confirmation=True,
+            )
+            await self._emit_permission_denied(
+                tool_id, tool_type, tool_name, risk_result.level, decision.reason
+            )
+            return decision
 
         if self._confirmation_callback:
             confirmation_details = self._build_confirmation_details(
@@ -636,6 +652,15 @@ class PermissionManager:
 
         return f"{tool_type}:{tool_name}"
 
+    def _permissions_enabled(self) -> bool:
+        """The config switch, which a plugin run in "ask" mode does not honor."""
+        return not self.use_saved_approvals or bool(
+            safe_get(self._config, "kollabor.permissions.enabled", True)
+        )
+
+    def _session_approval(self, approval_key: str):
+        return self._session_approvals.get(approval_key) if self.use_saved_approvals else None
+
     def _check_project_approval(
         self,
         approval_key: str,
@@ -652,6 +677,8 @@ class PermissionManager:
         - terminal:<cmd> matches exact command, but NOT chained commands
         - fnmatch patterns supported (*, ?)
         """
+        if not self.use_saved_approvals:
+            return None
         import fnmatch
 
         # Exact match first

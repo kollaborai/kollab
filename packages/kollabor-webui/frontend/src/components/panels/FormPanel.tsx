@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, Search } from "lucide-react";
+import { ArrowRight2Filled, SearchNormal1Filled } from "@aliimam/icons";
 import type { PanelAction, PanelField, PanelForm, PanelSection } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { FieldRenderer, type Draft } from "./FieldRenderer";
 import { confirmStep } from "./confirm";
-import { savePaths, titleCase } from "./panel-model";
+import { displayTitle, savePaths, titleCase } from "./panel-model";
 
 function matches(field: PanelField, q: string): boolean {
   return [field.label, field.help, field.path].some((text) =>
@@ -25,6 +25,12 @@ function filterSections(sections: PanelSection[], q: string): PanelSection[] {
     const fields = section.fields.filter((field) => matches(field, q));
     return fields.length ? [{ ...section, fields }] : [];
   });
+}
+
+/** Named subgroups are useful when a section has multiple distinct parts. */
+function groupsOf(section: PanelSection): string[] {
+  const groups = [...new Set(section.fields.map((field) => field.group).filter((group): group is string => Boolean(group)))];
+  return groups.length > 1 ? groups : [];
 }
 
 const TARGET_NAMES: Record<string, string> = { local: "Project", global: "Global" };
@@ -86,15 +92,23 @@ export function FormPanel({
   const isMobile = useIsMobile();
   const split = !small && !flat && !isMobile;
   const [picked, setPicked] = useState<string | null>(null);
+  const [pickedGroup, setPickedGroup] = useState<string | null>(null);
   const current = sections.find((s) => s.id === picked) ?? sections[0];
-  // A failed save shows the first section with an error, so the message is never off screen.
+  const currentGroups = current ? groupsOf(current) : [];
+  const currentGroup = currentGroups.length
+    ? currentGroups.includes(pickedGroup ?? "") ? pickedGroup : currentGroups[0]
+    : null;
+  // A failed save shows the section and subgroup with an error, so the message is never off screen.
   useEffect(() => {
     const failed = (panel.sections ?? []).find((s) => s.fields.some((f) => f.path in errors));
-    if (failed) setPicked(failed.id);
+    if (failed) {
+      setPicked(failed.id);
+      setPickedGroup(failed.fields.find((f) => f.path in errors)?.group ?? null);
+    }
   }, [errors, panel.sections]);
 
-  const fieldsOf = (section: PanelSection) =>
-    section.fields.map((field) => (
+  const fieldsOf = (section: PanelSection, group: string | null = null) =>
+    section.fields.filter((field) => !group || field.group === group).map((field) => (
       <FieldRenderer
         key={field.path}
         field={field}
@@ -107,7 +121,7 @@ export function FormPanel({
   const search = (
     <>
       <div className={flat ? "hidden" : "relative"}>
-        <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+        <SearchNormal1Filled className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
         <Input
           type="search"
           aria-label="Search settings"
@@ -141,29 +155,46 @@ export function FormPanel({
         </p>
       ) : null}
       {split ? (
-        <div className="flex min-h-0 flex-1 gap-3 px-6 pt-3 pb-3">
-          <nav aria-label="Settings sections" className="bg-sidebar flex w-56 shrink-0 flex-col rounded-lg">
-            <div className="flex flex-col gap-1 p-2">{search}</div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <div className="flex min-h-0 flex-1 gap-6 px-4 pt-2 pb-3 sm:px-6">
+          <nav aria-label="Settings sections" className="flex w-52 shrink-0 flex-col">
+            <div className="flex flex-col gap-1 pb-2">{search}</div>
+            <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pb-2">
               {sections.map((section) => {
                 const changed = section.fields.filter((f) => f.path in draft).length;
+                const open = section.id === current?.id;
+                const groups = open && groupsOf(section).length > 1 ? groupsOf(section) : [];
                 return (
-                  <button
-                    key={section.id}
-                    type="button"
-                    aria-current={section.id === current?.id ? "true" : undefined}
-                    onClick={() => setPicked(section.id)}
-                    className={cn(
-                      "hover:bg-accent flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                      section.id === current?.id && "bg-highlight/15",
-                      section.fields.some((f) => f.path in errors) && "text-destructive",
-                    )}
-                  >
-                    <span className="min-w-0 flex-1 break-words">{section.title}</span>
-                    <span className={cn("shrink-0 text-xs font-normal", changed ? "text-highlight" : "text-muted-foreground")}>
-                      {changed ? `${changed} changed` : section.fields.length}
-                    </span>
-                  </button>
+                  <div key={section.id} className="flex flex-col">
+                    <button
+                      type="button"
+                      aria-current={open && !groups.length ? "true" : undefined}
+                      aria-expanded={groups.length ? open : undefined}
+                      onClick={() => { setPicked(section.id); setPickedGroup(null); }}
+                      className={cn(
+                        "text-muted-foreground hover:text-foreground flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring/60",
+                        open && "text-foreground bg-accent/60 font-medium hover:bg-accent/60",
+                        section.fields.some((f) => f.path in errors) && "text-destructive",
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 break-words">{displayTitle(section.title)}</span>
+                      <span className={cn("shrink-0 text-[11px] font-normal tabular-nums", changed ? "text-highlight" : "text-muted-foreground/70")}>
+                        {changed ? `${changed} changed` : section.fields.length}
+                      </span>
+                    </button>
+                    {groups.map((group) => {
+                      const fields = section.fields.filter((field) => field.group === group);
+                      const active = currentGroup === group;
+                      const groupChanged = fields.filter((field) => field.path in draft).length;
+                      return (
+                        <button key={group} type="button" aria-current={active ? "true" : undefined}
+                          onClick={() => setPickedGroup(group)}
+                          className={cn("text-muted-foreground hover:text-foreground flex h-7 items-center gap-2 rounded-lg pr-2.5 pl-5 text-left text-[12.5px] outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring/60", active && "text-foreground bg-accent/60 font-medium hover:bg-accent/60", fields.some((field) => field.path in errors) && "text-destructive")}>
+                          <span className="min-w-0 flex-1 truncate">{displayTitle(group)}</span>
+                          <span className="shrink-0 text-[11px] tabular-nums">{groupChanged ? `${groupChanged} changed` : fields.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
               {!sections.length ? <p className="text-muted-foreground px-3 py-2 text-sm">No settings match your search.</p> : null}
@@ -171,14 +202,9 @@ export function FormPanel({
           </nav>
           <section
             aria-label={current?.title ?? "Settings"}
-            className="bg-card min-w-0 flex-1 overflow-y-auto rounded-lg px-4 pb-2"
+            className="min-w-0 flex-1 overflow-y-auto pr-1 pb-2"
           >
-            {current ? (
-              <>
-                <h3 className="pt-3 pb-1 text-sm font-medium">{current.title}</h3>
-                {fieldsOf(current)}
-              </>
-            ) : null}
+            {current ? fieldsOf(current, currentGroup) : null}
           </section>
         </div>
       ) : (
@@ -208,8 +234,8 @@ export function FormPanel({
                 className="group rounded-lg bg-muted/30"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-sm font-medium select-none [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" />
-                  <span className="min-w-0 flex-1 break-words">{section.title}</span>
+                  <ArrowRight2Filled className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+                  <span className="min-w-0 flex-1 break-words">{displayTitle(section.title)}</span>
                   {changed ? (
                     <Badge variant="secondary">{changed} changed</Badge>
                   ) : null}
@@ -217,7 +243,11 @@ export function FormPanel({
                     {section.fields.length}
                   </span>
                 </summary>
-                <div className="px-3 pb-1">{fieldsOf(section)}</div>
+                <div className="px-3 pb-1">
+                  {groupsOf(section).length > 1
+                    ? groupsOf(section).map((group) => <div key={group}><p className="text-muted-foreground pt-3 text-xs font-medium">{displayTitle(group)}</p>{fieldsOf(section, group)}</div>)
+                    : fieldsOf(section)}
+                </div>
               </details>
             );
           })}
@@ -226,15 +256,30 @@ export function FormPanel({
       </div>
       )}
 
-      <footer className="bg-muted/30 flex shrink-0 flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between sm:px-6">
-        <p className="text-muted-foreground text-xs sm:pt-2" aria-live="polite">
-          {dirtyCount
-            ? `${dirtyCount} unsaved change${dirtyCount === 1 ? "" : "s"}`
-            : flat
-              ? ""
-              : "No unsaved changes"}
-        </p>
-        <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+      <footer className="@container bg-muted/30 flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
+        <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:justify-between">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <p className="text-muted-foreground text-xs" aria-live="polite">
+            {dirtyCount
+              ? `${dirtyCount} unsaved change${dirtyCount === 1 ? "" : "s"}`
+              : flat
+                ? ""
+                : "No unsaved changes"}
+          </p>
+          <div className="text-muted-foreground/80 flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+            {actions.flatMap((action) =>
+              (action.targets ?? []).flatMap((target) => (target && paths[target] ? [target] : [])).map((target) => (
+                <span key={`${action.id}:${target}:path`} className="inline-flex min-w-0 items-baseline gap-1">
+                  <span>{target.charAt(0).toUpperCase() + target.slice(1)}</span>
+                  {savePaths((panel.sections ?? []).flatMap((s) => s.fields), draft, paths[target] ?? "").map((path) => (
+                    <PathText key={path} path={path} tail={3} className="min-w-0" />
+                  ))}
+                </span>
+              )),
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 justify-end gap-2">
           {actions.flatMap((action) =>
             (action.targets?.length ? action.targets : [null]).map((target) => (
               <div
@@ -259,16 +304,10 @@ export function FormPanel({
                       ? `Confirm ${buttonLabel(action, target)}`
                       : buttonLabel(action, target)}
                 </Button>
-                {target && paths[target] ? (
-                  <span className="flex flex-col items-end">
-                    {savePaths((panel.sections ?? []).flatMap((s) => s.fields), draft, paths[target]).map((path) => (
-                      <PathText key={path} path={path} tail={3} className="text-muted-foreground text-[0.6875rem]" />
-                    ))}
-                  </span>
-                ) : null}
               </div>
             )),
           )}
+        </div>
         </div>
       </footer>
     </div>

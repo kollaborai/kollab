@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-10-21
+modified: 2026-12-08
 status: active
 ---
 # PhoneLink
@@ -23,10 +23,21 @@ Enter or Space) with a visible focus ring; screenshots at
 [820](../screenshots/phone-access/phonelink-link-820.png) and
 [1280](../screenshots/phone-access/phonelink-link-1280.png).
 
+On touch browsers, the app follows the visible viewport when the software
+keyboard opens, keeps editable text at a size that avoids iOS focus zoom, and
+respects the safe areas on every screen edge. Pinch zoom stays enabled. The
+HTTP terminal fallback pauses its long poll while the page is hidden or its
+terminal view is not selected, then resumes when it is visible again.
+
 The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its
 capability endpoint before offering a QR code.
+
+The native phone app checks the status endpoint for a fresh online invite. A
+saved directory opens the bundled loader directly, so its signature-verified
+cached app can start without a network connection. The status response allows
+cross-origin reads and is never cached.
 
 ## PhoneLink contract
 
@@ -58,9 +69,12 @@ capability endpoint before offering a QR code.
   needed on the phone. Approve only phones you trust with the app's controls.
 - The chat microphone starts a voice session using the phone's microphone and
   speaker. Audio travels inside the encrypted PhoneLink session to a bridge on
-  the computer; the LiveKit server remains on loopback. Stop, disconnect and
-  revocation close the call. A typed `/voice` command controls the computer's
-  microphone instead.
+  the computer; the LiveKit server remains on loopback. Muting stops microphone
+  capture while silence frames keep the call active and assistant playback
+  continues. Stop, disconnect and revocation close the call. Reconnecting a
+  phone only stops calls owned by its previous session, so a call on its
+  replacement session stays active. A typed `/voice` command controls the
+  computer's microphone instead.
 - The existing authenticated, session-bound relay envelopes carry a dedicated
   phone channel. A fresh ephemeral key exchange protects the HTTP content per
   connection; reconnect invalidates the old session and its requests.
@@ -68,12 +82,22 @@ capability endpoint before offering a QR code.
   listener, arbitrary destination proxy, or phone-management API is exposed.
   Chat streaming, explicit Stop, history, and normal tool approvals retain
   their existing engine behavior. Dropping a stream does not cancel agent work.
+- Terminal tabs use the encrypted phone session to open the engine's terminal
+  WebSocket route directly. Terminal input and output stay on the computer, and
+  the loopback bearer token is injected there rather than sent to the phone.
+  Multiple tabs have independent streams; waiting for terminal output does not
+  occupy the ordinary app request lane. The HTTP fallback remains available for
+  LAN proxy and older peers, with poll cancellation on close.
 - Saved phone identities reconnect after an engine restart, even without a
   running terminal agent. A changed relay session triggers a new encrypted
   handshake with the same approved identity; packet keys from the previous
   session are never reused. Revoke immediately
   withdraws that phone's access. No status says connected until the phone has
   completed its authenticated session.
+- Returning to the app or regaining network connectivity wakes a pending
+  reconnect immediately. An open socket gets a short authenticated liveness
+  probe; if the relay is no longer responding, PhoneLink replaces that socket
+  promptly instead of waiting for the normal retry delay.
 - One engine owns PhoneLink for this computer at a time. Another running engine
   directs you to manage phones in the owner instead of accepting changes to
   stale phone state. Closing the owner releases it. Start the next engine, or
@@ -105,13 +129,13 @@ clears the stale cache and reloads the latest page. Loading, empty, and retryabl
 error states are shown in the thread. Large historical tool output is previewed
 (up to 4 KiB); expanding the tool fetches the full result, once per session.
 
-PhoneLink negotiates gzip frames and larger 160 KiB chunks when both peers
-support them. Decompression is bounded to 256 KiB per packet; legacy phones keep
-the 8 KiB, uncompressed behavior. Relay application payloads remain 24 KiB for
-ordinary messages, while PhoneLink frames use a separate 320 KiB payload bound
-and a 512 KiB relay frame bound. Both the computer's WebSocket and its outer
-JSON parser use that frame bound; decrypted packets keep their smaller
-method-specific limits. The history cursor-signing key is separate
+Current PhoneLink loaders and engines negotiate X25519 plus ML-KEM-768 during
+the authenticated session handshake. One encrypted push channel carries app
+requests, event streams, Terminal, and phone audio. The sender batches frames
+and paces delivery to fit the relay's worker limits. Earlier loaders keep the
+request protocol, with 8 KiB default chunks and up to 24 KiB when compression
+is negotiated. See the [push transport contract](../specs/phonelink-pq-mux-transport.md).
+The history cursor-signing key is separate
 from the rotating engine token and is stored in the user's Kollab config
 directory with mode 0600.
 
@@ -149,6 +173,11 @@ built files) and runs it from a verified copy.
   before running anything. A wrong key, a changed file list or serial, a
   changed file, a malformed list or an older serial than the copy already on
   the phone is refused with a plain message and nothing runs.
+- **Loading.** The signed app starts with chat and its stylesheet. Code,
+  Terminal and other split views load their signed ES modules from the paired
+  computer when opened. The phone checks and caches each module before it runs;
+  Monaco workers are bundled inline so they also work from the verified module
+  URLs.
 - **Fingerprint.** Both screens show the host key's fingerprint
   (`XXXX-XXXX-XXXX-XXXX-XXXX`) beside a 12-character pairing code. Compare both
   before approving.
@@ -185,8 +214,9 @@ served by the computer ([390](../screenshots/phone-access/phonelink-app-390.png)
   malicious directory could serve a modified loader to a new phone. Use a
   directory you trust for the QR scan; compare the fingerprint on both screens.
   A hash of the loader pinned in the QR would not close this: the directory
-  serves the page that checks it, too. What would close it is the planned
-  mobile app (#369, not built yet), with the loader inside the app.
+  serves the page that checks it, too. The Tauri store app packages its loader
+  inside the app (#2147); browser Home Screen installs still load the loader
+  from the directory.
 - A sealed link's private keys cannot be read out of the browser's storage;
   an unsealed link's seed can, as before (see the PhoneLink contract). A
   script running on the page (an XSS on the directory's origin, for example)
@@ -206,6 +236,28 @@ wrong key, path confinement, last seen), `frontend/tests/phone-app-verify.test.t
 Chromium, real relay service and PhoneLink host on scratch ports and a scratch
 HOME) and `tests/tmux/specs/phonelink_signed_app.json`. A physical phone scan on
 a public directory remains a separate acceptance gate.
+
+## Store app
+
+iOS and Android builds package the PhoneLink loader and phone UI in the Tauri
+app under `frontendDist` (`desktop/mobile`). The store build runs with
+`KOLLAB_STORE_BUILD=1`; Vite removes the signed `/phone-app/*` download path
+from its loader bundle. The phone UI, styles, and Monaco workers are local
+assets, so opening the app never downloads executable UI from the paired
+computer. The computer remains the source of live Kollab data over the existing
+PhoneLink transport.
+
+The store loader shows a connection screen while PhoneLink connects and mounts
+the bundled UI after the connection is ready. If the computer is offline, the
+loader shows one offline screen with retry and relink actions instead of a
+partially initialized session UI. Browser Home Screen installs continue to use
+the signed app files served by the computer as described above.
+Store builds rely on their distribution channel for app updates and do not run
+the in-app update check.
+
+Store builds do not load web plugin parts (#1203), since those are executable
+code served by the computer. Data available through the existing engine API
+continues to work.
 
 ## Make the WebUI reachable on the home network
 
@@ -233,6 +285,8 @@ startup with an actionable error. The WebUI verifies the Host and same-origin
 API request, then allows only clients in the exact CIDR assigned to a configured
 bind interface. Other addresses, including arbitrary RFC1918 networks, do not
 inherit access.
+IPv6 interface netmasks reported in address-mask or `/prefix` form are resolved
+to the same exact assigned subnet.
 
 The WebUI supports direct private binding only. Uvicorn proxy-header rewriting
 is disabled, and WebUI requests carrying `Forwarded` or `X-Forwarded-*` client
@@ -241,3 +295,6 @@ port-forward. A request must come from a configured private subnet and use the
 matching Host/Origin. The engine requires bearer authentication and accepts
 engine routes only through its loopback WebUI connection. `/api/config` provides
 the token only to allowed clients and every success/error response is `no-store`.
+The WebUI applies local-only engine route checks before consuming uploads, streams
+proxy request and response bodies, preserves repeated response headers, and bounds
+the engine version probe so a stalled engine does not hold up startup configuration.

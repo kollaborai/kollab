@@ -101,6 +101,17 @@ def parse_timeout(timeout_str: str) -> float:
     return seconds
 
 
+def parse_positive_int(value: str) -> int:
+    """Parse a positive whole number for request-count limits."""
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
 def build_cli_help_text(command_registry: "SlashCommandRegistry") -> str:
     """Build help text showing CLI-invocable commands.
 
@@ -273,6 +284,48 @@ def _resolve_font_dir() -> Path | None:
     return None
 
 
+def parse_tool_allowlist(value: str) -> list[str]:
+    """Parse and validate a per-run allowlist against registered tool names."""
+    names = [name.strip() for name in value.split(",")]
+    if not names or any(not name for name in names):
+        raise argparse.ArgumentTypeError(
+            "--tools requires comma-separated tool names"
+        )
+
+    unique_names = list(dict.fromkeys(names))
+    from kollabor_agent.tool_registry import get_registry
+
+    known_names = set(get_registry().names())
+    unknown = [name for name in unique_names if name != "*" and name not in known_names]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"Unknown tool name(s): {', '.join(unknown)}"
+        )
+    if "*" in unique_names:
+        return ["*"]
+    return unique_names
+
+
+def positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def positive_cost(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive USD amount") from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive USD amount")
+    return parsed
+
+
 def parse_arguments(
     plugin_classes: Optional[list] = None,
     argv: Optional[list[str]] = None,
@@ -422,10 +475,57 @@ Telegram bridge setup (run inside interactive mode):
     )
 
     parser.add_argument(
+        "--approval",
+        choices=("confirm_all", "default", "auto_approve_edits", "trust_all"),
+        metavar="MODE",
+        help="Approval mode for this pipe run (default: configured mode)",
+    )
+
+    parser.add_argument(
+        "--tools",
+        type=parse_tool_allowlist,
+        default=None,
+        metavar="NAMES",
+        help=(
+            "Comma-separated tool names allowed for this pipe run; narrows the "
+            "active agent's tool list (use * for all bundle tools)"
+        ),
+    )
+
+    parser.add_argument(
+        "--json", action="store_true",
+        help="Output one machine-readable result for a pipe run",
+    )
+
+    parser.add_argument(
         "--timeout",
         type=str,
         default="2min",
         help="Timeout for pipe mode processing (e.g., 30s, 2min, 1h). Default: 2min",
+    )
+
+    parser.add_argument(
+        "--max-tokens",
+        type=positive_int,
+        default=None,
+        metavar="N",
+        help="Stop a pipe run after ledger input and output tokens reach N",
+    )
+
+    parser.add_argument(
+        "--max-cost",
+        type=positive_cost,
+        default=None,
+        metavar="USD",
+        help="Stop a pipe run after known ledger cost reaches USD",
+    )
+
+    parser.add_argument(
+        "--max-turns",
+        type=parse_positive_int,
+        metavar="N",
+        default=None,
+        help="Stop pipe mode after N model requests (including tool follow-ups)",
     )
 
     parser.add_argument(
@@ -555,7 +655,8 @@ Telegram bridge setup (run inside interactive mode):
         help=(
             "Hub CLI: status, agents, stop <name|all>, capture <name> [lines] [--cursor N] [--follow] [--raw], "
             "msg <name> <text>, broadcast <text>, where <name>, user [name], on/off, "
-            "org <name> [mission] [--dir FOLDER] [--only a,b | --without a,b]. "
+            "org <name> [mission] [--dir FOLDER] [--only a,b | --without a,b] "
+            "[--member-profile NAME=PROFILE]. "
             "Pass '--hub help' for the full list. "
             "Telegram bridge and notifications are configured interactively "
             "via /hub bridge setup and /hub notify."
@@ -583,6 +684,14 @@ Telegram bridge setup (run inside interactive mode):
         action="append",
         default=None,
         metavar="PERSONA,...",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--member-profile",
+        dest="hub_org_member_profile",
+        action="append",
+        default=None,
+        metavar="NAME=PROFILE",
         help=argparse.SUPPRESS,
     )
 
@@ -858,9 +967,10 @@ Telegram bridge setup (run inside interactive mode):
         args.hub_org_dir is not None
         or args.hub_org_without is not None
         or args.hub_org_only is not None
+        or args.hub_org_member_profile is not None
     )
     if hub_org_options_used and (not args.hub or args.hub[0].lower() != "org"):
-        parser.error("--dir, --only, and --without are only valid with --hub org")
+        parser.error("--dir, --only, --without, and --member-profile are only valid with --hub org")
     if args.hub_org_without is not None and args.hub_org_only is not None:
         parser.error("--only and --without are mutually exclusive")
     if args.hub_org_dir is not None and not args.hub_org_dir.strip():
@@ -1147,6 +1257,7 @@ def _hub_args_with_org_options(args: argparse.Namespace) -> list[str]:
     for flag, values in (
         ("--without", args.hub_org_without),
         ("--only", args.hub_org_only),
+        ("--member-profile", args.hub_org_member_profile),
     ):
         for value in values or []:
             hub_args.extend([flag, value])
@@ -1340,6 +1451,23 @@ async def async_main() -> None:
         and not is_attach
     )
 
+    if getattr(args, "tools", None) is not None and not pipe_mode_active:
+        args._parser.error("--tools requires pipe mode")
+
+    if getattr(args, "max_turns", None) is not None and not pipe_mode_active:
+        args._parser.error("--max-turns requires pipe mode")
+
+    if getattr(args, "json", False) and not pipe_mode_active:
+        print("Error: --json requires pipe mode", file=sys.stderr)
+        sys.exit(1)
+
+    if (
+        getattr(args, "max_tokens", None) is not None
+        or getattr(args, "max_cost", None) is not None
+    ) and not pipe_mode_active:
+        print("Error: --max-tokens and --max-cost require pipe mode", file=sys.stderr)
+        sys.exit(1)
+
     piped_input = None
     initial_message = None
 
@@ -1417,7 +1545,35 @@ async def async_main() -> None:
                 sys.exit(1)
 
             # Pipe mode: send input and exit after response
-            await app.start_pipe_mode(piped_input, timeout=timeout_seconds)
+            if getattr(args, "json", False):
+                from kollabor.pipe_json import run_json_pipe
+
+                max_turns = getattr(args, "max_turns", None)
+                if max_turns is None:
+                    exit_code = await run_json_pipe(
+                        app, piped_input, timeout_seconds
+                    )
+                else:
+                    exit_code = await run_json_pipe(
+                        app,
+                        piped_input,
+                        timeout_seconds,
+                        max_turns=max_turns,
+                    )
+                if exit_code:
+                    sys.exit(exit_code)
+            else:
+                max_turns = getattr(args, "max_turns", None)
+                if max_turns is None:
+                    await app.start_pipe_mode(
+                        piped_input, timeout=timeout_seconds
+                    )
+                else:
+                    await app.start_pipe_mode(
+                        piped_input,
+                        timeout=timeout_seconds,
+                        max_turns=max_turns,
+                    )
         else:
             # Interactive mode (with optional initial message)
             ready_event = getattr(app, "_startup_ready", None)
@@ -1688,6 +1844,7 @@ def _print_hub_help() -> None:
     print("  kollab --hub capture koordinator 200 --raw")
     print("  kollab --hub org engineering 'ship the billing flow'")
     print("  kollab --hub org engineering --dir ./project --without designer")
+    print("  kollab --hub org engineering --member-profile lead=Opus-Max")
     print()
     print("interactive equivalents (run these inside a kollab session):")
     print("  /hub status        /hub msg <name> <text>    /hub broadcast <text>")
@@ -1760,14 +1917,36 @@ def _directory_children(
     return children
 
 
-def _cli_is_hub_agent_context() -> bool:
-    """Whether a mesh-wide CLI stop was launched from a local Hub agent.
+def _cli_hub_presence_pids(extra_dirs: list[Path] | None = None) -> set[int]:
+    """Pids named by every Hub presence record on this machine. An unreadable record raises."""
+    from plugins.hub import presence as hub_presence
 
-    Tool-shell environment markers are a deny-only hint: background terminal
-    commands intentionally strip them. Process ancestry is checked against all
-    known local Hub presence roots, including legacy and shared-socket layouts,
-    so changing the command's working directory or HOME cannot hide its agent
-    parent. If that context cannot be read, fail closed.
+    agent_pids: set[int] = set()
+    presence_dirs = hub_presence.all_presence_dirs(extra_dirs=extra_dirs, strict=True)
+    for presence_dir in presence_dirs:
+        for path in _directory_children(presence_dir):
+            if not path.name.endswith(".json"):
+                continue
+            with path.open() as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                raise ValueError(f"invalid Hub presence record: {path.name}")
+            pid = int(data.get("pid") or 0)
+            if pid > 0:
+                agent_pids.add(pid)
+    return agent_pids
+
+
+def _cli_is_hub_agent_context() -> bool | None:
+    """Whether mesh-wide stop was launched from a local Hub agent.
+
+    Tool-shell markers are deny-only, including when background commands strip
+    them and ancestry must be checked. Process ancestry covers all known local
+    Hub presence roots so HOME and cwd changes cannot hide an agent parent. A
+    code-terminal PTY does not prove who is driving its input, so it cannot
+    grant an operator exception. An unreadable ancestry or presence scan returns
+    ``None`` so callers can refuse with a diagnostic that distinguishes
+    uncertainty from agent access.
     """
 
     from plugins.hub.network_halt import TOOL_SHELL_VARS
@@ -1778,7 +1957,6 @@ def _cli_is_hub_agent_context() -> bool:
     try:
         from kollabor_config import config_utils
         from kollabor_config.config_utils import get_config_directory
-        from plugins.hub import presence as hub_presence
 
         process_ids = _current_process_and_ancestors()
         config_dir = get_config_directory()
@@ -1839,27 +2017,13 @@ def _cli_is_hub_agent_context() -> bool:
                     )
                 hub_dirs.append(selected_hub_dir)
                 extra_presence_dirs.append(selected_hub_dir / "presence")
-        presence_dirs = hub_presence.all_presence_dirs(
-            extra_dirs=extra_presence_dirs, strict=True
-        )
-        agent_pids = set()
-        for presence_dir in presence_dirs:
-            for path in _directory_children(presence_dir):
-                if not path.name.endswith(".json"):
-                    continue
-                with path.open() as fh:
-                    data = json.load(fh)
-                if not isinstance(data, dict):
-                    raise ValueError(f"invalid Hub presence record: {path.name}")
-                pid = int(data.get("pid") or 0)
-                if pid > 0:
-                    agent_pids.add(pid)
+        agent_pids = _cli_hub_presence_pids(extra_presence_dirs)
         return bool(process_ids & agent_pids)
-    except Exception as exc:  # noqa: BLE001 - uncertainty must not grant mesh-wide stop
+    except Exception as exc:  # noqa: BLE001 - uncertainty cannot grant stop-all
         logging.getLogger(__name__).warning(
             "cannot verify Hub CLI caller ancestry; refusing stop all: %s", exc
         )
-        return True
+        return None
 
 
 def _row_is_generation(row: dict, selected: dict) -> bool:
@@ -2079,12 +2243,13 @@ async def _handle_cli_hub(hub_args: list) -> None:
 
     presence_dir = get_presence_dir()
 
-    def _get_live_agents(paths=None, cleanup: bool = True) -> List[dict]:
+    def _get_live_agents(
+        paths=None, cleanup: bool = True, probe_sockets: bool = False
+    ) -> List[dict]:
         """Live agents in this folder's hub, or in ``paths`` (read-only when
         ``cleanup`` is False: another folder's dead rows are not ours, #875)."""
         import socket as _socket
         import time as _time
-
         def _drop(path, snapshot=None) -> None:
             """Remove a dead row, unless a newer agent replaced the file since
             ``snapshot`` was read (#1408)."""
@@ -2135,29 +2300,32 @@ async def _handle_cli_hub(hub_args: list) -> None:
                 if current is not None and current != recorded:
                     _drop(f, data)
                     continue
-                # Pid alive but heartbeat stale = recycled pid, clean up -- unless
-                # the kernel start proves the writer still runs (stuck, #575).
+                # A fresh heartbeat cannot prove the socket pathname still
+                # has a listener behind it, so status probes it directly.
                 heartbeat_age = _time.time() - (data.get("last_heartbeat") or 0)
-                if heartbeat_age > 30 and current is None:
-                    sock = data.get("socket_path", "")
-                    alive = False
-                    if sock:
-                        try:
-                            if os.name == "nt":  # an endpoint file, not a socket (#268)
-                                from kollabor_config import local_ipc
+                reachable = None
+                sock = data.get("socket_path", "")
+                stale_without_generation = heartbeat_age > 30 and current is None
+                if (probe_sockets or stale_without_generation) and sock:
+                    reachable = False
+                    try:
+                        if os.name == "nt":  # an endpoint file, not a socket (#268)
+                            from kollabor_config import local_ipc
 
-                                local_ipc.connect_blocking(sock, 1.0).close()
-                            else:
-                                s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
-                                s.settimeout(1.0)
-                                s.connect(sock)
-                                s.close()
-                            alive = True
-                        except Exception:
-                            pass
-                    if not alive:
-                        _drop(f, data)
-                        continue
+                            local_ipc.connect_blocking(sock, 1.0).close()
+                        else:
+                            s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+                            s.settimeout(1.0)
+                            s.connect(sock)
+                            s.close()
+                        reachable = True
+                    except Exception:
+                        pass
+                if probe_sockets:
+                    data["_socket_reachable"] = bool(reachable)
+                elif stale_without_generation and not reachable:
+                    _drop(f, data)
+                    continue
                 data["_presence_path"] = str(f)
                 agents.append(data)
             except Exception:
@@ -2208,15 +2376,22 @@ async def _handle_cli_hub(hub_args: list) -> None:
                 return a
         return None
 
-    def _pick_relay_agent() -> Optional[dict]:
+    def _pick_relay_agent(agents: Optional[List[dict]] = None) -> Optional[dict]:
         """One online local agent to ask about the network: prefer the
-        coordinator, else the first with a socket (docs/specs/
+        reachable coordinator, else the first reachable agent. If reachability
+        was not probed or no socket is reachable, retain the socket fallback
+        (docs/specs/
         agent-network-simple-flow.md, CLI bullet)."""
-        candidates = [a for a in _get_live_agents() if a.get("socket_path")]
-        for a in candidates:
+        candidates = [
+            a
+            for a in (agents if agents is not None else _get_live_agents())
+            if a.get("socket_path")
+        ]
+        reachable = [a for a in candidates if a.get("_socket_reachable")]
+        for a in reachable or candidates:
             if a.get("is_coordinator"):
                 return a
-        return candidates[0] if candidates else None
+        return (reachable or candidates or [None])[0]
 
     def _pid_alive(pid: int) -> bool:
         from plugins.hub.presence import pid_alive
@@ -2339,23 +2514,26 @@ async def _handle_cli_hub(hub_args: list) -> None:
     if subcmd in ("status", "agents", "list"):
         from plugins.hub.presence import stall_status
 
-        agents = _get_live_agents()
+        agents = _get_live_agents(probe_sockets=True)
         if not agents:
             print("no agents in this folder")
         else:
-            print(f"{len(agents)} agent(s) online:\n")
+            print(f"{len(agents)} agent(s) online or unreachable:\n")
             for a in sorted(agents, key=lambda x: x.get("identity", "")):
                 desig = a.get("identity", "?")
                 tags = a.get("tags") or {}
                 harness = a.get("harness") or tags.get("harness")
                 if harness:
                     desig += f" ({harness})"
-                state = a.get("state", "?")
-                if tags.get("acp_waiting"):
-                    state = "waiting for your OK"
-                stall = stall_status(a)
-                if stall:
-                    state = stall
+                if a.get("_socket_reachable"):
+                    state = a.get("state", "?")
+                    if tags.get("acp_waiting"):
+                        state = "waiting for your OK"
+                    stall = stall_status(a)
+                    if stall:
+                        state = stall
+                else:
+                    state = "unreachable"
                 pid = a.get("pid", "?")
                 coord = " *" if a.get("is_coordinator") else ""
                 task = a.get("current_task", "")
@@ -2366,7 +2544,7 @@ async def _handle_cli_hub(hub_args: list) -> None:
         # Agent network (docs/specs/agent-network-simple-flow.md, CLI bullet):
         # ask one online local agent for its network section. Never print
         # keys or relay: addresses -- the daemon's answer never contains any.
-        asker = _pick_relay_agent()
+        asker = _pick_relay_agent(agents)
         network = (
             await AgentMessenger.request_network_status(asker["socket_path"])
             if asker
@@ -2430,7 +2608,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
             # markers alone are insufficient because background terminal
             # commands filter them, so also check the caller's process tree.
             # --confirm is argv and cannot grant an agent an override.
-            if _cli_is_hub_agent_context():
+            agent_context = _cli_is_hub_agent_context()
+            if agent_context is None:
+                print(
+                    "refusing `stop all`: could not verify caller context; "
+                    "the ancestry and Hub presence check failed.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if agent_context:
                 print(
                     "refusing `stop all`: agent-context present; agents may "
                     "only stop agents they started (run from an operator shell).",
@@ -2844,7 +3030,7 @@ async def _handle_cli_hub(hub_args: list) -> None:
     elif subcmd == "org":
         if not rest:
             print("usage: kollab --hub org <name> [mission] [--dir FOLDER] "
-                  "[--only a,b | --without a,b]", file=sys.stderr)
+                  "[--only a,b | --without a,b] [--member-profile NAME=PROFILE]", file=sys.stderr)
             sys.exit(1)
 
         org_parser = argparse.ArgumentParser(
@@ -2855,6 +3041,7 @@ async def _handle_cli_hub(hub_args: list) -> None:
         org_parser.add_argument("--dir", dest="folder")
         org_parser.add_argument("--without", action="append", default=None)
         org_parser.add_argument("--only", action="append", default=None)
+        org_parser.add_argument("--member-profile", action="append", default=None)
         parsed = org_parser.parse_intermixed_args(rest)
         if parsed.without is not None and parsed.only is not None:
             org_parser.error("--only and --without are mutually exclusive")
@@ -2871,6 +3058,13 @@ async def _handle_cli_hub(hub_args: list) -> None:
         mission = " ".join(parsed.mission)
         members = parse_member_names(parsed.only, "--only")
         exclude = parse_member_names(parsed.without, "--without")
+        member_profiles = {}
+        for item in parsed.member_profile or []:
+            name, separator, profile_name = item.partition("=")
+            if not separator or not name.strip():
+                print(f"--member-profile requires NAME=PROFILE; got '{item}'", file=sys.stderr)
+                sys.exit(2)
+            member_profiles[name.strip()] = profile_name.strip()
         folder = parsed.folder
 
         from plugins.hub.org_launcher import OrgLauncher, load_organization
@@ -2885,6 +3079,27 @@ async def _handle_cli_hub(hub_args: list) -> None:
             print(f"team '{org_name}' not found")
             sys.exit(1)
 
+        team_member_names = {member.persona.name for member in team.members}
+        for member_name in member_profiles:
+            if member_name not in team_member_names:
+                print(f"unknown team member '{member_name}'", file=sys.stderr)
+                sys.exit(2)
+        if member_profiles:
+            from kollabor_ai import ProfileManager
+            from kollabor_ai.loadout_manager import LoadoutManager
+
+            profile_manager = (
+                ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
+            )
+            loadout_manager = LoadoutManager(profile_manager)
+            for profile_name in member_profiles.values():
+                if profile_name and not (
+                    profile_manager.get_profile(profile_name)
+                    or loadout_manager.get(profile_name)
+                ):
+                    print(f"Profile '{profile_name}' not found", file=sys.stderr)
+                    sys.exit(2)
+
         launcher = OrgLauncher(folder or "")
         try:
             if members is not None or exclude is not None:
@@ -2893,10 +3108,15 @@ async def _handle_cli_hub(hub_args: list) -> None:
                     mission=mission,
                     members=members,
                     exclude=exclude,
+                    **({"member_profiles": member_profiles} if member_profiles else {}),
+                )
+            elif member_profiles:
+                launch = launcher.launch_org(
+                    org_name, mission=mission, member_profiles=member_profiles
                 )
             else:
                 launch = launcher.launch_org(org_name, mission=mission)
-        except LibraryError as exc:
+        except ValueError as exc:
             print(f"invalid selection for team '{org_name}': {exc}", file=sys.stderr)
             sys.exit(2)
 
@@ -3314,6 +3534,8 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
     import urllib.request
 
     webui_port = int(os.environ.get("KOLLAB_WEBUI_PORT", "8080"))
+    desktop_channel = os.environ.get("KOLLAB_DESKTOP_CHANNEL", "stable")
+    engine_port_start = int(os.environ.get("KOLLAB_ENGINE_PORT", "7433"))
 
     def engine_version(port: int) -> Optional[str]:
         base = f"http://127.0.0.1:{port}"
@@ -3330,10 +3552,14 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
             return "unknown"
 
     def webui_running(port: int) -> bool:
-        """True when a Kollab web UI answers on `port`: its app titles /openapi.json."""
+        """True when the WebUI on `port` belongs to this desktop channel."""
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/openapi.json", timeout=1) as resp:
-                return json.loads(resp.read()).get("info", {}).get("title") == "Kollab WebUI"
+                info = json.loads(resp.read()).get("info", {})
+                return (
+                    info.get("title") == "Kollab WebUI"
+                    and info.get("x-kollab-channel") == desktop_channel
+                )
         except (urllib.error.URLError, OSError, ValueError, AttributeError):
             return False
 
@@ -3365,7 +3591,9 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
             sys.exit(1)
 
     try:
-        engine_port, reuse = _pick_engine_port(__version__, engine_version, _engine_is_ours)
+        engine_port, reuse = _pick_engine_port(
+            __version__, engine_version, _engine_is_ours, port=engine_port_start
+        )
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -3655,7 +3883,7 @@ def _update_before_launch() -> None:
     from .updates import run_auto_update
 
     print(f"kollab: updating v{__version__} -> v{latest}...", flush=True)
-    result = run_auto_update()
+    result = run_auto_update(latest_version=latest)
     if not (result.success and result.changed):
         logging.getLogger(__name__).info(f"Launch auto-update did not install v{latest}: {result.message}")
         return
@@ -3777,8 +4005,8 @@ def _is_agent_launch_argv(argv: list[str]) -> bool:
     return False
 
 
-def cli_main() -> None:
-    """Synchronous entry point for pip-installed CLI command."""
+def _cli_main() -> None:
+    """Run the synchronous CLI entry point."""
     if sys.argv[1:2] == ["plugin"]:
         from kollabor_plugins.cli import main as plugin_main
 
@@ -3990,3 +4218,56 @@ def cli_main() -> None:
         except Exception:
             pass
         sys.exit(1)
+
+
+def cli_main() -> None:
+    """Run the CLI, protecting JSON stdout from startup and cleanup output."""
+    if "--json" not in sys.argv[1:] or any(arg in sys.argv[1:] for arg in ("-h", "--help")):
+        _cli_main()
+        return
+
+    import contextlib
+    import io
+
+    output = io.StringIO()
+    diagnostics = io.StringIO()
+    code = 0
+    failure = None
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(diagnostics):
+        try:
+            _cli_main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+        except Exception as exc:
+            code = 1
+            failure = str(exc) or type(exc).__name__
+    diagnostic = diagnostics.getvalue()
+    if diagnostic:
+        sys.stderr.write(diagnostic)
+    result = None
+    for line in reversed(output.getvalue().splitlines()):
+        try:
+            candidate = json.loads(line)
+        except ValueError:
+            continue
+        fields = {"status", "result", "usage", "tool_calls", "session", "error"}
+        if isinstance(candidate, dict) and fields <= candidate.keys():
+            result = candidate
+            break
+    if result is None:
+        result = {
+            "result": "", "status": "error",
+            "error": failure or diagnostic.strip() or "Pipe run did not produce a result",
+            "tool_calls": [],
+            "usage": {"input_tokens": None, "output_tokens": None, "cost_usd": None},
+            "session": None,
+        }
+    elif failure or (code and result["status"] == "finished"):
+        result["status"] = "error"
+        result["error"] = failure or diagnostic.strip() or f"Pipe run exited with status {code}"
+    # docs/specs/pipe-json-result.md: an error status always exits 1.
+    if result["status"] == "error":
+        code = 1
+    print(json.dumps(result))
+    if code:
+        raise SystemExit(code)

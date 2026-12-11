@@ -12,7 +12,6 @@ from typing import Any, Iterable
 _ISSUE_REF = re.compile(
     r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?|refs?)\s+#(\d+)\b", re.IGNORECASE
 )
-_HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _GH_TIMEOUT_SECONDS = 30
 
 
@@ -29,27 +28,6 @@ class OverlapMatch:
 def linked_issues(pull: dict[str, Any]) -> set[int]:
     text = "\n".join(str(pull.get(key) or "") for key in ("title", "body"))
     return {int(match) for match in _ISSUE_REF.findall(text)}
-
-
-def _hunk_ranges(patch: str | None) -> list[tuple[int, int]]:
-    ranges = []
-    for match in _HUNK.finditer(patch or ""):
-        start = int(match.group(1))
-        count = int(match.group(2) or 1)
-        ranges.append((start, start + count))
-    return ranges
-
-
-def _ranges_overlap(left: tuple[int, int], right: tuple[int, int]) -> bool:
-    left_start, left_end = left
-    right_start, right_end = right
-    if left_start == left_end and right_start == right_end:
-        return left_start == right_start
-    if left_start == left_end:
-        return right_start <= left_start < right_end
-    if right_start == right_end:
-        return left_start <= right_start < left_end
-    return max(left_start, right_start) < min(left_end, right_end)
 
 
 def _files(pull: dict[str, Any]) -> dict[str, str | None]:
@@ -101,17 +79,10 @@ def _file_overlap_reason(
     current_files = _files(current)
     candidate_files = _files(candidate)
     shared = sorted(current_files.keys() & candidate_files.keys())
-    if len(shared) >= 2:
-        return f"both PRs change {len(shared)} of the same files"
+    if len(shared) == 1:
+        return f"both PRs change `{shared[0]}`"
     if shared:
-        left_ranges = _hunk_ranges(current_files[shared[0]])
-        right_ranges = _hunk_ranges(candidate_files[shared[0]])
-        if any(
-            _ranges_overlap(left, right)
-            for left in left_ranges
-            for right in right_ranges
-        ):
-            return f"both PRs change overlapping hunks in `{shared[0]}`"
+        return f"both PRs change {len(shared)} of the same files"
     return None
 
 
@@ -126,7 +97,7 @@ def find_overlaps(
             continue
         if any(
             str((pull.get("head") or {}).get("ref") or "").startswith(
-                "merge-flow/window-"
+                "merge-flow/"
             )
             for pull in (current, candidate)
         ):

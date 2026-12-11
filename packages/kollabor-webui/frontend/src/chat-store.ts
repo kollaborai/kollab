@@ -6,7 +6,7 @@
 
 import { createContext, createElement, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, type EngineApi } from "./api";
-import { cacheableRows, type ChatRowCache } from "./chat-row-cache";
+import { cacheableRowCandidates, cacheableRows, type ChatRowCache } from "./chat-row-cache";
 import {
   isChatStreamEvent,
   type ChatPart,
@@ -111,6 +111,17 @@ function fromSnapshot(event: SnapshotEvent): StreamState {
 /** The older-rows cursor the daemon sent. A missing or non-string value means there are no older rows. */
 function cursorOf(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+function sameCacheValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return leftKeys.length === rightKeys.length && leftKeys.every((key) =>
+    Object.hasOwn(right, key) && sameCacheValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key])
+  );
 }
 
 /** Returns the new state, or the reason to resync. */
@@ -238,6 +249,9 @@ export class LiveChatStore implements LiveStore {
   private readonly confirmedGoalAdmissions = new Map<string, string>();
   private readonly goalReplyPolls = new Map<string, { ownerId: string; controller: AbortController }>();
   private goalReplies: Record<string, LocalGoalReply> = {};
+  private cacheTimer: ReturnType<typeof setTimeout> | undefined;
+  private pendingCacheRows: ChatRow[] | undefined;
+  private lastCacheCandidates: readonly ChatRow[] | undefined;
   // The browser's saved rows, shown until the first snapshot replaces them.
   private savedRows: readonly ChatRow[] | null = null;
   private synced = false;
@@ -357,6 +371,7 @@ export class LiveChatStore implements LiveStore {
     this.confirmedGoalAdmissions.clear();
     this.goalReplies = {};
     clearTimeout(this.timer);
+    this.flushCache();
     const wake = this.wake;
     this.wake = null;
     wake?.();
@@ -455,11 +470,48 @@ export class LiveChatStore implements LiveStore {
     this.publish();
   }
 
-  /** Starts a queued input now. Nothing local changes: the daemon answers with input.state on the stream. */
+  /**
+   * Starts a queued input now. Nothing local changes: the daemon answers with input.state on the stream.
+   * A refusal rejects with the server's reason and leaves the input queued.
+   */
   async sendNow(inputId: string): Promise<void> {
     const path = `/sessions/${this.enc}/inputs/${encodeURIComponent(inputId)}/send-now`;
     const response = await this.transport.request(path, { method: "POST", body: JSON.stringify({}) });
-    if (!response.ok) throw new Error(`send-now failed: ${response.status}`);
+    if (!response.ok) {
+      let message = `send-now failed: ${response.status}`;
+      try {
+        const body: unknown = await response.json();
+        if (
+          typeof body === "object" &&
+          body !== null &&
+          "detail" in body &&
+          typeof body.detail === "string" &&
+          body.detail
+        ) {
+          message = body.detail;
+        }
+      } catch {
+        // Keep the status fallback when the error response is not JSON.
+      }
+      throw new Error(message);
+    }
+    // A 200 answer can still refuse: the input is not admitted and the answer says why.
+    const answer: unknown = await response.json().catch(() => undefined);
+    if (
+      typeof answer === "object" &&
+      answer !== null &&
+      "accepted" in answer &&
+      answer.accepted === false &&
+      "state" in answer &&
+      answer.state === "queued"
+    ) {
+      const reason = "reason" in answer && typeof answer.reason === "string" ? answer.reason : "";
+      throw new Error(
+        reason === "dispatch_unavailable"
+          ? "Queue dispatch is unavailable; the message remains queued."
+          : reason || "Input could not be sent now; it stays queued.",
+      );
+    }
   }
 
   async cancel(inputId: string): Promise<void> {
@@ -895,8 +947,39 @@ export class LiveChatStore implements LiveStore {
     if (event.type !== "snapshot") this.attempts = 0;
     if (event.type === "replace") this.resync();
     this.publish();
-    // Streaming text is saved when its row or turn settles, not on every append.
-    if (event.type !== "row.append") void this.cache?.save(this.sessionId, cacheableRows(this.state.rows)).catch(() => {});
+    // Row state events do not change cached content; text is saved after its row settles.
+    if (
+      event.type === "snapshot" ||
+      event.type === "replace" ||
+      event.type === "row.upsert" ||
+      event.type === "row.delete"
+    ) {
+      this.saveCacheWhenRowsChange();
+    }
+  }
+
+  private saveCacheWhenRowsChange(): void {
+    if (!this.cache) return;
+    const candidates = cacheableRowCandidates(this.state.rows);
+    if (
+      this.lastCacheCandidates &&
+      candidates.length === this.lastCacheCandidates.length &&
+      candidates.every((row, index) => sameCacheValue(row, this.lastCacheCandidates?.[index]))
+    ) {
+      return;
+    }
+    this.lastCacheCandidates = candidates;
+    this.pendingCacheRows = cacheableRows(this.state.rows);
+    clearTimeout(this.cacheTimer);
+    this.cacheTimer = setTimeout(() => this.flushCache(), 100);
+  }
+
+  private flushCache(): void {
+    clearTimeout(this.cacheTimer);
+    this.cacheTimer = undefined;
+    const rows = this.pendingCacheRows;
+    this.pendingCacheRows = undefined;
+    if (rows) void this.cache?.save(this.sessionId, rows).catch(() => {});
   }
 
   /** A row event with a local send's id retires that send: the stream's row now stands in its place. */

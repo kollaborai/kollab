@@ -15,6 +15,8 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
+  plugin?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
   halted?: string;
   harness?: string;
@@ -28,6 +30,10 @@ export type Session = {
   profile?: string;
   model?: string;
   effort?: string;
+  /** Environment variable that supplied the effective model, when one overrides the pick. */
+  model_override_env?: string;
+  /** Environment variable that supplied the effective effort, when one overrides the pick. */
+  effort_override_env?: string;
   /** Whether the session's live model accepts image input. */
   supports_vision?: boolean;
   agent?: string;
@@ -163,6 +169,7 @@ export type HistoryPageOptions = {
   before?: string;
   after?: string;
   byteLimit?: number;
+  signal?: AbortSignal;
   /** Tool output over 4 KB pages as a preview ("preview", the default) or whole. */
   toolOutput?: "preview" | "full";
 };
@@ -279,6 +286,10 @@ export type Effort = (typeof EFFORT_LEVELS)[number];
 
 export type Profile = {
   name: string;
+  /** Engine default or auto-detected profile; hidden from the added Providers list. */
+  is_builtin?: boolean;
+  /** True when the engine has credentials configured; never contains the key. */
+  api_key_set?: boolean;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -286,7 +297,11 @@ export type Profile = {
   description?: string;
   base_url?: string;
   base_url_has_hidden_data?: boolean;
+  /** Safe display form of the ACP executable and arguments returned by the engine. */
+  acp_command?: string[];
   acp_adapter?: string;
+  /** Names of configured ACP environment variables; values remain engine-side. */
+  env_keys?: string[];
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
@@ -325,11 +340,17 @@ export type DefaultLoadout = {
 
 export type ProfileWrite = {
   name: string;
+  /** Saved profile to use for credentials during an edit connection check. */
+  profile_name?: string;
   provider?: string;
   model?: string;
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  /** ACP executable and arguments. */
+  command?: string[];
+  /** ACP environment values; the engine returns names only. */
+  env?: Record<string, string>;
   base_url?: string;
   temperature?: number;
   max_tokens?: number | null;
@@ -345,7 +366,26 @@ export type ProfileWrite = {
 
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
   new_name?: string;
+  /** Remove selected ACP environment variable names without exposing their saved values. */
+  env_remove?: string[];
 };
+
+/** An explicit named model and effort used by one of the app's jobs. */
+export type Loadout = {
+  name: string;
+  provider_profile: string;
+  model: string;
+  effort: string;
+  temperature?: number | null;
+  max_tokens?: number | null;
+  compaction_threshold_k?: number | null;
+  description?: string;
+};
+export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type JobName = "default" | "voice" | "utility";
+export type JobAssignment = { use: string; fallback: string };
+export type Jobs = Record<JobName, JobAssignment>;
 
 /** How an agent is drawn: the 3D gem, or a flat tile (docs/specs/rosters-and-teams.md, Avatars). */
 export type AvatarSpec =
@@ -486,7 +526,7 @@ export type AgentPoolResponse = {
   active?: string[];
   /** Every running agent in that scope, one per process (`agents` has one per name). */
   live?: LiveAgent[];
-  /** kollabor.updates.restart_agents: a chat whose agent is older offers Restart Agent (else it points at /restart). */
+  /** The configured kollabor.updates.restart_agents value; user-requested restart is allowed either way. */
   restart_agents?: boolean;
 };
 
@@ -495,6 +535,54 @@ export type AgentBundleEntry = {
   description?: string;
   profile?: string | null;
   skills?: string[];
+};
+
+export type AgentDefinition = {
+  name: string;
+  system_prompt: string;
+  description: string | null;
+  tools: string[] | null;
+  skills: string[];
+  layer: "project" | "global" | "bundled";
+  type?: string | null;
+  sections?: string[] | null;
+  effective_sections?: string[];
+  type_missing?: boolean;
+};
+
+export type AgentDefinitionScope = "project" | "global";
+
+export type AgentTypeSection = {
+  id: string;
+  title: string;
+  text: string;
+  provider_variants: { provider: string; text: string }[];
+};
+export type AgentType = {
+  slug: string;
+  name: string;
+  description: string;
+  version: number;
+  updated_at: string;
+  section_order: string[];
+  enabled_sections: string[];
+  tools: string[];
+  skills: string[];
+  sections: AgentTypeSection[];
+};
+export type AgentTypeEntry = Pick<AgentType, "slug" | "name" | "description" | "version" | "updated_at"> & { agents: number };
+export type AgentTypeSave = Omit<AgentType, "slug" | "version" | "updated_at"> & { base_version: number };
+
+export type AgentSkill = {
+  name: string;
+  description: string;
+  layer: "project" | "global" | "bundled";
+};
+
+export type AgentTool = {
+  name: string;
+  description: string;
+  category: string;
 };
 
 
@@ -658,12 +746,12 @@ export const DEFAULT_SLASH_COMMANDS: SlashCommand[] = [
   { name: "context", description: "Show context and prompt details" },
   { name: "skills", description: "List available agent skills" },
   { name: "config", description: "Open system configuration" },
-  { name: "setup", description: "Run first-time setup" },
+  { name: "setup", description: "Open Providers to connect a model" },
   { name: "welcome", description: "Show the welcome guide again" },
   { name: "doctor", description: "Run a readiness check" },
   { name: "login", description: "Sign in to a provider" },
   { name: "connect", description: "Open this device's agent network" },
-  { name: "llm", description: "Choose a model loadout" },
+  { name: "llm", description: "Open Providers to choose a Profile" },
   { name: "save", description: "Save the current conversation" },
   { name: "resume", description: "Resume a saved conversation" },
   { name: "terminal", description: "Manage terminal sessions" },
@@ -710,6 +798,56 @@ export type HubAgent = {
   [key: string]: unknown;
 };
 
+export type HubCronJob = {
+  agent: string;
+  id: string;
+  target: string;
+  message: string;
+  interval_seconds: number;
+  interval: string;
+  next_fire: number;
+  next_in_seconds: number;
+  recurring: boolean;
+  mode: "recurring" | "one-shot";
+  created_at: number;
+  last_error: string | null;
+};
+
+export type HubCronJobsView = {
+  jobs: HubCronJob[];
+  count: number;
+  agents_responded: string[];
+  agents_unavailable: string[];
+  agents_errors: Record<string, string>;
+};
+
+/** One row of ~/.kollab/schedules.json plus its last run (#612). */
+export type HubSchedule = {
+  id: string;
+  agents: string[];
+  prompt: string;
+  interval_seconds: number;
+  anchor: number;
+  active: boolean;
+  when_busy: "queue" | "new_instance";
+  skill: string;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+  revision: number;
+  last_run?: {
+    agent?: string;
+    due?: number;
+    fired_at?: number;
+    result?: "ok" | "error";
+    error?: string;
+  } | null;
+};
+
+export type HubScheduleFields = Partial<
+  Pick<HubSchedule, "agents" | "prompt" | "interval_seconds" | "active" | "when_busy" | "skill">
+>;
+
 export type SessionState = {
   profile?: Record<string, unknown> | null;
   agent?: Record<string, unknown> | null;
@@ -717,6 +855,20 @@ export type SessionState = {
   hub?: Record<string, unknown> | null;
   processing?: Record<string, unknown> | null;
 };
+
+export type SessionContext = {
+  used: number | null;
+  window: number | null;
+  hard_cap: number | null;
+  threshold: number | null;
+  threshold_source: string | null;
+  enabled: boolean | null;
+  estimated: boolean | null;
+  status: string | null;
+  source: "daemon" | "acp";
+};
+
+export type CompactSessionResponse = { result: string };
 
 export type EngineConfig = {
   engine_url?: string;
@@ -765,6 +917,8 @@ export type PanelField = {
   /** Dropdown only: option -> the text to show; the option is still what is saved. */
   option_labels?: Record<string, string> | null;
   save_path?: string | null;
+  /** Named sub-area in long sections; omitted by older or simpler panels. */
+  group?: string | null;
   placeholder?: string | null;
   editable: boolean;
   managed_by?: string | null;
@@ -857,35 +1011,6 @@ export type AppsPicker = Omit<PanelPicker, "rows"> & {
   rows: AppRow[];
   sections?: AppsSection[] | null;
 };
-
-export type PrChainItem = {
-  kind: "pr" | "issue";
-  number: number;
-  status?: string;
-  started?: string;
-  updated?: string;
-  round?: number;
-  head?: string;
-  last_verdict?: string;
-  why?: string;
-  branch?: string;
-  pr?: number;
-  claimed: boolean;
-};
-
-export type PrChainEvent = {
-  ts?: string;
-  pr?: number | string;
-  issue?: number;
-  stage?: string;
-  status?: string;
-  verdict?: string;
-  why?: string;
-  round?: number;
-  n?: number;
-};
-
-export type PrChainSnapshot = { root_found: boolean; items: PrChainItem[]; events: PrChainEvent[]; truncated?: boolean };
 
 export type AppsRegistryResult = AppsPicker & {
   query?: string | null;
@@ -994,6 +1119,7 @@ export class EngineApi {
   private baseUrl: string;
   private token: string | null;
   private config: Promise<EngineConfig | null> | null = null;
+  private tokenRefresh: Promise<boolean> | null = null;
 
   constructor(baseUrl = "http://127.0.0.1:7433") {
     this.baseUrl = baseUrl.replace(/\/$/, "");
@@ -1029,7 +1155,18 @@ export class EngineApi {
     return headers;
   }
 
-  async refreshToken() {
+  refreshToken(): Promise<boolean> {
+    if (!this.tokenRefresh) {
+      const pending = this.refreshTokenOnce();
+      const refresh = pending.finally(() => {
+        if (this.tokenRefresh === refresh) this.tokenRefresh = null;
+      });
+      this.tokenRefresh = refresh;
+    }
+    return this.tokenRefresh;
+  }
+
+  private async refreshTokenOnce() {
     try {
       const response = await fetch("/api/config", { cache: "no-store" });
       if (response.status === 404) return false;
@@ -1069,12 +1206,15 @@ export class EngineApi {
     // Requests fired on mount (the session poll) would otherwise go to the
     // default URL without a token before the config arrives.
     await this.loadConfig();
+    const usedToken = this.token;
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...init,
       headers: this.headers(init.headers),
     });
-    if (response.status === 401 && retry && (await this.refreshToken())) {
-      return this.request(path, init, false);
+    if (response.status === 401 && retry) {
+      if (this.token !== usedToken || (await this.refreshToken())) {
+        return this.request(path, init, false);
+      }
     }
     if (!response.ok) {
       let detail = response.statusText || `HTTP ${response.status}`;
@@ -1131,7 +1271,7 @@ export class EngineApi {
     return this.config;
   }
 
-  listSessions() {
+  listSessions(signal?: AbortSignal) {
     return this.json<{
       sessions: Session[];
       offline?: OfflineAgent[];
@@ -1140,7 +1280,7 @@ export class EngineApi {
       order?: string[];
       order_revision?: number;
       order_warning?: string | null;
-    }>("/sessions");
+    }>("/sessions", signal ? { signal } : undefined);
   }
 
   phoneLinkState(refresh = false) {
@@ -1191,11 +1331,6 @@ export class EngineApi {
     return this.json<{ hidden: HiddenAgent[] }>("/sidebar/hide", { method: "POST", body: JSON.stringify(entry) });
   }
 
-  /** Read the pr-chain workflow's state: every PR and issue it tracks, plus its latest ledger events. */
-  getPrChain(signal?: AbortSignal) {
-    return this.json<PrChainSnapshot>("/pr-chain", { cache: "no-store", signal });
-  }
-
   /** Read the engine-owned sidebar order and any recovery warning. */
   getSidebarOrder() {
     return this.json<{ order: string[]; revision: number; warning: string | null }>("/sidebar/order");
@@ -1239,6 +1374,26 @@ export class EngineApi {
   getSessionState(sessionId: string) {
     return this.json<SessionState>(
       `/sessions/${encodeURIComponent(sessionId)}/state`,
+    );
+  }
+
+  getSessionContext(sessionId: string) {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context`,
+    );
+  }
+
+  setContextThreshold(sessionId: string, tokens: number | null, scope: "session" | "loadout") {
+    return this.json<SessionContext>(
+      `/sessions/${encodeURIComponent(sessionId)}/context/threshold`,
+      { method: "PUT", body: JSON.stringify({ tokens, scope }) },
+    );
+  }
+
+  compactSession(sessionId: string) {
+    return this.json<CompactSessionResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/compact`,
+      { method: "POST" },
     );
   }
 
@@ -1380,6 +1535,7 @@ export class EngineApi {
     const suffix = query.size > 0 ? `?${query.toString()}` : "";
     return this.json<HistoryPage>(
       `/sessions/${encodeURIComponent(sessionId)}/history${suffix}`,
+      options.signal ? { signal: options.signal } : undefined,
     );
   }
 
@@ -1494,7 +1650,7 @@ export class EngineApi {
   }
 
   /** Preserve the existing full/limited history consumer contract. */
-  async getHistory(sessionId: string, limit?: number) {
+  async getHistory(sessionId: string, limit?: number, signal?: AbortSignal) {
     const targetCount = limit && Number.isFinite(limit) && limit > 0
       ? Math.floor(limit)
       : Number.POSITIVE_INFINITY;
@@ -1505,6 +1661,7 @@ export class EngineApi {
     const first = await this.getHistoryPage(sessionId, {
       limit: firstLimit,
       toolOutput: "full",
+      signal,
     });
     let page = first;
     let history = [...page.history];
@@ -1526,6 +1683,7 @@ export class EngineApi {
         limit: nextLimit,
         before: page.older_cursor,
         toolOutput: "full",
+        signal,
       });
       history = [...page.history, ...history];
       startIndex = page.start_index;
@@ -1630,10 +1788,14 @@ export class EngineApi {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let streamEnded = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          streamEnded = true;
+          break;
+        }
         buffer += decoder.decode(value, { stream: true });
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() || "";
@@ -1669,6 +1831,7 @@ export class EngineApi {
         }
       }
     } finally {
+      if (!streamEnded) void reader.cancel().catch(() => {});
       reader.releaseLock();
     }
   }
@@ -1746,6 +1909,35 @@ export class EngineApi {
     }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
   }
 
+  listLoadouts() {
+    return this.json<{ loadouts: Loadout[]; count: number }>("/loadouts");
+  }
+
+  createLoadout(body: LoadoutWrite) {
+    return this.json<Loadout>("/loadouts", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  updateLoadout(name: string, body: LoadoutUpdate) {
+    return this.json<Loadout>(`/loadouts/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  deleteLoadout(name: string) {
+    return this.json<{ deleted: string; cleared: string[] }>(`/loadouts/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
+
+  getJobs() {
+    return this.json<Jobs>("/jobs");
+  }
+
+  putJobs(body: Partial<Record<JobName, Partial<JobAssignment>>>) {
+    return this.json<Jobs>("/jobs", { method: "PUT", body: JSON.stringify(body) });
+  }
+
   createProfile(body: ProfileWrite) {
     return this.json<Profile & { created?: boolean }>("/profiles", {
       method: "POST",
@@ -1777,17 +1969,24 @@ export class EngineApi {
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
   }
 
+  checkProvider(body: ProfileWrite) {
+    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string }>("/profiles/check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
   /** Every gem's live state on this computer, whatever folder it runs in: the sidebar's view. */
-  listAgentPool(refresh = false) {
-    return this.json<AgentPoolResponse>(`/agents?scope=computer${refresh ? "&refresh=true" : ""}`);
+  listAgentPool(refresh = false, signal?: AbortSignal) {
+    return this.json<AgentPoolResponse>(`/agents?scope=computer${refresh ? "&refresh=true" : ""}`, signal ? { signal } : undefined);
   }
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "") {
+  listLaunchPool(workspace = "", signal?: AbortSignal) {
     const query = new URLSearchParams({ refresh: "true" });
     if (workspace) query.set("workspace", workspace);
-    return this.json<AgentPoolResponse>(`/agents?${query}`);
+    return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */
@@ -1806,7 +2005,13 @@ export class EngineApi {
     name: string,
     workspace: string,
     profile?: string,
-    selection?: { members?: string[]; exclude?: string[]; lead?: string; mission?: string },
+    selection?: {
+      members?: string[];
+      memberProfiles?: Record<string, string>;
+      exclude?: string[];
+      lead?: string;
+      mission?: string;
+    },
   ) {
     return this.json<TeamLaunchResult>(`/teams/${encodeURIComponent(name)}/launch`, {
       method: "POST",
@@ -1814,6 +2019,7 @@ export class EngineApi {
         workspace,
         ...(profile ? { profile } : {}),
         ...(selection?.members !== undefined ? { members: selection.members } : {}),
+        ...(selection?.memberProfiles !== undefined ? { member_profiles: selection.memberProfiles } : {}),
         ...(selection?.exclude !== undefined ? { exclude: selection.exclude } : {}),
         ...(selection?.lead ? { lead: selection.lead } : {}),
         ...(selection?.mission !== undefined ? { mission: selection.mission } : {}),
@@ -1865,6 +2071,85 @@ export class EngineApi {
     return this.json<{ bundles: AgentBundleEntry[]; count?: number }>(
       `/agents/bundles${query}`,
     );
+  }
+
+  getAgentDefinition(name: string, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<AgentDefinition>(
+      `/agents/bundles/${encodeURIComponent(name)}${query}`,
+    );
+  }
+
+  updateAgentPrompt(
+    name: string,
+    body: { text: string; scope: AgentDefinitionScope; workspace?: string },
+  ) {
+    return this.json<{ name: string; system_prompt: string; layer: AgentDefinitionScope }>(
+      `/agents/bundles/${encodeURIComponent(name)}/prompt`,
+      { method: "PUT", body: JSON.stringify(body) },
+    );
+  }
+
+  updateAgentDefinition(
+    name: string,
+    body: {
+      description?: string;
+      tools?: string[];
+      skills?: string[];
+      type?: string | null;
+      sections?: string[] | null;
+      scope: AgentDefinitionScope;
+      workspace?: string;
+    },
+  ) {
+    return this.json<{
+      name: string;
+      description?: string;
+      tools?: string[];
+      skills?: string[];
+      type?: string | null;
+      type_missing?: boolean;
+      effective_sections?: string[];
+      layer: AgentDefinitionScope;
+    }>(
+      `/agents/bundles/${encodeURIComponent(name)}/definition`,
+      { method: "PUT", body: JSON.stringify(body) },
+    );
+  }
+
+  listSkills(workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<{ skills: AgentSkill[]; count: number }>(`/skills${query}`);
+  }
+
+  listTools() {
+    return this.json<{ tools: AgentTool[]; count: number }>("/tools");
+  }
+
+  listAgentTypes(workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<{ types: AgentTypeEntry[]; count: number }>(`/agent-types${query}`);
+  }
+
+  createAgentType(body: { name: string; description: string; copy_from?: string; section_order?: string[]; enabled_sections?: string[]; tools?: string[]; skills?: string[]; sections?: AgentTypeSection[] }) {
+    return this.json<AgentType>("/agent-types", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  getAgentType(slug: string, workspace = "") {
+    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}${query}`);
+  }
+
+  updateAgentType(slug: string, body: AgentTypeSave) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}`, { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  listAgentTypeVersions(slug: string) {
+    return this.json<{ versions: { version: number; updated_at: string }[]; count: number }>(`/agent-types/${encodeURIComponent(slug)}/versions`);
+  }
+
+  restoreAgentTypeVersion(slug: string, version: number, body: { base_version: number }) {
+    return this.json<AgentType>(`/agent-types/${encodeURIComponent(slug)}/versions/${version}/restore`, { method: "POST", body: JSON.stringify(body) });
   }
 
 
@@ -1933,4 +2218,38 @@ export class EngineApi {
       body: JSON.stringify({ target, content, from_identity: fromIdentity, agent_id: agentId }),
     });
   }
+
+  listHubCronJobs(refresh = false) {
+    return this.json<HubCronJobsView>(
+      `/hub/cron-jobs${refresh ? "?refresh=true" : ""}`,
+    );
+  }
+
+  listSchedules() {
+    return this.json<{ schedules: HubSchedule[]; file: string }>("/hub/schedules");
+  }
+
+  createSchedule(fields: HubScheduleFields) {
+    return this.json<{ schedule: HubSchedule; via: string }>("/hub/schedules", {
+      method: "POST",
+      body: JSON.stringify(fields),
+    });
+  }
+
+  updateSchedule(id: string, fields: HubScheduleFields) {
+    return this.json<{ schedule: HubSchedule; via: string }>(
+      `/hub/schedules/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(fields) },
+    );
+  }
+
+  deleteSchedule(id: string) {
+    return this.json<{ ok: boolean; via: string }>(
+      `/hub/schedules/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  }
 }
+
+/** Shared engine client for Web UI modules that do not need an isolated transport. */
+export const engineApi = new EngineApi();

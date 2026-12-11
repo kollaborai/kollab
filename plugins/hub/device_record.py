@@ -145,6 +145,27 @@ def workspaces_dir(root: Path | None = None) -> Path:
     return kollab_root(root) / WORKSPACES_DIR_NAME
 
 
+def computer_keys(root: Path | None = None) -> frozenset[str]:
+    """Public keys of every network key on this computer, any folder (#1844).
+
+    A folder that joined through one of these keys joined through its own
+    computer. Unreadable or malformed key files are skipped.
+    """
+    base = kollab_root(root)
+    paths = [
+        *base.glob(f"{WORKSPACES_DIR_NAME}/*/{NETWORKS_DIR_NAME}/*/device.key"),
+        *base.glob(f"{LEGACY_NETWORK_DIR_NAME}/*/device.key"),
+        *base.glob(f"{DEVICE_DIR_NAME}/{NETWORKS_DIR_NAME}/*/key"),
+    ]
+    keys = set()
+    for path in paths:
+        try:
+            keys.add(_read_key(path).verify_key.encode().hex())
+        except (OSError, ValueError):  # DeviceRecordError is a ValueError
+            continue
+    return frozenset(keys)
+
+
 def workspace_dir(workspace: Path, root: Path | None = None) -> Path:
     digest = hashlib.sha256(str(workspace.resolve()).encode()).hexdigest()
     return workspaces_dir(root) / digest

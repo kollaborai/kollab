@@ -28,12 +28,12 @@ jobs:
       tag_object: ${{ steps.source.outputs.tag_object }}
       controller_sha: ${{ steps.source.outputs.controller_sha }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
       - name: Resolve reviewed source and immutable tag object
@@ -48,11 +48,11 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
       - name: Check tagged versions and changelog copies
@@ -66,21 +66,21 @@ jobs:
     needs: [validate, source-validation]
     uses: ./.github/workflows/binaries.yml
     with:
-      version: ${{ needs.validate.outputs.tag }}
+      version: ${{ needs.validate.outputs.version }}
       source_ref: ${{ needs.validate.outputs.source_sha }}
 
   build-packages:
     needs: [validate, binaries]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.source_sha }}
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -110,11 +110,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.controller_sha }}
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -161,11 +161,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.controller_sha }}
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -180,3 +180,53 @@ jobs:
           SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
           TAG_OBJECT: ${{ needs.validate.outputs.tag_object }}
         run: python scripts/release_publish.py github --tag "$RELEASE_TAG" --source "$SOURCE_SHA" --tag-object "$TAG_OBJECT" --dist dist/bin
+
+  notify-site:
+    needs: [validate, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check site GitHub App configuration
+        id: site-app-config
+        env:
+          APP_CLIENT_ID: ${{ vars.SITE_RELEASE_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.SITE_RELEASE_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -n "$APP_CLIENT_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::Site GitHub App is not configured; scheduled reconciliation must discover this release.'
+          fi
+      - name: Create a dispatch-only GitHub App token
+        id: site-app
+        if: steps.site-app-config.outputs.configured == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.SITE_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SITE_RELEASE_APP_PRIVATE_KEY }}
+          owner: kollaborai
+          repositories: kollabor.ai
+          permission-contents: write
+      - name: Notify the site of the published source
+        env:
+          GH_TOKEN: ${{ steps.site-app.outputs.token }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::warning::Site dispatch token is unavailable; the site reconciliation job must discover this release.'
+            echo 'Site dispatch token was unavailable; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          payload=$(jq -n --arg tag "$RELEASE_TAG" --arg sha "$SOURCE_SHA" \
+            '{event_type:"kollab-release-published",client_payload:{tag:$tag,source_sha:$sha}}')
+          if ! printf '%s' "$payload" | gh api --method POST repos/kollaborai/kollabor.ai/dispatches --input -; then
+            echo '::warning::Site dispatch failed after publication; the site reconciliation job must discover this release.'
+            echo 'Site dispatch failed; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,13 +1,9 @@
 "use client";
 
+import { MetaballLoader } from "@/components/ui/metaball-loader";
+
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import {
-  AlertCircleIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  LoaderIcon,
-  XCircleIcon,
-} from "lucide-react";
+import { InfoCircleFilled, TickCircleFilled, ArrowDownFilled, RefreshFilled, CloseCircleFilled } from "@aliimam/icons";
 import {
   useScrollLock,
   useToolCallElapsed,
@@ -42,14 +38,15 @@ import { isChatStreamToolOutputPreviewMarker, type ChatStreamToolOutputPreviewMa
 
 import {
   CHAT_STREAM_TOOL_OUTPUT_CHUNK_SIZE,
-  EngineApi,
+  engineApi,
+  type EngineApi,
   type ChatStreamToolOutputChunk,
   type ChatStreamToolOutputType,
 } from "@/api";
 
 const ANIMATION_DURATION = 200;
 
-const historyOutputApi = new EngineApi();
+const historyOutputApi = engineApi;
 
 /** Full tool outputs already loaded once, keyed by sessionId + "\u0000" + reference. */
 const historyOutputCache = new Map<string, unknown>();
@@ -94,7 +91,7 @@ async function fetchHistoryOutput(
   return load;
 }
 
-const chatStreamToolOutputApi = new EngineApi();
+const chatStreamToolOutputApi = engineApi;
 const chatStreamToolOutputCache = new Map<string, string>();
 const CHAT_STREAM_TOOL_OUTPUT_CACHE_LIMIT = 5;
 const pendingChatStreamToolOutputs = new Map<string, Promise<string>>();
@@ -275,10 +272,10 @@ function ToolFallbackRoot({
 type ToolStatus = ToolCallMessagePartStatus["type"];
 
 const statusIconMap: Record<ToolStatus, React.ElementType> = {
-  running: LoaderIcon,
-  complete: CheckIcon,
-  incomplete: XCircleIcon,
-  "requires-action": AlertCircleIcon,
+  running: RefreshFilled,
+  complete: TickCircleFilled,
+  incomplete: CloseCircleFilled,
+  "requires-action": InfoCircleFilled,
 };
 
 /** A running call under a second reads "<1s" instead of flickering through ms. */
@@ -376,7 +373,7 @@ function ToolFallbackTrigger({
     status?.type === "incomplete" && status.reason === "cancelled";
   const isFailed = isError === true && statusType === "complete" && !asked;
 
-  const Icon = asked ? AlertCircleIcon : isFailed ? XCircleIcon : statusIconMap[statusType];
+  const Icon = asked ? InfoCircleFilled : isFailed ? CloseCircleFilled : statusIconMap[statusType];
   const label = isCancelled && !displayTitle ? "Cancelled: " : "";
   const summary = displayTitle ?? summarizeToolCall(toolName, argsText);
 
@@ -389,15 +386,23 @@ function ToolFallbackTrigger({
       )}
       {...props}
     >
-      <Icon
-        data-slot="tool-fallback-trigger-icon"
-        className={cn(
-          "aui-tool-fallback-trigger-icon size-4 shrink-0",
-          isCancelled && "text-muted-foreground",
-          isFailed && "text-destructive",
-          isRunning && "animate-spin [animation-duration:0.6s]",
-        )}
-      />
+      {isRunning ? (
+        <MetaballLoader
+          size={16}
+          data-slot="tool-fallback-trigger-icon"
+          className="shrink-0"
+          aria-hidden="true"
+        />
+      ) : (
+        <Icon
+          data-slot="tool-fallback-trigger-icon"
+          className={cn(
+            "aui-tool-fallback-trigger-icon size-4 shrink-0",
+            isCancelled && "text-muted-foreground",
+            isFailed && "text-destructive",
+          )}
+        />
+      )}
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
@@ -439,7 +444,7 @@ function ToolFallbackTrigger({
         )}
       </span>
       <ToolFallbackDuration running={isRunning} />
-      <ChevronDownIcon
+      <ArrowDownFilled
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
           "aui-tool-fallback-trigger-chevron size-4 shrink-0",
@@ -582,7 +587,7 @@ function HistoryOutputResult({
       </pre>
       {!loaded && loading ? (
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <LoaderIcon className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading full output…
         </p>
       ) : null}
@@ -678,7 +683,7 @@ function ChatStreamToolOutputResult({
       </pre>
       {!loaded && loading ? (
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-          <LoaderIcon className="size-3.5 animate-spin" aria-hidden="true" />
+          <MetaballLoader size={14} aria-hidden="true" />
           Loading full output…
         </p>
       ) : null}

@@ -26,6 +26,7 @@ from kollabor_ai.prompt_overrides import (
     DEFAULT_BUNDLE,
     PromptOverrideError,
     PromptOverrideStore,
+    defaults_section_key,
 )
 from kollabor_ai.prompt_sections import (
     PromptSectionWalker,
@@ -310,7 +311,7 @@ async def list_libraries() -> Dict[str, Any]:
             rows.append(
                 {
                     "key": item["section_key"],
-                    "title": _title(content) or item["section_key"],
+                    "title": _title(content, item["section_key"]),
                     "kind": "editable",
                     "source_path": item["path"],
                     "tokens": count_tokens(content),
@@ -322,10 +323,10 @@ async def list_libraries() -> Dict[str, Any]:
     return {"libraries": libraries, "roles": roles}
 
 
-def _title(content: str) -> str:
+def _title(content: str, key: str) -> str:
     from kollabor_ai.prompt_sections import _section_title
 
-    return _section_title(content)
+    return _section_title(content, key)
 
 
 @router.post("/libraries")
@@ -339,6 +340,7 @@ async def create_user_library(body: Dict[str, Any] = Body(...)) -> Dict[str, Any
 
 
 def _defaults_section(walker: PromptSectionWalker, key: str) -> Any:
+    key = defaults_section_key(key)
     for section in _defaults_sections(walker):
         if section.key == key:
             return section

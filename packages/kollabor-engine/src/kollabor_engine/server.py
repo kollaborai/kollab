@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request  # type: ignore[import-not-found]
 from fastapi.middleware.cors import CORSMiddleware  # type: ignore[import-not-found]
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
+from starlette.requests import HTTPConnection
 
 from .auth import validate_token
 from .daemon_pool import get_daemon_pool
@@ -26,6 +27,9 @@ _start_time = time.time()
 
 def _profile_has_configured_api_credentials(profile: object) -> bool:
     """Check credential presence without resolving or migrating secrets."""
+    if getattr(profile, "api_key_invalidated", False):
+        return False
+
     get_env_value = getattr(profile, "_get_env_value", None)
     if callable(get_env_value) and get_env_value("API_KEY"):
         return True
@@ -40,6 +44,22 @@ def _profile_has_configured_api_credentials(profile: object) -> bool:
 
 def get_session_registry() -> Dict[str, EngineSession]:
     return _sessions
+
+
+def _webui_halted_detail(detail: str) -> str:
+    """Remove terminal repair commands from halt errors returned to the page."""
+    lowered = detail.casefold()
+    if "halt.json is unreadable" in lowered:
+        return (
+            "This workspace is held because its network halt record is unreadable. "
+            "The page will keep it closed until the record is repaired."
+        )
+    if "kollab --" in lowered or "in a terminal" in lowered:
+        return (
+            "This workspace is held by a network halt. Open Settings → Network "
+            "to review the available resume controls."
+        )
+    return detail
 
 
 # Opens in flight, so concurrent requests for one agent share a single attach.
@@ -64,19 +84,100 @@ async def _adopt(
 
     # Registered before the open settles: a request that arrives after it
     # finds the session instead of opening the agent a second time.
-    return _sessions.setdefault(session.session_id, session)
+    existing = _sessions.setdefault(session.session_id, session)
+    if existing is not session:
+        await session.shutdown(stop_daemon=False)
+    return existing
+
+
+def _finish_opening(session_id: str, opening: "asyncio.Future[Any]") -> None:
+    """Forget a finished open and retrieve failures even when its waiter left."""
+    if _adopting.get(session_id) is opening:
+        _adopting.pop(session_id, None)
+    if not opening.cancelled():
+        opening.exception()
 
 
 async def _open_remote(handle: str) -> Optional[EngineSession]:
     """An agent@device on another computer of this folder's network (remote_attach)."""
     from .remote_attach import open_remote_agent
 
-    found = await open_remote_agent(handle, _sessions)
+    started = time.perf_counter()
+    try:
+        found = await open_remote_agent(handle, _sessions)
+    finally:
+        duration = time.perf_counter() - started
+        logger.info(
+            "Remote agent open for %s completed in %.3f seconds",
+            handle,
+            duration,
+            extra={"duration_seconds": duration},
+        )
     return await _adopt(found) if found else None
 
 
+async def _discover_and_adopt_named_session(
+    request: HTTPConnection, session_id: str
+) -> Optional[EngineSession]:
+    discovered = await asyncio.to_thread(
+        HubBridge().discover_sessions, use_cache=False
+    )
+    found = next(
+        (
+            row
+            for row in discovered
+            # This engine's own daemon, still starting, is not another agent.
+            if row["session_id"] == session_id and not get_daemon_pool().owns(row)
+        ),
+        None,
+    )
+    if found is not None and found.get("halted"):
+        # A halt waiter runs no turn: nothing to attach, the web shows its line.
+        raise HTTPException(
+            status_code=409, detail=_webui_halted_detail(found["halted"])
+        )
+    if found is not None:
+        try:
+            store = getattr(request.app.state, "handover_store", None)
+        except (AttributeError, KeyError):
+            store = None
+        persistent = None
+        if store is not None:
+            persistent = next(
+                (
+                    row
+                    for row in store.reown_rows([found])
+                    if row.get("session_id") == session_id
+                ),
+                None,
+            )
+        try:
+            if persistent is not None:
+                return await _adopt(
+                    persistent,
+                    owned=True,
+                    webui_owned=True,
+                    handover_store=store,
+                )
+            return await _adopt(found)
+        except Exception as e:
+            logger.warning("could not open session %s: %s", session_id, e)
+            raise HTTPException(
+                status_code=503, detail=f"could not open this agent: {e}"
+            )
+    if "@" in session_id:
+        try:
+            return await _open_remote(session_id)
+        except Exception as e:
+            logger.warning("could not open session %s: %s", session_id, e)
+            raise HTTPException(
+                status_code=503, detail=f"could not open this agent: {e}"
+            )
+    return None
+
+
 async def open_named_session(
-    request: Request, *, session_id: Optional[str] = None
+    request: HTTPConnection, *, session_id: Optional[str] = None
 ) -> Optional[EngineSession]:
     """Attach a discovered live agent named by a route or proxy request.
 
@@ -92,58 +193,18 @@ async def open_named_session(
         return None
     existing = _sessions.get(session_id)
     if existing is not None:
+        refresh_workspace = getattr(existing, "_schedule_remote_workspace_refresh", None)
+        if callable(refresh_workspace):
+            refresh_workspace()
         return existing
     opening = _adopting.get(session_id)
     if opening is None:
-        found = next(
-            (
-                row
-                for row in HubBridge().discover_sessions(use_cache=False)
-                # This engine's own daemon, still starting, is not another agent.
-                if row["session_id"] == session_id and not get_daemon_pool().owns(row)
-            ),
-            None,
+        opening = asyncio.ensure_future(
+            _discover_and_adopt_named_session(request, session_id)
         )
-        if found is not None and found.get("halted"):
-            # A halt waiter runs no turn: nothing to attach, the web shows its line.
-            raise HTTPException(status_code=409, detail=found["halted"])
-        if found is not None:
-            try:
-                store = getattr(request.app.state, "handover_store", None)
-            except (AttributeError, KeyError):
-                store = None
-            persistent = None
-            if store is not None:
-                persistent = next(
-                    (
-                        row
-                        for row in store.reown_rows([found])
-                        if row.get("session_id") == session_id
-                    ),
-                    None,
-                )
-            if persistent is not None:
-                opening = asyncio.ensure_future(
-                    _adopt(
-                        persistent,
-                        owned=True,
-                        webui_owned=True,
-                        handover_store=store,
-                    )
-                )
-            else:
-                opening = asyncio.ensure_future(_adopt(found))
-        elif "@" in session_id:
-            opening = asyncio.ensure_future(_open_remote(session_id))
-        else:
-            return
         _adopting[session_id] = opening
-        opening.add_done_callback(lambda _: _adopting.pop(session_id, None))
-    try:
-        return await asyncio.shield(opening)
-    except Exception as e:
-        logger.warning("could not open session %s: %s", session_id, e)
-        raise HTTPException(status_code=503, detail=f"could not open this agent: {e}")
+        opening.add_done_callback(lambda task: _finish_opening(session_id, task))
+    return await asyncio.shield(opening)
 
 
 async def _warm_model_choices() -> None:
@@ -161,6 +222,15 @@ async def _warm_model_choices() -> None:
 @asynccontextmanager
 async def _engine_lifespan(app: FastAPI):
     """Reown WebUI agents at startup; detach only those agents at shutdown."""
+    from kollabor_ai.jobs import migrate_legacy_keys
+    from kollabor_config.config_utils import get_global_config_path
+    from kollabor_config.service import ConfigService
+
+    config_path = get_global_config_path()
+    config = ConfigService(config_path, fast_mode=True, initialize=False)
+    config.reload()
+    migrate_legacy_keys(config, config_path)
+
     store = getattr(app.state, "handover_store", None)
     from .routes.sessions import set_handover_store
 
@@ -175,7 +245,9 @@ async def _engine_lifespan(app: FastAPI):
                 from .hub_bridge import HubBridge
 
                 try:
-                    discovered = HubBridge().discover_sessions(use_cache=False)
+                    discovered = await asyncio.to_thread(
+                        HubBridge().discover_sessions, use_cache=False
+                    )
                 except Exception:
                     # The manifest is independently sufficient to verify each
                     # local PID/socket tuple if presence is temporarily offline.
@@ -225,6 +297,12 @@ async def _engine_lifespan(app: FastAPI):
                 logger.warning("PhoneLink is unavailable in this engine; local chat remains available")
         yield
     finally:
+        try:
+            from .routes.code import shutdown_terminal_links
+
+            await shutdown_terminal_links(app)
+        except Exception:
+            logger.exception("terminal link cleanup failed")
         if supervisor_task is not None:
             supervisor_task.cancel()
             await asyncio.gather(supervisor_task, return_exceptions=True)
@@ -327,7 +405,9 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .phone_link import PhoneLink
 
     app.state.phone_link = PhoneLink(
-        app, port=port, open_phone_bridge=app.state.voice.open_phone_bridge
+        app,
+        port=port,
+        open_phone_bridge=getattr(getattr(app.state, "voice", None), "open_phone_bridge", None),
     )
     if port is not None:
         from .handover import HandoverStore
@@ -418,6 +498,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
 
     # Mount routes
     from .routes.artifacts import router as artifacts_router
+    from .routes.loadouts import router as loadouts_router
     from .routes.mcp import router as mcp_router
     from .routes.media import router as media_router
     from .routes.messages import router as messages_router
@@ -437,12 +518,15 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(messages_router, dependencies=opens)
     app.include_router(permissions_router, dependencies=opens)
     app.include_router(profiles_router)
+    app.include_router(loadouts_router)
     app.include_router(mcp_router)
     app.include_router(panels_router, dependencies=opens)
     app.include_router(halt_panels_router)
     app.include_router(setup_router)
 
+    from .routes.agent_types import router as agent_types_router
     from .routes.agents import router as agents_router
+    from .routes.agents import skills_router
     from .routes.hub import router as hub_router
     from .routes.phonelink import router as phonelink_router
     from .routes.plugins import router as plugins_router
@@ -451,6 +535,8 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     from .routes.teams import router as teams_router
 
     app.include_router(agents_router)
+    app.include_router(agent_types_router)
+    app.include_router(skills_router)
     app.include_router(hub_router)
     app.include_router(phonelink_router)
     app.include_router(plugins_router)
@@ -464,11 +550,9 @@ def create_app(port: Optional[int] = None) -> FastAPI:
     app.include_router(artifacts_router)
     app.include_router(teams_router)
 
-    from .routes.pr_chain import router as pr_chain_router
     from .routes.sidebar import router as sidebar_router
     from .routes.workspaces import router as workspaces_router
 
-    app.include_router(pr_chain_router)
     app.include_router(sidebar_router)
     app.include_router(workspaces_router)
 
@@ -478,7 +562,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
 
     from .routes.code import router as code_router
 
-    app.include_router(code_router)
+    app.include_router(code_router, dependencies=opens)
 
     @app.get("/health")
     async def health():

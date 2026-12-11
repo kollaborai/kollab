@@ -71,7 +71,7 @@ for (const [name, width, height] of [["390", 390, 844], ["820", 820, 1180], ["12
   await page.getByText("Demo", { exact: false }).first().click({ timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(800);
   await page.getByRole("button", { name: "Settings" }).first().click();
-  await page.getByRole("tab", { name: "PhoneLink" }).click().catch(() => page.getByText("PhoneLink", { exact: true }).first().click());
+  await page.getByRole("button", { name: "PhoneLink" }).click();
   await page.getByText("Your Phones").waitFor();
   await page.getByRole("button", { name: "Link a Phone" }).click();
   await page.getByRole("link", { name: "Open on This Phone" }).waitFor();

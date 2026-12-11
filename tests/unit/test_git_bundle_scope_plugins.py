@@ -4,20 +4,16 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from kollabor_agent.tool_executor import ToolExecutor
 
 
 def _run(coro):
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_closed():
-            raise RuntimeError("loop closed")
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    return loop.run_until_complete(coro)
+    return asyncio.run(coro)  # its own loop, closed when the call returns (#1879)
 
 
+@pytest.mark.usefixtures("no_unclosed_resources")
 def test_plugin_cannot_replace_git_only_read_only_dispatch(tmp_path):
     executor = ToolExecutor(
         mcp_integration=None,
@@ -54,6 +50,7 @@ def test_plugin_cannot_replace_git_only_read_only_dispatch(tmp_path):
         )
     )
 
-    assert result.success, result.error
+    assert not result.success
+    assert result.metadata.get("scope_denied")
     plugin_handler.assert_not_awaited()
-    executor.shell_executor.run_argv.assert_awaited_once()
+    executor.shell_executor.run_argv.assert_not_awaited()

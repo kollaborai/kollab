@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { OctagonPause } from "lucide-react";
+import { useCallback, useState } from "react";
+import { PauseCircleFilled } from "@aliimam/icons";
 import type { EngineApi, PanelDescription } from "@/api";
+import { useSequentialPoll } from "@/hooks/use-sequential-poll";
 import { haltedLine } from "./halted-line";
 
 const POLL_MS = 15_000;
@@ -8,26 +9,21 @@ const POLL_MS = 15_000;
 /** One plain line above the agent list while halted (spec "TUI and Web UI"). Rows stay as they are. */
 export function HaltedLine({ api, folder, onOpen }: { api: EngineApi; folder: string; onOpen: () => void }) {
   const [panel, setPanel] = useState<PanelDescription | null>(null);
-  useEffect(() => {
+  const load = useCallback(async (signal: AbortSignal) => {
     if (!folder) return;
-    let stop = false;
-    const load = () =>
-      api.haltPanel(folder).then(
-        (next) => !stop && setPanel(next),
-        () => !stop && setPanel(null),
-      );
-    void load();
-    const timer = window.setInterval(load, POLL_MS);
-    return () => {
-      stop = true;
-      window.clearInterval(timer);
-    };
+    try {
+      const next = await api.haltPanel(folder, signal);
+      if (!signal.aborted) setPanel(next);
+    } catch {
+      if (!signal.aborted) setPanel(null);
+    }
   }, [api, folder]);
+  useSequentialPoll({ active: Boolean(folder), intervalMs: POLL_MS, poll: load });
   const line = haltedLine(panel);
   if (!line) return null;
   return (
     <div className="text-muted-foreground flex items-start gap-2 px-2.5 py-1.5 text-xs" role="status">
-      <OctagonPause className="text-destructive mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <PauseCircleFilled className="text-destructive mt-0.5 size-3.5 shrink-0" aria-hidden />
       <p className="min-w-0 break-words">
         {line.text}.{" "}
         <button

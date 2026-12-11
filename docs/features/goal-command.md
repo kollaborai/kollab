@@ -73,7 +73,7 @@ Native goal turns send their attached images to image-capable models.
 ## Commands
 
 ```text
-/goal [--budget N] <objective>  create one goal and schedule its first turn
+/goal [--turns N] [--time N] [--budget N] <objective>  create and schedule a goal
 /goal                           show the active goal and next action
 /goal show                     show the active goal in full
 /goal pause                    stop continuation at the next safe boundary
@@ -95,6 +95,8 @@ again once storage is available.
 Time ceilings are total active seconds. If a goal has used its current time
 ceiling, `/goal resume` requires `--time N` with a value greater than the time
 already used; the new value replaces the total ceiling.
+When an automatic time or turn cap stops a goal, `/goal` status names the
+matching `--time N` or `--turns N` option in its next-action line.
 Attach clients execute `/goal` daemon-side through the `state.goal_command`
 RPC — the daemon owns the conversation identity, store, and driver, and
 `goal.state_changed` events stream back over the attach socket.
@@ -114,7 +116,7 @@ daemon without private goal replies must update before submitting a goal.
   turn settles, a guarded checklist decides whether one more round may
   dispatch: stop intents, typed outcome (`ok|cancelled|error` only `ok`
   continues), empty input queue, no pending work, provider health, budget
-  admission, and default bounds.
+  admission, and configured bounds.
 - **Watchdog**: every session that runs its own conversation checks its goal
   once a minute (an attach window leaves this to its daemon; pipe mode skips
   it). An active goal that no loop is driving (the provider was down when it
@@ -125,8 +127,8 @@ daemon without private goal replies must update before submitting a goal.
   as when a daemon dies mid-turn) is never re-run on its own: that work is
   ambiguous. Once the process that dispatched it is gone, the watchdog pauses
   the goal with the reason; check that work, then `/goal resume`.
-- **Bounds** (independent of any token budget): 40 goal turns / 2h active
-  time by default; per-request token accounting; budgets are dispatch gates
+- **Bounds**: no turn or active-time limit by default; per-request token
+  accounting; budgets are dispatch gates
   with documented in-flight overshoot; resumed budgets are total ceilings.
   Provider errors pause the goal after one failed turn (the queue records
   `last_turn_error`; the driver maps it to a typed error outcome) — a goal
@@ -180,6 +182,23 @@ conversation at the storage layer.
 
 `kollabor.goals.enabled` (default `true`) gates the layer. Disabling leaves
 `GoalStore` readable so finished/active goals stay inspectable.
+
+Change these settings in TUI `/config` > Goals or web Settings > Goals:
+
+- `goals.auto_turn_limit` and `goals.auto_time_limit_s`: default `0`, unlimited.
+  Positive values limit turns or active seconds. Existing goals keep their stored limits.
+- `goals.token_budget`: default `0`, no token budget for new goals.
+- `goals.reviewer_enabled`: default `true`; set false to skip review.
+- `goals.reviewer_prompt`: default empty, using the bundled prompt; set custom text to replace it.
+- `goals.reviewer_profile`: default empty, using the active goal profile; choose a profile name to override it.
+
+`/goal --turns N --time N --budget N <objective>` sets limits for one goal;
+zero means unlimited, and `--time` takes seconds or a duration such as `90m` or `4h`. On a completion report, the tool-free reviewer reads the
+objective, cited evidence and recent transcript. `MET` completes the goal;
+`NOT MET` continues with the missing items; `IMPOSSIBLE` blocks the goal.
+The verdict line is requested after your prompt too, so an edited prompt cannot
+break it. A provider error is retried twice; if the reviewer still fails, the
+error is logged and the original completion is accepted.
 
 ## Status vocabulary
 

@@ -88,8 +88,8 @@ describe("the saved conversation", () => {
     await Promise.resolve();
     expect(ids(store)).toEqual([]);
     // An empty conversation (a cleared one) clears what was saved.
-    expect(cache.save).toHaveBeenLastCalledWith("s1", []);
     store.dispose();
+    expect(cache.save).toHaveBeenLastCalledWith("s1", []);
   });
 
   it("does not save an input still started or joined in a turn (#1451 review)", () => {
@@ -125,6 +125,9 @@ describe("the saved conversation", () => {
   });
 
   it("says the saved conversation is on screen once the stream has failed, with a reconnect", () => {
+    expect(initialHistoryBanner("failed", 2, true)?.message).toBe(
+      "Couldn't refresh history; showing the saved conversation.",
+    );
     expect(initialHistoryBanner("failed", 2, true)).toEqual({
       kind: "error",
       message: SAVED_CONVERSATION_SHOWN,

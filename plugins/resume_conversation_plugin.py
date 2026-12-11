@@ -1,7 +1,9 @@
 """Resume conversation plugin for session management."""
 
+import json
 import logging
 from datetime import datetime
+from pathlib import PureWindowsPath
 from typing import Any, Dict, List, Optional
 
 from kollabor_ai.session_naming import strip_session_decorations
@@ -448,10 +450,15 @@ class ResumeConversationPlugin:
             first_user_msg = ""
             for msg in current_messages:
                 role = msg.role if hasattr(msg, "role") else msg.get("role", "")
+                metadata = (
+                    msg.metadata if hasattr(msg, "metadata") else msg.get("metadata", {})
+                ) or {}
                 content = (
                     msg.content if hasattr(msg, "content") else msg.get("content", "")
                 )
-                if role == "user" and content:
+                if role == "user" and content and not metadata.get("hidden"):
+                    if not isinstance(content, str):
+                        content = "[image or structured content]"
                     first_user_msg = content[:45].split("\n")[0]
                     if len(content) > 45:
                         first_user_msg += "..."
@@ -576,11 +583,20 @@ class ResumeConversationPlugin:
                     role = (
                         msg.role if hasattr(msg, "role") else msg.get("role", "unknown")
                     )
+                    metadata = (
+                        msg.metadata
+                        if hasattr(msg, "metadata")
+                        else msg.get("metadata", {})
+                    ) or {}
+                    if metadata.get("hidden"):
+                        continue
                     content = (
                         msg.content
                         if hasattr(msg, "content")
                         else msg.get("content", "")
                     )
+                    if not isinstance(content, str):
+                        content = "[image or structured content]"
                     preview = content[:50].replace("\n", " ")
                     if len(content) > 50:
                         preview += "..."
@@ -713,6 +729,27 @@ class ResumeConversationPlugin:
 
             # Get sessions from conversation logger
             sessions = self.conversation_logger.list_sessions()
+            title_sessions = []
+            for session_data in sessions:
+                if len(title_sessions) >= limit:
+                    break
+                message_count = (
+                    session_data.get("message_count", 0)
+                    if isinstance(session_data, dict)
+                    else 0
+                )
+                if isinstance(message_count, int) and message_count > 2:
+                    try:
+                        self._fallback_session_title(session_data)
+                    except Exception:
+                        continue
+                    title_sessions.append(session_data)
+            titles_by_session = dict(
+                zip(
+                    (id(session) for session in title_sessions),
+                    await self._generate_session_titles(title_sessions),
+                )
+            )
 
             for session_data in sessions:
                 # Stop if we have enough conversations
@@ -736,7 +773,10 @@ class ResumeConversationPlugin:
                     metadata = ConversationMetadata(
                         file_path=session_data.get("file_path", ""),
                         session_id=session_id,
-                        title=self._generate_session_title(session_data),
+                        title=titles_by_session.get(
+                            id(session_data),
+                            self._fallback_session_title(session_data),
+                        ),
                         message_count=message_count,
                         created_time=self._parse_datetime(
                             session_data.get("start_time")
@@ -841,8 +881,16 @@ class ResumeConversationPlugin:
                 )
 
             # Convert to conversation metadata
+            search_sessions = []
+            for session_data in sessions[:20]:
+                try:
+                    self._fallback_session_title(session_data)
+                except Exception:
+                    continue
+                search_sessions.append(session_data)
+            titles = await self._generate_session_titles(search_sessions)
             conversations = []
-            for session_data in sessions[:20]:  # Limit search results
+            for session_data, title in zip(search_sessions, titles):
                 # Strip 'session_' prefix if present for compatibility with conversation_manager
                 raw_session_id = session_data.get("session_id", "")
                 session_id = (
@@ -854,7 +902,7 @@ class ResumeConversationPlugin:
                 metadata = ConversationMetadata(
                     file_path=session_data.get("file_path", ""),
                     session_id=session_id,
-                    title=self._generate_session_title(session_data),
+                    title=title,
                     message_count=session_data.get("message_count", 0),
                     created_time=self._parse_datetime(session_data.get("start_time")),
                     modified_time=self._parse_datetime(session_data.get("end_time")),
@@ -1557,31 +1605,161 @@ class ResumeConversationPlugin:
             ],
         }
 
-    def _generate_session_title(self, session_data: Dict) -> str:
-        """Generate a descriptive title for a session.
-
-        Args:
-            session_data: Session data
-
-        Returns:
-            Generated title
-        """
+    def _fallback_session_title(self, session_data: Dict) -> str:
         topics = session_data.get("topics", [])
         working_dir = session_data.get("working_directory", "unknown")
-
-        # Extract project name from working directory
         project_name = (
-            working_dir.split("/")[-1]
+            PureWindowsPath(working_dir).name
             if working_dir != "unknown"
             else "Unknown Project"
         )
-
-        # Use topic if available, otherwise use generic title
         if topics:
             main_topic = topics[0].replace("_", " ").title()
             return f"{main_topic} - {project_name}"
-        else:
-            return f"Conversation - {project_name}"
+        return f"Conversation - {project_name}"
+
+    async def _generate_session_title(self, session_data: Dict) -> str:
+        """Generate a descriptive title with the Utility job's Profile."""
+        return (await self._generate_session_titles([session_data]))[0]
+
+    async def _generate_session_titles(self, sessions: List[Dict]) -> List[str]:
+        """Generate titles in small batches to keep resume browsing responsive."""
+        titles = [self._fallback_session_title(session) for session in sessions]
+        if not sessions:
+            return titles
+
+        profile_manager = getattr(self.llm_service, "profile_manager", None)
+        if not self.config or profile_manager is None:
+            return titles
+
+        try:
+            from kollabor_ai.jobs import get_jobs
+            from kollabor_ai.jobs import resolve as resolve_job
+            from kollabor_ai.providers.registry import (
+                ProviderRegistry,
+                create_config_from_profile,
+            )
+
+            utility_is_set = bool(get_jobs(self.config)["utility"].use)
+            jobs = (
+                (("utility", False), ("utility", True), ("default", False))
+                if utility_is_set
+                else (("default", False),)
+            )
+            candidates = []
+            for job, fallback in jobs:
+                try:
+                    loadout = resolve_job(
+                        self.config, profile_manager, job, fallback=fallback
+                    )
+                    if loadout is None:
+                        continue
+                    profile = profile_manager.get_profile(loadout.provider_profile)
+                    if profile is None:
+                        continue
+                    profile_data = dict(profile.to_dict())
+                    profile_data["model"] = loadout.model
+                    if loadout.temperature is not None:
+                        profile_data["temperature"] = loadout.temperature
+                    if loadout.effort:
+                        profile_data["effort"] = loadout.effort
+                    if loadout.max_tokens is not None:
+                        profile_data["max_tokens"] = loadout.max_tokens
+                    candidates.append((job.title(), profile_data))
+                except Exception:
+                    self.logger.warning(
+                        "Could not load the %s session title Profile",
+                        job.title(),
+                        exc_info=True,
+                    )
+
+            for start in range(0, len(sessions), 10):
+                batch = sessions[start : start + 10]
+                title_messages = [
+                    {
+                        "role": "user",
+                        "content": self._session_title_prompt(batch),
+                    }
+                ]
+                for label, profile_data in candidates:
+                    try:
+                        provider_config = create_config_from_profile(profile_data)
+                        provider = await ProviderRegistry.get_provider(provider_config)
+                        response = await provider.call(messages=title_messages)
+                        if hasattr(response, "get_text_content"):
+                            response_text = response.get_text_content()
+                        elif isinstance(response, str):
+                            response_text = response
+                        elif response is None:
+                            response_text = ""
+                        else:
+                            response_text = str(response)
+                        if response_text is None:
+                            response_text = ""
+                        batch_titles = self._parse_session_titles(
+                            response_text, len(batch)
+                        )
+                        if batch_titles is not None:
+                            titles[start : start + len(batch)] = batch_titles
+                            break
+                    except Exception:
+                        self.logger.warning(
+                            "%s session title Profile failed; trying the next Profile",
+                            label,
+                            exc_info=True,
+                        )
+        except Exception:
+            self.logger.warning(
+                "Could not generate a session title with the Utility job",
+                exc_info=True,
+            )
+        return titles
+
+    def _session_title_prompt(self, sessions: List[Dict]) -> str:
+        entries = []
+        for index, session_data in enumerate(sessions, start=1):
+            topics = session_data.get("topics", [])
+            working_dir = session_data.get("working_directory", "unknown")
+            project_name = (
+                PureWindowsPath(working_dir).name
+                if working_dir != "unknown"
+                else "Unknown Project"
+            )
+            previews = session_data.get("preview_messages", [])
+            preview_text = "\n".join(
+                str(item.get("content", ""))[:500]
+                for item in previews[:4]
+                if isinstance(item, dict) and item.get("content")
+            )
+            entries.append(
+                f"{index}. Project: {project_name}\n"
+                f"Topics: {', '.join(str(topic) for topic in topics[:8])}\n"
+                f"Messages: {preview_text}"
+            )
+        return (
+            f"Give each of these {len(sessions)} conversations a short title of at most 8 words. "
+            "Return only a JSON array of strings, one title per conversation in order.\n\n"
+            + "\n\n".join(entries)
+        )
+
+    @staticmethod
+    def _parse_session_titles(response: str, expected: int) -> Optional[List[str]]:
+        try:
+            parsed = json.loads(response)
+        except (TypeError, json.JSONDecodeError):
+            if expected != 1 or str(response).lstrip().startswith(("[", "{")):
+                return None
+            parsed = [response]
+        if expected == 1 and isinstance(parsed, str):
+            parsed = [parsed]
+        if not isinstance(parsed, list) or len(parsed) != expected:
+            return None
+        if any(not isinstance(title, str) for title in parsed):
+            return None
+        titles = [" ".join(title.strip().split()).strip('"\'') for title in parsed]
+        if any(not title for title in titles):
+            return None
+        return [title[:120] for title in titles]
 
     def _generate_file_id(self, session_id: str) -> str:
         """Generate short file ID for display.
@@ -1850,16 +2028,60 @@ class ResumeConversationPlugin:
                     f"[BRANCH] Executing branch: {session_id} at {message_index}"
                 )
                 try:
-                    result = await self._branch_saved_session(
-                        session_id, message_index
-                    )
-                    from kollabor.llm.session_resume import resume_display_sequence
+                    if session_id == "current":
+                        branch_result = await self._execute_branch_from_session(
+                            session_id, message_index
+                        )
+                        if not branch_result.success:
+                            raise ValueError(branch_result.message)
+                        data["display_messages"] = self._current_branch_display_sequence(
+                            message_index, branch_result.message
+                        )
+                    else:
+                        result = await self._branch_saved_session(
+                            session_id, message_index
+                        )
+                        from kollabor.llm.session_resume import resume_display_sequence
 
-                    # The controller displays this only after leaving the modal.
-                    data["display_messages"] = resume_display_sequence(result)
+                        # The controller displays this only after leaving the modal.
+                        data["display_messages"] = resume_display_sequence(result)
                 except Exception as exc:
                     data["display_messages"] = [
                         ("system", f"[error] Failed to branch: {exc}", {})
                     ]
 
         return data
+
+    def _current_branch_display_sequence(
+        self, branch_index: int, success_message: str
+    ) -> List[tuple]:
+        """Format the active branch for display without exposing hidden metadata."""
+        from kollabor_ai.response_channels import turn_display_texts
+
+        history = self.llm_service.conversation_history
+        messages = []
+        for message in history:
+            if isinstance(message, dict):
+                messages.append(message)
+            else:
+                messages.append(
+                    {
+                        "role": getattr(message, "role", "user"),
+                        "content": getattr(message, "content", ""),
+                        "metadata": getattr(message, "metadata", {}) or {},
+                    }
+                )
+
+        display = [("system", f"--- Branched at message {branch_index} ---", {})]
+        for message, shown in zip(messages, turn_display_texts(messages)):
+            if (message.get("metadata") or {}).get("hidden"):
+                continue
+            role = message.get("role", "user")
+            content = message.get("content", "")
+            if role not in ("user", "assistant") or shown == "":
+                continue
+            visible = content if shown is None else shown
+            if isinstance(visible, str):
+                display.append((role, visible, {}))
+        display.append(("system", success_message, {}))
+        return display

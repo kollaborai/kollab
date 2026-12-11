@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { codeTerminalUrl, codeToken } from "@/lib/code-fetch";
+import { createTerminalSocket, type TerminalSocket } from "@/components/terminal/terminal-http-socket";
 
 // One terminal session over the engine's /code/terminal WebSocket. Each tab owns one socket.
 // Client sends: auth (always first), open (second), input, resize, close.
@@ -55,6 +56,8 @@ export interface UseTerminalWsConnectionOptions {
   rows?: number;
   /** false disconnects; the shell keeps running on the server. Defaults to true. */
   enabled?: boolean;
+  /** Pauses the HTTP fallback while the terminal view is hidden. */
+  pollingEnabled?: boolean;
 }
 
 export interface TerminalWsClientOptions {
@@ -62,6 +65,7 @@ export interface TerminalWsClientOptions {
   engineSessionId: string;
   cols: number;
   rows: number;
+  pollingEnabled?: boolean;
   onState: (state: TerminalWsState, detail: TerminalWsDetail) => void;
   onOutput: (data: string) => void;
   onExit: () => void;
@@ -74,6 +78,7 @@ export interface TerminalWsClient {
   close: () => void;
   /** Closes the socket and leaves the shell running; the server ends it once nobody reattaches. */
   dispose: () => void;
+  setPollingEnabled: (enabled: boolean) => void;
 }
 
 const AUTH_FAILED_CLOSE_CODE = 4401;
@@ -131,7 +136,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 export function createTerminalWsClient(options: TerminalWsClientOptions): TerminalWsClient {
   const { engineSessionId, onState, onOutput, onExit } = options;
   let size = { cols: options.cols, rows: options.rows };
-  let socket: WebSocket | null = null;
+  let socket: TerminalSocket | null = null;
+  let pollingEnabled = options.pollingEnabled ?? true;
   let ready = false;
   let sessionId: string | null = null;
   let cursor: number | null = null;
@@ -151,7 +157,7 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
   }
 
   // The socket is no longer this client's: it closed, or this client ended it.
-  function release(ws: WebSocket): void {
+  function release(ws: TerminalSocket): void {
     if (socket === ws) socket = null;
     ready = false;
   }
@@ -182,14 +188,15 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
       return;
     }
     const [url, token] = endpoint;
-    let ws: WebSocket;
+    let ws: TerminalSocket;
     try {
-      ws = new WebSocket(url);
+      ws = createTerminalSocket(url, engineSessionId);
     } catch {
       scheduleReconnect();
       return;
     }
     socket = ws;
+    ws.setPollingEnabled?.(pollingEnabled);
 
     ws.onopen = () => {
       if (ended || socket !== ws) return;
@@ -305,6 +312,11 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
     socket.send(JSON.stringify({ type: "resize", cols, rows }));
   }
 
+  function setPollingEnabled(enabled: boolean): void {
+    pollingEnabled = enabled;
+    socket?.setPollingEnabled?.(enabled);
+  }
+
   publish("connecting");
   void connect();
 
@@ -313,6 +325,7 @@ export function createTerminalWsClient(options: TerminalWsClientOptions): Termin
     resize,
     close: () => end(true),
     dispose: () => end(false),
+    setPollingEnabled,
   };
 }
 
@@ -322,6 +335,7 @@ export function useTerminalWsConnection({
   cols = DEFAULT_COLS,
   rows = DEFAULT_ROWS,
   enabled = true,
+  pollingEnabled = true,
 }: UseTerminalWsConnectionOptions): TerminalWsConnection {
   const [state, setState] = useState<TerminalWsState & TerminalWsDetail>(() => ({
     status: enabled ? "connecting" : "closed",
@@ -345,6 +359,7 @@ export function useTerminalWsConnection({
       engineSessionId,
       cols: sizeRef.current.cols,
       rows: sizeRef.current.rows,
+      pollingEnabled,
       onState: (next, detail) => setState({ ...next, ...detail }),
       onOutput: (data) => {
         for (const listener of outputListeners) listener(data);
@@ -359,6 +374,10 @@ export function useTerminalWsConnection({
       client.dispose();
     };
   }, [enabled, engineSessionId, workspace, outputListeners, exitListeners]);
+
+  useEffect(() => {
+    clientRef.current?.setPollingEnabled(pollingEnabled);
+  }, [pollingEnabled]);
 
   const send = useCallback((msg: TerminalInputMessage) => {
     clientRef.current?.send(msg);

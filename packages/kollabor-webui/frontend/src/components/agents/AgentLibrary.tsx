@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, Rocket } from "lucide-react";
+import { ArrowDownFilled, FlashFilled } from "@aliimam/icons";
 import {
   errorText,
   type EngineApi,
   type LibraryProblem,
+  type Loadout,
   type Persona,
-  type Profile,
   type Roster,
   type RostersResponse,
   type Team,
@@ -97,7 +97,7 @@ function PersonaRow({
           <span className="text-muted-foreground truncate text-xs">{role || persona.personality || titleCase(persona.caste)}</span>
         </span>
         <span className="text-muted-foreground hidden shrink-0 text-xs sm:inline">{bundle}</span>
-        <ChevronDown className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-180")} />
+        <ArrowDownFilled className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-180")} />
       </button>
       {open ? (
         <dl className="bg-muted/40 mx-2 mt-1 mb-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg p-3 text-xs">
@@ -168,7 +168,7 @@ function TeamSection({ team, folder, onConfigure }: { team: Team; folder: string
           {team.description ? <p className="text-muted-foreground mt-0.5 text-xs">{team.description}</p> : null}
         </div>
         <Button type="button" size="sm" variant="outline" onClick={onConfigure} className="shrink-0 self-start">
-          <Rocket className="size-4" />
+          <FlashFilled className="size-4" />
           Configure &amp; Launch
         </Button>
       </div>
@@ -222,14 +222,14 @@ function LibraryBody({
   api,
   workspace,
   profile,
-  profiles,
+  loadouts,
   initialTab,
   onLaunched,
 }: {
   api: EngineApi;
   workspace: string;
   profile: string;
-  profiles: Profile[];
+  loadouts: Loadout[];
   initialTab: "rosters" | "teams";
   onLaunched: () => void;
 }) {
@@ -340,8 +340,7 @@ function LibraryBody({
       team={activeTeam}
       folder={launchFolder}
       onFolderChange={setLaunchFolder}
-      profile={profile}
-      profiles={profiles}
+      loadouts={loadouts}
       preference={currentPreference}
       onPreferenceChange={updatePreference}
       onResetSelection={resetPreference}
@@ -417,7 +416,7 @@ export function AgentLibrary({
   onOpenChange,
   workspace,
   profile,
-  profiles,
+  loadouts,
   initialTab = "rosters",
   onLaunched,
 }: {
@@ -428,20 +427,20 @@ export function AgentLibrary({
   workspace: string;
   /** The Model New Session has chosen; every member of a team starts on it, as a New Session chat would. */
   profile: string;
-  profiles: Profile[];
+  loadouts: Loadout[];
   initialTab?: "rosters" | "teams";
   /** A team was started: the sidebar should list its agents now. */
   onLaunched: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(48rem,calc(100%-2rem))]">
+      <DialogContent className="flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(48rem,calc(100%-2rem))]">
         {/* Mounted per open, so each visit reads the files as they are now. */}
         <LibraryBody
           api={api}
           workspace={workspace}
           profile={profile}
-          profiles={profiles}
+          loadouts={loadouts}
           initialTab={initialTab}
           onLaunched={onLaunched}
         />

@@ -42,12 +42,24 @@ from typing import Any, Mapping, Optional, Protocol, runtime_checkable
 logger = logging.getLogger(__name__)
 
 # Modules that may export PANELS, in the order list_panels() loads them.
-PANEL_MODULES: tuple[str, ...] = ("config", "llm", "model", "setup", "connect", "apps", "voice")
+PANEL_MODULES: tuple[str, ...] = (
+    "config",
+    "llm",
+    "model",
+    "setup",
+    "providers",
+    "profiles",
+    "connect",
+    "apps",
+    "voice",
+)
 
 # Slash command (canonical name, no "/") -> the panel it opens in the web UI.
 COMMAND_PANELS: dict[str, str] = {
     "config": "config",
-    "llm": "llm",
+    "llm": "profiles",
+    "profiles": "profiles",
+    "providers": "providers",
     "model": "model",
     "setup": "setup",
     "connect": "connect",
@@ -59,7 +71,9 @@ COMMAND_PANELS: dict[str, str] = {
 # runs where no terminal exists ("/config opens in Settings → Configuration").
 PANEL_LOCATIONS: dict[str, str] = {
     "config": "Settings → Configuration",
-    "llm": "Settings → Loadouts",
+    "llm": "Settings → Providers",
+    "profiles": "Settings → Providers",
+    "providers": "Settings → Providers",
     "model": "Settings → Model",
     "setup": "Settings → Setup",
     "connect": "Settings → Network",
@@ -221,6 +235,7 @@ def make_field(
     secret: bool = False,
     action: Optional[str] = None,
     save_path: Optional[str] = None,
+    group: Optional[str] = None,
 ) -> dict[str, Any]:
     """One field in the wire format.
 
@@ -230,7 +245,8 @@ def make_field(
     maps an option to the text people read (the option stays what is saved, one
     with no label shows as itself). A picker control sets ``action``: the browser
     posts ``{path: value}`` to that action. ``save_path`` names the file a field
-    saves to when that is not the panel's own save target.
+    saves to when that is not the panel's own save target. ``group`` splits a
+    long section into named parts in the web UI.
     """
     field = {
         "path": path,
@@ -253,6 +269,8 @@ def make_field(
         field["action"] = action
     if save_path:
         field["save_path"] = save_path
+    if group:
+        field["group"] = group
     return field
 
 

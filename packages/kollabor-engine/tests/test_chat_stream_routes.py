@@ -89,7 +89,7 @@ class _Session:
 
 def _install_client(monkeypatch, *, bypass_auth: bool):
     registry = {"s1": _Session()}
-    monkeypatch.setattr(server, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(server, "_sessions", registry)
     monkeypatch.setattr(stream, "get_session_registry", lambda: registry)
     if bypass_auth:
         monkeypatch.setenv("KOLLAB_ENGINE_BYPASS_AUTH", "1")
@@ -1884,7 +1884,20 @@ def test_an_agent_on_older_code_is_reported_as_needing_a_restart(monkeypatch):
     session.rpc.call = older_daemon
     for response in (
         client.get("/sessions/s1/stream"),
-        client.post("/sessions/s1/inputs", json={"id": "web-a1", "text": "hi", "attachments": []}),
+        client.post(
+            "/sessions/s1/inputs",
+            json={
+                "id": "web-a1",
+                "text": "hi",
+                "attachments": [
+                    {
+                        "name": "note.txt",
+                        "content_type": "text/plain",
+                        "data_url": "data:text/plain;base64,aGk=",
+                    }
+                ],
+            },
+        ),
         client.post("/sessions/s1/inputs/web-a1/send-now", json={}),
     ):
         assert response.status_code == 426

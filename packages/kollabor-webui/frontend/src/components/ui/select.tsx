@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
+import { TickCircleFilled, ArrowDownFilled, ArrowUp2Filled } from "@aliimam/icons";
 import { Select as SelectPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
@@ -45,7 +45,7 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDownIcon className="size-4 opacity-50" />
+        <ArrowDownFilled className="size-4 opacity-50" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )
@@ -130,7 +130,7 @@ function SelectItem({
         className={optionRowCheckClassName}
       >
         <SelectPrimitive.ItemIndicator>
-          <CheckIcon className="size-4" />
+          <TickCircleFilled className="size-4" />
         </SelectPrimitive.ItemIndicator>
       </span>
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -164,7 +164,7 @@ function SelectScrollUpButton({
       )}
       {...props}
     >
-      <ChevronUpIcon className="size-4" />
+      <ArrowUp2Filled className="size-4" />
     </SelectPrimitive.ScrollUpButton>
   )
 }
@@ -182,7 +182,7 @@ function SelectScrollDownButton({
       )}
       {...props}
     >
-      <ChevronDownIcon className="size-4" />
+      <ArrowDownFilled className="size-4" />
     </SelectPrimitive.ScrollDownButton>
   )
 }

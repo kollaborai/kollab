@@ -28,7 +28,7 @@ this page holds the reference for one area. Read it before you change that area.
 - `streaming_handler.py` - Streaming response handling
 - `session_manager.py` - Session lifecycle
 - `status_service.py` - LLM status reporting
-- `acp_discovery.py` - Model and effort discovery for the ACP harnesses behind the web UI's model picker: a bounded, isolated probe per profile, learned once in the background when the engine starts (`warm_in_background`) and kept in memory (`known_outcomes`), so `GET /profiles/choices` never waits for a harness; `KOLLAB_PICKER_WARM=0` brings back probing on request (#953). Doc `docs/features/loadouts.md`
+- `acp_discovery.py` - Model and effort discovery for ACP harnesses behind the Web UI's model picker: a bounded, isolated probe per Profile, learned once in the background when the engine starts (`warm_in_background`) and kept in memory (`known_outcomes`), so the model choices request never waits for a harness; `KOLLAB_PICKER_WARM=0` brings back probing on request (#953). See `docs/features/providers.md`.
 - `voice_aside.py` - Words said while a turn runs get a Quick Model answer at once, on its own provider; the turn keeps going, and a spoken stop ends it (#388)
 - `permissions/` - Tool permission system
   - `hook.py` - Event bus integration at SECURITY priority (approval modes, risk assessment, response handling)
@@ -39,9 +39,39 @@ this page holds the reference for one area. Read it before you change that area.
 Workspace filename discovery uses the agent package's `file-find` tool and
 `FileOperationsExecutor._execute_find`: a basename glob, a pinned workspace
 directory, and no subprocess or symlink traversal. Its result explicitly reports
-truncation. General terminal commands and session input remain unrestricted;
-see [File Operations](../../features/tools/built-in-tools.md#file-operations)
+truncation. This is the only capability that confines filename discovery to the
+workspace. General terminal commands (including `find`, wrappers and scripts)
+and session input retain the user's filesystem access; a command-text check
+cannot provide filesystem isolation. Keep general terminal confinement separate
+from the bounded search contract. See
+[File Operations](../../features/tools/built-in-tools.md#file-operations)
 for the search contract and platform limits.
+
+### Structured Git inspection (`kollabor_agent`)
+
+The `git` bundle capability dispatches `status`, `log`, `diff`, and `show`
+through its own tool, without granting `terminal`. The executor constructs a
+temporary, configuration-free view of the workspace root's repository metadata
+and runs fixed Git argv with an isolated environment. The workspace's `.git` is
+untrusted: `_workspace_git_dirs` accepts it only as a real repository directory,
+and refuses linked worktrees because their shared object store can belong to
+another checkout. It also
+refuses the call on any symbolic link in that metadata, on a `commondir` in a
+repository directory, or on `objects/info/alternates`. The copy then opens each
+metadata path component by component with `O_NOFOLLOW` (`_nofollow_directory`,
+`_copy_file_at`, `_copy_directory_at`), so a link swapped in after validation refuses
+the call too. Platforms without descriptor-relative traversal refuse it, as the
+workspace search in `file_operations_executor.py` does. Keep the action allowlist
+and XML/native dispatch aligned; see [Built-in Tools](../../features/tools/built-in-tools.md).
+
+### Engine daemon transports (`kollabor_engine`)
+
+`daemon_pool.py` keeps a connection attempt's socket local until handshake and
+RPC/state setup succeed. Only its reader task may transfer an established
+transport to a reconnect; every terminal reader exit closes RPC and the socket.
+Close is irreversible, including during an in-flight attach. Detach failure or
+cancellation still releases the transport. Reconnect delays use capped doubling,
+and launcher reaping uses bounded waits with terminate/kill escalation.
 
 ### Terminal UI Package (`kollabor_tui`)
 
@@ -99,7 +129,7 @@ Daemon-owned screens the web UI renders as Settings tabs (spec `docs/specs/webui
 - **Registry**: each `kollabor.panels.<module>` exports `PANELS: dict[str, Panel]`; a name's first dash segment is its module (`connect-join` lives in `connect.py`). Lookup is lazy (`get_panel`, `require_panel`, `list_panels`) and a missing module or name is "unknown panel" (404), never an import crash. `COMMAND_PANELS` maps slash commands to panels; `PANEL_LOCATIONS` holds the "Settings → Tab" label a web command answers with.
 - **Secrets**: build fields with `make_field(...)` (a secret keeps `is_set`, never its value; labels and managed paths are not editable). The one secret rule is `kollabor_config.secrets.is_secret_path`. Never log a payload: it can hold secrets and join codes.
 - **Add a panel**: `kollabor/panels/<name>.py` with a `Panel` class and `PANELS = {Cls.name: Cls()}`; add the slash command to `COMMAND_PANELS` and a label to `PANEL_LOCATIONS`; keep action bodies to the payload contract in the spec's "deviations" section (row actions declare `payload_key`); add the tab in `packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx`.
-- **Network panels** (`connect`, `connect-*`): one daemon per folder runs the network and the others describe it read-only (`read_only: true`). The engine (`routes/panels.py:_network_owner`) sends a read-only chat's network panel calls and actions to the live session in the same folder that runs it.
+- **Network panels** (`connect`, `connect-*`): one daemon per folder runs the network and the others describe it read-only (`read_only: true`). The engine (`routes/panels.py:_network_owner`) sends a read-only chat's network panel calls and actions to the live session in the same folder that runs it. Shared handlers choose browser-safe guidance from the WebUI request's input source; terminal sessions retain CLI wording.
 - **Web commands**: a web-originated slash command that opens a fullscreen view (`AltViewStackManager.push`, `FullScreenManager.launch_plugin`) records the attempt in the `unavailable_attempts` ContextVar and raises `AltViewUnavailable`; `LocalStateService._run_web_slash_command` answers with one line and the turn ends. Pipe mode and `--detached` refuse the same way.
 
 ### Engine routes and folders
@@ -108,9 +138,18 @@ An engine route that takes a folder (`workspace`, `folder`, the picker's `path`)
 
 The authenticated Code routes are an exception for folders on a session's daemon, which may be on another computer: the engine proxies the selection and never opens that path locally. The daemon resolves and validates the selected absolute directory on its own machine before serving files or Git (`docs/specs/floating-code-shell.md`).
 
-### PR Chain dialog
+### PR Chain
 
-The sidebar footer's PR Chain button opens a read-only dialog (`PrChainDialog.tsx`, helpers in `prChain.ts`) fed by `GET /pr-chain` and `GET /pr-chain/{kind}/{number}` (`routes/pr_chain.py`). The routes read the state folder of an external runner through `kollabor_engine/pr_chain.py`: `KOLLAB_PR_CHAIN_ROOT`, default `~/backups/pr-chain`, holding `ledger.jsonl`, `prs/<n>/STATE.json`, `issues/<n>/STATE.json` and `claims/`. A missing folder answers `root_found: false`, never an error. The engine never writes there. The folder is not trusted: a symlink at any step below the root is refused, only regular files are read, and a poll examines at most `MAX_SCAN` entries and returns the `MAX_ITEMS` highest numbers of each kind, with `truncated: true` when anything was left out (the dialog says "Some items are not listed.", also when nothing could be shown; at the scan cap the order is the filesystem's, so the note does not claim the newest were kept). Where `dir_fd` exists each step is opened relative to the previous folder's descriptor with `O_NOFOLLOW`, so a folder swapped for a symlink mid-read cannot redirect the read. Without it (Windows) no step can be pinned: every step is `lstat`-checked (a link or reparse point is refused) before the open and again after it, the opened file must be the same `(st_dev, st_ino)` the path names, and Windows is asked where the opened handle really points (`GetFinalPathNameByHandleW`), which catches a swap that is undone between the two `lstat` checks. A file with more than one hard link is refused on every platform, and on POSIX so is a file whose owner is not the owner of the root folder (an unlink right after the open hides a hard link from the link count, but not the file's owner; a link to a file the same user owns stays readable, which that user could read anyway). Contract: the runner writes the folder as the user running the engine and every writer of the folder is trusted with that user's read access; a file written by another user is hidden on purpose, not shown, so a mixed-owner folder shows nothing for those files. Folder reads without `dir_fd` use a path `scandir` after the same check, and each item read is verified again. Files open in binary mode (`O_BINARY`) so a `0x1a` byte does not end a read on Windows, and a claim's `pid` is checked with the Windows process table, never `os.kill(pid, 0)`, which would send Ctrl+C there. Tests: `packages/kollabor-engine/tests/test_pr_chain_routes.py`, `frontend/tests/pr-chain.test.ts`.
+PR Chain is provided by an installable plugin. The built-in sidebar, dialog, routes,
+and state reader were removed (#1672); plugin implementation details live with the plugin.
+
+### Web UI on an iPhone
+
+Both web UI pages set `viewport-fit=cover`, so iOS draws them under the status bar. A surface that reaches the top of the screen (the app shell, a left or right sheet, a full-screen dialog or overlay) takes the `safe-top` class from `frontend/src/styles.css`: its background still fills the screen and its content starts below the status bar. Centered dialogs use the height cap in `components/ui/dialog.tsx`; dialogs with their own `max-h-*` combine their preferred height with that cap. The full-screen product preview opts out because it uses `safe-top` directly. The phone safe-area tests cover these surfaces (#1893).
+
+### Web UI trajectory history
+
+`TrajectoryView` owns the selected record ID shared by the Table and Waterfall layouts. Each selectable row exposes `aria-expanded`; `TrajectoryRecordDetail` opens directly below it and bounds long content in a scrolling text area. Escape closes the current row in either layout.
 
 ### Web UI Learn
 

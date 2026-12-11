@@ -1,20 +1,12 @@
-import type { KeyboardEvent } from "react";
-import {
-  Bot,
-  CircleAlert,
-  History,
-  Layers3,
-  MessageSquare,
-  SearchX,
-  Settings2,
-  UserRound,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
+import { Fragment, type ComponentType, type KeyboardEvent } from "react";
+import { ArrowRight2Filled, GhostFilled, InfoCircleFilled, Timer1Filled, LayerFilled, MessageTextFilled, SearchStatusFilled, Setting2Filled, UserFilled, Setting3Filled } from "@aliimam/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import type { TrajectoryRecord } from "./trajectory-records";
 import { formatDuration, formatKind, formatTokens } from "./trajectory-format";
+import { TrajectoryRecordDetail } from "./TrajectoryRecordDetail";
+
+const COLUMNS = "grid-cols-[3.25rem_minmax(8.5rem,10rem)_minmax(0,1fr)] md:grid-cols-[4rem_minmax(10rem,11rem)_minmax(0,1fr)]";
 
 function kindClass(kind: TrajectoryRecord["kind"]): string {
   switch (kind) {
@@ -32,20 +24,20 @@ function kindClass(kind: TrajectoryRecord["kind"]): string {
   }
 }
 
-function kindIcon(kind: TrajectoryRecord["kind"]): LucideIcon {
+function kindIcon(kind: TrajectoryRecord["kind"]): ComponentType<{ className?: string }> {
   switch (kind) {
     case "user":
-      return UserRound;
+      return UserFilled;
     case "assistant":
-      return Bot;
+      return GhostFilled;
     case "tool":
-      return Wrench;
+      return Setting3Filled;
     case "tool-batch":
-      return Layers3;
+      return LayerFilled;
     case "system":
-      return Settings2;
+      return Setting2Filled;
     default:
-      return MessageSquare;
+      return MessageTextFilled;
   }
 }
 
@@ -81,7 +73,7 @@ export function LoadEarlierBanner({
   return (
     <div className="bg-primary/[0.06] flex shrink-0 items-center justify-between gap-3 px-3 py-2">
       <span className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">
-        <History className="text-primary size-3.5 shrink-0" />
+        <Timer1Filled className="text-primary size-3.5 shrink-0" />
         <span>Older records are available.</span>
       </span>
       <button
@@ -116,6 +108,11 @@ export function TrajectoryTable({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      if (selectedId) {
+        event.currentTarget
+          .querySelector<HTMLButtonElement>(`[data-record-id="${CSS.escape(selectedId)}"]`)
+          ?.focus();
+      }
       onSelect(null);
       return;
     }
@@ -142,7 +139,7 @@ export function TrajectoryTable({
       {canLoadEarlier && (
         <LoadEarlierBanner loading={loadingEarlier} onLoad={onLoadEarlier} />
       )}
-      <div className="bg-muted/40 text-muted-foreground grid shrink-0 grid-cols-[2.75rem_minmax(8.5rem,10rem)_minmax(0,1fr)] px-3 py-2.5 text-[0.625rem] font-semibold tracking-[0.14em] uppercase md:grid-cols-[3.5rem_minmax(10rem,11rem)_minmax(0,1fr)]">
+      <div className={`bg-muted/40 text-muted-foreground grid shrink-0 ${COLUMNS} px-3 py-2.5 text-[0.625rem] font-semibold tracking-[0.14em] uppercase`}>
         <span>#</span>
         <span>Event</span>
         <span>Content</span>
@@ -167,24 +164,27 @@ export function TrajectoryTable({
           ) : records.length ? (
             records.map((record) => {
               const Icon = kindIcon(record.kind);
+              const open = selectedId === record.id;
               return (
+                <Fragment key={record.id}>
                 <button
                   type="button"
-                  key={record.id}
-                  aria-selected={selectedId === record.id}
+                  aria-expanded={open}
                   data-record-id={record.id}
                   className={cn(
-                    "group grid min-h-10 w-full cursor-pointer grid-cols-[2.75rem_minmax(8.5rem,10rem)_minmax(0,1fr)] items-center px-3 py-2 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 md:grid-cols-[3.5rem_minmax(10rem,11rem)_minmax(0,1fr)]",
+                    "group grid min-h-10 w-full cursor-pointer items-center px-3 py-2 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+                    COLUMNS,
                     // Turns alternate shade; tools inside one carry an amber tint.
                     record.turn % 2 === 1 && "bg-muted/[0.16]",
                     (record.kind === "tool" || record.kind === "tool-batch") && "bg-amber-500/[0.05]",
-                    selectedId === record.id
+                    open
                       ? "bg-primary/[0.1] text-accent-foreground"
                       : "hover:bg-accent/45",
                   )}
-                  onClick={() => onSelect(record.id)}
+                  onClick={() => onSelect(open ? null : record.id)}
                 >
-                  <span className="text-muted-foreground tabular-nums font-mono text-[0.6875rem]">
+                  <span className="text-muted-foreground flex items-center gap-1 tabular-nums font-mono text-[0.6875rem]">
+                    <ArrowRight2Filled className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
                     {record.index}
                   </span>
                   <span className="flex min-w-0 flex-wrap items-center gap-1 pr-2">
@@ -218,7 +218,7 @@ export function TrajectoryTable({
                     )}
                   >
                     {record.isError && (
-                      <CircleAlert className="text-destructive size-3.5 shrink-0" />
+                      <InfoCircleFilled className="text-destructive size-3.5 shrink-0" />
                     )}
                     <span
                       className={cn(
@@ -240,12 +240,14 @@ export function TrajectoryTable({
                     </span>
                   </span>
                 </button>
+                {open ? <TrajectoryRecordDetail record={record} className="pl-[4rem] md:pl-[4.75rem]" /> : null}
+                </Fragment>
               );
             })
           ) : (
             <div className="text-muted-foreground flex min-h-56 flex-col items-center justify-center gap-3 p-6 text-center">
               <div className="text-muted-foreground flex size-10 items-center justify-center">
-                <SearchX className="size-5" />
+                <SearchStatusFilled className="size-5" />
               </div>
               <div>
                 <p className="text-foreground text-sm font-medium">

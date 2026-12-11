@@ -1,3 +1,4 @@
+<trender type="include" path="sections/shared-header.md" />
 <trender type="include" path="sections/01-session-context.md" />
 
 
@@ -30,4 +31,4 @@
 
 <trender type="include" path="sections/meta/completion-checklist.md" />
 <trender type="include" path="sections/meta/final-reminders.md" />
-<trender type="include" path="sections/meta/terminal-formatting.md" />
+<trender type="include" path="sections/meta/output-formatting.md" />

@@ -13,6 +13,7 @@ import importlib.util
 import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -283,7 +284,7 @@ def test_base_current_pass_and_fail(tmp_path: Path) -> None:
         make_data(default_branch_head="d" * 40, merge_base_sha="d" * 40),
     )
     assert "base_current" not in ok.failed_names()
-    bad = pr_gates_dod.evaluate(
+    behind_but_fresh = pr_gates_dod.evaluate(
         cfg,
         make_data(
             default_branch_head="e" * 40,
@@ -291,7 +292,7 @@ def test_base_current_pass_and_fail(tmp_path: Path) -> None:
             commits_behind_base=3,
         ),
     )
-    assert "base_current" in bad.failed_names()
+    assert "base_current" not in behind_but_fresh.failed_names()
 
 
 def test_conventional_title_pass_and_fail(tmp_path: Path) -> None:
@@ -1104,7 +1105,7 @@ def test_workflow_runs_the_base_copy_and_no_pr_code() -> None:
     steps = workflow["jobs"]["dod"]["steps"]
     checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == (
-        "${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}"
+        "${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || github.sha }}"
     )
     run = steps[-1]
     assert "PR_NUMBER" in run["env"]
@@ -1176,7 +1177,12 @@ def _install_fake_gh(monkeypatch, calls, pull_payload, branch_tip, pages):
         if endpoint.startswith("repos/o/r/compare/"):
             if "compare" not in pages:  # default: head contains base tip
                 return {
-                    "merge_base_commit": {"sha": branch_tip},
+                    "merge_base_commit": {
+                        "sha": branch_tip,
+                        "commit": {
+                            "committer": {"date": datetime.now(timezone.utc).isoformat()}
+                        },
+                    },
                     "behind_by": 0,
                     "ahead_by": 0,
                 }
@@ -1534,7 +1540,12 @@ def test_collect_threads_follow_graphql_pagination(monkeypatch):
 def test_collect_base_current_uses_compare_merge_base(monkeypatch):
     calls: list[list] = []
     compare = {
-        "merge_base_commit": {"sha": MERGE_BASE_STALE},
+        "merge_base_commit": {
+            "sha": MERGE_BASE_STALE,
+            "commit": {
+                "committer": {"date": datetime.now(timezone.utc).isoformat()}
+            },
+        },
         "behind_by": 5,
         "ahead_by": 2,
     }
@@ -1550,18 +1561,14 @@ def test_collect_base_current_uses_compare_merge_base(monkeypatch):
     assert data.merge_base_sha == MERGE_BASE_STALE
     assert data.commits_behind_base == 5
     assert data.default_branch_head == BASE_TIP
+    assert data.merge_base_age_hours < 1
     assert any(
         a[0] == "api" and a[1].startswith(f"repos/o/r/compare/main...{HEAD_SHA}")
         for a in calls
     ), "PR head never compared against the target branch"
 
 
-def test_base_current_flags_pr_head_behind_main(tmp_path: Path) -> None:
-    """The exact false-green: PR cut from an old point, main has moved on.
-
-    Old contract passed this (base-branch facts agreed); new contract must
-    fail base_current because the PR head's merge-base is behind main's tip.
-    """
+def test_base_current_passes_behind_pr_with_fresh_merge_base(tmp_path: Path) -> None:
     cfg = pr_gates_dod.load_config(make_config(tmp_path, ENABLED))
     data = pr_gates_dod.PRData(
         title="fix: t",
@@ -1574,11 +1581,62 @@ def test_base_current_flags_pr_head_behind_main(tmp_path: Path) -> None:
         default_branch_head=BASE_TIP,
         merge_base_sha=MERGE_BASE_STALE,
         commits_behind_base=5,
+        merge_base_age_hours=12,
+        mergeable="MERGEABLE",
+    )
+    report = pr_gates_dod.evaluate(cfg, data)
+    assert "base_current" not in report.failed_names()
+
+
+def test_base_current_fails_when_merge_base_exceeds_age_limit(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(tmp_path, ENABLED + "\nbase_max_age_hours = 48\n")
+    )
+    data = pr_gates_dod.PRData(
+        title="fix: t",
+        body="Fixes #1\n",
+        commits=(),
+        changed_files=[],
+        unresolved_threads=0,
+        review_comment_bodies=(),
+        default_branch="main",
+        default_branch_head=BASE_TIP,
+        merge_base_sha=MERGE_BASE_STALE,
+        commits_behind_base=5,
+        merge_base_age_hours=49,
+        mergeable="MERGEABLE",
     )
     report = pr_gates_dod.evaluate(cfg, data)
     assert "base_current" in report.failed_names()
-    assert "behind" in report.detail_for("base_current")
-    fresh = pr_gates_dod.PRData(
+    assert "age" in report.detail_for("base_current")
+    assert "49" in report.detail_for("base_current")
+
+
+def test_base_current_fails_when_github_reports_conflict(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(make_config(tmp_path, ENABLED))
+    data = pr_gates_dod.PRData(
+        title="fix: t",
+        body="Fixes #1\n",
+        commits=(),
+        changed_files=[],
+        unresolved_threads=0,
+        review_comment_bodies=(),
+        default_branch="main",
+        default_branch_head=BASE_TIP,
+        merge_base_sha=MERGE_BASE_STALE,
+        commits_behind_base=5,
+        merge_base_age_hours=4,
+        mergeable="CONFLICTING",
+    )
+    report = pr_gates_dod.evaluate(cfg, data)
+    assert "base_current" in report.failed_names()
+    assert "conflict" in report.detail_for("base_current")
+    assert "4" in report.detail_for("base_current")
+
+
+def test_base_current_passes_when_pr_is_exactly_current(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(make_config(tmp_path, ENABLED))
+    data = pr_gates_dod.PRData(
         title="fix: t",
         body="Fixes #1\n",
         commits=(),
@@ -1589,9 +1647,11 @@ def test_base_current_flags_pr_head_behind_main(tmp_path: Path) -> None:
         default_branch_head=BASE_TIP,
         merge_base_sha=BASE_TIP,
         commits_behind_base=0,
+        merge_base_age_hours=0,
+        mergeable="MERGEABLE",
     )
-    ok = pr_gates_dod.evaluate(cfg, fresh)
-    assert "base_current" not in ok.failed_names()
+    report = pr_gates_dod.evaluate(cfg, data)
+    assert "base_current" not in report.failed_names()
 
 
 # --- pagination liveness (red-first regression tests) ------------------------------
@@ -1673,7 +1733,14 @@ def test_thread_pagination_fails_closed_on_null_end_cursor(monkeypatch):
             return {"commit": {"sha": BASE_TIP}}
         if args[1].startswith("repos/o/r/compare/"):
             return {
-                "merge_base_commit": {"sha": BASE_TIP},
+                "merge_base_commit": {
+                    "sha": BASE_TIP,
+                    "commit": {
+                        "committer": {
+                            "date": datetime.now(timezone.utc).isoformat()
+                        }
+                    },
+                },
                 "behind_by": 0,
                 "ahead_by": 0,
             }
@@ -1707,7 +1774,14 @@ def test_thread_pagination_fails_closed_on_repeated_end_cursor(monkeypatch):
             return {"commit": {"sha": BASE_TIP}}
         if args[1].startswith("repos/o/r/compare/"):
             return {
-                "merge_base_commit": {"sha": BASE_TIP},
+                "merge_base_commit": {
+                    "sha": BASE_TIP,
+                    "commit": {
+                        "committer": {
+                            "date": datetime.now(timezone.utc).isoformat()
+                        }
+                    },
+                },
                 "behind_by": 0,
                 "ahead_by": 0,
             }
@@ -2368,3 +2442,141 @@ def test_linked_issue_accepts_github_keywords_and_refs(tmp_path, body, linked) -
     )
     report = pr_gates_dod.evaluate(cfg, make_data(body=body))
     assert report.failed_names() == ([] if linked else ["linked_issue"])
+
+
+def test_linked_issue_exempt_authors_default_fail_closed(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(tmp_path, '[pr_gates.dod]\nenabled = true\nchecks = ["linked_issue"]\n')
+    )
+    report = pr_gates_dod.evaluate(
+        cfg,
+        make_data(
+            body="Bumps redis from 6.4.0 to 8.1.0.",
+            pull_author_login="dependabot[bot]",
+            pull_number=1529,
+        ),
+    )
+    assert report.failed_names() == ["linked_issue"]
+
+
+def test_linked_issue_exempt_authors_normalized_and_case_insensitive(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(
+            tmp_path,
+            '[pr_gates.dod]\n'
+            'enabled = true\n'
+            'checks = ["linked_issue"]\n'
+            'linked_issue_exempt_authors = ["app/dependabot", "renovate[bot]"]\n',
+        )
+    )
+    for bot_login in ("dependabot[bot]", "app/dependabot", "Dependabot[bot]", "Renovate[bot]", "app/renovate"):
+        report = pr_gates_dod.evaluate(
+            cfg,
+            make_data(body="Bumps redis from 6.4.0 to 8.1.0.", pull_author_login=bot_login, pull_number=1529),
+        )
+        assert report.failed == [], (bot_login, report.failed)
+
+    human_missing = pr_gates_dod.evaluate(
+        cfg,
+        make_data(body="No issue here.", pull_author_login="maarco", pull_number=1529),
+    )
+    assert human_missing.failed_names() == ["linked_issue"]
+
+    human_self_ref = pr_gates_dod.evaluate(
+        cfg,
+        make_data(body="Refs #1529", pull_author_login="maarco", pull_number=1529),
+    )
+    assert human_self_ref.failed_names() == ["linked_issue"]
+    assert "1529" in human_self_ref.detail_for("linked_issue")
+
+
+def test_linked_issue_exempt_batch_authors_allows_non_fork_merge_flow_batch_only(tmp_path: Path) -> None:
+    cfg = pr_gates_dod.load_config(
+        make_config(
+            tmp_path,
+            '[pr_gates.dod]\n'
+            'enabled = true\n'
+            'checks = ["linked_issue"]\n'
+            'linked_issue_exempt_batch_authors = ["kollaborai"]\n',
+        )
+    )
+    valid_body = (
+        "Lands 1 approved PRs in one merge.\n\n"
+        "| PR | Head |\n| --- | --- |\n| #1529 | `abcdef012345` |\n\n"
+        '<!-- merge-flow {"base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", '
+        '"heads": {"1529": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}} -->\n'
+    )
+    ok_batch = pr_gates_dod.evaluate(
+        cfg,
+        make_data(
+            body=valid_body,
+            pull_author_login="kollaborai",
+            pull_number=1820,
+            head_ref="merge-flow/batch-20261202-120000",
+            is_cross_repository=False,
+        ),
+    )
+    assert ok_batch.failed == [], ok_batch.failed
+
+    # Fork PR, non-batch branch, malformed marker, empty heads, or wrong author must still fail.
+    bad_cases = [
+        {"body": valid_body, "pull_author_login": "kollaborai", "head_ref": "merge-flow/batch-1", "is_cross_repository": True},
+        {"body": valid_body, "pull_author_login": "kollaborai", "head_ref": "fix/normal-pr", "is_cross_repository": False},
+        {"body": "No marker", "pull_author_login": "kollaborai", "head_ref": "merge-flow/batch-1", "is_cross_repository": False},
+        {"body": '<!-- merge-flow {"base": "a", "heads": {}} -->', "pull_author_login": "kollaborai", "head_ref": "merge-flow/batch-1", "is_cross_repository": False},
+        {"body": valid_body, "pull_author_login": "maarco", "head_ref": "merge-flow/batch-1", "is_cross_repository": False},
+    ]
+    for case in bad_cases:
+        rep = pr_gates_dod.evaluate(cfg, make_data(pull_number=1820, **case))
+        assert rep.failed_names() == ["linked_issue"], (case, rep.failed)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        'linked_issue_exempt_authors = ["app/dependabot", "dependabot[bot]"]\n',
+        'linked_issue_exempt_authors = [""]\n',
+        'linked_issue_exempt_authors = "dependabot[bot]"\n',
+        'linked_issue_exempt_batch_authors = ["Kollaborai", "kollaborai"]\n',
+        'linked_issue_exempt_batch_authors = ["  "]\n',
+    ],
+)
+def test_linked_issue_exempt_config_rejects_invalid_values(tmp_path: Path, snippet: str) -> None:
+    path = make_config(tmp_path, '[pr_gates.dod]\nenabled = true\n' + snippet)
+    with pytest.raises(pr_gates_dod.ConfigError):
+        pr_gates_dod.load_config(path)
+
+
+def test_repo_config_exempts_dependency_bots_and_merge_flow_batch() -> None:
+    cfg = pr_gates_dod.load_config(CONFIG_FILE)
+    assert "dependabot[bot]" in cfg.linked_issue_exempt_authors
+    assert "renovate[bot]" in cfg.linked_issue_exempt_authors
+    assert "kollaborai" in cfg.linked_issue_exempt_batch_authors
+
+
+def test_collect_pr_data_records_head_ref_and_cross_repo_fail_closed(monkeypatch) -> None:
+    def fake_gh(*args):
+        endpoint = args[1] if len(args) > 1 else ""
+        if endpoint == "repos/o/r/pulls/1529":
+            return {
+                "title": "chore(deps): bump redis from 6.4.0 to 8.1.0",
+                "body": "Bumps redis.",
+                "user": {"login": "dependabot[bot]"},
+                "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+                "head": {"sha": "b" * 40, "ref": "dependabot/pip/redis-8.1.0", "repo": None},
+                "mergeable": True,
+            }
+        if endpoint == "repos/o/r/branches/main":
+            return {"commit": {"sha": "a" * 40}}
+        if endpoint.startswith("repos/o/r/compare/"):
+            return {"merge_base_commit": {"sha": "a" * 40, "commit": {"committer": {"date": "2026-12-02T00:00:00Z"}}}, "behind_by": 0}
+        if endpoint.startswith("repos/o/r/git/trees/"):
+            return {"truncated": False, "tree": []}
+        if args[0] == "api" and args[1] == "graphql":
+            return {"data": {"repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
+        return []
+
+    monkeypatch.setattr(pr_gates_dod, "_gh", fake_gh)
+    data = pr_gates_dod.collect_pr_data("o/r", 1529)
+    assert data.head_ref == "dependabot/pip/redis-8.1.0"
+    assert data.is_cross_repository is True

@@ -454,6 +454,8 @@ class ContextCompactionPlugin(BasePlugin):
         self._conversation_logger = None
         self._conversation_manager = None
         self._profile_manager = None
+        # Per-session UI override. It deliberately lives only for this daemon.
+        self._context_threshold_override_tokens: Optional[int] = None
         self._agent_manager = None
         self._command_registry = None
 
@@ -1367,15 +1369,35 @@ class ContextCompactionPlugin(BasePlugin):
 
     def _resolve_threshold(self, window: int) -> tuple[int, str]:
         """(threshold tokens, source) for a window of ``window`` tokens, 0 when unknown."""
-        explicit_k = self._explicit_threshold_k()
-        if explicit_k > 0:
-            threshold = explicit_k * 1000
+        session_override = self._context_threshold_override_tokens
+        if session_override is not None and session_override > 0:
+            threshold = session_override
             if window > 0:
                 threshold = min(threshold, window)
-            return threshold, "manual"
+            return threshold, "session"
+        loadout_k = self._active_loadout_threshold_k()
+        if loadout_k > 0:
+            threshold = loadout_k * 1000
+            if window > 0:
+                threshold = min(threshold, window)
+            return threshold, "loadout"
+        config_k = self._configured_threshold_k()
+        if config_k > 0:
+            threshold = config_k * 1000
+            if window > 0:
+                threshold = min(threshold, window)
+            return threshold, "config"
         if window <= 0:
             return 100_000, "fallback"
         return min(int(window * self._ratio_setting()), AUTO_THRESHOLD_CAP), "automatic"
+
+    def _configured_threshold_k(self) -> int:
+        """The global explicit token threshold in thousands, or zero."""
+        raw = self.config.get("plugins.context_compaction.token_threshold_k", 0)
+        try:
+            return max(0, int(raw or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0
 
     def _ratio_setting(self) -> float:
         """compaction_ratio clamped to 0.50-0.95 (default 0.75)."""
@@ -1390,13 +1412,7 @@ class ContextCompactionPlugin(BasePlugin):
 
     def _explicit_threshold_k(self) -> int:
         """Explicit trigger in thousands of tokens: the active loadout's, else the global one. 0 = automatic."""
-        raw = self._active_loadout_threshold_k() or self.config.get(
-            "plugins.context_compaction.token_threshold_k", 0
-        )
-        try:
-            return max(0, int(raw or 0))
-        except (TypeError, ValueError, OverflowError):
-            return 0
+        return self._active_loadout_threshold_k() or self._configured_threshold_k()
 
     def _active_loadout_threshold_k(self) -> int:
         """The session's loadout compaction threshold in thousands of tokens, 0 when unset."""
@@ -3194,16 +3210,17 @@ class ContextCompactionPlugin(BasePlugin):
             ):
                 return set()
 
-            cards = list(ledger.get_active_for(identity))
+            read_errors: List[str] = []
+            cards = list(ledger.get_active_for(identity, read_errors=read_errors))
             cards.extend(
                 card
-                for card in ledger.get_all(status="paused")
+                for card in ledger.get_all(status="paused", read_errors=read_errors)
                 if getattr(card, "status", None) == "paused"
                 and getattr(card, "assignee", "") == identity
             )
             cards.extend(
                 card
-                for card in ledger.get_open()
+                for card in ledger.get_open(read_errors=read_errors)
                 if getattr(card, "status", None) == "open"
                 and not getattr(card, "assignee", "")
                 and str(getattr(card, "directive", "")).startswith(f"{identity}:")
@@ -3212,7 +3229,7 @@ class ContextCompactionPlugin(BasePlugin):
                 str(card.id)
                 for card in cards
                 if getattr(card, "id", None)
-            }
+            } | set(read_errors)
         except Exception:
             logger.debug("Unable to read live TaskLedger IDs for compaction", exc_info=True)
             return set()
@@ -4052,52 +4069,85 @@ class ContextCompactionPlugin(BasePlugin):
         selected_model: Optional[str] = None
 
         try:
-            # Get profile for summarization
-            profile_name = self.config.get(
+            from kollabor_ai.jobs import get_jobs
+            from kollabor_ai.jobs import resolve as resolve_job
+
+            utility_is_set = bool(get_jobs(self.config)["utility"].use)
+            job_order = (
+                (("utility", False), ("utility", True), ("default", False))
+                if utility_is_set
+                else (("default", False),)
+            )
+            # (label, profile data, whether the fast-model override applies).
+            # A Utility Profile's model is the user's explicit choice: no override.
+            candidates = []
+            explicit_name = self.config.get(
                 "plugins.context_compaction.summarization_profile", None
             )
-            profile_data = None
-
-            if profile_name and self._profile_manager:
-                profile_obj = self._profile_manager.get_profile(profile_name)
-                if profile_obj:
-                    profile_data = profile_obj.to_dict()
+            if explicit_name and self._profile_manager:
+                explicit = self._profile_manager.get_profile(explicit_name)
+                if explicit is not None:
+                    candidates.append(("Compaction", dict(explicit.to_dict()), True))
                 else:
                     logger.warning(
-                        f"Summarization profile '{profile_name}' not found, "
-                        "falling back to current"
+                        "Summarization Profile %r not found; using the job Profiles",
+                        explicit_name,
+                    )
+            for job, fallback in job_order:
+                label = "Utility fallback" if fallback else job.title()
+                try:
+                    loadout = resolve_job(
+                        self.config, self._profile_manager, job, fallback=fallback
+                    )
+                    if loadout is None:
+                        if job == "default" and not fallback:
+                            active_profile = self._profile_manager.get_active_profile()
+                            if active_profile is not None:
+                                candidates.append(
+                                    ("Active", dict(active_profile.to_dict()), True)
+                                )
+                                continue
+                        logger.warning(
+                            "%s summarization Profile could not be resolved; trying the next job Profile",
+                            label,
+                        )
+                        continue
+                    profile_obj = self._profile_manager.get_profile(
+                        loadout.provider_profile
+                    )
+                    if profile_obj is None:
+                        logger.warning(
+                            "%s summarization Profile %r could not be loaded; trying the next job Profile",
+                            label,
+                            loadout.name,
+                        )
+                        continue
+                    profile_data = dict(profile_obj.to_dict())
+                    # A job selects a saved Profile (loadout), which carries both
+                    # its connection Profile and the model/effort for this chore.
+                    profile_data["model"] = loadout.model
+                    if loadout.temperature is not None:
+                        profile_data["temperature"] = loadout.temperature
+                    if loadout.effort:
+                        profile_data["effort"] = loadout.effort
+                    if loadout.max_tokens is not None:
+                        profile_data["max_tokens"] = loadout.max_tokens
+                    candidates.append((label, profile_data, job != "utility"))
+                except Exception:
+                    logger.warning(
+                        "Could not load the %s summarization Profile; trying the next job Profile",
+                        label,
+                        exc_info=True,
                     )
 
-            if not profile_data and self._profile_manager:
-                profile_obj = self._profile_manager.get_active_profile()
-                if profile_obj:
-                    profile_data = profile_obj.to_dict()
-
-            if not profile_data:
-                logger.error("No profile available for summarization")
+            if not candidates:
+                logger.error("No Utility or Default Profile available for summarization")
                 return None
 
-            profile_data = dict(profile_data)
-            selected_model = self._resolve_summarization_model(profile_data)
-            if selected_model:
-                profile_data["model"] = selected_model
-            self._last_summarization_model = selected_model
-            agent, hub_identity = self._get_agent_labels()
-            logger.info(
-                "[context_compaction][agent=%s][hub=%s] round=%s "
-                "summarization_start model=%s source=%s",
-                agent,
-                hub_identity,
-                self._compaction_round + 1,
-                selected_model or profile_data.get("model", "profile_default"),
-                self._summarization_model_source(),
+            model_override = resolve_fast_model(
+                self.config, "plugins.context_compaction.summarization_model"
             )
 
-            # Create provider config and get provider
-            provider_config = create_config_from_profile(profile_data)
-            provider = await ProviderRegistry.get_provider(provider_config)
-
-            # Build messages for the summarization call
             messages = [
                 {"role": "system", "content": system_prompt},
                 {
@@ -4105,30 +4155,61 @@ class ContextCompactionPlugin(BasePlugin):
                     "content": f"Summarize this conversation:\n\n{formatted_messages}",
                 },
             ]
+            last_error = None
+            for label, base_profile_data, use_override in candidates:
+                profile_data = dict(base_profile_data)
+                selected_model = str(
+                    (model_override if use_override else None)
+                    or profile_data.get("model")
+                    or ""
+                )
+                profile_data["model"] = selected_model
+                self._last_summarization_model = selected_model
+                agent, hub_identity = self._get_agent_labels()
+                logger.info(
+                    "[context_compaction][agent=%s][hub=%s] round=%s "
+                    "summarization_start model=%s source=%s",
+                    agent,
+                    hub_identity,
+                    self._compaction_round + 1,
+                    selected_model,
+                    label.lower(),
+                )
+                try:
+                    provider_config = create_config_from_profile(profile_data)
+                    provider = await ProviderRegistry.get_provider(provider_config)
+                    response = await self._call_provider_with_retry(provider, messages)
+                except Exception as exc:
+                    last_error = exc
+                    logger.warning(
+                        "%s summarization Profile failed; trying the next one: %s",
+                        label,
+                        exc,
+                        exc_info=True,
+                    )
+                    continue
 
-            # provider.call() returns UnifiedResponse
-            # max_tokens is determined by the provider config from the profile
-            response = await self._call_provider_with_retry(provider, messages)
+                if hasattr(response, "get_text_content"):
+                    summary = response.get_text_content()
+                elif isinstance(response, str):
+                    summary = response
+                else:
+                    summary = str(response)
 
-            # UnifiedResponse has get_text_content() helper
-            if hasattr(response, "get_text_content"):
-                summary = response.get_text_content()
-            elif isinstance(response, str):
-                summary = response
-            else:
-                summary = str(response)
-
-            self._last_compaction_duration_seconds = time.perf_counter() - started_at
-            logger.info(
-                "[context_compaction][agent=%s][hub=%s] round=%s "
-                "summarization_complete model=%s duration_seconds=%.3f",
-                agent,
-                hub_identity,
-                self._compaction_round + 1,
-                selected_model or profile_data.get("model", "profile_default"),
-                self._last_compaction_duration_seconds,
-            )
-            return summary
+                self._last_compaction_duration_seconds = time.perf_counter() - started_at
+                logger.info(
+                    "[context_compaction][agent=%s][hub=%s] round=%s "
+                    "summarization_complete model=%s duration_seconds=%.3f",
+                    agent,
+                    hub_identity,
+                    self._compaction_round + 1,
+                    selected_model,
+                    self._last_compaction_duration_seconds,
+                )
+                return summary
+            if last_error is not None:
+                logger.error("All configured summarization Profiles failed: %s", last_error)
+            return None
 
         except Exception as e:
             self._last_compaction_duration_seconds = time.perf_counter() - started_at

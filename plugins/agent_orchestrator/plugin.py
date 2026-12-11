@@ -311,6 +311,7 @@ class AgentOrchestratorPlugin(BasePlugin):
         ready_poll_interval = cfg("ready_poll_interval", 0.5)
         ready_stable_threshold = cfg("ready_stable_threshold", 2)
         ready_initial_wait = cfg("ready_initial_wait", 1.0)
+        stop_spawned_on_shutdown = cfg("stop_spawned_on_shutdown", False)
 
         # Initialize orchestrator with config
         self.orchestrator = AgentOrchestrator(
@@ -322,6 +323,7 @@ class AgentOrchestratorPlugin(BasePlugin):
             ready_poll_interval=ready_poll_interval,
             ready_stable_threshold=ready_stable_threshold,
             ready_initial_wait=ready_initial_wait,
+            stop_spawned_on_shutdown=stop_spawned_on_shutdown,
         )
 
         # Initialize message injector if we have conversation manager
@@ -1430,6 +1432,10 @@ Aliases: /sub, /sa"""
                 "agent_orchestrator": {
                     "enabled": True,
                     "enabled_desc": "Enable/disable the agent orchestrator plugin",
+                    "stop_spawned_on_shutdown": False,
+                    "stop_spawned_on_shutdown_desc": (
+                        "Stop agents spawned by this orchestrator during clean shutdown"
+                    ),
                     # Activity monitor settings
                     "poll_interval": 2,
                     "poll_interval_desc": "Seconds between activity monitor polls to detect agent completion",
@@ -1483,6 +1489,12 @@ Aliases: /sub, /sa"""
                     "label": "Enabled",
                     "config_path": "plugins.agent_orchestrator.enabled",
                     "help": "Enable/disable the agent orchestrator plugin",
+                },
+                {
+                    "type": "checkbox",
+                    "label": "Stop Spawned Agents on Shutdown",
+                    "config_path": "plugins.agent_orchestrator.stop_spawned_on_shutdown",
+                    "help": "Stop agents spawned by this orchestrator during clean shutdown",
                 },
                 {
                     "type": "slider",
@@ -1584,6 +1596,16 @@ Aliases: /sub, /sa"""
             label="Enabled",
             default=True,
             help_text="Enable or disable the agent orchestrator plugin",
+            category="General",
+        )
+
+        builder.add_checkbox(
+            key="stop_spawned_on_shutdown",
+            label="Stop Spawned Agents on Shutdown",
+            default=False,
+            help_text=(
+                "Stop agents spawned by this orchestrator during clean shutdown"
+            ),
             category="General",
         )
 

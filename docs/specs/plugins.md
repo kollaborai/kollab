@@ -19,7 +19,7 @@ kollab, and the maintainer, whose PR-chain runner is the first real case.
   asking (#1035).
 - The web UI is one prebuilt bundle (`packages/kollabor-webui/frontend/dist`). Its main-area views are a
   closed list (`SessionView`, `components/shell/SessionPanel.tsx:87`), the right-hand menu rows are
-  hard-coded (MCP Servers, Who Is Online, Settings, Clear History, `SessionPanel.tsx:476`) and daemon
+  hard-coded (MCP Servers, Settings, Clear History, `SessionPanel.tsx:479`) and daemon
   panels are a closed tuple (`PANEL_MODULES`, `kollabor/panels/base.py:45`).
 - The engine (`kollabor_engine`, port 7433) mounts a fixed list of routers (`server.py:344-383`).
 - The configuration menu finds plugin settings with its own scanner, apart from the loader: it walks
@@ -75,7 +75,7 @@ Non-goals:
 Two words keep one meaning everywhere: a **chain** is one PR moving through the stages, and an **agent
 run** is one agent process.
 
-**Right-hand menu.** Each enabled plugin can add rows after Who Is Online, before Settings: an icon, a
+**Right-hand menu.** Each enabled plugin can add rows after MCP Servers, before Settings: an icon, a
 Title Case label and a short count on the right, like MCP Servers' `2/5`. PR Chain shows `PR Chain  4`,
 the chains running now. Hovering shows `4 chains running, 1 chain needs you`; the second part shows
 only when something needs you, and both parts use the singular for 1. When kollab itself knows the
@@ -164,7 +164,9 @@ command without attachments consumes the draft and calls the plugin's `run(args)
 after the session command catalog is ready. While the catalog loads, Kollab keeps the submitted text
 in the composer for at most two seconds; if the catalog is unavailable or the wait expires, Kollab sends
 the text as a normal chat message. A plugin can draw a card for its tool or an inline card for its
-registered tag in assistant message text. Native command names and aliases remain reserved for native
+registered tag in assistant message text. When enabled plugins declare the same tool or tag renderer,
+the first enabled plugin owns it; each later declaration is ignored and logged as a warning. Native
+command names and aliases remain reserved for native
 commands while the session command catalog loads or is unavailable.
 
 **Failures.** A plugin whose code fails while loading keeps its row as `PR Chain  Failed to Load`, and
@@ -175,11 +177,12 @@ renders only, after React commits the fallback. Plugin code runs on the page's m
 loop freezes the tab and cannot be interrupted by the timeout. Plugin render failures and host-managed action
 failures show fixed safe text, with error details written only to the redacted browser log. Plugin-owned UI callbacks,
 including view button `onClick` handlers, are outside the render boundary and do not receive that safe-text handling.
-Event listener throws and rejections are caught and logged with redaction; they do not produce a UI message. A plugin whose last boot never finished (the tab froze
+Event listener throws and rejections are caught and logged with redaction; they do not produce a UI message. Redaction
+recognizes 19-character GitHub tokens unless all 19 suffix characters are exactly identical. A plugin whose last boot
+never finished (the tab froze
 or closed during it) is skipped on the next load with the notice `PR Chain was skipped: it froze the page
 last time.  [Turn On Again]`. `?plugins=off` in the page URL loads the web UI with no plugin code and
-Settings → Plugins says `Plugins are off for this page`. The configured agent-run caps are intended
-settings; the current engine does not enforce them yet.
+Settings → Plugins says `Plugins are off for this page`.
 
 ### Terminal
 
@@ -283,9 +286,9 @@ the UI calls them Background Processes.
 
 | Entry | Lets the plugin | Kollab refuses it when undeclared |
 |---|---|---|
-| `agents` | planned agent-run permission; plugin agent runs are not implemented | not available yet |
-| `agents:unattended` | planned permission for future `trust_all` agent runs | not available yet |
-| `secret:<NAME>` | read that one secret through `ctx.secrets`; agent-run use is planned | yes, on implemented routes and `ctx` |
+| `agents` | start agent runs that ask before each tool | yes |
+| `agents:unattended` | start `trust_all` agent runs | yes |
+| `secret:<NAME>` | read that one secret through `ctx.secrets`; or hand it to a read-only agent run | yes |
 | `run:<programs>` | run these programs | no |
 | `net:<hosts>` | talk to these hosts | no |
 | `files:<paths>` | read or write outside its data folder | no |
@@ -362,7 +365,7 @@ All sit behind the existing bearer-token middleware.
 |---|---|---|---|
 | `GET /plugins` | `{schema: 1, plugins: [PluginEntry], server_time}` (below) | no | yes |
 | `GET /plugins/events` | SSE: `plugins-changed` after any install, update, remove, enable or disable | no | yes |
-| `ANY /plugins/{id}/api/{path}` | the plugin's router, through one dispatcher to a per-plugin sub-app, so enable and disable need no engine restart | own id | yes, except routes the plugin marks `@ctx.local_only` (pr-chain marks its config and profile writes, which change the commands its chains run) |
+| `ANY /plugins/{id}/api/{path}` | the plugin's router, through one dispatcher to a per-plugin sub-app, so enable and disable need no engine restart; requests waiting for an active revision to retire recheck that the plugin is still enabled and share the next loaded revision | own id | yes, except routes the plugin marks `@ctx.local_only` (pr-chain marks its config and profile writes, which change the commands its chains run); forwarded requests treat whitespace around the remote marker as insignificant |
 | `GET`, `POST /plugins/{id}/events` | the plugin's SSE stream of `{topic, data, ts}`; the engine sets `ts`. Topic `heartbeat` with `{service}` feeds the process state; with no engine, heartbeats are dropped and the state reads unknown | own id | yes |
 | `GET /plugins/{id}/usage` | today's `{date, total, cap, remaining}` | own id | yes |
 | `GET /plugins/{id}/settings?kind=...` | read the `built-in`, `installed` or `dev` store; `dev` requires an `@dev` id | own id | yes |
@@ -420,8 +423,8 @@ Passed to `make_router(ctx)`:
 | `ctx.settings.get()`, `ctx.settings.save(values)` | its settings (the one writer, below) |
 | `ctx.events.publish(topic, data)` | SSE to its web code |
 | `ctx.notify(text, button=None)` | a NoticeBar notice in every open web UI |
-| `await ctx.agents.run(...)` | planned; currently raises `NotImplementedError` |
-| `ctx.secrets.get(name)` | a secret from kollab's secret store; needs `secret:<name>` |
+| `await ctx.agents.run(**request)`, `ctx.agents.get(run_id)`, `ctx.agents.cancel(run_id)` | agent runs (below); in the engine only |
+| `ctx.secrets.get(name)` | a secret from this plugin's own slot in kollab's secret store, saved in Settings > Plugins or with `kollab plugin secret <id> <name>`; needs `secret:<name>` |
 | `ctx.services.status()` | its own background processes |
 | `ctx.lock(name)` | a `kollabor_config.file_lock` lock in its data folder |
 
@@ -430,8 +433,8 @@ Background processes get `KOLLAB_PLUGIN_ID`, `KOLLAB_PLUGIN_ROOT`, `KOLLAB_PLUGI
 
 ### Agent runs
 
-This is a planned contract only. The current engine has no plugin agent-run route, and `ctx.agents.run()`
-raises `NotImplementedError`.
+A plugin that declares `agents` starts one-turn agent runs. Background processes use the HTTP routes with
+their plugin token.
 
 ```json
 {
@@ -451,35 +454,37 @@ raises `NotImplementedError`.
 
 - `POST /plugins/{id}/agents` answers at once with `{run_id, session_id}`. The run's result is read with
   `GET .../agents/{run_id}`: `{status: "running" | "done" | "timeout" | "capped" | "failed" | "cancelled",
-  final_text, transcript, usage: {input, output, cost, model}}`.
-- `folder` goes through `folder_or_400`. `approval` is `ask` when absent; `trust_all` needs
+  final_text, transcript, error, usage: {input, output, cost, model}, session_id, started}`; `model` is the one that answered
+  last, and `cost` is USD from the usage ledger's price list, or `null` for a model with no price. `DELETE .../agents/{run_id}` cancels.
+- `folder` goes through `folder_or_400`. `approval` is `ask` when absent, which confirms every tool call and ignores
+  approvals saved for the project; `trust_all` needs
   `agents:unattended`. Each name in `secrets` needs `secret:<NAME>`, and secrets are refused for a run
-  whose tools include a shell or network tool.
-- Plugin run daemons are detached: an engine shutdown or crash leaves them running, and the next engine
-  adopts each live one from `runs.json` by pid and start time, or stops it when it is past its deadline.
-- Environment: built from an allowlist (`PATH`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `USER`, `SHELL`), with
-  `HOME` set to a scratch folder inside the plugin's data folder and `KOLLAB_CONFIG_DIR` set to the real
-  config folder so the daemon still finds its loadouts; then `env`, whose names must not be
-  secret-looking (the filter the Code terminal uses, #987), `HOME`, `PATH` or start with `KOLLAB_`,
-  `PYTHON`, `LD_` or `DYLD_`; then each granted secret. `SSH_AUTH_SOCK` and every other inherited
-  variable stay out.
-- Once plugin agent runs are implemented, the engine is intended to start the daemon through `DaemonPool`
-  with `KOLLAB_USAGE_LANE=plugin:<id>` and `KOLLAB_USAGE_PR=<labels.pr>` (usage ledger, #723), send the
-  brief, and stop it at `turn_complete`. The current engine has no plugin agent run path and does not set
-  those values. Plugin agent time, token, and concurrency limits are intended settings and are not enforced.
+  unless `tools` is a list holding only `file-read`, `file-grep` and `file-glob`.
+- Plugin run daemons are detached: an engine shutdown or crash leaves them running. Reading a run checks
+  its daemon by pid and start time: a gone daemon reads `failed`, an overdue one is stopped and reads
+  `timeout`.
+- Environment: built from an allowlist (`PATH`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `USER`, `SHELL`, `HOME`,
+  `KOLLAB_CONFIG_DIR`, `KOLLAB_NO_KEYRING`); then `env`, which may set only
+  `LANG`, `LC_*`, `TERM`, `TZ`, `CI`, `NO_COLOR` and names starting `PLUGIN_` (never secret-looking ones),
+  so a plugin cannot set a proxy, certificate, base URL or shell hook; then each granted secret. `SSH_AUTH_SOCK` and
+  every other inherited variable stay out. The daemon keeps the real `HOME` so it finds its loadouts and
+  hub; the shell commands the agent runs get a scratch `HOME` inside the plugin's data folder. File tools
+  are not confined by this: use `tools` and `approval`.
+- The engine starts the daemon through `DaemonPool` with `KOLLAB_USAGE_LANE=plugin:<id>` and
+  `KOLLAB_USAGE_PR=<labels.pr>` and detaches from it. The daemon submits the brief, and stops itself when
+  the turn completes.
+- Limits are enforced by the daemon on every provider request: `timeout_s` (default 3600) and
+  `max_tokens` (default 250000). ACP loadouts are refused, because their model calls cannot be counted.
 - Each run is a row in `run/runs.json` (run id, session id, daemon pid and start time, deadline, cap,
   status, tokens so far, and the result when it ends), rewritten whole with the atomic write helper
-  under a sibling `runs.json.lock`. The daemon writes its own end state and result when it finishes, is
-  refused at the gate or exits, so a run that ends while no engine runs still records how it ended; a
-  starting engine marks rows whose daemon is gone as `failed`. Finished rows stay for the daily count.
+  under a sibling `runs.json.lock`. The daemon writes its own end state and result, so a run that ends
+  while no engine runs still records how it ended. Finished rows stay for the daily count.
   The file is `{ "runs": [<row>, ...] }`; each row has a unique `run_id` and the status above.
   A terminal row also has `finished_at` (an ISO-8601 timestamp or Unix seconds) and `result.usage`
   with non-negative integer `input` and `output` counts, including zero when no tokens were used.
   These fields let the daily counter assign and deduplicate a completed run even after a crash.
-- `max_concurrent_runs` is an intended setting. The current engine does not enforce a concurrency limit
-  when starting plugin agent runs.
-- `tools` goes through the agent bundle's tools allowlist. That allowlist has open gaps (#889 to #897),
-  so agent runs ship only after those issues close.
+- At most `max_concurrent_runs` (default 4) runs per plugin run at once.
+- `tools` narrows the agent bundle's tools allowlist; it never widens it.
 
 ### Usage and the daily cap
 
@@ -488,8 +493,8 @@ The engine keeps one counter per plugin per day in `run/usage-<date>.json` (loca
 far `run/usage.jsonl` has been read. It adds each finished agent run once (by run id) and each complete
 line a plugin appends to `run/usage.jsonl` (`{ts, model, input, output, labels}`) to the day of that
 line's own `ts`; appending works with or without an
-engine. `max_tokens_per_day` (default 2,000,000) is reported with usage, but does not currently prevent
-new agent runs. It is intended to reset at 00:00 local time. Tokens a plugin spends without appending them are not
+engine. Once the day's total reaches `max_tokens_per_day` (default 2,000,000) a new agent run is refused; the
+count resets at 00:00 local time. Tokens a plugin spends without appending them are not
 counted; pr-chain appends one line per command stage from the transcript it already reads, and its loop
 reads `GET /plugins/pr-chain/usage` before each stage, sums today's `usage.jsonl` lines itself when no
 engine answers, and starts no stage past the cap or when it cannot tell.
@@ -522,6 +527,8 @@ View, page-tab, modal-tab, and settings render components receive `{ k, session?
 provided for a `view`. A chat renderer registered with `k.renderer` receives `{ k, toolCall }` for a
 tool renderer or `{ k, tag }` for a tag renderer, never `session`. `toolCall` has `name`, `args`,
 `result`, and `status`; `tag` has `name` and `content`. The `/badge` route answers `{text, hint}`.
+Live tool-call `args` include native call arguments even when the executor receives them as
+top-level fields; call-envelope metadata is excluded.
 Paths in `k.api`, `k.useApi` and `count.path` are relative to `/plugins/{id}/api/`.
 
 Contribution points. Each is one existing component that also reads the plugin registry:
@@ -549,7 +556,9 @@ What `k` gives a plugin:
 - `k.api.get`, `post`, `put`, `delete`: its own engine routes, with auth, through `/engine` when the
   page is remote.
 - `k.useApi(path, {refreshOn?, everyMs?})`: a React hook that reads one of its routes and refreshes on
-  an event topic or a timer. `k.events.on(topic, fn)` for anything else.
+  an event topic or a timer. Periodic reads pause while the page is hidden and resume when it becomes
+  visible; reads do not overlap, and cleanup aborts an in-flight request. `k.events.on(topic, fn)` for
+  anything else.
 - `k.settings.get()` and `k.settings.save(values)`: the same store Settings → Plugins edits.
 - `k.agents.open(sessionId)` opens an agent's Chat. `k.navigate(target)`, `k.copy(text)`,
   `k.toast(text)`.
@@ -560,8 +569,17 @@ What `k` gives a plugin:
 Plugin UI follows the app's rules: text from GitHub, agents or any outside source renders as text or
 through the app's Markdown renderer, never as HTML; controls are real buttons and inputs with labels;
 streamed output sits in an `aria-live="polite"` region. Each plugin view mounts inside
-`<div data-plugin="<id>">` and an error boundary; plugin CSS scopes under that attribute, and
-`kollab plugin add` warns when `index.css` has rules outside it.
+`<div data-plugin="<id>">` and an error boundary; plugin CSS scopes under that attribute. The
+terminal add prompt and web install review warn with up to five selectors whose containment in
+the plugin's `[data-plugin="<id>"]` scope cannot be established in the built `index.css`.
+The advisory check parses CSS syntax, traverses all grouping blocks (including unfamiliar
+at-rules), and accepts a narrow containment proof: an exact leading mount attribute followed
+only by descendant or child combinators, nested descendants of such selectors, or rules inside
+an explicitly rooted plugin `@scope`. A scope token in an alternative, a string, or a sibling
+selector is insufficient. Complex safe selectors can warn too; this check does not isolate or
+rewrite CSS. Imported stylesheets are not fetched and receive an unchecked-scope diagnostic;
+reported parse errors and read failures also warn. Keyframe labels and declarations are not
+element selectors.
 
 Loading: at boot the app reads `GET /plugins`, `import()`s every enabled entry in parallel and awaits
 each plugin function. A 5 s limit covers the import and that await; it cannot interrupt a synchronous
@@ -734,8 +752,7 @@ Update stops processes the same way, swaps the folder, and starts them again.
 
 ### pr-chain as a plugin
 
-The plugin lives in its own repository and installs with `kollab plugin add <git-url>`. Until that
-repository exists, step 4 develops it with `kollab plugin dev`.
+The plugin lives in its own repository and installs with `kollab plugin add <git-url>` (#1669).
 
 | pr-chain today | As a plugin |
 |---|---|
@@ -759,7 +776,7 @@ repository exists, step 4 develops it with `kollab plugin dev`.
 | stage agents as command lines (`codex exec`, `claude -p`) with every tool and no approval prompts | the same, said plainly on the add sheet; a stage can instead name a kollab loadout, which runs through `agents.run` with a read-only tool list for review, audit and UI stages and shows in the sidebar |
 | spend from transcripts and a price table | unchanged, plus one line per command stage appended to `run/usage.jsonl` for the daily cap |
 | a relay process to reach the board from other devices | not needed: the web UI already serves remote devices with auth |
-| `routes/pr_chain.py`, `pr_chain.py` and `components/pr-chain/` in kollab (#1008) | removed from core once the plugin page has parity |
+| `routes/pr_chain.py`, `pr_chain.py` and `components/pr-chain/` in kollab (#1008) | removed from core; PR Chain is provided by the installable plugin (#1672) |
 
 The port adds what today's script lacks: each command stage gets the agent-run environment allowlist
 with a scratch HOME (no gh or ssh config), `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0` (no
@@ -847,14 +864,11 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
    menu row say so and a notice appears. If it exits 0 with `restart: on-failure`, it shows `Exited`.
 4. If the engine restarts while `loop` runs, then `loop` keeps running and the new engine finds its
    wrapper by pid, start time and nonce. A stage child or another install's process never matches.
-5. While agent-run support is unavailable, a plugin that declares `agents` or `agents:unattended` cannot
-   start an agent run; the review says agent runs are not available yet and `ctx.agents.run()` raises
-   `NotImplementedError`. After support ships, a `trust_all` run without `agents:unattended` gets 403
+5. A `trust_all` run without `agents:unattended` gets 403
    `pr-chain did not declare agents:unattended`. With the required entries declared and granted, the
-   agent shows under PR Chain in the left sidebar while it runs.
-6. After agent-run support ships, if a run passes `timeout_s` or `max_tokens`, then its daemon refuses
-   further provider requests and the run reads `timeout` or `capped`, even while the engine is down. A
-   run that finishes first reads `done`.
+   run starts.
+6. If a run passes `timeout_s` or `max_tokens`, then its daemon refuses further provider requests and the
+   run reads `timeout` or `capped`, even while the engine is down. A run that finishes first reads `done`.
 7. If an update is available, then `update` shows the sheet with the commit range and changed folders,
    and nothing changes until the user confirms the commit the sheet showed; the old version keeps running
    meanwhile.
@@ -869,7 +883,7 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
     that page or process.
 12. If a stage agent appends to its transcript, then the Board's Agent Output shows the new text within
     5 s without a page reload, with any token or key in it shown as `[redacted]`.
-13. After agent-run support ships, if a plugin's counted tokens for the day reach its Daily Token Cap,
+13. If a plugin's counted tokens for the day reach its Daily Token Cap,
     then its next agent run fails
     with 429 and the cap message; at 00:00 local time runs start again.
 14. If a plugin is installed, then its settings show in the terminal's `/config` and the web's Settings
@@ -895,10 +909,9 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
    running, and `/plugins` reports `state: "error"` with the message.
 3. **Background process crash loop.** The wrapper's backoff and five-crash stop, a notice, the menu count
    and the log one click away, with or without an engine.
-4. **Runaway agent spend.** The configured per-run, concurrency and daily token limits are not enforced
-   by the current engine. Usage reports recorded runs and ledger lines marked `plugin:<id>`; tokens a
-   plugin spends without reporting them are invisible and cannot be capped. The install sheet discloses
-   this before consent.
+4. **Runaway agent spend.** Each run has a time and token limit, a plugin has a concurrency and daily
+   limit. Usage reports recorded runs and ledger lines marked `plugin:<id>`; tokens a
+   plugin spends without reporting them are invisible and cannot be capped.
 5. **Indirect prompt injection.** PR text, diffs and comments are written by PR authors and can carry
    instructions. Kollab agent runs default to `approval: "ask"`, with a scratch HOME and an allowlisted
    environment; unattended runs need `agents:unattended`, which the sheet shows as able to do anything
@@ -932,13 +945,13 @@ PR, goes through the design review swarm when it changes a surface, and gets an 
 | D2 | Web plugins are ES modules loaded with `import()` that share the app's React through an import map. | maintainers, owner-approved | One React instance and no Node at install time. DeepSeek Harness serves each plugin's `client.js` and shares React as one platform module the same way. |
 | D3 | Plugin entries live in the right-hand menu and open as a tab, a modal with tabs or a page with tabs; eight fixed contribution points, each an existing component. | the owner, for the menu and the three targets; maintainers, owner-approved, for the rest | One design system; nothing injects markup into arbitrary places. Chat cards and custom settings stay because the owner asked for plugins that can add anything. |
 | D4 | Background processes run under a kollab wrapper that owns restarts, exit codes and logs. | maintainers, owner-approved | Crash isolation and any language; restarts and exit codes survive engine restarts; the pid file names the wrapper, so nothing is found by guessing. |
-| D5 | Plugin agents are real kollab sessions on the user's loadouts; the intended run limits are not enforced yet. | maintainers, owner-approved | Live Chat and Trajectory, the usage ledger, tool allowlists and approval modes come for free. The limits remain future work. |
+| D5 | Plugin agents are real kollab sessions on the user's loadouts; each run is limited. | maintainers, owner-approved | Live Chat and Trajectory, the usage ledger, tool allowlists and approval modes come for free. |
 | D6 | One settings shape (the `get_config_widgets()` section), one writer, and installed plugins' values in their data folder. | maintainers, owner-approved | `/config` already draws that shape; a separate store keeps saves away from `config.json`, which pr-chain watches. |
 | D7 | Installs come from git, pinned to a resolved commit; folders only run through `dev`. | maintainers, owner-approved | A pinned commit keeps the sheet true; a folder has no commit to pin. |
 | D8 | No new project-folder plugins; today's import of them is bug #1035. | maintainers, owner-approved | They need a folder-trust design the goal does not need. |
 | D9 | `uses` is a declaration. Kollab's routes and `ctx` refuse undeclared agent runs, unattended runs and secrets; nothing stops plugin code that goes around kollab, and the sheet says so. | maintainers, owner-approved | The refusal catches mistakes and attributes calls; calling it more than that would make the sheet untrue. |
 | D10 | Every update asks and confirms the exact commit and files hash; management works only from this computer; plugin agent runs ask before each tool unless unattended runs were declared and shown. | maintainers, owner-approved | Changed code that holds a granted secret is a new trust decision. An agent with a shell can do what the user can, so the honest protection is the default, not a check it can walk around. |
-| D11 | Agent runs default to 250,000 tokens, 1 hour, 4 at once and 2,000,000 tokens a day per plugin. | maintainers, owner-approved | These are intended limits for unattended loops; the daemon does not enforce them yet, and Settings exposes only the daily and concurrency values. |
+| D11 | Agent runs default to 250,000 tokens, 1 hour, 4 at once and 2,000,000 tokens a day per plugin. | maintainers, owner-approved | Limits for unattended loops; Settings exposes the daily and concurrency values. |
 | D12 | One discovered list of plugins and their settings feeds `/config` and Settings → Plugins; the configuration menu's scanner goes. | the owner | Plugin settings must be discovered, not hard-coded, and one list keeps the terminal and the web from disagreeing. |
 
 ### Prior art

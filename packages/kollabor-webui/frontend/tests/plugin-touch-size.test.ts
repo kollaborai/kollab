@@ -39,6 +39,7 @@ describe("touch size inside [data-plugin]", () => {
 });
 
 describe("slash palette touch targets", () => {
+  // The first import loads the whole assistant-ui graph, which alone takes about 5 s on a loaded machine.
   it("keeps top-level and nested rows at least 44px tall on coarse pointers", async () => {
     const module = (await import("../src/components/assistant-ui/composer-palette")) as unknown as {
       paletteItemClassName?: (depth: number) => string;
@@ -48,7 +49,7 @@ describe("slash palette touch targets", () => {
 
     for (const depth of [0, 1, 2])
       expect(module.paletteItemClassName(depth), `palette depth ${depth}`).toContain("any-pointer-coarse:min-h-11");
-  });
+  }, 30_000);
 });
 
 describe("plugin on/off switch hit area", () => {
@@ -91,8 +92,10 @@ describe("touch close-button spacing", () => {
     expect(sessionPanelSource).toMatch(/<SheetContent[^>]*className="[^"]*pointer-coarse:pt-14/);
   });
 
-  it("keeps the mobile trajectory content below the enlarged close target", () => {
-    expect(trajectorySource).toMatch(/<SheetContent[^>]*className="[^"]*pointer-coarse:pt-14/);
+  it("keeps trajectory details inline without a mobile sheet close target", () => {
+    expect(trajectorySource).toContain("<TrajectoryTable");
+    expect(trajectorySource).toContain("<TrajectoryWaterfall");
+    expect(trajectorySource).not.toContain("<SheetContent");
   });
 });
 

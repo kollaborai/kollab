@@ -72,7 +72,8 @@ class SupervisorDecision:
     """One action the hub plugin should take for the supervisor."""
 
     kind: str  # wake_coordinator | nudge_worker | requeue_stalled |
-    # retry_handoff | alert_handoff_unacked | alert_coordinator_stalled
+    # retry_handoff | alert_handoff_unacked | alert_handoff_unreadable |
+    # alert_coordinator_stalled
     card_id: str = ""
     worker: str = ""  # coordinator identity for wakes, assignee for nudges
     text: str = ""
@@ -158,14 +159,39 @@ def ack_handoff(ledger, task_id: str, by: str) -> bool:
     )
 
 
-def unacked_handoffs(ledger) -> List[Any]:
+def unacked_handoffs(
+    ledger, *, read_errors: Optional[List[str]] = None
+) -> List[Any]:
     """Active cards with a handoff nobody has acknowledged, oldest first."""
     out = []
-    for card in ledger.get_all(status="active"):
+    for card in ledger.get_all(status="active", read_errors=read_errors):
         sent_at, acked, _, _ = handoff_status(card)
         if sent_at and not acked:
             out.append((sent_at, card))
     return [c for _, c in sorted(out, key=lambda p: p[0])]
+
+
+def runs_on_acp(agent: Any) -> bool:
+    """True for an agent whose harness speaks ACP (a roster dict or an AgentRuntime)."""
+    tags = agent.get("tags") if isinstance(agent, dict) else getattr(agent, "tags", None)
+    return str((tags or {}).get("provider", "")) == "acp"
+
+
+def task_report_calls(card_id: str, acp: bool) -> Tuple[str, str]:
+    """How a worker saves progress on a card and how it finishes it.
+
+    An ACP harness never reaches kollab's tag parser, so a written
+    <task_checkpoint> tag saves nothing; it has the kollab-hub tools instead (#2322).
+    """
+    if acp:
+        return (
+            f'the kollab-hub task_checkpoint tool (task_id "{card_id}", note)',
+            f'the kollab-hub task_complete tool (task_id "{card_id}", result)',
+        )
+    return (
+        f'<task_checkpoint id="{card_id}">note</task_checkpoint>',
+        f'<task_complete id="{card_id}">result</task_complete>',
+    )
 
 
 def _online(roster: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
@@ -230,6 +256,8 @@ def evaluate(
                                  any): say
                                  so (issue #283). Both are recorded on the
                                  card here, so each fires once per handoff.
+      alert_handoff_unreadable — at least one task card could not be read, so
+                                 its handoff state is unknown.
       nudge_worker             — first stall of an active card whose worker
                                  is online; one nudge per stall window.
       requeue_stalled          — card still stalled after its nudge grace (or
@@ -251,7 +279,8 @@ def evaluate(
     state = state if state is not None else SupervisorState()
     decisions: List[SupervisorDecision] = []
 
-    for card in unacked_handoffs(ledger):
+    read_errors: List[str] = []
+    for card in unacked_handoffs(ledger, read_errors=read_errors):
         sent_at, _, retries, alerted = handoff_status(card)
         if now - sent_at < handoff_ack_timeout:
             continue
@@ -270,6 +299,7 @@ def evaluate(
                     text=str(card.directive or ""),
                 )
             )
+
         elif not alerted:
             ledger.checkpoint(
                 card.id, "handoff unacknowledged: alerted", {"handoff": "alert"}
@@ -288,6 +318,23 @@ def evaluate(
                     ),
                 )
             )
+
+    unreadable_ids = sorted(set(read_errors))
+    if unreadable_ids and now - state.last_alert >= alert_cooldown:
+        card_list = ", ".join(unreadable_ids)
+        card_label = "card" if len(unreadable_ids) == 1 else "cards"
+        decisions.append(
+            SupervisorDecision(
+                kind="alert_handoff_unreadable",
+                card_id=unreadable_ids[0],
+                text=(
+                    f"could not read task {card_label} {card_list}; their status "
+                    "and handoff acknowledgement are unknown, so an "
+                    "unacknowledged handoff may have been skipped"
+                ),
+            )
+        )
+        state.last_alert = now
 
     open_cards = ledger.get_open()
     stalled_cards = ledger.get_stalled(stall_threshold, now=now)
@@ -321,6 +368,9 @@ def evaluate(
             # First stall: give the worker one nudge before taking the
             # card back. The nudge itself re-invokes the worker.
             minutes = max(1, int(stall_threshold / 60))
+            checkpoint, complete = task_report_calls(
+                card.id, runs_on_acp(worker_presence)
+            )
             decisions.append(
                 SupervisorDecision(
                     kind="nudge_worker",
@@ -329,10 +379,8 @@ def evaluate(
                     text=(
                         f"[idle-supervisor] task {card.id} has had no"
                         f" activity for over {minutes}m. Report progress"
-                        f' with <task_checkpoint id="{card.id}">note'
-                        "</task_checkpoint> or finish with"
-                        f' <task_complete id="{card.id}">result'
-                        "</task_complete>. If you are stuck, say so —"
+                        f" with {checkpoint} or finish with {complete}."
+                        " If you are stuck, say so —"
                         " otherwise the card will be requeued to the"
                         " open queue for reassignment."
                     ),

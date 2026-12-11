@@ -60,7 +60,7 @@ Peer-to-peer agent mesh with persistent identity.
 - **CrystalStore** (`plugins/hub/crystal_store.py`) - Structured entries with IDs, dates, keywords, summaries
 - **Nudge system** - Auto-injects relevant crystal entries as system messages when user input matches keywords
 - **Dreaming** - Idle agents review their stream and distill insights into crystallized.md
-- **Rebirth** - On restart, `get_rebirth_context(task_ledger=...)` lists the agent's active TaskLedger cards (id, status, priority, assigner, title; "none" when it has none, "unavailable" if the ledger can't be read) plus the last 15 stream entries, working memory and crystallized memory. Both the startup injection (`plugins/hub/plugin.py`) and the `hub_vault` trender pass the ledger
+- **Rebirth** - On restart, `get_rebirth_context(task_ledger=...)` lists the agent's active TaskLedger cards (id, status, priority, assigner, title; "none" when it has none, "unavailable" when no cards can be read or the ledger read fails, and "incomplete" when some cards are unreadable). Recent stream events are acknowledged as historical evidence, not replayed; the TaskLedger is the source of current assignments. Working memory and crystallized memory are included as reference. Both the startup injection (`plugins/hub/plugin.py`) and the `hub_vault` trender pass the ledger
 
 **Vault XML tags (agent-accessible):**
 - `<vault_write keywords="a,b">insight text</vault_write>` - Save new crystal entry
@@ -126,6 +126,8 @@ kollab service install                           # this folder's agent under sys
 
 **The web UI opens every agent on this computer.** `HubBridge.discover_sessions` lists each live agent with an attach socket (session id = its presence `agent_id`, since gem names repeat across folders). The first session route that names one adopts it (`server.open_named_session` → `EngineSession.adopt` → `DaemonPool.adopt`): a handle with no launcher, so closing it only detaches and the engine never signals a process it did not start. A `--detached` daemon sends a permission prompt to every attached window and, once one answers, publishes `permission_granted`/`permission_denied` (`attach_bridge.resolution_event`) so the others close theirs. A `--no-daemon` session keeps its prompts in its own terminal (`_try_attach_permission_prompt`). Agents on other computers are listed through every agent on this computer that is on a network, one answer per network, since folders can be on different networks: every live daemon, this engine's chats included, is asked at once over its hub socket, read-only (`network_status`), this engine's folder first (`hub_bridge.network_daemons`, used by `routes/sessions.py:_network_snapshot`). Each network's rows land in its own sidebar block (`network_aggregate.py`) with its own month-long roster, and one opens through the first chat or daemon whose network lists it (`remote_attach.py`), so they show and open with no chat open here.
 
+`GET /sessions` uses one machine-wide presence snapshot for its local session rows and network status checks. Presence discovery and local presence probes run outside the event loop, and the saved network roster is atomically replaced so overlapping refreshes cannot leave partial JSON.
+
 **Hub message flow (4 flows, see docs/specs/hub-message-flow.md):**
 1. Human types -> `_broadcast_user_input` -> broadcast to all peers
 2. LLM emits `<hub_msg>` -> `_parse_hub_messages` -> route + strip tags
@@ -164,8 +166,11 @@ that do not wake the receiving agent.
 - Plugin tags (hub_msg, scratchpad, etc) are registered via `register_plugin_tag()` and executed via `register_plugin_handler()` -- real tools, not regex hacks on LLM_RESPONSE_POST
 - 43 hub pipeline tags registered (hub_msg, hub_broadcast, hub_stop, hub_status, scratchpad*, state_update, task_*, change feed, agent ops, vault_write, hub_ask_ctx)
 - `state_update` preserves malformed or unreadable saved state and reports
-  persistence failures. Back up and explicitly repair or remove invalid state
-  before retrying.
+  persistence failures and rejects unknown update fields instead of reporting
+  them as saved. Back up and explicitly repair or remove invalid state before
+  retrying.
+- Saved session state is restored into the first model request after a Hub
+  session restart, including for solo agents.
 - A native call the model writes into its reply as text (`<functions.NAME>{json}</functions.NAME>`, `<tool_call>{"name": ...}</tool_call>`) parses as an MCP call by name; `resolve_text_tool_call` (`kollabor_agent/tool_call_contract.py`) sends it to the built-in or plugin tool it names before scope and permission checks, as `normalize_native_tool_call` does for real native calls. Its result returns in the XML batch, never as a provider tool result (the provider never issued that call id). Beside real native calls such a block only echoes them and never runs (`is_text_written_call`); a `<tool_call>` with no name is a `malformed_tool`, never a tool named "unknown"
 - See `docs/specs/unified-tool-pipeline.md` for full design
 

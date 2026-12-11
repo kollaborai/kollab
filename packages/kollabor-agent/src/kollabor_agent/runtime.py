@@ -16,6 +16,7 @@ Field groups:
   vault        persistent memory reference (stream, working, crystallized)
 """
 
+import json
 import logging
 import os
 import sys
@@ -104,6 +105,18 @@ class LaunchStrategy(Enum):
 
 
 def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
+    """The bundle's tool scope, narrowed to a plugin run's own tool list."""
+    scope = _bundle_tool_scope(agent)
+    raw = os.environ.get("KOLLAB_PLUGIN_RUN_TOOLS")
+    if raw is None:
+        return scope
+    limit = json.loads(raw)
+    if "*" in limit:
+        return scope
+    return limit if scope is None else [name for name in scope if name in limit]
+
+
+def _bundle_tool_scope(agent: Any) -> Optional[List[str]]:
     """Return the active agent's bundle tool scope, if one is defined.
 
     Returns None (all tools allowed) when:
@@ -115,13 +128,13 @@ def get_agent_tool_scope(agent: Any) -> Optional[List[str]]:
         return None
 
     tools = getattr(agent, "tools", None)
-    if not tools:
+    if tools is None:
         config = getattr(agent, "config", None)
         config_get = getattr(config, "get", None)
         if callable(config_get):
             tools = config_get("tools")
 
-    if not tools:
+    if tools is None:
         return None
 
     # Wildcard: allow all tools (same as no scope)
@@ -278,9 +291,18 @@ class AgentRuntime:
     When False, no stream/working/crystallized files are written.
     Some throwaway agents (one-shot tasks) don't need memory."""
 
-    tools: List[str] = field(default_factory=list)
-    """Allowed registry tool names from agent.json.
-    Empty means no explicit bundle scope (legacy all-tools mode)."""
+    tools: Optional[List[str]] = None
+    """Allowed registry names; None allows all, an empty list allows none."""
+
+    agent_type: Optional[str] = None
+    """Shared prompt type assigned in the agent definition, when present."""
+
+    type_sections: Optional[List[str]] = None
+    type_version: Optional[int] = None
+    type_section_bodies: List[str] = field(default_factory=list)
+
+    type_snapshot_loaded: bool = False
+    """Whether the most recent prompt build resolved its assigned type."""
 
     # ── runtime ─────────────────────────────────────────────────
     # Process-level state. Changes every session.
@@ -530,7 +552,14 @@ class AgentRuntime:
         Passes through agent_manager and event_bus kwargs for trender rendering.
         """
         if self._agent_ref and hasattr(self._agent_ref, "get_full_system_prompt"):
-            return cast(str, self._agent_ref.get_full_system_prompt(**kwargs))
+            prompt = cast(str, self._agent_ref.get_full_system_prompt(**kwargs))
+            self.type_snapshot_loaded = bool(
+                getattr(self._agent_ref, "type_snapshot_loaded", False)
+            )
+            self.type_section_bodies = list(
+                getattr(self._agent_ref, "type_section_bodies", [])
+            )
+            return prompt
         return self.system_prompt
 
     # ─────────────────────────────────────────────────────────────
@@ -685,7 +714,12 @@ class AgentRuntime:
             active_skills=list(agent.active_skills),
             capabilities=list(agent.capabilities),
             vault_enabled=agent.vault_enabled,
-            tools=list(getattr(agent, "tools", [])),
+            tools=None if getattr(agent, "tools", None) is None else list(agent.tools),
+            agent_type=getattr(agent, "agent_type", None),
+            type_sections=getattr(agent, "type_sections", None),
+            type_version=getattr(agent, "type_version", None),
+            type_section_bodies=list(getattr(agent, "type_section_bodies", [])),
+            type_snapshot_loaded=getattr(agent, "type_snapshot_loaded", False),
             # hub -- agent.identity carries over
             identity=agent.identity,
             # bridge -- keep original Agent for skill/prompt proxying
@@ -725,7 +759,8 @@ class AgentRuntime:
             rt.default_skills = list(agent.default_skills)
             rt.active_skills = list(agent.active_skills)
             rt.vault_enabled = agent.vault_enabled
-            rt.tools = list(getattr(agent, "tools", []))
+            rt.tools = None if getattr(agent, "tools", None) is None else list(agent.tools)
+            rt.agent_type = getattr(agent, "agent_type", None)
             # capabilities: prefer agent's if identity's is empty
             if not rt.capabilities and agent.capabilities:
                 rt.capabilities = list(agent.capabilities)

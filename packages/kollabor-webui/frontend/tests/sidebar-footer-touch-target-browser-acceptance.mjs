@@ -93,7 +93,7 @@ async function main() {
           : `${viewport.width}px`;
         console.log(`${scenario} footer buttons: ${sizes}; screenshot=${screenshot}`);
 
-        assert.equal(layout.buttons.length, 8, `expected eight visible footer buttons at ${viewport.width}px`);
+        assert.equal(layout.buttons.length, 6, `expected six visible footer buttons at ${viewport.width}px`);
         for (const button of layout.buttons) {
           if (viewport.width < 1024 && (button.width < 44 || button.height < 44)) {
             failures.push(`${viewport.width}px button ${button.index + 1} is ${button.width}x${button.height}px`);
