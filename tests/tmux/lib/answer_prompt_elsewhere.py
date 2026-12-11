@@ -23,7 +23,7 @@ async def main(response: str) -> None:
     if len(rows) != 1:
         sys.exit(f"expected one live agent in this HOME, found {len(rows)}")
     pool = DaemonPool()
-    handle = await pool.adopt(rows[0]["session_id"], rows[0])
+    handle, _ = await pool.adopt(rows[0]["session_id"], rows[0])
     events = handle.subscribe()  # before the first await: the replay is next
     try:
         while True:

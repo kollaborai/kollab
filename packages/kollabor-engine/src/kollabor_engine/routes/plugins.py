@@ -480,6 +480,44 @@ def put_plugin_settings(
 
 
 
+def _secret_home(plugin_id: str) -> Path:
+    if _package_context(plugin_id) is None or plugin_id.endswith("@dev"):
+        raise HTTPException(status_code=404, detail="Plugin not found")
+    return Path.home() / ".kollab"
+
+
+@router.get("/{plugin_id}/secrets")
+def get_plugin_secrets(plugin_id: str):
+    """Granted secret names and whether each is saved; never a value (#2590)."""
+    from kollabor_ai.profile_manager import _keyring_get
+    from kollabor_plugins.packages import secret_key
+    from kollabor_plugins.services import granted_secret_names
+
+    home = _secret_home(plugin_id)
+    try:
+        names = granted_secret_names(home, plugin_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Plugin is not approved") from exc
+    return [{"name": name, "saved": _keyring_get(secret_key(plugin_id, name)) is not None} for name in names]
+
+
+@router.put("/{plugin_id}/secrets/{name}")
+def put_plugin_secret(request: Request, plugin_id: str, name: str, body: dict[str, Any]):
+    """Save one granted secret into the plugin's own slot; the reply never carries it (#2590)."""
+    from kollabor_plugins.services import store_secret
+
+    home = _secret_home(plugin_id)
+    value = body.get("value")
+    if not isinstance(value, str):
+        raise HTTPException(status_code=422, detail="value must be text")
+    try:
+        store_secret(home, plugin_id, name, value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    request.app.state.plugin_events.publish_change()
+    return {"name": name, "saved": True}
+
+
 def _service_context(plugin_id: str, service_name: str):
     from kollabor_plugins.packages import _SERVICE
 
@@ -515,7 +553,7 @@ async def plugin_service_action(request: Request, plugin_id: str, service_name: 
 
 def _redaction_values(context) -> list[str]:
     from kollabor_ai.profile_manager import _keyring_get
-    from kollabor_plugins.packages import _read_registry
+    from kollabor_plugins.packages import _read_registry, secret_key
 
     home = Path.home() / ".kollab"
     registry = _read_registry(home / "plugins.json")
@@ -530,7 +568,7 @@ def _redaction_values(context) -> list[str]:
     for grant in grants:
         if grant.startswith("secret:"):
             try:
-                value = _keyring_get(grant.removeprefix("secret:"))
+                value = _keyring_get(secret_key(context.id, grant.removeprefix("secret:")))
             except Exception as exc:
                 raise ValueError("Cannot safely load log redactions") from exc
             if isinstance(value, str) and value:

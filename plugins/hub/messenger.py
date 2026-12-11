@@ -2040,6 +2040,7 @@ class AgentSocketServer:
                     # Handshake-phase RPC: no concurrent writer, safe to write
                     # directly without a lock. Attached-phase RPC is handled
                     # separately in _recv_input below with a write lock.
+                    resp_line: str | None = None
                     if self._rpc_server is None:
                         resp = {
                             "action": "rpc_reply",
@@ -2049,7 +2050,7 @@ class AgentSocketServer:
                         }
                     else:
                         try:
-                            resp = await self._rpc_server.handle_wire(
+                            resp_line = await self._rpc_server.handle_wire_line(
                                 msg_data, caller_context=rpc_caller_context
                             )
                         except Exception as exc:
@@ -2062,7 +2063,9 @@ class AgentSocketServer:
                                 "error": repr(exc),
                                 "error_kind": "handler",
                             }
-                    writer.write((json.dumps(resp, default=str) + "\n").encode("utf-8"))
+                    if resp_line is None:
+                        resp_line = json.dumps(resp, default=str) + "\n"
+                    writer.write(resp_line.encode("utf-8"))
                     await writer.drain()
 
                 elif action:
@@ -2327,7 +2330,7 @@ class AgentSocketServer:
                             # may wait on a turn: a talk-over's cut is queued
                             # on its turn instead (record_interrupted_voice_reply).
                             try:
-                                reply = await self._rpc_server.handle_wire(
+                                line = await self._rpc_server.handle_wire_line(
                                     msg, caller_context=rpc_caller_context
                                 )
                             except Exception as exc:
@@ -2336,15 +2339,14 @@ class AgentSocketServer:
                                     exc,
                                     exc_info=True,
                                 )
-                                reply = {
+                                line = json.dumps({
                                     "action": "rpc_reply",
                                     "request_id": msg.get("request_id", ""),
                                     "error": repr(exc),
                                     "error_kind": "handler",
-                                }
+                                }, default=str) + "\n"
                             # A failed write is a closed connection: the
                             # read loop's handler below ends it.
-                            line = json.dumps(reply, default=str) + "\n"
                             async with write_lock:
                                 writer.write(line.encode("utf-8"))
                                 await writer.drain()

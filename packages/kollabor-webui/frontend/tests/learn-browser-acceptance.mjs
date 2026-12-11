@@ -194,6 +194,10 @@ export function makeFixtures(options = {}) {
         discovery: { review: { status, more } },
       });
     }
+    if (endpoint === "/loadouts") {
+      const loadouts = [{ name: "default", provider_profile: "default", model: "claude-test", effort: "" }];
+      return json(route, { loadouts, count: loadouts.length });
+    }
     if (endpoint === "/rosters") {
       return json(route, { workspace: "/learn-demo", default: "test", rosters: [], problems: [] });
     }
@@ -519,7 +523,24 @@ async function verifyMobileLearnLayout(browser, baseUrl) {
     {
       name: "mobile preview preserves readable native size and can pan",
       run: async (page) => {
-        await page.goto(`${baseUrl}/learn?topic=networks`, { waitUntil: "domcontentloaded" });
+        const eagerProviderRequests = [];
+        page.on("request", (request) => {
+          if (new URL(request.url()).pathname.endsWith("/components/panels/Providers.tsx")) {
+            eagerProviderRequests.push(request.url());
+          }
+        });
+        let navigationError;
+        try {
+          await page.goto(`${baseUrl}/learn?topic=networks`, { waitUntil: "domcontentloaded" });
+        } catch (error) {
+          navigationError = error;
+        }
+        assert.equal(
+          eagerProviderRequests.length,
+          0,
+          "the Providers editor should not load as part of the Learn page startup",
+        );
+        if (navigationError) throw navigationError;
         await waitForLesson(page, "Connect");
         const main = page.getByRole("main", { name: "Learn", exact: true });
         await main.getByRole("button", { name: "Enlarge product preview", exact: true }).click();
@@ -658,13 +679,14 @@ async function main() {
     await manageProfiles.locator("..").getByRole("button", { name: "What is this?", exact: true }).click();
     await shell.page.getByRole("tooltip").filter({ hasText: "A profile picks the provider" }).first().waitFor({ state: "visible" });
 
-    // Exercise App -> AppSidebar -> ProfilesDialog, not just the isolated dialog fixture.
+    // Exercise App -> AppSidebar -> Settings Providers, including its Profiles table.
     await manageProfiles.click();
-    const profilesDialog = shell.page.getByRole("dialog", { name: "Profiles", exact: true });
-    await profilesDialog.waitFor({ state: "visible" });
-    await profilesDialog.getByText("default", { exact: true }).waitFor({ state: "visible" });
-    await profilesDialog.getByText("openai_responses · gpt-6-luna", { exact: true }).waitFor({ state: "visible" });
-    await profilesDialog.getByRole("button", { name: "Close", exact: true }).click();
+    const providersArea = shell.page.getByRole("tabpanel", { name: "Providers", exact: true });
+    await providersArea.waitFor({ state: "visible" });
+    await providersArea.locator("h2").filter({ hasText: "Profiles" }).waitFor({ state: "visible" });
+    await providersArea.getByTestId("profile-job-row").getByText("default", { exact: true }).waitFor({ state: "visible" });
+    await shell.page.keyboard.press("Escape");
+    await providersArea.waitFor({ state: "hidden" });
 
     await shell.page.getByRole("button", { name: "Agents", exact: true }).first().click();
     const agentLibrary = shell.page.getByRole("dialog", { name: "Agents", exact: true });

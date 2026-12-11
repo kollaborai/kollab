@@ -14,7 +14,6 @@ holding.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import logging
@@ -831,6 +830,20 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
+        """Ask the daemon to disconnect an MCP server for this session."""
+        logger.debug("state rpc: disconnect_mcp_server name=%r", name)
+        result = await self._rpc.call(
+            "state.disconnect_mcp_server", {"name": name}, timeout=self._timeout
+        )
+        if not isinstance(result, dict):
+            raise TypeError(
+                f"state.disconnect_mcp_server expected dict, got {type(result).__name__}"
+            )
+        if "error" in result and result.get("error"):
+            _raise_for_error(result)
+        return McpSnapshot.from_dict(result)
+
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Ask the daemon for an MCP server's status dict.
 
@@ -1123,9 +1136,9 @@ class RemoteStateService(StateService):
         timeout = max(
             self._timeout, self.CODE_CALL_TIMEOUT if op.startswith("terminal.") else self.BULK_CODE_CALL_TIMEOUT
         )
-        # RpcClient's own reply deadline starts after its writer lock and drain; bound those waits too.
-        async with asyncio.timeout(timeout):
-            result = await self._rpc.call("state.code_call", {"op": op, "params": params}, timeout=timeout)
+        result = await self._rpc.call(
+            "state.code_call", {"op": op, "params": params}, timeout=timeout
+        )
         answer = result.get("answer") if isinstance(result, dict) else None
         if (
             not isinstance(answer, dict)

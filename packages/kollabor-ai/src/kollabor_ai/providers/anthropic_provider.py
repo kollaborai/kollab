@@ -197,6 +197,7 @@ class AnthropicProvider(LLMProvider):
                     "anthropic",
                     response.status_code,
                     response.headers,
+                    response_body=error_body,
                 ) from safe_goal_error_cause(error)
 
             # Parse response
@@ -291,6 +292,7 @@ class AnthropicProvider(LLMProvider):
                         "anthropic",
                         response.status_code,
                         response.headers,
+                        response_body=error_body,
                     ) from safe_goal_error_cause(error)
 
                 # Parse SSE stream

@@ -165,7 +165,10 @@ export function humanizeToolName(toolName: string): string {
     terminal: "Run Command",
   };
   const normalized = normalizeHubMcpToolName(toolName) || "tool";
-  if (knownLabels[normalized]) return knownLabels[normalized];
+  const identifier = normalized.replaceAll("-", "_");
+  const knownLabel = knownLabels[normalized] ?? knownLabels[identifier];
+  if (knownLabel) return knownLabel;
+  if (/\s|[/\\]/.test(normalized)) return toolName;
 
   const leaf = normalized.split(/[:./]/).at(-1) ?? normalized;
   return leaf
@@ -184,8 +187,9 @@ export function nativeToolName(toolName: string): string {
 /** Keep tool rows scannable while leaving the full request in the detail panel. */
 export function summarizeToolCall(toolName: string, argsText?: string): string {
   const args = parseArgs(argsText);
-  const normalizedName =
-    normalizeHubMcpToolName(nativeToolName(toolName)).replaceAll("-", "_") || "tool";
+  const toolTitle = normalizeHubMcpToolName(nativeToolName(toolName)) || "tool";
+  if (/\s|[/\\]/.test(toolTitle)) return toolTitle;
+  const normalizedName = toolTitle.replaceAll("-", "_");
 
   if (normalizedName === "terminal" && typeof args.command === "string") {
     return summarizeTerminalCommand(args.command);
@@ -203,10 +207,10 @@ export function summarizeToolCall(toolName: string, argsText?: string): string {
     (value): value is string => typeof value === "string" && value !== "",
   );
   if (target) {
-    return `${humanizeToolName(normalizedName)} · ${basename(target)}`;
+    return `${humanizeToolName(toolTitle)} · ${basename(target)}`;
   }
 
-  return humanizeToolName(normalizedName);
+  return humanizeToolName(toolTitle);
 }
 
 /**

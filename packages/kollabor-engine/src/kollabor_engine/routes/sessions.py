@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
+from kollabor_config.atomic_write import write_text_atomic
 
 from .. import agent_models, hidden_agents, sidebar_order
 from ..daemon_pool import get_daemon_pool
@@ -340,15 +341,19 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
     # The one folder rule (workspace_folder.py) runs before anything starts. Everything below reads the
     # checked folder, never the request's own text.
-    workspace = folder_or_400(body.workspace) if body.workspace else None
+    workspace = (
+        await asyncio.to_thread(folder_or_400, body.workspace)
+        if body.workspace
+        else None
+    )
 
     # A persona names its own bundle and profile; what the caller set wins.
-    apply_persona(body, workspace)
+    await asyncio.to_thread(apply_persona, body, workspace)
 
     # Resolve agent definition if requested
     agent_data = None
     if body.agent:
-        agent_data = _resolve_agent(body.agent, workspace)
+        agent_data = await asyncio.to_thread(_resolve_agent, body.agent, workspace)
         if agent_data is None:
             raise HTTPException(
                 status_code=404, detail=f"Agent '{body.agent}' not found"
@@ -466,7 +471,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
                                 "attachment failed; retry the attach."
                             )
                         raise HTTPException(status_code=503, detail=detail) from e
-            return attached_session.to_dict()
+            return await asyncio.to_thread(attached_session.to_dict)
 
     # Load profile from credentials or ProfileManager
     profile: Optional[LLMProfile] = None
@@ -541,7 +546,8 @@ async def create_session(body: CreateSessionRequest, request: Request):
     session_id = _reserve_session_id(registry, body.session_id)
     try:
         try:
-            session = EngineSession(
+            session = await asyncio.to_thread(
+                EngineSession,
                 session_id=session_id,
                 profile=profile,
                 approval_mode=body.approval_mode,
@@ -581,7 +587,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
         # stop the candidate daemon before the error leaves this route.
         async def persist_spawned(candidate: EngineSession) -> None:
             if handover_store is not None:
-                handover_store.register_session(candidate)
+                await asyncio.to_thread(handover_store.register_session, candidate)
 
         try:
             if handover_store is None:
@@ -592,7 +598,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
             # the daemon has had time to publish its session-log path. The first
             # callback above remains the crash-safe early registration.
             if handover_store is not None:
-                handover_store.register_session(session)
+                await asyncio.to_thread(handover_store.register_session, session)
         except asyncio.CancelledError:
             await _shutdown_failed_session(session, session_id)
             if handover_store is not None and session.daemon is None:
@@ -624,8 +630,9 @@ async def create_session(body: CreateSessionRequest, request: Request):
             restore = await _check_restored(session, launch, acp, which=which)
             if saved_pick is None and body.remember and "error" not in restore:
                 save_warning = await _remember_confirmed(session, launch["profile"])
+        session_data = await asyncio.to_thread(session.to_dict)
         return {
-            **session.to_dict(),
+            **session_data,
             **({"pick_restore": restore} if restore else {}),
             **({"pick_save_warning": save_warning} if save_warning else {}),
         }
@@ -765,9 +772,11 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
     whose daemon is dead is not a session — stop reporting it as one.
     """
     registry = get_session_registry()
-    for session_id in [
-        sid for sid, s in registry.items() if not s.alive and not _replacing_agent(s)
-    ]:
+    dead_session_ids = []
+    for sid, session in registry.items():
+        if not await asyncio.to_thread(lambda: session.alive) and not _replacing_agent(session):
+            dead_session_ids.append(sid)
+    for session_id in dead_session_ids:
         session = registry.pop(session_id, None)
         if session is None:
             continue
@@ -779,7 +788,10 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
             logger.warning("reaping dead session %s: %s", session_id, e)
 
 
-async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any]:
+async def _network_snapshot(
+    registry: Dict[str, EngineSession],
+    sessions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """Every network this computer is on, asked of the agents running here.
 
     Folders can be on different networks, so every live agent on this computer
@@ -796,7 +808,7 @@ async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any
     answer means no network to show: no remote rows.
     """
     fallback = socket.gethostname().split(".")[0]
-    here = os.path.realpath(os.getcwd())
+    here = await asyncio.to_thread(lambda: os.path.realpath(os.getcwd()))
     skip = {
         key
         for session in registry.values()
@@ -809,7 +821,7 @@ async def _network_snapshot(registry: Dict[str, EngineSession]) -> Dict[str, Any
     }
     answers: List[Dict[str, Any]] = []
     try:
-        async with aclosing(network_daemons(skip)) as found:
+        async with aclosing(network_daemons(skip, sessions=sessions)) as found:
             async for row, status in found:
                 # Named for people (relay_commands.network_label: "home-net  via
                 # kollabor.ai"); the memberships on disk know it as "home-net".
@@ -1028,7 +1040,7 @@ def _network_view(live: Dict[str, Any], now: Optional[float] = None) -> Dict[str
     try:
         if stored != cache:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(stored))
+            write_text_atomic(path, json.dumps(stored))
     except OSError as exc:
         logger.debug("Could not save the network roster: %s", exc)
 
@@ -1107,7 +1119,7 @@ async def list_sessions():
     """
     await _reap_dead_sessions(_handover_store)
     registry = get_session_registry()
-    found = HubBridge().discover_sessions(use_cache=False)
+    found = await asyncio.to_thread(HubBridge().discover_sessions, use_cache=False)
     # A terminal can switch conversations (/new, /resume): keep the name current.
     names = {row.get("session_id"): row.get("name") for row in found}
     for session in registry.values():
@@ -1116,7 +1128,9 @@ async def list_sessions():
             refresh_workspace()
         if getattr(session, "external", False) and names.get(session.session_id):
             session.display_name = names[session.session_id]
-    sessions = [s.to_dict() for s in registry.values()]
+    sessions = await asyncio.gather(
+        *(asyncio.to_thread(session.to_dict) for session in registry.values())
+    )
     local_ids = {str(item.get("session_id")) for item in sessions}
     local_pids = {item.get("daemon_pid") for item in sessions} - {0, None}
     pool = get_daemon_pool()
@@ -1129,25 +1143,30 @@ async def list_sessions():
     ]
     rows = sessions + discovered
     hidden_agents.stamp_instances(rows, found)
-    plugin_pids = plugin_names_by_pid(Path.home() / ".kollab")
+    plugin_pids = await asyncio.to_thread(
+        plugin_names_by_pid, Path.home() / ".kollab"
+    )
     for row in rows:
         if row.get("daemon_pid") in plugin_pids:
             row["plugin"] = plugin_pids[row["daemon_pid"]]
-    order_state = sidebar_order.read_order_state()
+    order_state = await asyncio.to_thread(sidebar_order.read_order_state)
+    live_network = await _network_snapshot(registry, sessions=found)
     network = merge_view_and_memberships(
-        _network_view(await _network_snapshot(registry))
+        await asyncio.to_thread(_network_view, live_network)
     )
     return {
         "sessions": rows,
         "discovered": discovered,
         "active_count": len(sessions) + len(discovered),
-        "offline": _offline_agents(found, registry),
+        "offline": await asyncio.to_thread(_offline_agents, found, registry),
         # The rows the user hid, for every client of this engine (hidden_agents.py).
         "hidden": hidden_agents.visible({row["instance"] for row in rows}),
         "order": order_state.order,
         "order_revision": order_state.revision,
         "order_warning": order_state.warning,
-        "network": _mark_local_network_agents(network, registry, pool),
+        "network": await asyncio.to_thread(
+            _mark_local_network_agents, network, registry, pool
+        ),
     }
 
 
@@ -1157,7 +1176,7 @@ async def get_session(session_id: str):
     registry = get_session_registry()
     session = registry.get(session_id)
     if session:
-        return session.to_dict()
+        return await asyncio.to_thread(session.to_dict)
     raise HTTPException(status_code=404, detail="Session not found")
 
 
@@ -1213,7 +1232,7 @@ async def get_session_context(session_id: str):
     session = get_session_registry().get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     profile = getattr(session, "profile", None)
@@ -1277,7 +1296,7 @@ async def set_session_context_threshold(session_id: str, body: Dict[str, Any]):
     session = get_session_registry().get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
     if getattr(getattr(session, "profile", None), "provider", "") == "acp":
         raise HTTPException(status_code=409, detail="ACP sessions manage compaction themselves")
@@ -1332,7 +1351,7 @@ async def compact_session(session_id: str):
     session = get_session_registry().get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
     try:
         state = getattr(session, "state", None) or getattr(
@@ -1435,7 +1454,7 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
     session = registry.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if not session.alive:
+    if not await asyncio.to_thread(lambda: session.alive):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     try:
@@ -1472,7 +1491,7 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         "ok": True,
         "session_id": session_id,
         "profile": result() if callable(result) else snapshot,
-        **session.to_dict(),
+        **(await asyncio.to_thread(session.to_dict)),
     }
 
 
@@ -1499,7 +1518,7 @@ async def patch_session(session_id: str, request: Request):
         enabled = body["hub"]
         if not isinstance(enabled, bool):
             raise HTTPException(status_code=400, detail="hub must be true or false")
-        if not session.alive:
+        if not await asyncio.to_thread(lambda: session.alive):
             raise HTTPException(status_code=409, detail="Session daemon is not running")
         try:
             await session.state.set_hub_participation(enabled)
@@ -1937,7 +1956,8 @@ async def _rebuild_agent_session_prompt(session, session_id: str) -> Optional[di
 
     from kollabor_ai.prompt_renderer import canonical_provider_id
 
-    agent_data = _resolve_agent(
+    agent_data = await asyncio.to_thread(
+        _resolve_agent,
         session.agent,
         session.workspace,
         provider_id=canonical_provider_id(getattr(session.profile, "provider", None)),
@@ -2080,7 +2100,7 @@ async def disconnect_server(session_id: str, server_name: str):
             )
 
         tools_removed = server.tool_count
-        await session.state.disable_mcp_server(server_name)
+        await session.state.disconnect_mcp_server(server_name)
         session.mcp_server_names = [
             name for name in session.mcp_server_names or [] if name != server_name
         ]
