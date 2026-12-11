@@ -1,0 +1,31 @@
+{
+  "display_name": "Property Manager",
+  "description": "Organizes tenant requests, maintenance, rent rolls and turnovers",
+  "division": "Real Estate",
+  "tools": [
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "file-append",
+    "web-search",
+    "web-fetch",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": [
+    "property-manager-playbook"
+  ],
+  "vault_enabled": true
+}
