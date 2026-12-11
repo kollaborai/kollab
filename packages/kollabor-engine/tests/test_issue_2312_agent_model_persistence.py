@@ -89,7 +89,10 @@ async def engine(tmp_path, monkeypatch):
         self.daemon = SimpleNamespace(identity=self.requested_identity, state=state, alive=True, pid=1, socket_path="")
 
     monkeypatch.setattr(EngineSession, "initialize", fake_initialize)
-    monkeypatch.setattr(EngineSession, "_notify_persistence_changed", lambda self: None)
+    async def _no_persist(self):  # async on main since #2077; the restart path awaits it
+        return None
+
+    monkeypatch.setattr(EngineSession, "_notify_persistence_changed", _no_persist)
     app = server.create_app()
     headers = {"Authorization": f"Bearer {generate_token()}", "X-Kollab-Session-Source": "webui"}
     workspace = tmp_path / "ws"
