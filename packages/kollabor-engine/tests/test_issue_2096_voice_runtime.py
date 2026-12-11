@@ -67,6 +67,29 @@ async def test_server_health_uses_room_list_permission(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_server_health_rejects_non_object_twirp_response(monkeypatch):
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self):
+            return b"[]"
+
+    monkeypatch.setattr(
+        voice_livekit, "_NO_PROXY", SimpleNamespace(open=lambda *_a, **_k: Response())
+    )
+    runtime = LiveKitRuntime(engine_url=lambda: "", engine_token=lambda: "")
+    runtime.port = 1234
+    runtime._server = SimpleNamespace(returncode=None)
+    assert await runtime._server_healthy() is False
+
+
+@pytest.mark.asyncio
 async def test_session_worker_config_is_sent_over_stdin_not_environment(monkeypatch):
     class Stdin:
         def __init__(self):
