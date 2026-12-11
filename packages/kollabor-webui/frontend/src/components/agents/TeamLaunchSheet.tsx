@@ -291,7 +291,7 @@ export function TeamLaunchSheet({
                       ))}
                     </SelectContent>
                   </Select>
-                  <div className="hidden sm:block">
+                  <div className="order-4 hidden sm:block">
                     <Select disabled value="Team Folder">
                       <SelectTrigger
                         aria-label={`Folder for ${member.persona.display_name}`}
