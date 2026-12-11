@@ -403,7 +403,7 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
         </p>
       ) : null}
       <div className={cn("mt-3 grid gap-4", rows && !rows.length && mode !== "add" ? "" : "md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
-        <div className="min-w-0 self-start rounded-xl bg-white/[0.035] p-1">
+        <div className="min-w-0 self-start rounded-xl bg-foreground/[0.035] p-1">
           {rows && !rows.length ? (
             <p className="text-muted-foreground px-3 py-2.5">
               No schedules yet. Add Schedule sends a prompt to an agent on a timer.
@@ -423,7 +423,7 @@ export function SchedulesSection({ api }: { api: EngineApi }) {
                   setMode("view");
                 }}
                 className={`block w-full rounded-md px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
-                  r.id === selected && mode !== "add" ? "bg-white/[0.1]" : "hover:bg-white/[0.04]"
+                  r.id === selected && mode !== "add" ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]"
                 }`}
               >
                 <span className="flex items-baseline justify-between gap-2">

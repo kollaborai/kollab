@@ -19,7 +19,8 @@ import {
   type ResolvedGemLook,
 } from "./gem-look";
 
-const everyday = (style: { group: string }) => style.group !== "Halloween" && style.group !== "Christmas";
+/** Only the Everyday group: a holiday group added later must never move a birth hat. */
+const everyday = (style: { group: string }) => style.group === "Everyday";
 /** Visually checked birth eyes, in the same order as the engine birth roll. */
 export const EVERYDAY_FACES: EyeStyle[] = ["pill", "gleam", "bean", "smile", "drowsy", "kawaii"];
 /** The out-of-season hats Random Look draws from. */

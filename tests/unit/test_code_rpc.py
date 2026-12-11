@@ -211,21 +211,9 @@ def test_default_sized_escaped_file_fits_one_rpc_frame():
     assert len((json.dumps(request.to_wire()) + "\n").encode()) < LARGE_BUFFER_LIMIT
 
 
-def test_code_rpc_deadline_includes_a_stalled_writer(wire, monkeypatch):
-    remote, rpc, _, _ = wire
-    remote._timeout = 0.01
-    remote.BULK_CODE_CALL_TIMEOUT = 0.01
-
-    async def stalled(*args, **kwargs):
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(rpc, "call", stalled)
-    with pytest.raises(TimeoutError):
-        run(remote.code_call("fs.write_file", {"path": "a", "content": "x"}))
-
-
 def test_code_rpc_timeout_releases_real_client_writer_lock():
     from kollabor_rpc.client import RpcClient
+    from kollabor_rpc.errors import RpcTimeoutError
 
     class StalledWriter:
         def __init__(self):
@@ -243,11 +231,12 @@ def test_code_rpc_timeout_releases_real_client_writer_lock():
         remote = RemoteStateService(rpc)
         remote._timeout = 0.01
         remote.BULK_CODE_CALL_TIMEOUT = 0.01
-        for _ in range(2):
-            with pytest.raises(TimeoutError):
-                await remote.code_call("fs.write_file", {"path": "a", "content": "x"})
-            assert rpc.pending_count == 0
-        assert writer.writes == 2
+        with pytest.raises(RpcTimeoutError):
+            await remote.code_call("fs.write_file", {"path": "a", "content": "x"})
+        assert rpc.pending_count == 0
+        assert not rpc._lock.locked()
+        assert rpc._closed
+        assert writer.writes == 1
 
     run(exercise())
 

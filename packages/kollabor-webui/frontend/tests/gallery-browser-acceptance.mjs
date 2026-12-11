@@ -63,6 +63,7 @@ const ARTIFACT = {
 function wrapWithMedia(fixtures, { listedMedia = MEDIA, listFailure = false } = {}) {
   const original = fixtures.respond.bind(fixtures);
   const mediaListReads = [];
+  let failNextMediaList = false;
   async function respond(route) {
     const request = route.request();
     const url = new URL(request.url());
@@ -70,7 +71,8 @@ function wrapWithMedia(fixtures, { listedMedia = MEDIA, listFailure = false } = 
     const method = request.method();
     if (method === "GET" && endpoint === "/media") {
       mediaListReads.push(url.searchParams.get("session_id"));
-      if (listFailure) {
+      if (listFailure || failNextMediaList) {
+        failNextMediaList = false;
         return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
       }
       return route.fulfill({
@@ -111,7 +113,12 @@ function wrapWithMedia(fixtures, { listedMedia = MEDIA, listFailure = false } = 
     }
     return original(route);
   }
-  return { ...fixtures, mediaListReads, respond };
+  return {
+    ...fixtures,
+    mediaListReads,
+    failNextMediaList: () => { failNextMediaList = true; },
+    respond,
+  };
 }
 
 async function launchAcceptanceBrowser() {
@@ -176,6 +183,35 @@ async function openSessionPage(browser, baseUrl, options = {}, width = 0) {
   return { ...shell, fixtures };
 }
 
+// The chat can still be laying out or scrolling when a thumbnail first
+// appears, so a message row (or the sticky shell header on a narrow screen)
+// may sit over it for a moment (#2530). Wait on the page until the thumbnail
+// is the topmost element at its centre, scrolling the chat with the wheel
+// (like a user, which also releases follow-the-bottom) while it is not; only
+// then click. Playwright's click still checks it is stable and hit-testable.
+async function clickUnobstructed(page, locator) {
+  const target = locator.first();
+  const probe = (element) => {
+    const box = element.getBoundingClientRect();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const top = document.elementFromPoint(cx, cy);
+    const clear = box.width > 0 && box.height > 0 && top !== null && element.contains(top);
+    return { clear, cx, cy, height: innerHeight, covering: top ? `${top.tagName} ${String(top.className).slice(0, 60)}` : "nothing" };
+  };
+  const end = Date.now() + 20_000;
+  let state = await target.evaluate(probe);
+  while (!state.clear) {
+    if (Date.now() > end) throw new Error(`thumbnail stayed covered by ${state.covering}`);
+    // Move the thumbnail toward the middle of the view.
+    await page.mouse.move(Math.max(state.cx, 1), state.height / 2);
+    await page.mouse.wheel(0, state.cy < state.height / 2 ? -120 : 120);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    state = await target.evaluate(probe);
+  }
+  await target.click();
+}
+
 async function verifyViewer(shell) {
   const { page } = shell;
   const thumbs = page.getByRole("button", { name: "Open image" });
@@ -184,7 +220,7 @@ async function verifyViewer(shell) {
   assert.equal(await waitForThumbnails(page), 3, "expected three sent-image thumbnails");
   await assertNoRawTokens(page);
 
-  await thumbs.first().click();
+  await clickUnobstructed(page, thumbs.first());
   const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
   await viewer.waitFor({ state: "visible" });
   const image = viewer.locator("img");
@@ -213,7 +249,7 @@ async function verifyStaleSessionViewer(shell, width) {
   const imageBSrc = await imageBThumb.getAttribute("src");
   assert.ok(imageBSrc, "image B should be visibly loaded in its thumbnail");
 
-  await thumbs.nth(1).click();
+  await clickUnobstructed(page, thumbs.nth(1));
   const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
   await viewer.waitFor({ state: "visible" });
   const displayed = viewer.locator("img");
@@ -247,7 +283,7 @@ async function verifyFailedSessionMediaList(shell) {
   const imageBThumb = thumbs.nth(1).locator("img");
   await imageBThumb.evaluate((element) => element.decode());
   const imageBSrc = await imageBThumb.getAttribute("src");
-  await thumbs.nth(1).click();
+  await clickUnobstructed(page, thumbs.nth(1));
   const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
   await viewer.waitFor({ state: "visible" });
   const displayed = viewer.locator("img");
@@ -329,6 +365,31 @@ async function verifyGallery(shell, width) {
   await sent.waitFor({ state: "hidden" });
 }
 
+async function verifyMobileGalleryRetry(shell) {
+  const { page, fixtures } = shell;
+  fixtures.failNextMediaList();
+  await openTab(page, "gallery");
+  const failure = page.getByRole("alert").filter({ hasText: "Could not load sent images:" });
+  await failure.waitFor({ state: "visible" });
+  await page.getByTestId(`artifact-${ARTIFACT.name}`).waitFor({ state: "visible" });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/sent-images-mobile-error.png` });
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const thumb = page.getByRole("button", { name: "Open image", exact: true }).first();
+  await thumb.waitFor({ state: "visible" });
+  await thumb.locator("img").evaluate((element) => element.decode());
+  assert.deepEqual(fixtures.mediaListReads.slice(-2), [SESSION, SESSION]);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/sent-images-mobile-retry.png` });
+
+  await thumb.click();
+  const viewer = page.getByRole("dialog", { name: "Sent image", exact: true });
+  await viewer.waitFor({ state: "visible" });
+  const displayed = viewer.locator("img");
+  await displayed.evaluate((element) => element.decode());
+  assert.ok(await displayed.getAttribute("src"), "the viewer should show a loaded sent image");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/sent-images-mobile-viewer.png` });
+}
+
 async function main() {
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   const { server, baseUrl } = await openVite();
@@ -337,18 +398,23 @@ async function main() {
   try {
     browser = await launchAcceptanceBrowser();
 
-    for (const [width, height, isMobile] of [
+    const viewports = process.env.GALLERY_MOBILE_ONLY
+      ? [[390, 844, true]]
+      : [
       [390, 844, true],
       [820, 1180, true],
       [1280, 900, false],
-    ]) {
+      ];
+    for (const [width, height, isMobile] of viewports) {
       const shell = await openSessionPage(browser, baseUrl, {
         openPage: { viewport: { width, height }, isMobile },
       }, width);
       await verifyViewer(shell);
       if (SHOTS) await shell.page.screenshot({ path: `${SHOTS}/chat-${width}.png` });
       await verifyGallery(shell, width);
+      if (width === 390) await verifyMobileGalleryRetry(shell);
       await shell.context.close();
+      if (process.env.GALLERY_MOBILE_ONLY) break;
 
       const staleShell = await openSessionPage(browser, baseUrl, {
         history: STALE_HISTORY,
@@ -379,10 +445,12 @@ async function main() {
       }
       console.log(`gallery acceptance ok at ${width}px`);
     }
-    try {
-      await verifySessionSwitch(browser, baseUrl);
-    } catch (error) {
-      failures.push(error);
+    if (!process.env.GALLERY_MOBILE_ONLY) {
+      try {
+        await verifySessionSwitch(browser, baseUrl);
+      } catch (error) {
+        failures.push(error);
+      }
     }
     if (failures.length) throw new AggregateError(failures, "media viewer browser acceptance failed");
     console.log(SHOTS ? `#1088 gallery browser acceptance PASS; screenshots in ${SHOTS}` : "#1088 gallery browser acceptance PASS");

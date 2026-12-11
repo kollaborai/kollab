@@ -8,6 +8,10 @@ status: active
 
 Kollab supports multiple LLM providers through a unified interface. Each provider has native or OpenAI-compatible implementations.
 
+For adding provider connections and choosing model Profiles for app jobs, see
+[Providers and Profiles](features/providers.md). This page describes the
+provider-specific endpoints and configuration fields.
+
 ## Anthropic (Claude)
 
 Native support for all Claude models.

@@ -1,15 +1,20 @@
 """Team routes: list the teams and launch one into a folder (docs/specs/rosters-and-teams.md)."""
 
+import asyncio
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
+from kollabor_ai.loadout_manager import LoadoutManager
+
 from ..folders import agents_in_folder
 from ..hub_bridge import HubBridge
+from .loadouts import _get_config
 from .rosters import folder_of, load, persona_dict
-from .sessions import CreateSessionRequest, create_session
+from .sessions import CreateSessionRequest, apply_profile_mirror, create_session
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/teams", tags=["teams"])
@@ -21,6 +26,8 @@ class LaunchTeamRequest(BaseModel):
     # One profile for every member. Without it, each member's own; a member with none
     # starts on what POST /sessions picks when it is given no profile.
     profile: Optional[str] = None
+    # A member-specific selection; an empty value explicitly requests its saved Profile.
+    member_profiles: Optional[Dict[str, str]] = None
     members: Optional[List[str]] = None
     exclude: Optional[List[str]] = None
     lead: Optional[str] = None
@@ -53,7 +60,8 @@ def team_dict(team: Any) -> Dict[str, Any]:
 async def list_teams(
     workspace: Optional[str] = Query(None, description="Folder whose project teams apply"),
 ) -> Dict[str, Any]:
-    lib = load(folder_of(workspace))
+    folder = await asyncio.to_thread(folder_of, workspace)
+    lib = await asyncio.to_thread(load, folder)
     return {"teams": [team_dict(t) for t in lib.teams.values()], "problems": list(lib.problems)}
 
 
@@ -74,8 +82,9 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         team_member_prompt,
     )
 
-    folder = folder_of(body.workspace)
-    team = load(folder).teams.get(name)
+    folder = await asyncio.to_thread(folder_of, body.workspace)
+    lib = await asyncio.to_thread(load, folder)
+    team = lib.teams.get(name)
     if team is None:
         raise HTTPException(status_code=404, detail=f"team '{name}' not found")
     try:
@@ -84,6 +93,45 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         )
     except LibraryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    launch_order = team_launch_order(team)
+    members_by_name = {member.persona.name: member for member in launch_order}
+    member_profiles = body.member_profiles or {}
+    for member_name in member_profiles:
+        if member_name not in members_by_name:
+            raise HTTPException(
+                status_code=400, detail=f"member '{member_name}' is not selected"
+            )
+
+    # Validate each effective Profile before starting anyone, using the same
+    # folder-scoped lookup as POST /sessions.
+    selected_profiles: Dict[str, Optional[str]] = {}
+    selected_loadouts: Dict[str, Any] = {}
+    from kollabor_ai import ProfileManager
+    profile_manager = ProfileManager(local_folder=Path(folder)) if folder else ProfileManager()
+    loadout_manager = LoadoutManager(profile_manager, config=_get_config())
+    for member in launch_order:
+        member_name = member.persona.name
+        if member_name in member_profiles:
+            selected_profile = member_profiles[member_name] or member.profile or member.persona.profile
+        else:
+            selected_profile = body.profile or member.profile or member.persona.profile
+        selected_profiles[member_name] = selected_profile or None
+        profile_to_check = selected_profile or profile_manager.active_profile_name
+        loadout = None
+        if profile_to_check and not profile_manager.get_profile(profile_to_check):
+            loadout = loadout_manager.get(profile_to_check)
+            # A Profile picked for one member must exist before anyone starts. Any
+            # other name goes to POST /sessions, which fails only that member.
+            if loadout is None and member_profiles.get(member_name):
+                raise HTTPException(
+                    status_code=400, detail=f"Profile '{profile_to_check}' not found"
+                )
+        if loadout is not None:
+            selected_profiles[member_name] = loadout.provider_profile
+            selected_loadouts[member_name] = loadout
+        else:
+            selected_loadouts[member_name] = None
 
     result: Dict[str, Any] = {
         "team": team.name,
@@ -95,11 +143,12 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         "excluded": excluded,
     }
     notes: List[str] = []
-    for member in team_launch_order(team):
+    for member in launch_order:
         persona = member.persona
+        live_agents = await asyncio.to_thread(_bridge.get_agents, use_cache=False)
         if any(
             a.get("identity") == persona.name
-            for a in agents_in_folder(_bridge.get_agents(use_cache=False), folder)
+            for a in agents_in_folder(live_agents, folder)
         ):
             result["skipped"].append({"persona": persona.name, "reason": "live"})
             if persona.name == team.lead and body.mission:
@@ -109,7 +158,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
         try:
             session = await create_session(
                 CreateSessionRequest(
-                    profile=body.profile or member.profile or None,
+                    profile=selected_profiles[persona.name],
                     agent=member.agent or None,
                     identity=ref,
                     launch_brief=team_member_prompt(team, member),
@@ -124,6 +173,37 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
             continue
         result["started"].append(persona.name)
         result["sessions"].append(session)
+        loadout = selected_loadouts[persona.name]
+        if loadout is not None:
+            try:
+                from ..server import get_session_registry
+
+                session_id = session.get("session_id") if isinstance(session, dict) else None
+                engine_session = get_session_registry().get(session_id)
+                if engine_session is None:
+                    raise RuntimeError("session is not registered")
+                snapshot = await engine_session.state.set_active_profile(
+                    loadout.provider_profile,
+                    model=loadout.model,
+                    effort=loadout.effort or None,
+                )
+                apply_profile_mirror(
+                    engine_session,
+                    loadout.provider_profile,
+                    loadout.model,
+                    loadout.effort or None,
+                    snapshot=snapshot,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "team Profile %s was not applied for %s: %s",
+                    loadout.name,
+                    persona.name,
+                    exc,
+                )
+                notes.append(
+                    f"Profile '{loadout.name}' not applied for {persona.name}: {exc}"
+                )
         if body.mission and persona.name == team.lead:
             try:
                 from ..server import get_session_registry

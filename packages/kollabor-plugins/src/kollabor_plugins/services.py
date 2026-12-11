@@ -20,7 +20,7 @@ from kollabor_config import proc_ctl
 from kollabor_config.atomic_write import write_text_atomic
 from kollabor_config.file_lock import locked_file, try_lock, unlock
 
-from .packages import _ID, _SERVICE, _read_registry, files_sha256, stop_timeout
+from .packages import _ID, _SERVICE, _read_registry, files_sha256, secret_key, stop_timeout
 from .redaction import redact_sensitive_text
 
 logger = logging.getLogger(__name__)
@@ -138,6 +138,34 @@ def restart_decision(policy: str, exit_code: int, crashes: list[float], now: flo
     if policy == "never" or (policy == "on-failure" and exit_code == 0):
         return None, False
     return min(300, 2 ** max(1, len(recent))), False
+
+
+def _publish_unless_stopped(
+    lock_path: Path, state_path: Path, state: dict, *, finalize_stopped: bool = False
+) -> bool:
+    """Write a wrapper's running-side state unless a stop is already recorded.
+
+    ``control_service`` records ``desired: stopped`` under the registry lock and then
+    signals the wrapper. A wrapper that checked ``stopping`` before that signal arrived
+    would otherwise write its own ``desired: running`` over the stop (#1602). Returns
+    True when a stop is recorded. A final stopped publish may then close the stop while
+    preserving the latest exit data under the same lock.
+    """
+    with locked_file(lock_path, private=True):
+        try:
+            current = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current = None
+        if isinstance(current, dict) and current.get("desired") == "stopped":
+            if finalize_stopped:
+                final = dict(current)
+                final.update(state)
+                final.update({"desired": "stopped", "status": "stopped"})
+                final.pop("stop_deadline", None)
+                _write_state(state_path, final)
+            return True
+        _write_state(state_path, state)
+        return False
 
 
 def _write_state(path: Path, data: dict) -> None:
@@ -270,9 +298,11 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
     if requested_secrets:
         from kollabor_ai.profile_manager import _keyring_get
 
+        from .packages import secret_key
+
         try:
             for name in requested_secrets:
-                value = _keyring_get(name)
+                value = _keyring_get(secret_key(plugin_id, name))
                 if not isinstance(value, str) or not value:
                     raise ValueError(f"Service secret {name} is not available")
                 secret_values[name] = value
@@ -419,7 +449,8 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
             _write_state(pid_path, identity)
             if not stopping:
                 state["status"] = "running"
-                _write_state(state_path, state)
+                if _publish_unless_stopped(home / "plugins.json.lock", state_path, state):
+                    stopping = True
             deadline = None
             term_sent = False
             log_filter = _LogFilter([*secret_values.values(), token])
@@ -487,10 +518,13 @@ def run_service(plugin_id: str, service_name: str, nonce: str) -> int:
             if stopping or crash_stopped or delay is None:
                 state["desired"] = "stopped" if stopping or crash_stopped else "running"
                 state["status"] = "crash-stopped" if crash_stopped else ("stopped" if stopping else "exited")
-                _write_state(state_path, state)
+                _publish_unless_stopped(
+                    home / "plugins.json.lock", state_path, state, finalize_stopped=True
+                )
                 return code if code >= 0 else 128 - code
             state["status"] = "backoff"
-            _write_state(state_path, state)
+            if _publish_unless_stopped(home / "plugins.json.lock", state_path, state):
+                stopping = True
             until = time.monotonic() + delay
             while not stopping and time.monotonic() < until:
                 time.sleep(min(0.1, max(0, until - time.monotonic())))
@@ -899,3 +933,29 @@ async def supervise_services(*, engine_url: str | None = None) -> None:
                 redact_sensitive_text(str(exc)),
             )
         await asyncio.sleep(30)
+
+
+def granted_secret_names(home: Path, plugin_id: str) -> list[str]:
+    """Secret names an approved, installed plugin was granted (#2590)."""
+    _, record = _approved_service_root(home, _read_registry(home / "plugins.json"), plugin_id)
+    return [grant.removeprefix("secret:") for grant in record.get("granted", [])
+            if isinstance(grant, str) and grant.startswith("secret:")]
+
+
+def store_secret(home: Path, plugin_id: str, name: str, value: str, *, replace: bool = True) -> None:
+    """Save one granted secret into the plugin's own slot; shared by the CLI and the engine (#2357, #2590)."""
+    from kollabor_ai.profile_manager import _keyring_get, _keyring_set, _vault_op
+
+    if name not in granted_secret_names(home, plugin_id):
+        raise ValueError(f"{plugin_id} was not granted a secret named {name}")
+    if not value:
+        raise ValueError("No value given; nothing saved")
+    key = secret_key(plugin_id, name)
+    lock_name = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    with locked_file(home / f"plugin-secret-{lock_name}.lock", private=True):
+        if _vault_op(key)[1]:
+            raise ValueError("The secret vault cannot be opened; nothing saved")
+        if not replace and _keyring_get(key) is not None:
+            raise ValueError(f"A value for {name} is already stored; add --replace to overwrite it")
+        if not _keyring_set(key, value):
+            raise ValueError("The secure store did not take the value")
