@@ -1,8 +1,8 @@
 """Setup panel (``/setup``) and the provider-setup functions the terminal wizard shares.
 
-``ProviderChoice``, ``PROVIDERS`` and ``load_model_suggestions`` live here; the
-terminal Add Provider dialog (``plugins/altview/add_provider_altview.py``) imports
-them and calls ``test_connection`` / ``create_and_activate_profile`` to test and save.
+The panel uses ``load_model_suggestions`` and ``test_connection`` itself. The terminal
+Add Provider dialog (``plugins/altview/add_provider_altview.py``) imports ``PROVIDERS``,
+``ProviderChoice`` and ``create_and_activate_profile`` from here.
 """
 
 from __future__ import annotations
