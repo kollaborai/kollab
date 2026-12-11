@@ -51,13 +51,14 @@ try {
             inside: lb ? lb.left >= box.left && lb.right <= box.right + 0.5 : true,
           };
         }
-        return { documentWidth: document.documentElement.scrollWidth, rows };
+        return { documentWidth: document.documentElement.scrollWidth, rows, detail: document.body.textContent.includes("Harness · Signed In · Agent app") };
       });
       const where = `${theme} ${width}px`;
       assert.ok(seen.documentWidth <= width, `${where}: page overflows (${seen.documentWidth})`);
       assert.equal(seen.rows["Claude Code"]?.label, "Signed In", where);
       assert.equal(seen.rows.Codex?.label, "Not Signed In", where);
       assert.equal(seen.rows["Research harness with a very long provider name"]?.label, "Not Signed In", where);
+      if (width >= 820) assert.ok(seen.detail, `${where}: the selected harness detail shows its status`);
       assert.equal(seen.rows.Gemini?.label, "", `${where}: an unchecked harness shows no status`);
       assert.equal(seen.rows["Anthropic API"]?.label, "", `${where}: a direct connection shows no status`);
       for (const [name, row] of Object.entries(seen.rows)) assert.ok(row?.inside, `${where}: ${name} label leaves its row`);
