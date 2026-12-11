@@ -125,7 +125,7 @@ def _skinned_glb(skin_name: str, head_y: float = 1.0) -> bytes:
 
 def _tiny_png() -> bytes:
     return base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cG5sAAAAASUVORK5CYII="
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
     )
 
 
@@ -589,10 +589,12 @@ def test_truncated_png_poster_is_refused():
 
 def test_gltf_activity_without_a_clip_is_refused(mascot_root):
     activities = {"idle": {"clip": "Stroll", "loop": True}, "working": {"loop": True}}
-    _install(mascot_root, "local.clay-walker.json", _walker(activities), {"poster.png": _tiny_png(), "body.glb": _minimal_glb()})
+    assets = {"poster.png": _tiny_png(), "body.glb": _minimal_glb()}
+    _install(mascot_root, "local.clay-walker.json", _walker(activities), assets)
     snapshot = mascot_catalog.build_catalog(mascot_root)
     assert snapshot.items == ()
-    assert {"file": "local.clay-walker.json", "code": "missing_clip", "field": "visual.activities.working.clip"} in snapshot.errors
+    missing = {"file": "local.clay-walker.json", "code": "missing_clip", "field": "visual.activities.working.clip"}
+    assert missing in snapshot.errors
 
 
 def test_catalog_revision_changes_when_only_diagnostics_change(mascot_root):
