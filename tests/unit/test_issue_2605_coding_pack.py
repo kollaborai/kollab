@@ -18,6 +18,10 @@ BASE = BUNDLES / "_base" / "base_prompt.md"
 SECTIONS = BUNDLES / "_base" / "sections"
 PACK = BUNDLES / "_base" / "packs" / "engineering.md"
 BASELINE = Path(__file__).with_suffix(".json")
+# The roles that existed at the issue base. Roles added later choose their own packs.
+ROLES = (
+    sorted(json.loads(BASELINE.read_text(encoding="utf-8"))) if BASELINE.is_file() else AGENTS
+)
 CODING_SECTIONS = [
     "protocols/code-review.md",
     "meta/thoroughness-mandate.md",
@@ -97,18 +101,18 @@ def _write_baseline():
     print(f"Wrote {BASELINE} for {len(baseline)} roles")
 
 
-def test_baseline_covers_every_role():
-    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-    assert sorted(baseline) == AGENTS
+def test_baseline_roles_still_exist():
+    assert len(ROLES) == 15
+    assert set(ROLES) <= set(AGENTS)
 
 
-@pytest.mark.parametrize("role", AGENTS)
+@pytest.mark.parametrize("role", ROLES)
 def test_section_contents_match_the_issue_base(role):
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
     assert _section_hashes(role) == baseline[role]
 
 
-@pytest.mark.parametrize("role", AGENTS)
+@pytest.mark.parametrize("role", ROLES)
 def test_coding_sections_follow_output_formatting_in_order(role):
     sources = []
     for section in PromptSectionWalker().walk(role):
@@ -122,7 +126,7 @@ def test_coding_sections_follow_output_formatting_in_order(role):
     )
 
 
-@pytest.mark.parametrize("role", AGENTS)
+@pytest.mark.parametrize("role", ROLES)
 def test_coding_sections_render_once(role):
     role_dir = BUNDLES / role
     prompt = (role_dir / "system_prompt.md").read_text(encoding="utf-8")
@@ -145,7 +149,7 @@ def test_base_and_engineering_pack_include_the_expected_sections():
     ]
 
 
-@pytest.mark.parametrize("role", AGENTS)
+@pytest.mark.parametrize("role", ROLES)
 def test_role_includes_engineering_immediately_after_the_base(role):
     lines = (BUNDLES / role / "system_prompt.md").read_text(encoding="utf-8").splitlines()
     base = '<trender type="include" path="../_base/base_prompt.md" />'
