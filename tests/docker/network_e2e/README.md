@@ -35,3 +35,4 @@ last line prints.
 - `E2E_DNS` names the DNS server the containers use. The default is the host's systemd-resolved upstream: custom docker networks cannot reach a loopback stub resolver, so outside names (openrouter.ai) would not resolve.
 - `E2E_MSG_SECS` bounds each message (default 240).
 - Never run with `bash -x`: it would print the join code.
+- CI: the manual `network-e2e` workflow (Actions, Run workflow) runs this on a GitHub runner. It needs the `OPENROUTER_API_KEY` secret in the `e2e-model` environment; give that environment a required reviewer so a run spends credit only after approval.
