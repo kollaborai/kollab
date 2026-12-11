@@ -43,15 +43,19 @@ try {
     assert.ok(canvas.painted > 0, `${canvas.id} drew nothing`);
     assert.equal(canvas.width, canvas.cssWidth * 2, `${canvas.id} is drawn at CSS size on a 2x screen`);
   }
-  assert.equal(await host.page.evaluate(() => document.documentElement.dataset.mascotInjectedBackend), "rendered");
+  // Stills borrow render slots too, so the injected backend may wait its turn for one.
+  await host.page.waitForFunction(() => document.documentElement.dataset.mascotInjectedBackend === "rendered", null, { timeout: 20_000 })
+    .catch(() => assert.fail("the injected renderer never drew"));
   // A still (reduced motion here, every sidebar row in the app) wears its parts: the poster alone has no cap.
-  await host.page.waitForFunction(() => {
-    const canvas = document.querySelector("#still");
+  const capped = (selector) => {
+    const canvas = document.querySelector(selector);
     const top = canvas.getContext("2d").getImageData(0, 0, canvas.width, Math.round(canvas.height * 0.35)).data;
     let cap = 0;
     for (let i = 0; i < top.length; i += 4) if (top[i] > 170 && top[i + 1] > 125 && top[i + 1] < 200 && top[i + 2] < 100 && top[i + 3] > 200) cap += 1;
     return cap > 300;
-  }, null, { timeout: 20_000 }).catch(() => assert.fail("the reduced-motion still shows the poster without its Flat Cap"));
+  };
+  await host.page.waitForFunction(capped, "#still", { timeout: 20_000 }).catch(() => assert.fail("the reduced-motion still shows the poster without its Flat Cap"));
+  await host.page.waitForFunction(capped, "#hat-later", { timeout: 20_000 }).catch(() => assert.fail("a still given a hat after it drew keeps showing no hat"));
   if (outputDir) {
     fs.mkdirSync(outputDir, { recursive: true });
     await host.page.screenshot({ path: path.join(outputDir, "mascot-host-2630.png") });
