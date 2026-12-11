@@ -91,7 +91,7 @@ def validate_acp_loadout(loadout: Loadout) -> None:
                    if getattr(loadout, name) is not None]
     if unsupported:
         raise InvalidACPLoadoutError(
-            f"ACP loadout {loadout.name!r} cannot set {', '.join(unsupported)}"
+            f"ACP Profile {loadout.name!r} cannot set {', '.join(unsupported)}"
         )
 
 
@@ -825,9 +825,9 @@ class LoadoutManager:
                 effort = next((o for o in options if str(o.get("category") or "").lower() in {"thought_level", "effort"}
                                or o.get("id") == "effort"), None)
                 if model_value and (not model or model.get("currentValue") != model_value):
-                    raise ValueError("ACP harness did not apply the loadout model")
+                    raise ValueError("ACP harness did not apply the Profile model")
                 if loadout.effort and (not effort or effort.get("currentValue") != loadout.effort):
-                    raise ValueError("ACP harness did not apply the loadout effort")
+                    raise ValueError("ACP harness did not apply the Profile effort")
                 if not self.profile_manager.set_active_profile(loadout.provider_profile):
                     raise ValueError("ACP profile is no longer available")
                 # Save only after the harness confirmed the complete loadout,
