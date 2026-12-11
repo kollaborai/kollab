@@ -9,7 +9,8 @@ Two drift bugs this catches:
 import json
 from pathlib import Path
 
-from plugins.altview.setup_altview import PROVIDERS, _load_model_suggestions
+from kollabor.panels.setup import PROVIDERS
+from kollabor.panels.setup import load_model_suggestions as _load_model_suggestions
 
 REGISTRY = Path(__file__).resolve().parents[2] / "bundles" / "data" / "models.json"
 
