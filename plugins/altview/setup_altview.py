@@ -65,12 +65,8 @@ _STEPS = ["Provider", "API key", "Server", "Model", "Confirm"]
 
 
 def _mask_key(key: str) -> str:
-    """Mask an API key, showing only the first 3 and last 4 chars."""
-    if not key:
-        return ""
-    if len(key) <= 8:
-        return "•" * len(key)
-    return key[:3] + "•" * (len(key) - 7) + key[-4:]
+    """Mask an API key with one bullet per character; no key characters reach the screen."""
+    return "•" * len(key)
 
 
 
