@@ -94,10 +94,6 @@ The engine keeps connection credentials private. Web responses do not include
 API keys or harness environment values. Harness responses expose only the
 configured-command marker and environment variable names.
 
-In the Web UI, copying a Profile keeps its stored settings on the engine.
-Environment-backed API keys are not copied. A copied harness Profile retains
-its stored command and settings without returning those values to the browser.
-
 When a running detached agent is restarted, its current Profile, model, and
 effort carry into the new process. This does not change the saved startup
 selection.
