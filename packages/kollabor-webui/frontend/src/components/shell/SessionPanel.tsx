@@ -599,7 +599,7 @@ export function SessionPanel({
             effort: session.effort || "",
           }}
           onPick={(choice) => void changeProfile(choice)}
-          disabled={!profiles.length}
+          disabled={!session.device && !profiles.length}
           row
           icon={<CpuFilled className="size-3.5" />}
           className={ROW}
