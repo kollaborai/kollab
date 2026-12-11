@@ -1,7 +1,7 @@
 import { activitySequence, drawShapes, frameAt, resolveAnchors, type AnchorPose } from "./frames2d";
 import { isCompatiblePart } from "./compatibility";
 import { acquireMascotScheduler } from "./scheduler";
-import { mountThreeMascot, type Mascot3DBackend, type ThreeMascotInstance } from "./three-host";
+import type { Mascot3DBackend, ThreeMascotInstance } from "./three-host";
 import type {
   MascotAssetLoader,
   MascotCharacterManifest,
@@ -137,6 +137,9 @@ export function mountMascotHost(
     // An offline agent without an offline clip stops moving; its still is the idle frame (the row greys it).
     if (visible && visual.format === "gltf" && !(moving && input.activity === "offline" && !visual.activities.offline)) {
       // Stills wait behind every moving instance for a slot, draw one frame and give it back.
+      // three.js loads only once a model draws, so pages without a character never download it.
+      const { mountThreeMascot } = await import("./three-host");
+      if (dead || revision !== generation) return;
       const mounted = await mountThreeMascot(canvas, input.appearance.character, input.appearance.parts, input.activity, loadAsset, performance.now(), backend, {
         priority: moving ? input.presentation.priority : -1,
         signal: attempt.signal,
