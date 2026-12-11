@@ -74,3 +74,45 @@ def test_missing_environment_key_shows_setup_message(monkeypatch):
         "KOLLAB_WORK_CLAUDE_API_KEY is not set on this computer. "
         "Set it and restart Kollab, or paste the key instead."
     )
+
+
+def test_editing_displays_the_saved_environment_variable(monkeypatch):
+    class Renderer:
+        def __init__(self):
+            self.rows = []
+
+        def get_terminal_size(self):
+            return (100, 30)
+
+        def clear_screen(self):
+            pass
+
+        def write_at(self, _x, _y, value, _style):
+            self.rows.append(str(value))
+
+    theme = SimpleNamespace(
+        primary=(1,), dark=(1, 1), text=1, text_dark=1, text_dim=1, error=(1,)
+    )
+    monkeypatch.setattr(add_provider_module, "T", lambda: theme)
+    monkeypatch.setattr(add_provider_module, "C", {"half_bottom": "─"})
+    monkeypatch.setattr(add_provider_module, "solid", lambda text, *_args: text)
+    monkeypatch.setattr(add_provider_module, "solid_fg", lambda text, *_args: text)
+
+    profile = SimpleNamespace(
+        name="Work Claude",
+        api_key_env="TEAM_CLAUDE_KEY",
+        get_model=lambda: "claude",
+        get_endpoint=lambda: "",
+    )
+    provider = _anthropic()
+    provider.label = "Anthropic"
+    view = AddProviderAltView(profile)
+    view._provider = provider
+    view._configure_fields()
+    view._stage = "connect"
+    view._api_key_env_enabled = True
+    view._renderer = Renderer()
+
+    asyncio.run(view.render_frame(0))
+
+    assert any("TEAM_CLAUDE_KEY" in row for row in view._renderer.rows)
