@@ -74,4 +74,3 @@ def test_missing_environment_key_shows_setup_message(monkeypatch):
         "KOLLAB_WORK_CLAUDE_API_KEY is not set on this computer. "
         "Set it and restart Kollab, or paste the key instead."
     )
-
