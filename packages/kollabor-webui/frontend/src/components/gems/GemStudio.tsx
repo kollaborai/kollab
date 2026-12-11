@@ -1039,7 +1039,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Who a part fits: gems for a gem profile, else the installed characters with a slot of its profile. */
 function fitsLabel(snapshot: MascotCatalogSnapshot, part: Record<string, unknown>): string {
-  if (typeof part.profile === "string" && part.profile.startsWith("gem.")) return "gems";
+  if (typeof part.profile === "string" && part.profile.startsWith("gem.")) return "the Roster look";
   const owners = snapshot.items
     .map((item) => item.manifest)
     .filter((item) => item.kind === "character" && isRecord(item.slots)
