@@ -401,7 +401,7 @@ function StudioBody({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => set({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() })}
+                  onClick={() => pickHat({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() }, null)}
                   disabled={!current}
                 >
                   <ShuffleFilled className="size-4" />
