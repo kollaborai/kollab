@@ -14,13 +14,17 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from kollabor_engine import (
     mascots,  # type: ignore[import-not-found]
+    server,  # type: ignore[import-not-found]
 )
 from kollabor_engine.mascots import catalog as mascot_catalog  # type: ignore[import-not-found]
 from kollabor_engine.server import create_app  # type: ignore[import-not-found]
 
 
 @pytest_asyncio.fixture
-async def client():
+async def client(monkeypatch):
+    # No voice: each app's voice control adds a process-wide revoke listener that only its shutdown removes,
+    # and the leftovers slow the voice tests that run later in the same process.
+    monkeypatch.setattr(server, "_wire_voice", lambda _app, _port: None)
     async with AsyncClient(
         transport=ASGITransport(app=create_app()), base_url="http://test"
     ) as ac:
@@ -179,7 +183,9 @@ def mascot_root(tmp_path, monkeypatch):
     key = mascot_catalog._cache_key(root)
     with mascot_catalog._CATALOG_LOCK:
         mascot_catalog._CATALOGS.pop(key, None)
-    return root
+    yield root
+    with mascot_catalog._CATALOG_LOCK:
+        mascot_catalog._CATALOGS.pop(key, None)
 
 
 @pytest.mark.asyncio
