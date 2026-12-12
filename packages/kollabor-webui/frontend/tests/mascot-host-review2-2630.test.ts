@@ -123,6 +123,15 @@ describe("mascot round 2 regressions", () => {
     state.observers[0].set(true); await flush();
     expect(colors).toEqual(["body", "hat"]); host.dispose();
   });
+  // Clean-room review round 3, on aa8b54292: a 3D host waiting for a model slot took draw turns from loaded hosts.
+  it("a 3D host is ready to draw only once its model is mounted", async () => {
+    const host = mountHost(canvas(), input(), loader);
+    state.observers[0].set(true); await flush();
+    expect(state.views[0].ready).toBe(false);
+    await finishParse();
+    expect(state.views[0].ready).toBe(true);
+    host.dispose();
+  });
   it("closes bitmap textures belonging to both character and wearable once", async () => {
     class Bitmap { close = vi.fn(); }
     vi.stubGlobal("ImageBitmap", Bitmap);
