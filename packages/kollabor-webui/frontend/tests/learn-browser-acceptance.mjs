@@ -78,7 +78,7 @@ export function makeFixtures(options = {}) {
     ...(options.offline ?? []),
     ...(options.additionalOfflineAgents ?? []),
   ];
-  const agents = { agents: poolEntries, live: [], active: [], available: poolEntries.map((entry) => entry.name) };
+  const agents = { agents: poolEntries, live: options.liveAgents ?? [], active: [], available: poolEntries.map((entry) => entry.name) };
   const profiles = {
     active: "default",
     providers: [],

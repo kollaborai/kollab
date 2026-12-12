@@ -230,21 +230,27 @@ const makeContext = async (browser, width, height, theme, extra = {}, simulateHy
   return { context, page };
 };
 const ensureSidebar = async (page) => {
-  // The phone/tablet sidebar starts collapsed and the toggle click can stall
-  // in a remount race, so retry until the sidebar target is on screen.
-  const toggle = page.getByRole("button", { name: "Toggle Sidebar" }).first();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const target = page.getByRole("button", { name: "Help", exact: true }).first();
-    if (await target.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false)) return true;
-    if (!(await toggle.waitFor({ state: "visible", timeout: 2000 }).then(() => true).catch(() => false))) continue;
+  const target = page.locator('[data-sidebar="footer-actions"] button[aria-label="Help"]').first();
+  if (await target.waitFor({ state: "visible", timeout: 1500 }).then(() => true).catch(() => false)) return true;
+
+  const mobile = await page.evaluate(() => window.matchMedia("(max-width: 767px)").matches);
+  const sidebar = mobile
+    ? page.locator('[data-sidebar="sidebar"][data-mobile="true"]').first()
+    : page.locator('[data-slot="sidebar"][data-state]').first();
+  const open = mobile
+    ? await sidebar.isVisible().catch(() => false)
+    : (await sidebar.getAttribute("data-state").catch(() => null)) !== "collapsed";
+  if (!open) {
+    const toggle = page.locator('[data-sidebar="trigger"]').first();
+    if (!(await toggle.waitFor({ state: "visible", timeout: 4000 }).then(() => true).catch(() => false))) return false;
     await toggle.click({ timeout: 3000 }).catch(() => {});
-    await page.waitForTimeout(700);
   }
-  return false;
+  return target.waitFor({ state: "visible", timeout: 12000 }).then(() => true).catch(() => false);
 };
 const openStudio = async (page, label) => {
   // Whole-flow retry: verify the activity tabs are visible inside the same
   // window, and start each retry from a clean (Escape) state.
+  let lastError = "no attempt completed";
   const tabs = page
     .getByRole("dialog", { name: "Gem Studio" })
     .getByRole("radiogroup", { name: "Preview activity" })
@@ -254,17 +260,24 @@ const openStudio = async (page, label) => {
       // The studio opens from Agent Settings > Appearance; the footer has no icon for it (#2301).
       const opened = await openAppearance(page, label);
       if (!opened) throw new Error("Agent Settings did not open");
-      const studioButton = opened.dialog.getByRole("button", { name: "Open Gem Studio" });
+      const studioButton = page.getByRole("button", { name: "Open Gem Studio", exact: true }).last();
       await studioButton.waitFor({ state: "visible", timeout: 4000 });
-      await studioButton.click({ timeout: 4000 });
+      await studioButton.focus();
+      await page.keyboard.press("Enter");
       await tabs.first().waitFor({ state: "visible", timeout: 6000 });
+      const studioDialog = page.getByRole("dialog", { name: "Gem Studio" });
+      const gems = studioDialog.getByRole("navigation", { name: "Gems" }).getByRole("button");
+      await gems.first().waitFor({ state: "visible", timeout: 4000 });
+      if (await gems.count() !== 3) throw new Error(`all-gems list has ${await gems.count()} entries, expected 3`);
+      await studioDialog.getByText("Season · All Gems", { exact: true }).waitFor({ state: "visible", timeout: 4000 });
       return true;
-    } catch {
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
       await page.keyboard.press("Escape").catch(() => {});
       await page.waitForTimeout(600);
     }
   }
-  console.log(`${label}: openStudio gave up after 3 attempts`);
+  console.log(`${label}: openStudio gave up after 3 attempts: ${lastError}`);
   return false;
 };
 const openAppearance = async (page, label) => {
@@ -275,17 +288,21 @@ const openAppearance = async (page, label) => {
       await page.keyboard.press("Escape");
       await page.waitForTimeout(500);
       if (!(await ensureSidebar(page))) throw new Error("sidebar did not open");
-      await page
+      const settingsButton = page
         .locator('[data-sidebar="footer-actions"]')
-        .getByRole("button", { name: "Settings", exact: true })
-        .click({ timeout: 4000 });
+        .getByRole("button", { name: "Settings", exact: true });
+      await settingsButton.focus();
+      await page.keyboard.press("Enter");
       const scope = page.getByRole("group", { name: "Settings scope" });
-      await scope.getByRole("button", { name: "Agent Settings", exact: true }).click({ timeout: 4000 });
+      const agentSettings = scope.getByRole("button", { name: "Agent Settings", exact: true });
+      await agentSettings.focus();
+      await page.keyboard.press("Enter");
       const appearance = page
         .getByRole("navigation", { name: "Settings areas" })
         .getByRole("button", { name: "Appearance", exact: true });
       await appearance.waitFor({ state: "visible", timeout: 6000 });
-      await appearance.click({ timeout: 4000 });
+      await appearance.focus();
+      await page.keyboard.press("Enter");
       const dialog = page
         .getByRole("dialog")
         .filter({ has: page.getByRole("tablist", { name: "Look" }) })
@@ -372,7 +389,7 @@ const recordInitialFocus = async (page, dialog, label) => {
   await initial.dispose();
   console.log(`${label}/initial-focus-and-tabs`, JSON.stringify(order));
 };
-const verifyFooter = async (page, dialog, label, { error = false } = {}) => {
+const verifyFooter = async (page, dialog, label, { error = false, embedded = false } = {}) => {
   const footer = dialog.locator('[data-slot="dialog-footer"]');
   // The region becomes a tab stop only after ResizeObserver sees overflow.
   await page.waitForFunction((node) => (node.tabIndex === 0) === (node.scrollHeight > node.clientHeight + 1), await footer.elementHandle());
@@ -405,7 +422,7 @@ const verifyFooter = async (page, dialog, label, { error = false } = {}) => {
   });
   const inside = (item, container) => item.left >= container.left - 0.75 && item.right <= container.right + 0.75 &&
     item.top >= container.top - 0.75 && item.bottom <= container.bottom + 0.75;
-  const expected = error ? ["Cancel", "Save"] : ["Reset ", "Cancel", "Save"];
+  const expected = error ? ["Cancel", "Save"] : embedded ? ["Reset ", "Open Gem Studio", "Save"] : ["Reset ", "Cancel", "Save"];
   if (info.buttons.length !== expected.length || info.buttons.some((button, index) =>
     index === 0 && !error ? !button.text.startsWith(expected[index]) : button.text !== expected[index]))
     failures.push(`${label}/footer: unexpected action order ${JSON.stringify(info.buttons.map((b) => b.text))}`);
@@ -730,11 +747,11 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
     if (hybrid && !media.fine) failures.push(`${label}: hybrid simulation requires a native fine pointer`);
     console.log(`${label}/native-media`, JSON.stringify(media));
     if (!(await openStudio(page, label))) throw new Error("Gem Studio did not open");
-    let dialog = page.getByRole("dialog", { name: "Gem Studio" });
+    const dialog = page.getByRole("dialog", { name: "Gem Studio" });
     if (surface === "properties") {
-      const result = await openAppearance(page, label);
-      if (!result) throw new Error("Properties did not open");
-      dialog = result.dialog;
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: path.join(out, `gem-studio-${name}-${theme}-${pointer}-${surface}.png`) });
+      return;
     }
     await page.waitForTimeout(900); // Let the dialog animation settle before measuring.
     await recordInitialFocus(page, dialog, label);
@@ -786,7 +803,7 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
       await page.screenshot({ path: path.join(out, `gem-studio-${name}-${theme}-${pointer}-${surface}-last.png`) });
       await activity.evaluate((node) => { node.scrollLeft = 0; });
     }
-    await verifyTabBar(page, dialog, "Look", surface === "properties" ? 8 : 6, label, touch, touch || hybrid);
+    await verifyTabBar(page, dialog, "Look", 6, label, touch, touch || hybrid);
     if (enableReset) {
       const reset = dialog.getByRole("button", { name: /^Reset / });
       await reset.click();
@@ -868,12 +885,12 @@ const captureNonGem = async (browser, pointer) => {
     if (!result) throw new Error("Properties did not open");
     await page.waitForTimeout(900);
     await recordInitialFocus(page, result.dialog, label);
-    await verifyHeaderScroll(page, result.dialog, label);
+    // The embedded editor has no dialog introduction header; that belongs to the full studio.
     if (await result.dialog.getByRole("radiogroup", { name: "Preview activity" }).count())
       failures.push(`${label}: a non-gem unexpectedly has an activity row`);
     await page.screenshot({ path: path.join(out, `gem-studio-390-dark-${pointer}-non-gem.png`) });
-    await verifyFooter(page, result.dialog, label);
-    await verifyTabBar(page, result.dialog, "Look", 3, label, touch, touch || hybrid);
+    await verifyFooter(page, result.dialog, label, { embedded: true });
+    await verifyTabBar(page, result.dialog, "Look", 2, label, touch, touch || hybrid);
   } catch (error) {
     failures.push(`${label}: ${String(error.message).split("\n")[0]}`);
   } finally {

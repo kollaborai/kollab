@@ -9,10 +9,18 @@ const SESSION = {
   session_id: "issue-2326-studio-preview",
   name: "Studio preview",
   agent: "coder",
-  identity: "coder-studio-preview",
+  identity: "local-coder",
   profile: "default",
   workspace: "/studio-preview",
   external: false,
+};
+const LIVE_AGENT = {
+  name: "local-coder",
+  agent_id: "issue-2326-studio-preview",
+  state: "idle",
+  current_task: "",
+  solo: false,
+  project: "/studio-preview",
 };
 const SIZES = [
   { width: 1440, height: 900, touch: false },
@@ -24,18 +32,39 @@ const browser = await launchAcceptanceBrowser();
 const failures = [];
 try {
   for (const size of SIZES) {
-    const view = await openPage(browser, baseUrl, makeFixtures({ sessions: [SESSION], history: [] }), {
+    const view = await openPage(browser, baseUrl, makeFixtures({ sessions: [SESSION], history: [], liveAgents: [LIVE_AGENT] }), {
       viewport: { width: size.width, height: size.height },
       isMobile: size.touch,
     });
     const { page } = view;
     await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await page.getByRole("textbox", { name: "Message input" }).waitFor({ state: "visible" });
-    const studio = page.getByRole("button", { name: "Gem Studio" });
-    if (!(await studio.isVisible())) await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
-    await studio.click();
-    const dialog = page.getByRole("dialog").last();
+    const settings = page.locator('[data-sidebar="footer-actions"] button[aria-label="Settings"]').first();
+    if (!(await settings.isVisible().catch(() => false))) {
+      await page.locator('[data-sidebar="trigger"]').first().click({ timeout: 4000 });
+    }
+    await settings.waitFor({ state: "visible", timeout: 12000 });
+    await settings.focus();
+    await page.keyboard.press("Enter");
+    const scope = page.getByRole("group", { name: "Settings scope" });
+    const agentSettings = scope.getByRole("button", { name: "Agent Settings", exact: true });
+    await agentSettings.waitFor({ state: "visible", timeout: 12000 });
+    await agentSettings.focus();
+    await page.keyboard.press("Enter");
+    const appearance = page
+      .getByRole("navigation", { name: "Settings areas" })
+      .getByRole("button", { name: "Appearance", exact: true });
+    await appearance.waitFor({ state: "visible", timeout: 12000 });
+    await appearance.focus();
+    await page.keyboard.press("Enter");
+    const openStudio = page.getByRole("button", { name: "Open Gem Studio", exact: true });
+    await openStudio.waitFor({ state: "visible", timeout: 12000 });
+    await openStudio.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Gem Studio" });
     await dialog.waitFor({ state: "visible" });
+    await dialog.getByRole("navigation", { name: "Gems" }).waitFor({ state: "visible" });
+    await dialog.getByText("Season · All Gems", { exact: true }).waitFor({ state: "visible" });
     await dialog.locator("p.text-lg").waitFor({ state: "visible" });
     await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"] canvas')].some((c) => c.width > 0));
     const geometry = await dialog.evaluate((node) => {
