@@ -811,25 +811,32 @@ class AppsService:
         return read_mascot_package(self.mascot_examples / app["mascot"]["example"])
 
     def _mascot_state(self, app: dict[str, Any]) -> tuple[str, str, str, list[str]]:
-        """Added when every manifest is in the library as Apps wrote it; Apps removes only what it wrote."""
+        """Added when every manifest and asset is in the library as Apps wrote it; Apps removes only what it wrote."""
         try:
             package = self._mascot_package(app)
         except (OSError, ValueError):
             package = []
         if not package:
             return "unavailable", "This copy of Kollab has no files for it", "", []
-        same = []
-        for folder, path, _ in package:
-            installed = self.mascots_dir / folder / path.name
+
+        def same(installed: Path, shipped: Path) -> bool | None:
             try:
-                same.append(installed.read_bytes() == path.read_bytes())
+                return installed.read_bytes() == shipped.read_bytes()
             except FileNotFoundError:
-                same.append(None)
+                return None
             except OSError:
-                same.append(False)
-        if all(same):
+                return False
+
+        manifests = [same(self.mascots_dir / folder / path.name, path) for folder, path, _ in package]
+        # Its assets count too once every manifest matches: a reinstall can keep the manifest and change a poster.
+        assets = [
+            same(self.mascots_dir / "assets" / manifest["id"] / name, path.parent / name)
+            for _, path, manifest in package
+            for name in _mascot_assets(manifest)
+        ]
+        if all(manifests) and False not in assets:
             return "added", "", "", ["remove"]
-        if False in same:
+        if all(manifests) or False in manifests:
             return "added", "Your own copy is installed, so Apps leaves it alone", "", []
         return "available", "", "", ["add"]
 
