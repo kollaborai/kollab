@@ -811,6 +811,8 @@ class AgentRuntime:
             "current_tool": self.current_tool,
             "capabilities": self.capabilities,
             # new fields (ignored by old readers)
+            "display_name": self.display_name,
+            "division": self.division,
             "org_name": self.org_name,
             "org_role": self.org_role,
             "org_level": self.org_level,
@@ -857,6 +859,8 @@ class AgentRuntime:
             "current_task",
             "current_tool",
             "capabilities",
+            "display_name",
+            "division",
             "org_name",
             "org_role",
             "org_level",
