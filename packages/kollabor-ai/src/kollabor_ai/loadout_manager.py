@@ -252,16 +252,17 @@ class LoadoutManager:
         """Explicit loadouts (sorted by name), then implicit ones.
 
         Implicit loadouts are synthesized from ``provider_profiles()``, in
-        profile order. A provider's models are its cached live catalog when
-        that has entries, plus the profile's own model (#558); otherwise its
-        bundled registry models, in the registry's curated per-provider order.
+        profile order. A provider's models are its cached live catalog when it
+        has entries, or its bundled registry models as a cold-cache fallback.
+        The profile's configured model is included either way (#2343).
         An implicit loadout is dropped when its name collides with an explicit
         loadout or with an implicit already emitted for an earlier provider
         profile -- first provider profile wins.
 
         The catalog is read from cache only, so this stays synchronous and
         never blocks. A provider whose catalog has not been fetched yet
-        contributes its registry models (possibly none) -- call
+        contributes its registry models (possibly none) and its configured
+        model, if any -- call
         ``refresh_catalogs()`` to warm it. This is what lets proxy providers
         with no bundled registry entries (OpenRouter) appear at all.
         """
@@ -302,8 +303,8 @@ class LoadoutManager:
         return result
 
     def models_for_profile(self, profile: Any) -> List[str]:
-        """The models a native provider profile serves: its registry models,
-        then its cached live catalog."""
+        """The models a native provider profile exposes: its catalog or
+        registry fallback, plus its configured model."""
         provider = (profile.get_provider() or "").lower()
         registry_provider = _REGISTRY_PROVIDER_ALIASES.get(provider, provider)
         # A live catalog with entries is the provider's list (#558): a
@@ -311,9 +312,9 @@ class LoadoutManager:
         # at the provider. The registry seeds only a cold or failed fetch,
         # or a provider with no listing API. Registry "custom"/"local"
         # entries are generic placeholders that match no real endpoint
-        # (#447), so those endpoints list only what their live catalog
-        # serves; cold or failed fetches leave the section empty, which
-        # renders the panel's existing "no models" note with its retry hint.
+        # (#447), so those endpoints use their live catalog instead of registry
+        # placeholders. The profile's configured model is still included below
+        # when that catalog is cold or unavailable.
         catalog = self._cached_catalog(profile)
         if catalog or provider in _LOCAL_ENDPOINT_PROVIDERS:
             model_names = []
@@ -326,7 +327,7 @@ class LoadoutManager:
         )
         get_model = getattr(profile, "get_model", None)
         own_model = (get_model() if callable(get_model) else "") or ""
-        if catalog and own_model:
+        if own_model:
             model_names.append(own_model)
         # A model switched off in Providers stays out of every picker; the
         # profile's own model always shows (#2343).
