@@ -91,7 +91,8 @@ always there. Skills you wrote yourself (in `~/.kollab/skills` or a project's
 `.kollab/skills`) are listed under **Your Skills**. Apps never deletes either;
 Remove only deletes a skill folder that Apps downloaded, an MCP server Apps
 added (a server you set up by hand under the same name keeps its config), or a
-mascot whose files are still the ones Apps copied (a copy you changed stays).
+mascot that Apps added and whose files are still the ones it copied (a copy you changed, or put in with
+`kollab --mascot install`, stays; Apps keeps its list in `~/.kollab/mascots-from-apps.json`).
 **N installed** counts everything added except the built-in skills.
 
 ## adding your own entries

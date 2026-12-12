@@ -843,6 +843,8 @@ class AppsService:
         if False in manifests or False in assets:
             return "added", "Your own copy is installed, so Apps leaves it alone", "", []
         if all(manifests) and all(assets):
+            if app["id"] not in self._mascots_from_apps():  # put in another way, such as kollab --mascot install
+                return "added", "Your own copy is installed, so Apps leaves it alone", "", []
             return "added", "", "", ["remove"]
         if True in manifests:  # the engine hides an item whose asset is gone; Add writes the missing files again
             return "available", "Some of its files are missing, so Add puts them back", "", ["add"]
@@ -854,9 +856,26 @@ class AppsService:
             if not package:
                 raise ValueError("this copy of Kollab has no files for it")
             install_mascot_package(package, self.mascots_dir)
+            self._record_mascot(app["id"], added=True)
         except (OSError, ValueError) as exc:
             return _result(False, f"Could not add {app['name']}: {exc}")
         return _result(True, f"Added {app['name']}. Pick it in Agent Settings, under Appearance.")
+
+    def _mascot_record(self) -> Path:
+        # The mascots Apps added, kept beside the library so the engine never reads it; only these get Remove.
+        return self.mascots_dir.with_name("mascots-from-apps.json")
+
+    def _mascots_from_apps(self) -> set[str]:
+        try:
+            ids = json.loads(self._mascot_record().read_text(encoding="utf-8")).get("apps")
+        except (OSError, ValueError, AttributeError):
+            return set()
+        return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+
+    def _record_mascot(self, app_id: str, *, added: bool) -> None:
+        ids = self._mascots_from_apps()
+        ids = ids | {app_id} if added else ids - {app_id}
+        self._mascot_record().write_text(json.dumps({"apps": sorted(ids)}, indent=2), encoding="utf-8")
 
     def _remove_mascot(self, app: dict[str, Any]) -> None:
         """Take out only the files Apps wrote, manifests first; if any of them cannot move, all of them go back.
@@ -895,6 +914,7 @@ class AppsService:
                 (self.mascots_dir / "assets" / manifest["id"]).rmdir()
             except OSError:
                 pass  # missing, or holds the person's own files
+        self._record_mascot(app["id"], added=False)
 
     def _on_path(self, exe: str) -> bool:
         return bool(self.which(exe))
