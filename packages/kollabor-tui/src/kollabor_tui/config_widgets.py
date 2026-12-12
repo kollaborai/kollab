@@ -326,6 +326,18 @@ class ConfigWidgetDefinitions:
                             "help": "Application version (read-only, from pyproject.toml)",
                         },
                         {
+                            "type": "dropdown",
+                            "label": "When Kollab Quits",
+                            "config_path": "application.quit_agents",
+                            "options": ["ask", "keep", "stop"],
+                            "option_labels": {
+                                "ask": "Ask",
+                                "keep": "Keep Agents Running",
+                                "stop": "Stop Agents",
+                            },
+                            "help": "Agents can keep working after the Kollab app is closed.",
+                        },
+                        {
                             "type": "checkbox",
                             "label": "Auto Update Kollab",
                             "config_path": "kollabor.updates.auto_update_enabled",
