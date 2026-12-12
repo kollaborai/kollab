@@ -142,6 +142,11 @@ describe("Add Provider: OpenCode and Antigravity CLI harnesses (#2345)", () => {
     expect(tile("OpenCode")?.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("reopens a saved Antigravity CLI provider on the Antigravity tile", async () => {
+    await renderDialog({ profile: { name: "AGY", provider: "acp", acp_command: ["agy", "acp"], acp_adapter: "agy" } });
+    expect(tile("Antigravity CLI")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("drops a tile's preset arguments when you pick another harness", async () => {
     await renderDialog({ profile: { name: "OC", provider: "acp", acp_command: ["opencode", "acp"], acp_adapter: "opencode" } });
     await click("Codex");
