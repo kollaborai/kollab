@@ -1182,3 +1182,47 @@ def test_a_malformed_asset_request_under_a_new_root_drops_the_old_snapshot(tmp_p
     monkeypatch.setattr(mascot_catalog, "_root", lambda: first)
     with pytest.raises(KeyError):
         mascot_catalog.read_asset("local.clay-walker", revision, "poster")
+
+
+def test_slot_formats_match_the_character_format(mascot_root):
+    # A glTF character draws only 3D parts and a frames2d character only flat ones, so a slot of the other kind
+    # would offer a part that never appears.
+    walker = _walker({"idle": {"clip": "Stroll", "loop": True}})
+    walker["slots"] = {
+        "headwear": {"profile": "clay.head.v1", "format": "overlay2d", "anchor": "Headwear", "layer": "front"}
+    }
+    _install(mascot_root, "local.clay-walker.json", walker, {"poster.png": _tiny_png(), "body.glb": _minimal_glb()})
+    puddle = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.puddle",
+        "label": "Puddle",
+        "poster": "poster.png",
+        "visual": {
+            "format": "frames2d",
+            "defaultAnchors": {"crown": [0.5, 0.28, 0, 1]},
+            "activities": {
+                "idle": {
+                    "loop": True,
+                    "frames": [
+                        {
+                            "durationMs": 700,
+                            "shapes": [
+                                {"shape": "ellipse", "cx": 0.5, "cy": 0.57, "rx": 0.28, "ry": 0.31, "fill": "#49B9AD"}
+                            ],
+                        }
+                    ],
+                }
+            },
+        },
+        "slots": {"headwear": {"profile": "puddle.crown.v1", "format": "skinnedMesh3d", "skin": "PuddleSkin"}},
+    }
+    _install(mascot_root, "local.puddle.json", puddle, {"poster.png": _tiny_png()})
+
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+
+    assert snapshot.items == ()
+    assert sorted(snapshot.errors, key=lambda error: error["file"]) == [
+        {"file": "local.clay-walker.json", "code": "invalid_slot_format", "field": "slots.headwear.format"},
+        {"file": "local.puddle.json", "code": "invalid_slot_format", "field": "slots.headwear.format"},
+    ]
