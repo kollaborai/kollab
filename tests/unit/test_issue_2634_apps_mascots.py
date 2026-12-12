@@ -517,3 +517,22 @@ def test_an_asset_put_back_by_hand_is_the_persons(env):
 
     assert (row["state"], row["actions"]) == ("added", [])
     assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+
+
+def test_apps_add_keeps_a_file_put_back_by_hand_after_its_manifest_went(env):
+    """Review round 22: with no manifest left, Add still must not take over a poster the person copied back by hand."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    (library / "characters" / "local.puddle.json").unlink()
+    poster = library / "assets" / "local.puddle" / "poster.png"
+    data = poster.read_bytes()
+    poster.unlink()
+    poster.write_bytes(data)
+    theirs = os.stat(poster).st_ino
+
+    result = asyncio.run(service.add("mascot:puddle"))
+
+    assert not result["ok"]
+    assert "assets/local.puddle/poster.png: other_file" in result["message"]
+    assert os.stat(poster).st_ino == theirs
+    assert not (library / "characters" / "local.puddle.json").exists()
