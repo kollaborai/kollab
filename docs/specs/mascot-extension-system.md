@@ -110,19 +110,23 @@ Strict UTF-8 JSON, `schemaVersion: 1`, unknown and duplicate keys rejected. Comm
   `overlay2d` (bounded primitive draw lists per pose), `mesh3d` (`model`: a GLB with its origin at the slot
   anchor), `skinnedMesh3d` (`model` matching the character's named skin), `coat`.
 - Character: `poster`, `visual.format` `gltf` (`model`, `frame` box, `activities` map of clip and loop) or
-  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame, at most 60 frames and 30 s per
-  sequence), and optional `slots` (slot to `profile`, `format`, `anchor` or `skin`, and `layer` for 2D).
+  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame (a frame without one keeps the last set earlier in its sequence, else `defaultAnchors`), at most 60 frames and 30 s per
+  sequence), and optional `slots` (slot to `profile`, `format`, `anchor` or `skin`, and `layer` for 2D). A `gltf` character's slots take `mesh3d` or `skinnedMesh3d` parts and a `frames2d` character's take `overlay2d`, the formats each renderer draws.
 - Gem headwear uses profile `gem.crown.v1` with an `overlay2d` visual and `fit` (`band`, `fit`, `rise` in (0, 1],
   `coat` `perch` or `press`).
 - `overlay2d` primitives: `ellipse` (cx, cy, rx, ry), `roundedRect` (x, y, width, height, radius), `polygon` (3 to
-  32 points), six- or eight-digit hex fill, coordinates in [-2, 2], lengths in (0, 2], at most 64 per pose.
+  32 points), six- or eight-digit hex fill, coordinates in [-2, 2], lengths in (0, 2] (a corner radius in [0, 2]),
+  at most 64 per pose.
 
 The examples in `bundles/mascots/examples/` are the reference packages and pass the validator.
 
 ### Engine routes (`packages/kollabor-engine/src/kollabor_engine/routes/agents.py`)
 - `GET /agents/mascots` → `{catalogRevision, items, errors}`. Each item is the normalized manifest plus `source`
-  (`local` or `bundled`), `revision` (SHA-256 of the manifest and its asset bytes) and `assets` (role → URL).
-  Each error is `{file, code, field}` with a basename, never a full path.
+  (`local` or `bundled`), `revision` (SHA-256 of the manifest and its asset bytes) and, for an item with files,
+  `assets` (role → URL); an item drawn only from its manifest, such as an `overlay2d` hat, has no `assets`.
+  Each error is `{file, code, field}` with a basename, never a full path. `catalogRevision` covers every published
+  item (its `source` included) and the errors, so a package that starts or stops failing, or moves between the
+  local and bundled libraries, changes it.
 - `GET /agents/mascots/{id}/{revision}/{role}` → the validated bytes of `model` or `poster` from the snapshot
   that listed them, with `X-Content-Type-Options: nosniff` and private caching. A revision that is no longer
   current returns 404; the client refreshes the catalog at most once and retries.
@@ -130,11 +134,28 @@ The examples in `bundles/mascots/examples/` are the reference packages and pass 
   a manifest.
 
 ### Validation (`packages/kollabor-engine/src/kollabor_engine/mascots/catalog.py`)
-Regular files only, no symlinks or reparse points along the path, read through opened handles with size checks
-on the bytes used. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
+Regular files only, no symlinks or reparse points from the library folder down to each file (the library folder
+itself included; folders above it, such as a moved home or config folder, may be links), read
+through opened handles that never wait on a pipe, with size checks on the bytes used. Every glTF activity names a
+clip. PNG posters and textures are read chunk by chunk with checksums through IEND, and their image data must
+inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster, 1024x1024
+per embedded texture,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
-URIs, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles, nodes, joints,
-clips and keyframes. One invalid entry never hides the valid ones.
+URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, vertex attributes
+with the accessor type, component type, normalization and vertex count glTF 2.0 gives them, one set of four bone
+influences (`JOINTS_0` and `WEIGHTS_0`) on every primitive of a skinned node with joint indices inside its
+skin, triangle indices that are unsigned integers naming the primitive's own vertices in whole triangles, accessors
+on their component boundary, declared POSITION bounds that match the vertices (morph target POSITION bounds are
+required), morph targets (POSITION, NORMAL and COLOR_0, the ones three.js loads) moving the same vertices with mesh
+weights for each target, unit node rotations, keyframe
+values shaped for their path and counted per keyframe (per target for weights), one channel per node property,
+non-empty anchor names, dense (not sparse) inverse bind matrices, nodes forming
+trees (one parent each, scene roots listed once), sparse accessors whose views hold their counts and whose indices
+rise inside the accessor, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
+node that draws a mesh), nodes, joints, clips and keyframes (times read from the binary data, not the declared
+bounds). Strings that cannot be written as UTF-8 make the file invalid. One invalid entry never hides the valid ones,
+and every scanned entry that fails keeps its diagnostic. The engine checks structure, references and budgets; it
+does not decode pixels or draw meshes.
 
 ### Appearance (#2629)
 `AvatarSpec` gains `{kind: "mascot", id}`. `gems[lookKey]` gains `partsByCharacter` (character ID to slot to item
@@ -144,9 +165,9 @@ saved reference whose files are gone round-trips unchanged. A PUT's shape is che
 malformed body returns 422 even when its revision is also stale, since a rebase cannot repair it. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
-Three.js renders glTF characters on the gem renderer's WebGL context (one avatar context per page). Activities
+Three.js renders every glTF character on one shared WebGL context, separate from the gem renderer's, so a page holds at most two avatar contexts. Activities
 map through `activity.ts`: exact activity, then `working` for typing, reading, searching, messaging and tasking,
-then `idle`. Loops play until the state changes; one-shots hold their last pose; 150 ms cross-fades in 3D. Live
+then `idle`. An `offline` agent whose character has no offline animation shows its still. Loops play until the state changes; one-shots hold their last pose, and entering one plays it from the start (straight from a loop of the same clip, it finishes that cycle); 150 ms cross-fades in 3D. Live
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
 instances at 30 fps each; rows, chips and tiles use stills.
 
