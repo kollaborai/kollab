@@ -341,3 +341,9 @@ def test_docs_explain_anchor_holding_and_schema_refusals():
     assert "keeps the last anchor set earlier in its activity" in skill
     assert "at schema" in skill
     assert "`schema`" in guide
+
+
+# Clean-room review round 5, on fdcb54227: the guide never said to redraw the poster after editing a character.
+def test_guide_says_to_redraw_the_poster():
+    guide = (REPO / "docs/guides/make-your-own-mascot.md").read_text()
+    assert "python3 draw-poster.py poster.png" in guide
