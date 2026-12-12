@@ -35,6 +35,7 @@ from acp.schema import (
 from kollabor.version import __version__
 
 from .acp_state import ACPBinding
+from .adapter_cli import installed_cli_env
 from .node_runtime import find_node
 
 _ACP_OWNER_TOKEN_ENV = "KOLLAB_ACP_OWNER_TOKEN"
@@ -330,6 +331,8 @@ class ACPProfile:
         safe_env["PATH"] = os.pathsep.join(path_prefix + ([original_path] if original_path else []))
         if node_path:
             safe_env.setdefault("ACP_NODE", node_path)
+        for key, value in installed_cli_env(executable).items():
+            safe_env.setdefault(key, value)
         return (executable, *self.command[1:]), safe_env, cwd
 
     def _login_shell_node(self) -> str:
