@@ -386,6 +386,71 @@ fn hidden(command: Command) -> Command {
     command
 }
 
+/// A command for kollab, or for the shell that finds it, without the AppImage's
+/// environment. The AppImage's AppRun points PYTHONHOME, PYTHONPATH and
+/// LD_LIBRARY_PATH into the mounted image; a kollab runtime started with them
+/// looks for its standard library there and dies with "No module named
+/// 'encodings'", so neither the bundled nor an installed kollab ever started.
+fn child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    without_appimage_env(hidden(Command::new(program)))
+}
+
+/// `command` without what AppRun added to this process's environment; unchanged
+/// outside an AppImage. The browser opener needs this too: a browser started
+/// with the image's LD_LIBRARY_PATH loads the image's libraries.
+fn without_appimage_env(mut command: Command) -> Command {
+    if let Some(appdir) = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty()) {
+        let vars = std::env::vars_os();
+        for (name, value) in appimage_env_changes(&appdir, vars) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+    }
+    command
+}
+
+/// What a child must not inherit from the AppImage mounted at `appdir`: a path
+/// list keeps its entries outside the image, any other value pointing into the
+/// image is dropped, and so is APPIMAGE, which tells a program it runs from one.
+/// `None` removes the variable.
+fn appimage_env_changes(
+    appdir: impl AsRef<std::ffi::OsStr>,
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let appdir = Path::new(appdir.as_ref());
+    vars.filter_map(|(name, value)| {
+        if name == std::ffi::OsStr::new("APPIMAGE") {
+            return Some((name, None));
+        }
+
+        let mut found_image_path = false;
+        let kept: Vec<_> = std::env::split_paths(&value)
+            .filter(|entry| !entry.as_os_str().is_empty())
+            .filter(|entry| {
+                if entry.starts_with(appdir) {
+                    found_image_path = true;
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect();
+        if !found_image_path {
+            return None;
+        }
+
+        let changed = if kept.is_empty() {
+            None
+        } else {
+            std::env::join_paths(kept).ok()
+        };
+        Some((name, changed))
+    })
+    .collect()
+}
+
 /// The user's home folder, where a spawned runtime starts.
 fn home_dir() -> String {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into())
@@ -394,7 +459,7 @@ fn home_dir() -> String {
 /// The version `kollab --version` prints ("<name> X.Y.Z"), or None if it doesn't run.
 /// A runtime that fails is logged, so "no kollab found" beside a bundled runtime says why.
 fn kollab_version(bin: &Path) -> Option<Vec<u32>> {
-    let out = match hidden(Command::new(bin)).arg("--version").stdin(Stdio::null()).output() {
+    let out = match child_command(bin).arg("--version").stdin(Stdio::null()).output() {
         Ok(out) => out,
         Err(error) => {
             eprintln!("kollab-desktop: {} --version did not start: {error}", bin.display());
@@ -421,7 +486,7 @@ fn kollab_version(bin: &Path) -> Option<Vec<u32>> {
 }
 
 fn kollab_is_nightly(bin: &Path) -> bool {
-    let out = match hidden(Command::new(bin)).arg("--version").stdin(Stdio::null()).output() {
+    let out = match child_command(bin).arg("--version").stdin(Stdio::null()).output() {
         Ok(out) => out,
         Err(_) => return false,
     };
@@ -493,7 +558,7 @@ fn installed_kollab() -> Option<PathBuf> {
 fn installed_kollab() -> Option<PathBuf> {
     let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
     let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell.into());
-    let from_shell = Command::new(shell)
+    let from_shell = child_command(shell)
         .args(["-lc", "command -v kollab"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -597,7 +662,7 @@ fn webui_command(
     channel: DesktopChannel,
 ) -> std::io::Result<Command> {
     let out = std::fs::File::create(log)?;
-    let mut command = Command::new(kollab);
+    let mut command = child_command(kollab);
     command
         .arg("--web-ui")
         .env("KOLLAB_WEBUI_NO_BROWSER", "1") // no browser tab: this window is the browser
@@ -1116,7 +1181,7 @@ pub(crate) fn open_external(url: &Url) {
         let opener = "xdg-open";
         #[cfg(target_os = "windows")]
         let opener = "explorer.exe";
-        std::thread::spawn(move || Command::new(opener).arg(url).status());
+        std::thread::spawn(move || without_appimage_env(Command::new(opener)).arg(url).status());
     }
 }
 
@@ -1405,6 +1470,149 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[cfg(unix)]
+    fn appimage_env(vars: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+        let vars = vars.iter().map(|(name, value)| {
+            (
+                std::ffi::OsString::from(*name),
+                std::ffi::OsString::from(*value),
+            )
+        });
+        let mut changes: Vec<_> = appimage_env_changes("/tmp/.mount_kollabX", vars)
+            .into_iter()
+            .map(|(name, value)| {
+                (
+                    name.into_string().expect("environment name is UTF-8"),
+                    value.map(|value| value.into_string().expect("test value is UTF-8")),
+                )
+            })
+            .collect();
+        changes.sort();
+        changes
+    }
+
+    // The AppImage's AppRun pointed PYTHONHOME into the image, so kollab died with
+    // "No module named 'encodings'" and the app showed its install page.
+    #[cfg(unix)]
+    #[test]
+    fn a_kollab_started_from_the_appimage_drops_the_images_python_and_libraries() {
+        let changes = appimage_env(&[
+            ("PYTHONHOME", "/tmp/.mount_kollabX/usr/"),
+            ("PYTHONPATH", "/tmp/.mount_kollabX/usr/share/pyshared/:"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_kollabX/usr/lib/:/opt/mine/lib:/tmp/.mount_kollabX/lib64/:"),
+            ("PATH", "/tmp/.mount_kollabX/usr/bin/:/home/me/.local/bin:/usr/bin"),
+            ("APPDIR", "/tmp/.mount_kollabX"),
+            ("APPIMAGE", "/opt/kollab-desktop/kollab.AppImage"),
+            ("HOME", "/home/me"),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+        ]);
+        assert_eq!(
+            changes,
+            vec![
+                ("APPDIR".into(), None),
+                ("APPIMAGE".into(), None),
+                ("LD_LIBRARY_PATH".into(), Some("/opt/mine/lib".into())),
+                ("PATH".into(), Some("/home/me/.local/bin:/usr/bin".into())),
+                ("PYTHONHOME".into(), None),
+                ("PYTHONPATH".into(), None),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_only_shares_the_images_prefix_is_kept() {
+        let changes = appimage_env(&[("PATH", "/tmp/.mount_kollabXY/bin:/tmp/.mount_kollabX/usr/bin")]);
+        assert_eq!(changes, vec![("PATH".into(), Some("/tmp/.mount_kollabXY/bin".into()))]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_path_still_drops_appimage_entries() {
+        use std::os::unix::ffi::OsStringExt;
+
+        const CHILD_MARKER: &str = "KOLLAB_APPIMAGE_ENV_TEST_CHILD";
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let mut command = Command::new("/usr/bin/env");
+            command.arg("-0");
+            let output = without_appimage_env(command)
+                .output()
+                .expect("read the child environment");
+            assert!(output.status.success());
+            let path = output
+                .stdout
+                .split(|byte| *byte == 0)
+                .find_map(|entry| entry.strip_prefix(b"PATH="))
+                .expect("child PATH is present");
+            assert_eq!(path, b"/usr/bin:\xff");
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("a_non_utf8_path_still_drops_appimage_entries")
+            .arg("--nocapture")
+            .env(CHILD_MARKER, "1")
+            .env("APPDIR", "/tmp/.mount_kollabX")
+            .env(
+                "PATH",
+                std::ffi::OsString::from_vec(
+                    b"/tmp/.mount_kollabX/usr/bin:/usr/bin:\xff".to_vec(),
+                ),
+            )
+            .output()
+            .expect("run the isolated child test");
+        assert!(
+            output.status.success(),
+            "subprocess failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_appdir_still_drops_appimage_entries() {
+        use std::os::unix::ffi::OsStringExt;
+
+        const CHILD_MARKER: &str = "KOLLAB_APPIMAGE_ENV_TEST_CHILD";
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let mut command = Command::new("/usr/bin/env");
+            command.arg("-0");
+            let output = without_appimage_env(command)
+                .output()
+                .expect("read the child environment");
+            assert!(output.status.success());
+            let path = output
+                .stdout
+                .split(|byte| *byte == 0)
+                .find_map(|entry| entry.strip_prefix(b"PATH="))
+                .expect("child PATH is present");
+            assert_eq!(path, b"/usr/bin:\xff");
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("a_non_utf8_appdir_still_drops_appimage_entries")
+            .arg("--nocapture")
+            .env(CHILD_MARKER, "1")
+            .env(
+                "APPDIR",
+                std::ffi::OsString::from_vec(b"/tmp/.mount_kollab\xff".to_vec()),
+            )
+            .env(
+                "PATH",
+                std::ffi::OsString::from_vec(
+                    b"/tmp/.mount_kollab\xff/usr/bin:/usr/bin:\xff".to_vec(),
+                ),
+            )
+            .output()
+            .expect("run the isolated child test");
+        assert!(
+            output.status.success(),
+            "subprocess failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     // #1123: the runtime died after launch and the window kept a dead page until Kollab was reopened.
     #[test]

@@ -33,7 +33,8 @@ Select **Add Provider** to open the three steps:
 3. **Connect**: provide the connection details. Depending on the choice, this
    can be an API key, sign-in, server address, custom endpoint details, or an
    ACP command and environment variables. Use **Check Connection** where
-   available, then select **Add Provider**.
+   available, then select **Add Provider**. For an API key connection, you can
+   read the key from a named environment variable instead of pasting it.
 
 The **Profiles** table lists saved model choices. Its **Default**, **Voice**,
 and **Utility** columns show each Profile's job assignment. A job cell cycles
@@ -46,6 +47,8 @@ and session titles. If a selected Profile hits a usage limit, rate limit, or
 expired sign-in, Kollab reports the problem and offers that job's fallback; it
 does not switch automatically. If Utility is unset, those short tasks use
 Default.
+An OpenAI-compatible `429` response with `insufficient_quota` is reported as a
+usage limit, so the notice points to adding credit or choosing another Profile.
 
 For a harness Provider, saved ACP command and argument text is private. The
 browser receives only a marker (`••••••••`) when a command is configured, or an

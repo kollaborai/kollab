@@ -294,6 +294,7 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -351,6 +352,7 @@ export type ProfileWrite = {
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  api_key_env?: string;
   /** ACP executable and arguments. */
   command?: string[];
   /** ACP environment values; the engine returns names only. */
@@ -386,7 +388,7 @@ export type Loadout = {
   description?: string;
 };
 export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
-export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name"> & { new_name: string }>;
 export type JobName = "default" | "voice" | "utility";
 export type JobAssignment = { use: string; fallback: string };
 export type Jobs = Record<JobName, JobAssignment>;
@@ -690,6 +692,10 @@ export type SlashCommand = {
   mode?: string;
   /** Daemon panel this command opens (`config`, `llm`, ...), when it has one. */
   panel?: string;
+  /** Where the command works. Older engines send nothing; read that as `both`. */
+  surfaces?: "terminal" | "web" | "both";
+  /** The screen a `web` command opens, as the palette shows it (`Settings › Providers`). */
+  screen?: string;
   enabled?: boolean;
   parameters?: SlashParameter[];
   subcommands?: SlashSubcommand[];
@@ -1971,13 +1977,22 @@ export class EngineApi {
       error?: string;
       latency_ms?: number;
       warning?: string;
+      installable?: string;
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
   }
 
   checkProvider(body: ProfileWrite) {
-    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string }>("/profiles/check", {
+    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string; installable?: string }>("/profiles/check", {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  /** Install one of Kollab's own ACP adapters; the engine picks the package, never this call. */
+  installAcpAdapter(adapter: string) {
+    return this.json<{ success: boolean; message: string; path?: string; error?: string }>("/profiles/acp/install", {
+      method: "POST",
+      body: JSON.stringify({ adapter }),
     });
   }
 

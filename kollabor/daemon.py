@@ -188,12 +188,13 @@ def restart_command(argv: list[str], profile=None) -> list[str]:
             continue
         kept.append(arg)
     kept.extend(("--llm", str(profile.name)))
-    if getattr(profile, "provider", "") == "acp":
-        return [command[0], *kept]  # a harness owns its model and level; --model/--effort would refuse to start
-    if getattr(profile, "model", ""):
-        kept.extend(("--model", str(profile.model)))
-    if getattr(profile, "effort", ""):
-        kept.extend(("--effort", str(profile.effort)))
+    # An ACP harness owns its model and effort, and startup refuses both flags
+    # for an ACP profile, so a restart that passed them would never start (#2650).
+    if str(getattr(profile, "provider", "") or "").lower() != "acp":
+        if getattr(profile, "model", ""):
+            kept.extend(("--model", str(profile.model)))
+        if getattr(profile, "effort", ""):
+            kept.extend(("--effort", str(profile.effort)))
     return [command[0], *kept]
 
 

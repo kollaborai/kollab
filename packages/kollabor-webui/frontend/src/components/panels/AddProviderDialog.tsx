@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
+import { AdapterInstall } from "@/components/panels/AdapterInstall";
 
 type Step = "provider" | "name" | "connect";
 type ProviderKind = "claude-code" | "codex" | "acp" | "anthropic" | "openai" | "openai_responses" | "openrouter" | "gemini" | "azure" | "custom";
@@ -48,6 +49,7 @@ const HARNESS_CHOICES: Array<ProviderChoice | (typeof NOT_BUILT)[number]> = [
   ...CHOICES.filter((item) => item.kind === "harness" && item.id === "acp"),
 ];
 const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const keyVariableFor = (value: string) => `KOLLAB_${value.trim().replace(/[^a-zA-Z0-9]/g, "_").toUpperCase()}_API_KEY`;
 
 function parseArguments(value: string): string[] | null {
   const result: string[] = [];
@@ -114,6 +116,7 @@ export function AddProviderDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [readKeyFromEnv, setReadKeyFromEnv] = useState(false);
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [environmentChanged, setEnvironmentChanged] = useState(false);
@@ -130,6 +133,8 @@ export function AddProviderDialog({
   const [checkedConnection, setCheckedConnection] = useState(false);
   const [commandError, setCommandError] = useState("");
   const [installCommand, setInstallCommand] = useState("");
+  const [installable, setInstallable] = useState("");
+  const [showInstallCommand, setShowInstallCommand] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -159,6 +164,7 @@ export function AddProviderDialog({
     setEnvironmentRemoved([]);
     setEnvironmentRows((profile?.env_keys ?? []).map((key) => ({ name: key, value: "", saved: true })));
     setApiKey("");
+    setReadKeyFromEnv(Boolean(profile?.api_key_env));
     setBaseUrl(profile?.base_url ?? "");
     setModel(profile?.model ?? "");
     setDiscoveredModels([]);
@@ -227,10 +233,11 @@ export function AddProviderDialog({
     setError("");
     return true;
   };
+  const keyVariable = profile?.api_key_env || keyVariableFor(name || "provider");
   const save = async (): Promise<string | null> => {
     if (!validateName()) { setStep("name"); return null; }
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
-    if (choice.kind === "key" && !editing && !apiKey.trim()) { setError("Enter an API key."); return null; }
+    if (choice.kind === "key" && (!editing || profile?.api_key_env) && !readKeyFromEnv && !apiKey.trim()) { setError("Enter an API key."); return null; }
     const executable = command.trim();
     if (choice.kind === "harness" && !executable) { setError("Enter an ACP command."); return null; }
     const parsedArgs = parseArguments(args);
@@ -248,6 +255,7 @@ export function AddProviderDialog({
         ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
+        ...(choice.kind === "key" && readKeyFromEnv ? { api_key_env: keyVariable } : {}),
         ...(choice.kind === "custom" ? { provider: apiFormat === "anthropic" ? "anthropic" : "custom", base_url: baseUrl.trim() } : {}),
       };
       let saved = name.trim();
@@ -258,6 +266,7 @@ export function AddProviderDialog({
           ...(description.trim() !== (profile.description ?? "") ? { description: description.trim() } : {}),
           ...(model.trim() && model.trim() !== profile.model ? { model: model.trim() } : {}),
           ...(apiKey ? { api_key: apiKey } : {}),
+          ...(choice.kind === "key" && (readKeyFromEnv || profile?.api_key_env) ? { api_key_env: readKeyFromEnv ? keyVariable : "" } : {}),
           ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider } : {}),
           ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
           ...(choice.kind === "harness" ? { command: commandParts, ...(environmentChanged ? { env: environmentValues, env_remove: environmentRemoved } : {}) } : {}),
@@ -321,6 +330,7 @@ export function AddProviderDialog({
     } catch (reason) { setError(errorText(reason)); return null; }
     finally { setBusy(false); }
   };
+
   const checkConnection = async () => {
     const executable = command.trim();
     if (choice.kind === "harness" && !executable) {
@@ -337,6 +347,7 @@ export function AddProviderDialog({
       setCheckedConnection(false);
       setCommandError("");
       setInstallCommand("");
+      setInstallable("");
       setBusy(true); setError(""); setStatus("");
       const commandParts = [executable, ...parsedArgs];
       const environmentValues = Object.fromEntries(environmentRows.flatMap(({ name: key, value }) =>
@@ -347,11 +358,13 @@ export function AddProviderDialog({
         ...(profile ? { profile_name: profile.name } : {}),
         provider: choice.kind === "custom" ? (apiFormat === "anthropic" ? "anthropic" : "custom") : choice.provider,
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
+        ...(choice.kind === "key" && readKeyFromEnv ? { api_key_env: keyVariable } : {}),
         ...(choice.kind === "custom" || choice.id === "anthropic" || choice.id === "azure" ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
       };
       const result = await api.checkProvider(checkBody);
       setInstallCommand(result.install_command ?? "");
+      setInstallable(result.installable ?? "");
       const models = result.models ?? [];
       setDiscoveredModels(models);
       setModelCount(choice.kind === "harness" ? null : models.length);
@@ -393,7 +406,8 @@ export function AddProviderDialog({
               <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-base-url">Base URL</Label><Input id="provider-base-url" aria-label="Base URL" className="pointer-coarse:min-h-11" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://..." /></div>
               <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-api-key">API Key (Optional)</Label><Input id="provider-api-key" aria-label="API Key" className="pointer-coarse:min-h-11" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? "Leave blank to keep the saved key" : "Optional"} /></div>
             </> : <>
-              <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-api-key">API Key</Label><Input id="provider-api-key" aria-label="API Key" className="pointer-coarse:min-h-11" type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={editing ? "Leave blank to keep the saved key" : ""} /></div>
+              <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-api-key">API Key</Label><Input id="provider-api-key" aria-label="API Key" className="pointer-coarse:min-h-11" type="password" autoComplete="new-password" disabled={readKeyFromEnv} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={readKeyFromEnv ? "" : editing ? "Leave blank to keep the saved key" : ""} /></div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-highlight dark:[color-scheme:dark]" checked={readKeyFromEnv} onChange={(event) => { const enabled = event.target.checked; setReadKeyFromEnv(enabled); if (enabled) setApiKey(""); }} /><span>Read the key from <code className="font-mono">{keyVariable}</code> instead</span></label>
               {choice.id === "azure" || choice.id === "anthropic" ? <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-base-url">Server Address</Label><Input id="provider-base-url" aria-label="Server Address" className="pointer-coarse:min-h-11" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={choice.id === "anthropic" ? "Default (api.anthropic.com)" : "https://..."} /></div> : null}
             </>}
           </>}
@@ -401,7 +415,9 @@ export function AddProviderDialog({
             {modelCount !== null && !error ? <p role="status" className="flex items-center gap-1 text-sm text-highlight"><TickCircleFilled aria-hidden="true" className="size-4" />Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
             {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-            {installCommand ? <div aria-label="Install Command" className="space-y-2 rounded-lg bg-muted/50 p-3"><h3 className="text-sm font-semibold">Install Command</h3><p className="text-xs text-muted-foreground">Shown when the command is not found on this computer.</p><div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div></div> : null}
+            {installable ? <AdapterInstall api={api} adapter={installable} disabled={busy} onInstalled={checkConnection}>
+              {installCommand ? <div className="space-y-2"><button type="button" aria-expanded={showInstallCommand} className="text-xs text-muted-foreground underline" onClick={() => setShowInstallCommand((shown) => !shown)}>Show Command</button>{showInstallCommand ? <div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div> : null}</div> : null}
+            </AdapterInstall> : installCommand ? <div aria-label="Install Command" className="space-y-2 rounded-lg bg-muted/50 p-3"><h3 className="text-sm font-semibold">Install Command</h3><p className="text-xs text-muted-foreground">Shown when the command is not found on this computer.</p><div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div></div> : null}
             {(choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 ? <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-model">Model</Label><Input ref={modelInputRef} id="provider-model" aria-label="Model" className="pointer-coarse:min-h-11" value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model name" />{checkedConnection ? <p className="text-muted-foreground text-xs">No models found. Enter a model name to continue.</p> : error ? <p className="text-muted-foreground text-xs">Enter a model name to continue.</p> : null}</div> : null}
           </div>
           {discoveredModels.length ? <div className="space-y-2" aria-label="Discovered Models">
@@ -414,7 +430,7 @@ export function AddProviderDialog({
       </div>
       <DialogFooter className="shrink-0 flex-col-reverse items-stretch justify-between gap-2 border-t bg-muted/30 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
-        <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
+        <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && !readKeyFromEnv && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
           {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>
