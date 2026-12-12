@@ -4,7 +4,7 @@ Provides the `/setup` command, which opens a fullscreen wizard that walks a
 new user through picking a provider, entering credentials, choosing a model,
 optionally testing the connection, then saving and activating a profile.
 
-The wizard (``SetupAltView``) does the profile creation/activation itself so
+The wizard (``AddProviderAltView``) does the profile creation/activation itself so
 its success screen reflects real state. This handler orchestrates the push,
 then translates the wizard's result into a chat message. Selecting OpenAI's
 "sign in with ChatGPT" delegates to the existing `/login openai` OAuth flow.
