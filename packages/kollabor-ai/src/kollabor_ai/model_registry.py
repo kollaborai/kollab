@@ -490,12 +490,17 @@ def resolve_default_model(provider: str) -> Optional[str]:
     return str(default) if default else None
 
 
+# Used only when the bundled catalog lacks provider_defaults.openai.default_model,
+# so a Profile is never saved with an empty model (#2675).
+OPENAI_DEFAULT_MODEL_FALLBACK = "gpt-6-luna"
+
+
 def openai_default_model() -> str:
     """The OpenAI and ChatGPT default model, read from provider_defaults.openai.
 
     Every fallback reads this, so the default lives in that one catalog entry.
     """
-    return resolve_default_model("openai") or ""
+    return resolve_default_model("openai") or OPENAI_DEFAULT_MODEL_FALLBACK
 
 
 def registry_provider_for(provider: str) -> str:
