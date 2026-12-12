@@ -16,6 +16,7 @@ import stat
 import struct
 import threading
 import zlib
+from array import array
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -455,11 +456,114 @@ def _validate_manifest(
                     _fail("missing_clip", f"visual.activities.{activity}.clip")
         for slot, spec in raw.get("slots", {}).items():
             if spec["format"] == "mesh3d":
-                if not isinstance(spec.get("anchor"), str) or spec["anchor"] not in model_info["nodes"]:
+                # A non-empty node name, as overlay2d anchors are: the host never anchors on "".
+                anchor = spec.get("anchor")
+                if not isinstance(anchor, str) or not anchor or anchor not in model_info["nodes"]:
                     _fail("invalid_anchor", f"slots.{slot}.anchor")
             if spec["format"] == "skinnedMesh3d" and spec["skin"] not in model_info["usedSkins"]:
                 _fail("invalid_skin", f"slots.{slot}.skin")
     return raw, file_assets, model_info
+
+
+# glTF 2.0 core vertex attributes: accessor types and component types (5121 unsigned byte, 5123 unsigned short,
+# 5126 float), and whether an integer kind must be normalized. Names starting with "_" are the file's own.
+_VERTEX_ATTRIBUTES: dict[str, tuple[set[str], set[int], bool]] = {
+    "POSITION": ({"VEC3"}, {5126}, False),
+    "NORMAL": ({"VEC3"}, {5126}, False),
+    "TANGENT": ({"VEC4"}, {5126}, False),
+    "TEXCOORD": ({"VEC2"}, {5126, 5121, 5123}, True),
+    "COLOR": ({"VEC3", "VEC4"}, {5126, 5121, 5123}, True),
+    "JOINTS": ({"VEC4"}, {5121, 5123}, False),
+    "WEIGHTS": ({"VEC4"}, {5126, 5121, 5123}, True),
+}
+
+
+def _loaded_values(
+    accessor: dict[str, Any],
+    views: list[dict[str, Any]],
+    bin_chunk: bytes,
+    code: str,
+    width: int,
+    sparse_positions: tuple[int, ...],
+) -> array:
+    """An accessor's values as three.js loads them: the view's data (zeros without one), sparse overrides applied.
+
+    code is the struct and array letter of one component (f, B, H or I); width is components per element.
+    """
+    count, size = accessor["count"], struct.calcsize(f"<{code}")
+    values = array(code, [0]) * (count * width)
+    if "bufferView" in accessor:
+        view = views[accessor["bufferView"]]
+        stride = view.get("byteStride", size * width)
+        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        for sample in range(count):
+            element = struct.unpack_from(f"<{width}{code}", bin_chunk, start + sample * stride)
+            values[sample * width : (sample + 1) * width] = array(code, element)
+    if sparse_positions:
+        ref = accessor["sparse"]["values"]
+        start = views[ref["bufferView"]].get("byteOffset", 0) + ref.get("byteOffset", 0)
+        overrides = struct.unpack_from(f"<{len(sparse_positions) * width}{code}", bin_chunk, start)
+        for order, sample in enumerate(sparse_positions):
+            values[sample * width : (sample + 1) * width] = array(code, overrides[order * width : (order + 1) * width])
+    return values
+
+
+def _check_vertex_attributes(
+    attributes: dict[str, Any],
+    targets: list[dict[str, Any]],
+    accessors: list[dict[str, Any]],
+    float_bounds: dict[int, tuple[list[float], list[float]]],
+) -> None:
+    """Each core attribute has its glTF accessor shape and the POSITION vertex count; bone influences are one set."""
+    position = accessors[attributes["POSITION"]]
+    count = position["count"]
+    # three.js sizes a mesh's bounding box and sphere from declared POSITION bounds (its own and its morph
+    # targets'), and culls by them: declared bounds must be the data's, sparse overrides applied, to float
+    # precision. Without them three.js measures the data itself.
+    for index in [attributes["POSITION"], *(target["POSITION"] for target in targets if "POSITION" in target)]:
+        declared_bounds = (accessors[index].get("min"), accessors[index].get("max"))
+        for declared, actual in zip(declared_bounds, float_bounds.get(index, ())):
+            if declared is not None and any(
+                abs(bound - value) > 1e-4 * max(1.0, abs(value)) for bound, value in zip(declared, actual)
+            ):
+                _fail("invalid_accessor", "visual.model")
+    # Morph targets move the same vertices, in the attributes three.js loads: three-float POSITION and NORMAL
+    # offsets (POSITION with bounds) and COLOR_0 offsets as floats or normalized byte or short integers. glTF also
+    # allows TANGENT, TEXCOORD_n and other COLOR_n targets, but three.js leaves them out, so they are refused.
+    target_types = {"POSITION": {"VEC3"}, "NORMAL": {"VEC3"}, "COLOR_0": {"VEC3", "VEC4"}}
+    for target in targets:
+        for name, index in target.items():
+            accessor = accessors[index]
+            component = accessor["componentType"]
+            if (
+                accessor["type"] not in target_types.get(name, ())
+                or accessor["count"] != count
+                or not (
+                    component == 5126
+                    or (name == "COLOR_0" and component in {5120, 5121, 5122, 5123} and accessor.get("normalized"))
+                )
+                or (name == "POSITION" and not {"min", "max"} <= set(accessor))
+            ):
+                _fail("invalid_mesh", "visual.model")
+    for name, index in attributes.items():
+        accessor = accessors[index]
+        if accessor["count"] != count:
+            _fail("invalid_mesh", "visual.model")
+        semantic = name.rsplit("_", 1)[0] if name[-1:].isdigit() else name
+        rule = _VERTEX_ATTRIBUTES.get(semantic)
+        if rule is None:
+            continue
+        types, components, normalized = rule
+        if accessor["type"] not in types or accessor["componentType"] not in components:
+            _fail("invalid_mesh", "visual.model")
+        # Integer kinds of TEXCOORD, COLOR and WEIGHTS are normalized; joint indices and floats never are.
+        if accessor.get("normalized", False) is not (normalized and accessor["componentType"] != 5126):
+            _fail("invalid_mesh", "visual.model")
+        # The web host draws four bone influences per vertex, from set 0 only; JOINTS_0 pairs with WEIGHTS_0.
+        if semantic in {"JOINTS", "WEIGHTS"} and (
+            name != f"{semantic}_0" or not {"JOINTS_0", "WEIGHTS_0"} <= set(attributes)
+        ):
+            _fail("invalid_mesh", "visual.model")
 
 
 def validate_glb(data: bytes) -> dict[str, Any]:
@@ -572,6 +676,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
     total_accessor_values = 0
     scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
+    float_bounds: dict[int, tuple[list[float], list[float]]] = {}  # float accessor -> per-component min, max
+    uint_highest: dict[int, int] = {}  # unsigned SCALAR or VEC4 accessor -> its largest loaded value
     for accessor_index, accessor in enumerate(accessors):
         if not isinstance(accessor, dict) or set(accessor) - {
             "bufferView",
@@ -595,6 +701,9 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             or count < 1
             or count > 1_000_000
             or data_type not in type_width
+            # glTF: normalized is a boolean, and true only for byte and short integers.
+            or type(accessor.get("normalized", False)) is not bool
+            or (accessor.get("normalized") is True and component_type not in {5120, 5121, 5122, 5123})
         ):
             _fail("invalid_accessor", "visual.model")
         total_accessor_values += count * type_width[data_type]
@@ -611,12 +720,12 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             if (
                 type(offset_in_view) is not int
                 or offset_in_view < 0
+                or (views[view_index].get("byteOffset", 0) + offset_in_view) % component_bytes[component_type]
                 or offset_in_view + (count - 1) * stride + component_bytes[component_type] * type_width[data_type]
                 > views[view_index]["byteLength"]
             ):
                 _fail("invalid_accessor", "visual.model")
-        elif "sparse" not in accessor:
-            _fail("invalid_accessor", "visual.model")
+        sparse_positions: tuple[int, ...] = ()  # the elements a sparse accessor overrides, in rising order
         if "sparse" in accessor:
             sparse = accessor["sparse"]
             if (
@@ -649,8 +758,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             indices = sparse["indices"]
             start = views[indices["bufferView"]].get("byteOffset", 0) + indices.get("byteOffset", 0)
             fmt = "<" + {1: "B", 2: "H", 4: "I"}[sizes["indices"]] * sparse["count"]
-            positions = struct.unpack_from(fmt, bin_chunk, start)
-            if any(b <= a for a, b in zip(positions, positions[1:])) or positions[-1] >= count:
+            sparse_positions = struct.unpack_from(fmt, bin_chunk, start)
+            if any(b <= a for a, b in zip(sparse_positions, sparse_positions[1:])) or sparse_positions[-1] >= count:
                 _fail("invalid_accessor", "visual.model")  # strictly increasing, inside the accessor
         if "min" in accessor or "max" in accessor:
             for bound in (accessor.get("min", []), accessor.get("max", [])):
@@ -658,19 +767,20 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                     _fail("invalid_accessor", "visual.model")
                 for number in bound:
                     _finite(number, "visual.model.accessors", -1e30, 1e30)
-        if component_type == 5126 and "bufferView" in accessor:
-            view = views[accessor["bufferView"]]
-            stride = view.get("byteStride", 4 * type_width[data_type])
-            start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-            low, high = math.inf, -math.inf
-            for sample in range(count):
-                for component in range(type_width[data_type]):
-                    value = struct.unpack_from("<f", bin_chunk, start + sample * stride + component * 4)[0]
-                    if not math.isfinite(value):
-                        _fail("invalid_binary_number", "visual.model")
-                    low, high = min(low, value), max(high, value)
+        if component_type == 5126:
+            width = type_width[data_type]
+            values = _loaded_values(accessor, views, bin_chunk, "f", width, sparse_positions)
+            if not all(map(math.isfinite, values)):
+                _fail("invalid_binary_number", "visual.model")
+            lows = [min(values[component::width]) for component in range(width)]
+            highs = [max(values[component::width]) for component in range(width)]
+            float_bounds[accessor_index] = (lows, highs)
             if data_type == "SCALAR" and "sparse" not in accessor:
-                scalar_ranges[accessor_index] = (low, high)
+                scalar_ranges[accessor_index] = (lows[0], highs[0])
+        if data_type in {"SCALAR", "VEC4"} and component_type in {5121, 5123, 5125}:
+            code = {5121: "B", 5123: "H", 5125: "I"}[component_type]
+            values = _loaded_values(accessor, views, bin_chunk, code, type_width[data_type], sparse_positions)
+            uint_highest[accessor_index] = max(values)
     for image in gltf.get("images", []):
         if (
             "uri" in image
@@ -717,6 +827,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     if not isinstance(meshes, list) or len(meshes) > 128:
         _fail("invalid_mesh", "visual.model")
     mesh_triangles: list[int] = []
+    mesh_targets: list[int] = []  # morph targets of each mesh, for its weights and weight keyframes
     for mesh in meshes:
         if not isinstance(mesh, dict) or not isinstance(mesh.get("primitives"), list):
             _fail("invalid_mesh", "visual.model")
@@ -742,18 +853,38 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             position = attributes["POSITION"]
             if type(position) is not int or not 0 <= position < len(accessors):
                 _fail("invalid_mesh", "visual.model")
+            _check_vertex_attributes(attributes, targets, accessors, float_bounds)
             vertex_count = accessors[position]["count"]
             element_count = vertex_count
             if "indices" in primitive:
                 index = primitive["indices"]
                 if type(index) is not int or not 0 <= index < len(accessors):
                     _fail("invalid_mesh", "visual.model")
-                element_count = accessors[index]["count"]
+                # glTF: unsigned SCALAR integers (sparse overrides applied) naming this primitive's vertices,
+                # never the type's largest value (kept for primitive restart).
+                indices = accessors[index]
+                if (
+                    indices["type"] != "SCALAR"
+                    or indices.get("normalized", False)
+                    or index not in uint_highest
+                    or uint_highest[index] >= min(vertex_count, 256 ** component_bytes[indices["componentType"]] - 1)
+                ):
+                    _fail("invalid_mesh", "visual.model")
+                element_count = indices["count"]
             mode = primitive.get("mode", 4)
             if mode not in {4, 5, 6}:
                 _fail("invalid_primitive_mode", "visual.model")
+            if mode == 4 and element_count % 3:
+                _fail("invalid_mesh", "visual.model")  # a triangle list holds whole triangles
             triangles = max(0, element_count - (2 if mode in {5, 6} else 0))
             mesh_triangles[-1] += triangles // (1 if mode in {5, 6} else 3)
+        target_counts = {len(primitive.get("targets", [])) for primitive in mesh["primitives"]}
+        mesh_targets.append(max(target_counts, default=0))
+        weights = mesh.get("weights", [0] * mesh_targets[-1])
+        if len(target_counts) > 1 or not isinstance(weights, list) or len(weights) != mesh_targets[-1]:
+            _fail("invalid_mesh", "visual.model")
+        for weight in weights:
+            _finite(weight, "visual.model.meshes.weights", -1e30, 1e30)
     skins = gltf.get("skins", [])
     if not isinstance(skins, list) or len(skins) > 16:
         _fail("invalid_skin", "visual.model")
@@ -779,7 +910,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             or not 0 <= skin["inverseBindMatrices"] < len(accessors)
             or accessors[skin["inverseBindMatrices"]]["type"] != "MAT4"
             or accessors[skin["inverseBindMatrices"]]["componentType"] != 5126
-            or accessors[skin["inverseBindMatrices"]]["count"] != len(joints)
+            or accessors[skin["inverseBindMatrices"]]["count"] < len(joints)  # glTF: at least one per joint
             or "bufferView" not in accessors[skin["inverseBindMatrices"]]
         ):
             _fail("invalid_skin", "visual.model")
@@ -837,6 +968,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         channels = animation.get("channels")
         if not isinstance(samplers_for_clip, list) or not isinstance(channels, list):
             _fail("invalid_animation", "visual.model")
+        driven: set[tuple[int, str]] = set()  # (node, path): glTF lets one channel drive each node property
         for channel in channels:
             if not isinstance(channel, dict) or set(channel) - {"sampler", "target", "extensions", "extras"}:
                 _fail("invalid_animation", "visual.model")
@@ -865,6 +997,30 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 or accessors[input_index]["type"] != "SCALAR"
             ):
                 _fail("invalid_animation", "visual.model")
+            # Times and values both cost, and the budget comes first: many times with one value still count.
+            animation_samples += max(accessors[input_index]["count"], accessors[output_index]["count"])
+            if animation_samples > 20_000:
+                _fail("too_many_animation_samples", "visual.model")
+            path, output = target["path"], accessors[output_index]
+            if (target["node"], path) in driven:
+                _fail("invalid_animation", "visual.model")
+            driven.add((target["node"], path))
+            interpolation = sampler.get("interpolation", "LINEAR")
+            node_mesh = nodes[target["node"]].get("mesh") if isinstance(nodes[target["node"]], dict) else None
+            values_per_key = (3 if interpolation == "CUBICSPLINE" else 1) * (
+                (mesh_targets[node_mesh] if type(node_mesh) is int and 0 <= node_mesh < len(mesh_targets) else 0)
+                if path == "weights"
+                else 1
+            )
+            # Translation and scale values are floats; rotation and weights may also be normalized integers.
+            float_only = path in {"translation", "scale"} or not output.get("normalized")
+            if (
+                interpolation not in {"LINEAR", "STEP", "CUBICSPLINE"}
+                or output["type"] != {"translation": "VEC3", "rotation": "VEC4", "scale": "VEC3"}.get(path, "SCALAR")
+                or (output["componentType"] != 5126 and float_only)
+                or output["count"] != accessors[input_index]["count"] * values_per_key
+            ):
+                _fail("invalid_animation", "visual.model")
             time_accessor = accessors[input_index]
             if not isinstance(time_accessor.get("min"), list) or not isinstance(time_accessor.get("max"), list):
                 _fail("invalid_animation", "visual.model")
@@ -873,10 +1029,6 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             first, last = scalar_ranges[input_index]
             if min(first, time_accessor["min"][0]) < 0 or max(last, time_accessor["max"][0]) > 20:
                 _fail("animation_too_long", "visual.model")
-            # Times and values both cost: a sampler with many times and one value still counts every time.
-            animation_samples += max(accessors[input_index]["count"], accessors[output_index]["count"])
-    if animation_samples > 20_000:
-        _fail("too_many_animation_samples", "visual.model")
     names: set[str] = set()
     skinned_nodes = 0
     parented: set[int] = set()
@@ -907,6 +1059,15 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 or not 0 <= node["skin"] < len(skins)
             ):
                 _fail("invalid_node", "visual.model")
+            # Every primitive bends with the skin: it has bone influences, and its joint indices name the skin's joints.
+            for primitive in meshes[node["mesh"]]["primitives"]:
+                joints = primitive["attributes"].get("JOINTS_0")
+                if (
+                    joints not in uint_highest
+                    or accessors[joints]["type"] != "VEC4"
+                    or uint_highest[joints] >= len(skins[node["skin"]]["joints"])
+                ):
+                    _fail("invalid_mesh", "visual.model")
             skinned_nodes += 1
         if "matrix" in node and any(key in node for key in ("translation", "rotation", "scale")):
             _fail("invalid_node", "visual.model")
@@ -923,6 +1084,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 _fail("invalid_node", "visual.model")
             for value in values:
                 _finite(value, f"visual.model.nodes.{key}", -1e30, 1e30)
+            if key == "rotation" and abs(sum(value * value for value in values) - 1) > 1e-3:
+                _fail("invalid_node", "visual.model")
         name = node.get("name")
         if name is not None:
             if not isinstance(name, str) or name in names:
