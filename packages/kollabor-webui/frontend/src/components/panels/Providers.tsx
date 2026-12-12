@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight2Filled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi, JobName, Jobs, Loadout, LoadoutUpdate, LoadoutWrite, ModelChoice, Profile } from "@/api";
-import { ProviderMark } from "@/components/icons/ProviderMark";
+import { ProviderMark, profileMarkKey } from "@/components/icons/ProviderMark";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AddProviderDialog, DEFAULTS } from "./AddProviderDialog";
-import { isDefaultAnthropicBaseUrl } from "./provider-url";
+import { isCustom, isHarness } from "./provider-url";
 import { AdapterInstall } from "@/components/panels/AdapterInstall";
 
 type JobState = "Use" | "Fallback" | "off";
@@ -44,12 +44,6 @@ const messageOf = (reason: unknown) => {
     if (messages.length) return messages.join(" ");
   }
   return reason.message;
-};
-const isHarness = (profile: Profile) => profile.provider?.toLowerCase() === "acp";
-const isCustom = (profile: Profile) => {
-  const provider = profile.provider?.toLowerCase() ?? "";
-  return provider.includes("compatible") || provider === "custom" || profile.base_url?.includes("localhost") === true ||
-    (provider === "anthropic" && !!profile.base_url && !isDefaultAnthropicBaseUrl(profile.base_url));
 };
 const providerLabel = (profile: Profile) => {
   if (isHarness(profile)) return "Harness";
@@ -283,7 +277,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const providerRows = (items: Profile[]) => items.map((profile) => {
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
-    const markKey = isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
+    const markKey = profileMarkKey(profile);
     const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
     const signIn = SIGN_IN_LABEL[profile.sign_in_status ?? ""] ?? "";
     return (
