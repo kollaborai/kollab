@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from kollabor_ai.model_registry import declares_vision
+from kollabor_ai.model_registry import declares_vision, openai_default_model
 from kollabor_config.atomic_write import write_text_atomic
 from kollabor_config.config_utils import (
     get_existing_global_config_path,
@@ -1333,7 +1333,7 @@ class ProfileManager:
             "env_var": "OPENAI_API_KEY",
             "model_env": "OPENAI_MODEL",
             "provider": "openai",
-            "model": "gpt-5.6-luna",
+            "model": openai_default_model(),
             "profile_name": "openai-auto",
             "description": "Auto-detected from OPENAI_API_KEY",
         },
@@ -1956,7 +1956,7 @@ class ProfileManager:
                     provider="openai_responses",
                     # Must be a slug the codex backend actually serves (see
                     # query_codex_model_details); bare "gpt-5.6" is not one.
-                    model="gpt-5.6-luna",
+                    model=openai_default_model(),
                     api_key=tokens.access_token,
                     base_url=CODEX_API_BASE_URL,
                     extra_headers=extra_headers,
