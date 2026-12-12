@@ -719,24 +719,28 @@
       "limitation": "Persistence and error workflows still need isolated browser fixtures."
     },
     {
-      "name": "Mascot host rendering",
+      "name": "Installed character avatars",
       "controls": [
-        "mascot canvas rendering",
-        "character and fitted part rendering",
-        "rendering at device pixel density"
+        "character avatar canvas",
+        "character still",
+        "character poster fallback"
       ],
       "states": [
-        "reference characters render visible pixels",
-        "matching skinned parts render and mismatched parts are rejected",
-        "canvas dimensions match device pixel density"
+        "moving clip per activity",
+        "still that wears its parts",
+        "part added after the character drew",
+        "2D frame character",
+        "poster when the model cannot draw",
+        "drawn at the screen's pixel density"
       ],
-      "status": "automated",
+      "status": "partial",
       "suites": [
         "mascot-host"
       ],
       "coverage": [
-        "tests/acceptance/mascot-host-2630.browser.mjs"
-      ]
+        "tests/acceptance/mascot-host-2630.browser.mjs drives the renderer host with the example characters in a real browser."
+      ],
+      "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     },
     {
       "name": "Voice and PhoneLink",
