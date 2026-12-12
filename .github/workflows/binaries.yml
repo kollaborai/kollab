@@ -228,7 +228,7 @@ jobs:
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform ${{ matrix.platform }} --source dist/bin/kollab-${{ matrix.binary_platform }}
 
       - name: Run agent shell commands through the staged macOS runtime
-        run: python scripts/desktop_agent_shell_smoke.py "$KOLLAB_APP_RUNTIME/kollab"
+        run: python scripts/desktop_agent_shell_smoke.py "$KOLLAB_APP_RUNTIME/runtime/bin/python3.14"
 
       - name: Build unsigned desktop app
         if: env.APPLE_SIGNING_MODE == 'unsigned'
