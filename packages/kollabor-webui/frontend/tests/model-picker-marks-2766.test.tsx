@@ -88,4 +88,11 @@ describe("model picker marks (#2766)", () => {
     expect(railMark("codex-cli")?.getAttribute("src")).toBe(marks.codex);
     expect(chipMark()?.getAttribute("src")).toBe(marks.codex);
   });
+
+  it("draws no mark for a Profile whose adapter the engine does not know, whatever its name", async () => {
+    const custom: Profile[] = [{ name: "codex-cli", provider: "acp", acp_adapter: "ACP adapter configured" }];
+    await open({ profile: "codex-cli", model: "gpt-6.1-terra", effort: "" }, custom, [row("codex-cli", "gpt-6.1-terra")]);
+    expect(railMark("codex-cli")).toBeNull();
+    expect(chipMark()).toBeNull();
+  });
 });
