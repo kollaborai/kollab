@@ -85,3 +85,34 @@ def test_normalized_floats_are_refused():
 
     with pytest.raises(mascot_catalog.MascotValidationError):
         mascot_catalog.validate_glb(_edited(normalized_positions))
+
+
+def _skinned_node(document: dict) -> dict:
+    return next(node for node in document["nodes"] if "skin" in node)
+
+
+def test_a_skinned_node_whose_mesh_has_no_bone_influences_is_refused():
+    def unweighted(document):
+        for primitive in document["meshes"][_skinned_node(document)["mesh"]]["primitives"]:
+            primitive["attributes"].pop("JOINTS_0", None)
+            primitive["attributes"].pop("WEIGHTS_0", None)
+
+    _refused(unweighted)
+
+
+def test_a_second_set_of_bone_influences_is_refused():
+    # The web host draws four bone influences per vertex, from JOINTS_0 and WEIGHTS_0 only.
+    def eight_influences(document):
+        attributes = _skinned_primitive(document)["attributes"]
+        attributes["JOINTS_1"], attributes["WEIGHTS_1"] = attributes["JOINTS_0"], attributes["WEIGHTS_0"]
+
+    _refused(eight_influences)
+
+
+def test_joint_indices_past_the_end_of_the_skin_are_refused():
+    def one_joint_skin(document):
+        skin = document["skins"][_skinned_node(document)["skin"]]
+        skin["joints"] = skin["joints"][:1]
+        skin.pop("inverseBindMatrices", None)
+
+    _refused(one_joint_skin)
