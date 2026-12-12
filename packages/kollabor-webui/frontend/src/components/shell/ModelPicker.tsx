@@ -33,6 +33,8 @@ const markKeyOf = (profiles: readonly Profile[], profile: string, provider: stri
   const saved = profiles.find((item) => item.name === profile);
   const key = saved ? profileMarkKey(saved) : undefined;
   if (hasMark(key)) return key;
+  // An adapter the engine reports is the answer, as in the Providers list; only a Profile without one is guessed by name.
+  if (saved?.acp_adapter) return null;
   return provider === "acp" ? cliHarness({ provider, profile, harness: undefined })?.brand ?? null : null;
 };
 
