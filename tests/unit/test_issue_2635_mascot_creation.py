@@ -303,3 +303,41 @@ def test_install_rolls_back_when_real_catalog_exceeds_asset_budget(tmp_path, mon
         install_mascot_package(read_mascot_package(tmp_path / "zzz"), library)
     assert {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()} == before
     assert {p.relative_to(library) for p in library.rglob("*") if p.is_dir()} == before_dirs
+
+
+# Clean-room review round 4, on 8e1643e51.
+def test_install_rolls_back_when_it_pushes_an_existing_mascot_out(tmp_path, monkeypatch):
+    from kollabor_engine.mascots import catalog
+
+    library = tmp_path / "library"
+    for name in ("zzz", "aaa"):
+        new_mascot_folder("puddle", tmp_path / name, EXAMPLES)
+    install_mascot_package(read_mascot_package(tmp_path / "zzz"), library)
+    before = {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()}
+    monkeypatch.setattr(catalog, "MAX_CATALOG_ASSET_BYTES", (tmp_path / "zzz" / "poster.png").stat().st_size)
+    with pytest.raises(ValueError, match="catalog_asset_budget"):
+        install_mascot_package(read_mascot_package(tmp_path / "aaa"), library)
+    assert {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()} == before
+
+
+def test_a_failed_staging_folder_leaves_no_new_library(tmp_path, monkeypatch):
+    import tempfile
+
+    new_mascot_folder("puddle", tmp_path / "blob", EXAMPLES)
+    library = tmp_path / "library"
+
+    def refuse(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", refuse)
+    with pytest.raises(OSError):
+        install_mascot_package(read_mascot_package(tmp_path / "blob"), library)
+    assert not library.exists()
+
+
+def test_docs_explain_anchor_holding_and_schema_refusals():
+    skill = (REPO / "bundles/skills/mascot-creation/SKILL.md").read_text()
+    guide = (REPO / "docs/guides/make-your-own-mascot.md").read_text()
+    assert "keeps the last anchor set earlier in its activity" in skill
+    assert "at schema" in skill
+    assert "`schema`" in guide
