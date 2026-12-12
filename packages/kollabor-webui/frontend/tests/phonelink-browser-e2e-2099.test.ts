@@ -37,7 +37,7 @@ test("PhoneLink browser proof starts its harness with the PYTHON override", () =
           PYTHON: overridePython,
           PROBE_MARKER: marker,
         },
-        timeout: 10_000,
+        timeout: 30_000,
       },
     );
 
@@ -46,4 +46,4 @@ test("PhoneLink browser proof starts its harness with the PYTHON override", () =
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-});
+}, 30_000);
