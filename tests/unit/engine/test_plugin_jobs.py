@@ -1,6 +1,7 @@
 """Local management jobs stage exact Git versions before confirmation."""
 
 import json
+import os
 import subprocess
 import time
 
@@ -60,8 +61,11 @@ def client(managed_repo, monkeypatch):
         yield client
 
 
-def _ready(client, job_id):
-    for _ in range(500):
+def _ready(client, job_id, timeout=30.0):
+    # A deadline, not a poll count: how fast 500 polls run depends on the host,
+    # and the staging-timeout test needs longer than its 10 s stage timeout.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         response = client.get(f"/plugins/jobs/{job_id}")
         assert response.status_code == 200, response.text
         state = response.json()
@@ -716,11 +720,13 @@ def test_staging_timeout_stops_git_and_cleans_own_files(client, tmp_path, monkey
     fake_bin = tmp_path / "slow-bin"
     fake_bin.mkdir()
     marker = tmp_path / "slow-git-started"
+    blocker = tmp_path / "slow-git-blocker"
+    os.mkfifo(blocker)
     fake_git = fake_bin / "git"
-    fake_git.write_text(f"#!/bin/sh\necho $$ > '{marker}'\nsleep 4\nexit 1\n")
+    fake_git.write_text(f"#!/bin/sh\necho $$ > '{marker}'\nexec cat '{blocker}' >/dev/null\n")
     fake_git.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
-    monkeypatch.setattr(plugin_jobs, "_STAGE_TIMEOUT", 1.5)
+    monkeypatch.setattr(plugin_jobs, "_STAGE_TIMEOUT", 10)
     job_id = client.post("/plugins/install", json={"source": "https://example.invalid/repo"}).json()["job_id"]
     base = client.app.state.plugin_jobs.jobs[job_id]["base"]
     state = _ready(client, job_id)
