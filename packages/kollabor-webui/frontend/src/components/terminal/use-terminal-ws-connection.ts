@@ -596,6 +596,7 @@ export function useTerminalWsConnection({
     // TerminalViewer subscribes to output separately; keep this listener attached so state remains live.
     return () => {
       entry?.listeners.delete(listener);
+      if (entry?.listeners.size === 0) entry.client.setPollingEnabled(false);
       entryRef.current = null;
     };
   }, [enabled, engineSessionId, key, outputListenersRef]);
