@@ -101,7 +101,7 @@ describe("model picker (#2669)", () => {
   });
 
   it("shows the harness brand mark on the trigger chip, the same one the rows use", async () => {
-    await open({ profile: "Claude Code", model: "haiku", effort: "low" });
+    await open({ profile: "claude-code", model: "haiku", effort: "low" });
     const chipMark = host.querySelector<HTMLImageElement>('button[aria-label="Model"] img');
     const rowMark = options()[0]!.querySelector<HTMLImageElement>("img");
     expect(chipMark).toBeTruthy();
