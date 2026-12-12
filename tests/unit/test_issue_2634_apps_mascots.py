@@ -415,3 +415,17 @@ def test_a_changed_file_left_behind_is_the_users_own_and_stays(env):
     assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
     assert not result["ok"]
     assert model.read_bytes() == b"mine"
+
+
+def test_a_package_installed_outside_apps_is_not_removed_from_apps(env):
+    """Review round 19: the same files put in with kollab --mascot install are the person's; Apps offers no Remove."""
+    service, library = env["service"], env["library"]
+    install_mascot_package(read_mascot_package(env["examples"] / "puddle"), library)  # what --mascot install runs
+
+    row = _row(service, "mascot:puddle")
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+    with pytest.raises(ValueError, match="can't be removed from Apps"):
+        asyncio.run(service.remove("mascot:puddle"))
+    assert [item["id"] for item in build_catalog(library).items if item.get("source") == "local"] == ["local.puddle"]
