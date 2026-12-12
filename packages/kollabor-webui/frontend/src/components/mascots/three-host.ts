@@ -368,8 +368,12 @@ export async function mountThreeMascot(
       camera.aspect = aspect;
       const fit = Math.max(frame.size[1], frame.size[0] / aspect, frame.size[2]);
       const distance = fit * 0.5 / Math.tan((fov * Math.PI) / 360) / 0.8;
-      camera.position.copy(center).add(new Vector3(0, 0, Math.max(distance, 1)));
+      const z = Math.max(distance, 1);
+      camera.position.copy(center).add(new Vector3(0, 0, z));
       camera.lookAt(center);
+      // The clip range follows the frame, so any frame size the catalog accepts stays in view.
+      camera.near = z / 100;
+      camera.far = z + Math.max(...frame.size) * 2;
       camera.updateProjectionMatrix();
       if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         canvas.width = pixelWidth;
