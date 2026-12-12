@@ -51,10 +51,18 @@ def recall(identity: str, workspace: Optional[str]) -> Optional[dict[str, str]]:
     """The agent's last pick, or None when it never had one. Raises StoreUnreadable when the store is damaged."""
     if not identity:
         return None
-    pick = _read(store_path()).get(_key(identity, workspace))
-    if not isinstance(pick, dict) or not pick.get("profile"):
+    path = store_path()
+    records = _read(path)
+    key = _key(identity, workspace)
+    if key not in records:
         return None
-    return {k: str(pick.get(k) or "") for k in ("profile", "model", "effort")}
+    pick = records[key]
+    fields = ("profile", "model", "effort")
+    if not isinstance(pick, dict) or any(not isinstance(pick.get(field), str) for field in fields):
+        raise StoreUnreadable(f"{path} contains a malformed model-pick record")
+    if not pick["profile"].strip():
+        raise StoreUnreadable(f"{path} contains a malformed model-pick record")
+    return {field: pick[field] for field in fields}
 
 
 def remember(identity: str, workspace: Optional[str], profile: str, model: str, effort: str) -> Optional[str]:
