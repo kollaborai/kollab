@@ -141,7 +141,7 @@ describe("issue 1674 mascot catalog and selection", () => {
     let finish!: (value: unknown) => void;
     const firstApi = mockApi(() => new Promise((resolve) => { finish = resolve; }));
     const one = getMascotCatalog(firstApi);
-    const sameFlight = getMascotCatalog(firstApi, true);
+    const sameFlight = getMascotCatalog(firstApi);
     expect(firstApi.getMascotCatalog).toHaveBeenCalledTimes(1);
     finish(payload());
     const [first, coalesced] = await Promise.all([one, sameFlight]);

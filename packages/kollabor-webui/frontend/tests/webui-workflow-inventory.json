@@ -1098,7 +1098,7 @@
       "src/components/agents/TeamLaunchSheet.tsx:413:9:Button",
       "src/components/agents/TeamLaunchSheet.tsx:419:24:MetaballLoader",
       "src/components/agents/TeamLaunchSheet.tsx:419:74:FlashFilled",
-      "src/components/agents/mascot-catalog.tsx:411:10:MascotCatalogContext.Provider",
+      "src/components/agents/mascot-catalog.tsx:429:10:MascotCatalogContext.Provider",
       "src/components/apps/AppRow.tsx:43:9:Button",
       "src/components/apps/AppRow.tsx:44:11:MetaballLoader",
       "src/components/apps/AppRow.tsx:51:9:Button",
