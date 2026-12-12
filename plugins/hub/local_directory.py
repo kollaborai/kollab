@@ -223,10 +223,10 @@ class LocalAgentDirectory:
         # <home>/.kollab/hub-sockets on Windows (#439) — a "/tmp" default there
         # resolves to C:\tmp\kollabor-hub, no socket is ever relative to it, and
         # _socket_valid rejects every presence record ("local agent is no
-        # longer online"). Same constant the writer side uses.
-        from .presence import SOCKET_DIR_ROOT
+        # longer online"). Use the writer's active root resolver.
+        from .presence import socket_dir_root
 
-        self.socket_dir = Path(socket_dir or SOCKET_DIR_ROOT).absolute()
+        self.socket_dir = Path(socket_dir or socket_dir_root()).absolute()
         self.max_entries = max_entries
         self.max_projects = max_projects
         self.stale_after = stale_after
