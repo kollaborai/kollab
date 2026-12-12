@@ -296,6 +296,9 @@ class SubcommandInfo:
     name: str
     args: str  # e.g., "<name> <command>" or "[name]"
     description: str
+    # Opens a fullscreen terminal view with no web screen: the web palette
+    # leaves it out (#2671).
+    terminal_only: bool = False
 
 
 @dataclass
@@ -336,6 +339,8 @@ class CommandDefinition:
     # CLI-specific fields
     cli_hidden: bool = True  # Opt-in: False=allow CLI, True=CLI-hidden (default)
     requires_interactive: bool = False  # If True, needs user input/prompts
+    # Opens a terminal view with no web screen: the web palette leaves it out (#2671).
+    terminal_only: bool = False
 
 
 @dataclass
