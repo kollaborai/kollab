@@ -803,6 +803,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         bind_matrices: dict[str, tuple[float, ...]] = {}
         if "inverseBindMatrices" in skin:
             accessor = accessors[skin["inverseBindMatrices"]]
+            if "sparse" in accessor or "bufferView" not in accessor:  # bind poses are compared from dense data
+                _fail("invalid_skin", "visual.model")
             view = views[accessor["bufferView"]]
             byte_start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
             stride = view.get("byteStride", 64)
