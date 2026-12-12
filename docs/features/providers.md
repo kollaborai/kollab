@@ -47,6 +47,8 @@ and session titles. If a selected Profile hits a usage limit, rate limit, or
 expired sign-in, Kollab reports the problem and offers that job's fallback; it
 does not switch automatically. If Utility is unset, those short tasks use
 Default.
+An OpenAI-compatible `429` response with `insufficient_quota` is reported as a
+usage limit, so the notice points to adding credit or choosing another Profile.
 
 For a harness Provider, saved ACP command and argument text is private. The
 browser receives only a marker (`••••••••`) when a command is configured, or an
