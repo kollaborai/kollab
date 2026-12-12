@@ -360,6 +360,10 @@ class AppearanceTooLarge(AppearanceInvalid):
     """The submitted appearance exceeds a document or selection bound."""
 
 
+class AppearanceUnreadable(AppearanceInvalid):
+    """The stored file exists but cannot be read, so a save would overwrite looks; str() is the file, ~ for home."""
+
+
 def appearance_revision(doc: Any) -> str:
     clean = normalize(doc)
     editable = {"season": clean["season"], "gems": clean["gems"]}
@@ -418,7 +422,12 @@ def save_appearance(
     with locked_file(_appearance_lock_path(), "a+", private=True):
         current = _read()
         if current is None:
-            raise AppearanceInvalid("stored appearance is unreadable")
+            path = appearance_path()
+            try:
+                shown = f"~/{path.relative_to(Path.home()).as_posix()}"
+            except ValueError:
+                shown = str(path)
+            raise AppearanceUnreadable(shown)
         if appearance_revision(current) != expected_revision:
             raise AppearanceConflict("appearance_conflict")
         if validate is not None:
