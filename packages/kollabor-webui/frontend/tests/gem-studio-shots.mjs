@@ -287,12 +287,19 @@ const openAppearance = async (page, label) => {
     try {
       await page.keyboard.press("Escape");
       await page.waitForTimeout(500);
-      if (!(await ensureSidebar(page))) throw new Error("sidebar did not open");
-      const settingsButton = page
-        .locator('[data-sidebar="footer-actions"]')
-        .getByRole("button", { name: "Settings", exact: true });
-      await settingsButton.focus();
-      await page.keyboard.press("Enter");
+      if (await page.evaluate(() => window.matchMedia("(max-width: 767px)").matches)) {
+        await page.getByRole("button", { name: "Session Controls", exact: true }).click({ noWaitAfter: true });
+        const controls = page.locator("[data-session-controls-sheet]");
+        await controls.waitFor({ state: "visible", timeout: 6000 });
+        await controls.getByRole("button", { name: "Settings", exact: true }).click({ noWaitAfter: true });
+      } else {
+        if (!(await ensureSidebar(page))) throw new Error("sidebar did not open");
+        const settingsButton = page
+          .locator('[data-sidebar="footer-actions"]')
+          .getByRole("button", { name: "Settings", exact: true });
+        await settingsButton.focus();
+        await page.keyboard.press("Enter");
+      }
       const scope = page.getByRole("group", { name: "Settings scope" });
       const agentSettings = scope.getByRole("button", { name: "Agent Settings", exact: true });
       await agentSettings.focus();
