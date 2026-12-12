@@ -152,10 +152,12 @@ find_binary() {
 
 find_package_managers() {
     local dists editable
-    if has uv && uv tool list 2>/dev/null | grep -q '^kollab '; then
+    # grep without -q reads the whole listing: -q quits at the first match, the
+    # lister dies of SIGPIPE, and pipefail turns that into "not installed".
+    if has uv && uv tool list 2>/dev/null | grep '^kollab ' >/dev/null; then
         add "uv tool install of kollab" uv tool uninstall kollab
     fi
-    if has pipx && pipx list --short 2>/dev/null | grep -q '^kollab '; then
+    if has pipx && pipx list --short 2>/dev/null | grep '^kollab ' >/dev/null; then
         add "pipx install of kollab" pipx uninstall kollab
     fi
     if has brew && brew list --formula kollab >/dev/null 2>&1; then
@@ -210,7 +212,8 @@ find_data() {
         [[ -e "$dir" ]] && found+=("$dir")
     done
     if [[ "$OS" == Darwin ]]; then
-        found+=("$HOME/Library"/*/ai.kollabor.kollab*)
+        # ai.kollabor.kollab-<folder> is a `kollab service` label, handled above.
+        found+=("$HOME/Library"/*/ai.kollabor.kollab "$HOME/Library"/*/ai.kollabor.kollab.*)
     else
         for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_CACHE_HOME:-$HOME/.cache}" "${XDG_CONFIG_HOME:-$HOME/.config}"; do
             [[ -e "$dir/ai.kollabor.kollab" ]] && found+=("$dir/ai.kollabor.kollab")

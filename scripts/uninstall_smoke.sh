@@ -82,14 +82,14 @@ check "no Kollab process left" '! pgrep -f "^([^ ]*/)?kollab(-desktop)?( |$)" >/
 if [[ "$OS" == Darwin ]]; then
     check "Kollab.app gone" '[[ ! -e /Applications/Kollab.app ]]'
     check "launchd plist gone" '! ls "$HOME"/Library/LaunchAgents/ai.kollabor.kollab-*.plist >/dev/null 2>&1'
-    check "launchd job gone" '! launchctl list | grep -q ai.kollabor.kollab-'
+    check "launchd job gone" '! launchctl list | grep ai.kollabor.kollab- >/dev/null'
     check "app data gone" '[[ ! -e "$HOME/Library/Caches/ai.kollabor.kollab" ]]'
     check "keychain item gone" '! security find-generic-password -s kollab >/dev/null 2>&1'
     check "decoy keychain item kept" 'security find-generic-password -s keep-me >/dev/null 2>&1'
     security delete-generic-password -s keep-me >/dev/null 2>&1
 else
     check "systemd unit file gone" '! ls /etc/systemd/system/kollab-*.service >/dev/null 2>&1'
-    check "systemd unit not loaded" '! systemctl list-units --all "kollab-*" --no-legend | grep -v not-found | grep -q .'
+    check "systemd unit not loaded" '! systemctl list-units --all "kollab-*" --no-legend | grep -v not-found | grep . >/dev/null'
     check "desktop .deb removed" '! dpkg -s kollab >/dev/null 2>&1'
     check "AppImage gone" '[[ ! -e "$HOME/Applications/Kollab_$VERSION.AppImage" ]]'
     check "app data gone" '[[ ! -e "$HOME/.local/share/ai.kollabor.kollab" ]]'

@@ -197,7 +197,6 @@ def test_an_editable_source_checkout_is_left_alone(box: Sandbox) -> None:
     assert "pip uninstall" not in box.calls()
 
 
-@pytest.mark.xfail(strict=True, reason="#2780: grep -q under pipefail")
 def test_a_long_tool_listing_still_finds_kollab(box: Sandbox) -> None:
     # Review run on a loaded host missed the uv install: grep -q quit early, uv
     # died of SIGPIPE and pipefail turned that into "not installed".
@@ -207,7 +206,6 @@ def test_a_long_tool_listing_still_finds_kollab(box: Sandbox) -> None:
 
 
 @pytest.mark.skipif(not DARWIN, reason="launchd is macOS")
-@pytest.mark.xfail(strict=True, reason="#2780: the data glob matches service plists")
 def test_a_service_plist_is_a_service_not_data(box: Sandbox) -> None:
     box.make("Library/LaunchAgents/ai.kollabor.kollab-proj-1a2b3c4d.plist")
 
