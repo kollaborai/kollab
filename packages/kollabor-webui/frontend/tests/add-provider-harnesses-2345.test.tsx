@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,6 +98,14 @@ const tile = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("bu
 );
 
 describe("Add Provider: OpenCode and Antigravity CLI harnesses (#2345)", () => {
+  it("keeps the browser proof runnable from a read-only checkout", () => {
+    const proof = readFileSync("tests/add-provider-harnesses-2345.browser.mjs", "utf8");
+
+    expect(proof).toContain('configLoader: "runner"');
+    expect(proof).toContain('cacheDir: path.join(cacheRoot, "cache")');
+    expect(proof).toContain("process.argv[2]");
+  });
+
   it("offers both as harness tiles you can pick", async () => {
     await renderDialog();
     for (const label of ["OpenCode", "Antigravity CLI"]) {
