@@ -13,8 +13,8 @@ mkdirSync(output, { recursive: true });
 const origin = "http://kollab.test";
 const setupKey = "kollab.setup-guide.v1";
 const seenKey = "kollab.whats-new.v1";
-const version = "0.32.1";
-const markdown = `# Changelog\n## [${version}] - 2026-11-16\n### Added\n- A new feature.\n## [0.32.0] - 2026-11-14\n### Added\n- Previous feature.\n`;
+const version = JSON.parse(readFileSync(path.join(frontend, "package.json"), "utf8")).version;
+const markdown = `# Changelog\n## [${version}] - 2026-12-12\n### Added\n- A new feature.\n## [0.31.0] - 2026-11-14\n### Added\n- Previous feature.\n`;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 
 const browser = await launchAcceptanceBrowser();
