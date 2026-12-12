@@ -115,13 +115,15 @@ Strict UTF-8 JSON, `schemaVersion: 1`, unknown and duplicate keys rejected. Comm
 - Gem headwear uses profile `gem.crown.v1` with an `overlay2d` visual and `fit` (`band`, `fit`, `rise` in (0, 1],
   `coat` `perch` or `press`).
 - `overlay2d` primitives: `ellipse` (cx, cy, rx, ry), `roundedRect` (x, y, width, height, radius), `polygon` (3 to
-  32 points), six- or eight-digit hex fill, coordinates in [-2, 2], lengths in (0, 2], at most 64 per pose.
+  32 points), six- or eight-digit hex fill, coordinates in [-2, 2], lengths in (0, 2] (a corner radius in [0, 2]),
+  at most 64 per pose.
 
 The examples in `bundles/mascots/examples/` are the reference packages and pass the validator.
 
 ### Engine routes (`packages/kollabor-engine/src/kollabor_engine/routes/agents.py`)
 - `GET /agents/mascots` → `{catalogRevision, items, errors}`. Each item is the normalized manifest plus `source`
-  (`local` or `bundled`), `revision` (SHA-256 of the manifest and its asset bytes) and `assets` (role → URL).
+  (`local` or `bundled`), `revision` (SHA-256 of the manifest and its asset bytes) and, for an item with files,
+  `assets` (role → URL); an item drawn only from its manifest, such as an `overlay2d` hat, has no `assets`.
   Each error is `{file, code, field}` with a basename, never a full path. `catalogRevision` covers the items
   and the errors, so a package that starts or stops failing changes it.
 - `GET /agents/mascots/{id}/{revision}/{role}` → the validated bytes of `model` or `poster` from the snapshot

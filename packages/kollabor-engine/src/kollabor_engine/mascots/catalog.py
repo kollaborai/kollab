@@ -829,7 +829,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             first, last = scalar_ranges[input_index]
             if min(first, time_accessor["min"][0]) < 0 or max(last, time_accessor["max"][0]) > 20:
                 _fail("animation_too_long", "visual.model")
-            animation_samples += accessors[output_index]["count"]
+            # Times and values both cost: a sampler with many times and one value still counts every time.
+            animation_samples += max(accessors[input_index]["count"], accessors[output_index]["count"])
     if animation_samples > 20_000:
         _fail("too_many_animation_samples", "visual.model")
     names: set[str] = set()
@@ -1006,7 +1007,14 @@ def validate_poster(data: bytes, filename: str) -> str:
                 height, width = struct.unpack_from(">HH", data, cursor + 3)
                 break
             cursor += length
-        if not width or not height:
+        # Dimensions alone are not a picture: scan data must follow and the end marker must close it
+        # (GLB buffer views may pad with zeros after it).
+        if (
+            not width
+            or not height
+            or data.find(b"\xff\xda", cursor) == -1
+            or not data.rstrip(b"\x00").endswith(b"\xff\xd9")
+        ):
             _fail("invalid_poster", "poster")
         mime = "image/jpeg"
     if not (1 <= width <= 512 and 1 <= height <= 512):
@@ -1119,18 +1127,11 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
     try:
         root_info = root.lstat()
         if stat.S_ISLNK(root_info.st_mode) or _is_reparse(root_info) or not stat.S_ISDIR(root_info.st_mode):
-            return MascotCatalog(
-                hashlib.sha256(b"").hexdigest(), (), ({"file": "mascots", "code": "unsafe_path", "field": "root"},), {}
-            )
+            return _snapshot([], [{"file": "mascots", "code": "unsafe_path", "field": "root"}], [], {}, {})
     except FileNotFoundError:
         pass
     except OSError:
-        return MascotCatalog(
-            hashlib.sha256(b"").hexdigest(),
-            (),
-            ({"file": "mascots", "code": "unreadable_directory", "field": "root"},),
-            {},
-        )
+        return _snapshot([], [{"file": "mascots", "code": "unreadable_directory", "field": "root"}], [], {}, {})
     for dirname, directory, source, containment_root in _catalog_directories(root):
         try:
             _safe_read_marker_dir(directory, containment_root)
@@ -1215,11 +1216,24 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
         ):
             errors.append({"file": filename[:128], "code": "invalid_manifest", "field": "schema"})
     items.sort(key=lambda item: item["id"])
-    # Diagnostics count too: a package that starts or stops failing is a catalog change.
-    for error in errors[:MAX_ENTRIES]:
-        revision_parts.append(json.dumps(error, sort_keys=True).encode())
-    revision = hashlib.sha256(b"\n".join(revision_parts)).hexdigest()
-    return MascotCatalog(revision, tuple(items), tuple(errors[:MAX_ENTRIES]), assets, contracts)
+    return _snapshot(items, errors, revision_parts, assets, contracts)
+
+
+def _snapshot(
+    items: list[dict[str, Any]],
+    errors: list[dict[str, str]],
+    revision_parts: list[bytes],
+    assets: dict[tuple[str, str, str], tuple[bytes, str]],
+    contracts: dict[str, dict[str, Any]],
+) -> MascotCatalog:
+    """Publish a catalog whose diagnostics always encode and always count toward its revision."""
+    # A file name or a quoted key can hold a lone surrogate; "?" stands in so the response encodes.
+    clean = tuple(
+        {key: value.encode("utf-8", "replace").decode("utf-8") for key, value in error.items()}
+        for error in errors[:MAX_ENTRIES]
+    )
+    parts = [*revision_parts, *(json.dumps(error, sort_keys=True).encode() for error in clean)]
+    return MascotCatalog(hashlib.sha256(b"\n".join(parts)).hexdigest(), tuple(items), clean, assets, contracts)
 
 
 def _safe_read_marker_dir(directory: Path, root: Path) -> None:
@@ -1227,6 +1241,8 @@ def _safe_read_marker_dir(directory: Path, root: Path) -> None:
         info = directory.lstat()
     except FileNotFoundError:
         return
+    except OSError:
+        _fail("unreadable_directory", "directory")
     if not stat.S_ISDIR(info.st_mode) or _is_reparse(info) or root not in directory.parents:
         _fail("unsafe_path", "directory")
 
