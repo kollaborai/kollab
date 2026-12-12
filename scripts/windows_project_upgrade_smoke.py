@@ -45,12 +45,16 @@ def hub_presence_diagnostics(home: Path, runtime_channel: str | None = None) -> 
     )
 
 
-def lookup_agent_presence(directory, project: Path, runtime_channel: str):
-    """Read Hub presence using the launched agent's runtime channel."""
+def lookup_agent_presence(directory_factory, project: Path, runtime_channel: str):
+    """Read Hub presence using the launched agent's runtime channel.
+
+    The directory is built inside the channel scope: LocalAgentDirectory fixes its
+    config and socket roots when it is constructed.
+    """
     previous_channel = os.environ.get("KOLLAB_RUNTIME_CHANNEL")
     os.environ["KOLLAB_RUNTIME_CHANNEL"] = runtime_channel
     try:
-        return directory.agents(project)
+        return directory_factory().agents(project)
     finally:
         if previous_channel is None:
             os.environ.pop("KOLLAB_RUNTIME_CHANNEL", None)
@@ -160,9 +164,8 @@ def seed_and_read(kollab, home, project, env):
     # same deadline discipline as the status wait instead of asserting
     # one-shot in the startup window.
     agent_channel = env["KOLLAB_RUNTIME_CHANNEL"]
-    directory = LocalAgentDirectory()
     wait_until(
-        lambda: lookup_agent_presence(directory, project, agent_channel),
+        lambda: lookup_agent_presence(LocalAgentDirectory, project, agent_channel),
         120,
         "the upgraded workspace's live Hub presence",
         why=lambda: hub_presence_diagnostics(home, agent_channel),
