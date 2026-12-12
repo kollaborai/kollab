@@ -940,3 +940,31 @@ def test_nodes_form_a_tree(children):
     document["scenes"][0]["nodes"] = [index for index in range(len(children)) if index not in listed]
     with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_node"):
         mascot_catalog.validate_glb(_glb(document, binary))
+
+
+# Eleventh clean-room round, on f2e21b3b3: each test below failed before its fix.
+
+
+def test_a_gltf_activity_takes_only_a_clip_and_loop(mascot_root):
+    activities = {"idle": {"clip": "Stroll", "loop": True, "frames": 1}}
+    assets = {"poster.png": _tiny_png(), "body.glb": _minimal_glb()}
+    _install(mascot_root, "local.clay-walker.json", _walker(activities), assets)
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+    assert snapshot.items == ()
+    assert [error["file"] for error in snapshot.errors] == ["local.clay-walker.json"]
+
+
+def test_moving_an_item_between_libraries_changes_the_catalog_revision(tmp_path, monkeypatch):
+    from kollabor_config import config_utils
+
+    root = tmp_path / "mascots"
+    bundled = tmp_path / "bundles" / "mascots"
+    monkeypatch.setattr(config_utils, "_get_bundled_dir", lambda name: bundled if name == "mascots" else None)
+    _install(root, "local.hamburger-hat.json", _hat())
+    as_local = mascot_catalog.build_catalog(root)
+    (root / "parts" / "local.hamburger-hat.json").unlink()
+    _install(bundled, "local.hamburger-hat.json", _hat())
+    as_bundled = mascot_catalog.build_catalog(root)
+    assert [item["source"] for item in as_local.items] == ["local"]
+    assert [item["source"] for item in as_bundled.items] == ["bundled"]
+    assert as_local.revision != as_bundled.revision
