@@ -14,7 +14,10 @@ async function main() {
   if (!outputDir) throw new Error("Usage: node tests/issue-2105-model-choices-browser-acceptance.mjs <output folder>");
   await fs.mkdir(outputDir, { recursive: true });
 
-  const { server, baseUrl } = await openVite();
+  const { server, baseUrl } = await openVite({
+    configLoader: "runner",
+    optimizeDeps: { entries: ["index.html"] },
+  });
   let browser;
   let view;
   try {
@@ -54,12 +57,21 @@ async function main() {
       },
     };
     view = await openPage(browser, baseUrl, fixture);
-    await view.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await view.page.waitForFunction(
-      () => document.querySelector('[aria-label="Session Controls"]') !== null,
-      null,
-      { timeout: 15_000 },
-    );
+    await view.page.goto(baseUrl, { waitUntil: "commit", timeout: 90_000 });
+    try {
+      await view.page.waitForFunction(
+        () => document.querySelector('[aria-label="Session Controls"]') !== null,
+        null,
+        { timeout: 90_000 },
+      );
+    } catch (error) {
+      const bodyText = await view.page.locator("body").innerText().catch(() => "");
+      throw new Error(
+        `${error.message}; page errors: ${view.pageErrors.join(" | ") || "none"}; ` +
+          `console errors: ${view.consoleErrors.join(" | ") || "none"}; ` +
+          `body: ${bodyText.slice(0, 300) || "empty"}`,
+      );
+    }
     await new Promise((resolve) => setTimeout(resolve, 1800));
 
     const coldBootChoiceRequests = fixture.requests.filter((request) => request.endpoint === "/profiles/choices");
