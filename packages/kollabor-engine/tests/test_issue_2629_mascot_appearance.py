@@ -438,3 +438,16 @@ async def test_new_part_installed_after_catalog_read_is_accepted(client, mascot_
     })
     assert response.status_code == 200
     assert response.json()["gems"]["lapis"]["partsByCharacter"]["kollab.gem"]["headwear"] == "local.hamburger-hat"
+
+
+# Clean-room review round 3, on 1cc114fd9: a new character key whose only slot is null skipped the
+# catalog check, so an unknown character ID was saved.
+def test_new_character_with_only_empty_slots_is_rejected():
+    catalog = SimpleNamespace(items=(), contracts={})
+    missing = {"gems": {"lapis": {"partsByCharacter": {"local.missing": {"headwear": None}}}}}
+    with pytest.raises(MascotReferenceInvalid, match=r"partsByCharacter\.local\.missing"):
+        _validate_new_mascot_references(missing, {"gems": {}}, catalog)
+    # A missing character the look already had stays, and the gem needs no catalog entry.
+    _validate_new_mascot_references(missing, missing, catalog)
+    gem = {"gems": {"lapis": {"partsByCharacter": {"kollab.gem": {"headwear": None}}}}}
+    _validate_new_mascot_references(gem, {"gems": {}}, catalog)

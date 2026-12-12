@@ -218,3 +218,19 @@ test("a pick made while a save is in flight survives the save's conflict", () =>
   });
   assert.deepEqual(look.draftAfterConflict(sent, sent, conflict), conflict);
 });
+
+// Clean-room review round 3, on 1cc114fd9: a successful save closed the editor even when a pick was made while
+// it was in flight, so that pick was lost.
+test("a pick made while a successful save is in flight keeps the editor open", () => {
+  const sent: GemAppearance = { revision: "r1", season: "none", gems: { "lapis": { hat: "party" } } };
+  const now: GemAppearance = { ...sent, gems: { "lapis": { hat: "party", eyes: "kawaii" } } };
+  const saved: GemAppearance = { revision: "r2", season: "none", gems: { "lapis": { hat: "party" } } };
+  assert.deepEqual(look.draftAfterSave(sent, now, saved), {
+    revision: "r2",
+    season: "none",
+    gems: { "lapis": { hat: "party", eyes: "kawaii" } },
+  });
+  assert.equal(look.draftAfterSave(sent, sent, saved), null);
+  // A save that cleared the stale revision on the way is not an edit.
+  assert.equal(look.draftAfterSave(sent, { ...sent, revision: undefined }, saved), null);
+});
