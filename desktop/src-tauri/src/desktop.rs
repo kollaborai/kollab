@@ -1030,12 +1030,15 @@ fn engine_request(method: &str, path: &str) -> Option<String> {
     Some(body.to_string())
 }
 
-/// The ids of the agents this app's engine runs. Empty when the engine cannot be reached.
+/// The ids of agents this app's engine owns. Empty when the engine cannot be reached.
 fn running_agents() -> Vec<String> {
     let Some(body) = engine_request("GET", "/sessions") else { return Vec::new(); };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else { return Vec::new(); };
     value["sessions"].as_array().map(|rows| {
-        rows.iter().filter_map(|row| row["session_id"].as_str().map(str::to_string)).collect()
+        rows.iter()
+            .filter(|row| row["external"].as_bool() == Some(false))
+            .filter_map(|row| row["session_id"].as_str().map(str::to_string))
+            .collect()
     }).unwrap_or_default()
 }
 
@@ -1534,6 +1537,8 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    static ENGINE_ENV_LOCK: Mutex<()> = Mutex::new(());
+
     // #2674: quitting asks about running agents; keeping them is the default.
     fn quit_agents_setting(value: &str) -> QuitAgents {
         parse_quit_agents(Some(&format!(r#"{{"application":{{"quit_agents":{value}}}}}"#)))
@@ -1573,6 +1578,43 @@ mod tests {
     fn quit_agents_message_names_how_many_are_running() {
         assert_eq!(quit_message(1), "1 agent is running. Keep them running after Kollab quits?");
         assert_eq!(quit_message(4), "4 agents are running. Keep them running after Kollab quits?");
+    }
+
+    #[test]
+    fn quit_agents_count_only_engine_owned_sessions() {
+        let _env_lock = ENGINE_ENV_LOCK.lock().unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let home = std::env::temp_dir().join(format!("kollab-quit-agents-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("engine.token"), "test-token").unwrap();
+        let old_port = std::env::var_os("KOLLAB_ENGINE_PORT");
+        let old_config_dir = std::env::var_os("KOLLAB_CONFIG_DIR");
+        std::env::set_var("KOLLAB_ENGINE_PORT", port.to_string());
+        std::env::set_var("KOLLAB_CONFIG_DIR", &home);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let body = r#"{"sessions":[{"session_id":"owned","external":false},{"session_id":"other-engine","external":true,"discovered":true}]}"#;
+            write!(stream, "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let agents = running_agents();
+        server.join().unwrap();
+        match old_port {
+            Some(value) => std::env::set_var("KOLLAB_ENGINE_PORT", value),
+            None => std::env::remove_var("KOLLAB_ENGINE_PORT"),
+        }
+        match old_config_dir {
+            Some(value) => std::env::set_var("KOLLAB_CONFIG_DIR", value),
+            None => std::env::remove_var("KOLLAB_CONFIG_DIR"),
+        }
+        std::fs::remove_dir_all(home).unwrap();
+        assert_eq!(agents, vec!["owned"]);
     }
 
     // #1123: the runtime died after launch and the window kept a dead page until Kollab was reopened.
@@ -1718,6 +1760,7 @@ mod tests {
 
     #[test]
     fn spawned_kollab_receives_the_web_ui_hosts_flag() {
+        let _env_lock = ENGINE_ENV_LOCK.lock().unwrap();
         let old_webui_port = std::env::var_os("KOLLAB_WEBUI_PORT");
         let old_engine_port = std::env::var_os("KOLLAB_ENGINE_PORT");
         std::env::set_var("KOLLAB_WEBUI_PORT", "8080");
