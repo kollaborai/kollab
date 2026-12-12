@@ -395,6 +395,23 @@ export const OUTPUT_HISTORY_LIMIT = 256_000;
 export const HISTORY_TRUNCATED_NOTICE =
   "\r\n[Earlier terminal output was dropped to keep the replay small.]\r\n";
 
+function trimOutputTail(data: string, limit: number): string {
+  let start = Math.max(0, data.length - limit);
+  if (start > 0 && start < data.length) {
+    const first = data.charCodeAt(start);
+    const previous = data.charCodeAt(start - 1);
+    if (
+      first >= 0xdc00 &&
+      first <= 0xdfff &&
+      previous >= 0xd800 &&
+      previous <= 0xdbff
+    ) {
+      start += 1;
+    }
+  }
+  return data.slice(start);
+}
+
 /**
  * Keeps the newest output, at most `limit` characters in all. It drops whole old frames first,
  * then trims a single oversized frame. The cursor avoids rescanning or shifting retained history.
@@ -420,10 +437,10 @@ export function retainOutputHistory(
   if (data.length >= cap) {
     const dropped = data.length > cap || (cursor ? cursor.size > 0 : history.length > 0);
     history.length = 0;
-    history.push(data.slice(-cap));
+    history.push(trimOutputTail(data, cap));
     if (cursor) {
       cursor.start = 0;
-      cursor.size = cap;
+      cursor.size = history[0].length;
     }
     return dropped;
   }
@@ -446,8 +463,8 @@ export function retainOutputHistory(
 
   if (size > cap) {
     const index = cursor ? history.length - 1 : 0;
-    history[index] = history[index].slice(-cap);
-    size = cap;
+    history[index] = trimOutputTail(history[index], cap);
+    size = history[index].length;
     if (cursor) start = index;
     dropped = true;
   }
