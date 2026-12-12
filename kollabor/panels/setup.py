@@ -810,6 +810,14 @@ class SetupPanel:
 
             tokens = flow["tokens"]
             await OAuthTokenStorage().store_tokens("openai", tokens)
+            values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
+            if not str(values.get("oauth_model") or values.get("model") or "").strip():
+                # Nothing chosen: use the newest model this account serves, as
+                # `kollab --login openai` does, not a hardcoded slug (#2662).
+                from kollabor_ai.oauth import openai_oauth
+
+                available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
+                model = openai_oauth.pick_best_model(available, fallback=model)
             name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
             if hasattr(ctx, "set_active_profile"):
                 await ctx.set_active_profile(name, persist=True, reload_profile=True)
