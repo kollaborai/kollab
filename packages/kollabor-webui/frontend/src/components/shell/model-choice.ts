@@ -1,4 +1,4 @@
-import type { EngineApi, ModelChoice, Session } from "@/api";
+import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
 
 /** Every typed word is part of the row's profile, model or effort: "codex luna max". */
 export function matchesChoice(choice: ModelChoice, query: string): boolean {
@@ -121,3 +121,30 @@ export async function applyModelChoice(
 
 export const sameChoice = (a: Partial<ModelChoice>, b: Partial<ModelChoice>) =>
   a.profile === b.profile && (a.model || "") === (b.model || "") && (a.effort || "") === (b.effort || "");
+
+const commandOf = (profile: Profile) => profile.acp_command?.[0]?.split(/[\\/]/).pop()?.toLowerCase() || "";
+
+/** Two profiles run the same thing: the same command, else (no command to compare) the same native provider. */
+function sameRunner(a: Profile, b: Profile): boolean {
+  const [one, two] = [commandOf(a), commandOf(b)];
+  if (one && two) return one === two;
+  return !one && !two && Boolean(a.provider) && a.provider !== "acp" && a.provider === b.provider;
+}
+
+/**
+ * Settings > Providers lists only the providers the user added, so the picker does too: a built-in profile's
+ * rows are left out when an added profile runs the same command or provider. The row the session runs on
+ * stays, so an existing session still shows its model.
+ */
+export function withoutBuiltinDuplicates(
+  rows: ModelChoice[],
+  profiles: readonly Profile[],
+  running: Pick<ModelChoice, "profile" | "model" | "effort">,
+): ModelChoice[] {
+  const added = profiles.filter((profile) => !profile.is_builtin);
+  const hidden = new Set(
+    profiles.filter((profile) => profile.is_builtin && added.some((other) => sameRunner(profile, other))).map((profile) => profile.name),
+  );
+  if (!hidden.size) return rows;
+  return rows.filter((choice) => !hidden.has(choice.profile) || sameChoice(choice, running));
+}
