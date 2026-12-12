@@ -21,13 +21,14 @@ export type FolderSource = {
   absolute?: boolean;
 };
 
-function engineSource(api: EngineApi): FolderSource {
+function engineSource(api: EngineApi, absolute = false): FolderSource {
   return {
     list: async () => {
       const result = await api.listWorkspaces();
       return { home: { ...result.home, note: "Engine Folder" }, recent: result.recent };
     },
     browse: (path) => api.browseWorkspace(path),
+    absolute,
   };
 }
 
@@ -36,15 +37,23 @@ export function WorkspacePicker({
   api,
   source: givenSource,
   value,
+  absolute = false,
+  displayValue,
+  displayValueMono = false,
+  ariaLabel,
   onChange,
   id = "new-session-workspace",
 }: {
   value: string;
+  absolute?: boolean;
+  displayValue?: string;
+  displayValueMono?: boolean;
+  ariaLabel?: string;
   onChange: (path: string) => void;
   /** The trigger's id, for the label that names it. */
   id?: string;
 } & ({ api: EngineApi; source?: undefined } | { api?: undefined; source: FolderSource })) {
-  const source = useMemo(() => givenSource ?? engineSource(api!), [givenSource, api]);
+  const source = useMemo(() => givenSource ?? engineSource(api!, absolute), [givenSource, api, absolute]);
   const [open, setOpen] = useState(false);
   const [home, setHome] = useState<FolderEntry | null>(null);
   const [recent, setRecent] = useState<FolderEntry[]>([]);
@@ -128,6 +137,7 @@ export function WorkspacePicker({
       <PopoverTrigger asChild>
         <Button
           id={id}
+          aria-label={ariaLabel}
           type="button"
           variant="outline"
           size="sm"
@@ -135,8 +145,8 @@ export function WorkspacePicker({
           title={value || "This engine's folder"}
         >
           <FolderOpenFilled className="text-muted-foreground size-3.5 shrink-0" />
-          <span className="truncate">{name || "Default Folder"}</span>
-          {isDefault ? <span className="text-muted-foreground shrink-0">· Default</span> : null}
+          <span className={cn("truncate", displayValueMono && "font-mono")}>{displayValue ?? name ?? "Default Folder"}</span>
+          {isDefault && displayValue === undefined ? <span className="text-muted-foreground shrink-0">· Default</span> : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent

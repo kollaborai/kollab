@@ -56,6 +56,7 @@ export function TeamLaunchSheet({
       ]),
     ),
   );
+  const [memberFolders, setMemberFolders] = useState<Record<string, string>>({});
   const [mission, setMission] = useState("");
   const [launching, setLaunching] = useState(false);
   const [feedback, setFeedback] = useState<LaunchFeedback | null>(null);
@@ -68,6 +69,7 @@ export function TeamLaunchSheet({
         ]),
       ),
     );
+    setMemberFolders({});
     setSelectedProfile(TEAM_DEFAULT_PROFILE);
   }, [team]);
   useEffect(() => setFeedback(null), [folder, team.name]);
@@ -109,9 +111,19 @@ export function TeamLaunchSheet({
             return memberProfiles[name] !== savedProfile ? [[name, selected]] : [];
           }),
       );
+      const changedFolders = Object.fromEntries(
+        team.members
+          .filter((member) => selectedSet.has(member.persona.name))
+          .flatMap((member) => {
+            const name = member.persona.name;
+            const selected = memberFolders[name] ?? folder;
+            return selected && selected !== target ? [[name, selected]] : [];
+          }),
+      );
       const result: TeamLaunchResult = await api.launchTeam(team.name, target, "", {
         members: selectedMembers,
         memberProfiles: changedProfiles,
+        memberFolders: changedFolders,
         lead: preference.lead,
         mission: mission.trim(),
       });
@@ -291,24 +303,32 @@ export function TeamLaunchSheet({
                       ))}
                     </SelectContent>
                   </Select>
-                  <div className="order-4 hidden sm:block">
-                    <Select disabled value="Team Folder">
-                      <SelectTrigger
-                        aria-label={`Folder for ${member.persona.display_name}`}
-                        className="min-h-11 w-full pointer-coarse:min-h-11"
-                      >
-                        <SelectValue>Team Folder</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent><SelectItem value="Team Folder">Team Folder</SelectItem></SelectContent>
-                    </Select>
+                  <span className="order-3 text-muted-foreground text-xs sm:hidden">Folder</span>
+                  <div className="order-3 sm:order-4">
+                    <WorkspacePicker
+                      api={api}
+                      id={`team-launch-member-folder-${name}`}
+                      ariaLabel={`Folder for ${member.persona.display_name}`}
+                      absolute
+                      value={memberFolders[name] ?? folder}
+                      displayValue={
+                        memberFolders[name] && memberFolders[name] !== folder
+                          ? memberFolders[name].split("/").filter(Boolean).pop() || memberFolders[name]
+                          : "Team Folder"
+                      }
+                      displayValueMono={Boolean(memberFolders[name] && memberFolders[name] !== folder)}
+                      onChange={(path) => {
+                        const next = { ...memberFolders };
+                        if (path === folder || (!path && !folder)) delete next[name];
+                        else next[name] = path;
+                        setMemberFolders(next);
+                      }}
+                    />
                   </div>
                 </div>
               );
             })}
           </fieldset>
-          <p className="text-muted-foreground mt-2 text-xs">
-            Folder per member: Not built yet. Every member starts in the Folder above.
-          </p>
         </section>
 
         <div className="grid gap-4 sm:grid-cols-2">

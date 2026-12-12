@@ -2010,6 +2010,7 @@ export class EngineApi {
     selection?: {
       members?: string[];
       memberProfiles?: Record<string, string>;
+      memberFolders?: Record<string, string>;
       exclude?: string[];
       lead?: string;
       mission?: string;
@@ -2022,6 +2023,7 @@ export class EngineApi {
         ...(profile ? { profile } : {}),
         ...(selection?.members !== undefined ? { members: selection.members } : {}),
         ...(selection?.memberProfiles !== undefined ? { member_profiles: selection.memberProfiles } : {}),
+        ...(selection?.memberFolders !== undefined ? { member_folders: selection.memberFolders } : {}),
         ...(selection?.exclude !== undefined ? { exclude: selection.exclude } : {}),
         ...(selection?.lead ? { lead: selection.lead } : {}),
         ...(selection?.mission !== undefined ? { mission: selection.mission } : {}),
