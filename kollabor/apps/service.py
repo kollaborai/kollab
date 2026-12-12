@@ -47,7 +47,7 @@ def _result(ok: bool, message: str, mcp_changed: bool = False, skills_changed: b
     return {"ok": ok, "message": message, "mcp_changed": mcp_changed, "skills_changed": skills_changed}
 
 
-_MASCOT_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+_MASCOT_SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")  # the catalog's ID part rule
 
 
 def _bundled_mascot_examples() -> Path | None:
@@ -159,7 +159,7 @@ def new_mascot_folder(starter: str, folder: Path, examples: Path | None = None) 
         raise ValueError(f"no starter named {starter}; pick {', '.join(MASCOT_STARTERS)}")
     slug = folder.name
     if not _MASCOT_SLUG_RE.fullmatch(slug):
-        raise ValueError("the folder name becomes the ID: lowercase letters, digits and dashes, at most 40")
+        raise ValueError("the folder name becomes the ID: it starts with a letter and has lowercase letters, digits and dashes, at most 40")
     if folder.exists() and any(folder.iterdir()):
         raise ValueError(f"{folder} is not empty")
     source = (examples or _bundled_mascot_examples() or Path("/nonexistent")) / starter

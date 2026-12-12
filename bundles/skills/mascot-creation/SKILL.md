@@ -20,7 +20,7 @@ Pick the smallest one that fits. Ask one question only if the brief could mean e
 
 ## 2. Copy it
 
-The folder name becomes the ID (`local.<folder name>`): lowercase letters, digits and dashes.
+The folder name becomes the ID (`local.<folder name>`): it starts with a letter and has lowercase letters, digits and dashes.
 
 ```sh
 kollab --mascot new puddle ~/kollab-mascots/sprout
