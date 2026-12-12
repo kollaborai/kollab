@@ -80,7 +80,7 @@ def read_mascot_package(folder: Path) -> list[tuple[str, Path, dict[str, Any]]]:
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
         except (ValueError, UnicodeError) as exc:
-            raise ValueError(f"{path.name}: invalid_json: {exc}") from exc
+            raise ValueError(f"{path.name}: invalid_json at manifest ({exc})") from exc
         if not isinstance(manifest, dict) or manifest.get("kind") not in ("character", "part"):
             raise ValueError(f"{path.name}: invalid_kind at kind")
         package.append(("characters" if manifest["kind"] == "character" else "parts", path, manifest))
@@ -836,10 +836,12 @@ class AppsService:
             if written
             for name in _mascot_assets(manifest)
         ]
-        if all(manifests) and False not in assets:
-            return "added", "", "", ["remove"]
         if False in manifests or False in assets:
             return "added", "Your own copy is installed, so Apps leaves it alone", "", []
+        if all(manifests) and all(assets):
+            return "added", "", "", ["remove"]
+        if True in manifests:  # the engine hides an item whose asset is gone; Add writes the missing files again
+            return "available", "Some of its files are missing, so Add puts them back", "", ["add"]
         return "available", "", "", ["add"]
 
     def _add_mascot(self, app: dict[str, Any]) -> dict[str, Any]:
