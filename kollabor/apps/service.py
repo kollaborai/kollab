@@ -159,7 +159,10 @@ def new_mascot_folder(starter: str, folder: Path, examples: Path | None = None) 
         raise ValueError(f"no starter named {starter}; pick {', '.join(MASCOT_STARTERS)}")
     slug = folder.name
     if not _MASCOT_SLUG_RE.fullmatch(slug):
-        raise ValueError("the folder name becomes the ID: it starts with a letter and has lowercase letters, digits and dashes, at most 40")
+        raise ValueError(
+            "the folder name becomes the ID: it starts with a letter and has lowercase letters, digits and dashes,"
+            " at most 40"
+        )
     if folder.exists() and any(folder.iterdir()):
         raise ValueError(f"{folder} is not empty")
     source = (examples or _bundled_mascot_examples() or Path("/nonexistent")) / starter
