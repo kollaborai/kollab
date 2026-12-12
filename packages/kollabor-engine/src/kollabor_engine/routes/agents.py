@@ -16,6 +16,7 @@ from kollabor_config.file_lock import locked_file
 
 from ..folders import agents_in_folder, hub_folder
 from ..gem_appearance import _KEY as _LOOK_KEY
+from ..gem_appearance import _SLUG as _SEASON
 from ..gem_appearance import (
     AppearanceConflict,
     AppearanceInvalid,
@@ -685,6 +686,16 @@ async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]
     revision = body.get("revision") if isinstance(body, dict) else None
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
         raise HTTPException(status_code=400, detail={"code": "invalid_revision"})
+    # Normalization drops what is malformed, so a malformed field would erase what is saved; refuse it instead.
+    bad_field = None
+    if "season" in body and not (isinstance(body["season"], str) and _SEASON.fullmatch(body["season"])):
+        bad_field = "season"
+    elif "gems" in body and not isinstance(body["gems"], dict):
+        bad_field = "gems"
+    elif "gems" in body:
+        bad_field = next((f"gems.{key}" for key, look in body["gems"].items() if not isinstance(look, dict)), None)
+    if bad_field:
+        raise HTTPException(status_code=422, detail={"code": "invalid_appearance", "field": bad_field})
     try:
         validate_appearance_bounds(body)
     except AppearanceInvalid as exc:
