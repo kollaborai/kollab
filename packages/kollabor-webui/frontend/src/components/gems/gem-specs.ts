@@ -1,3 +1,6 @@
+/** A gem's canvas is GEM_PAD times its layout box, so props (laptop, thought bubble) can leave the box. */
+export const GEM_PAD = 1.6;
+
 /**
  * Who each pool identity is as a gem. Every one has its own silhouette (its
  * cut, the shape its soft body rests in, gem-blob.ts HOME), proportions
