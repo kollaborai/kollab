@@ -44,7 +44,8 @@ Priority score = 3 x 2 x 2 / (1 + 0) = 12.
 - To open the full Gem Studio, open Settings, choose Agent Settings, select
   Appearance, and choose Open Gem Studio. This opens the all-gems view with its
   season picker; the embedded Appearance editor remains focused on the selected
-  agent.
+  agent. When no session is active, Open Gem Studio is available beside Start
+  Session on the home screen.
 - The Help menu has no loading, empty, or error state because it uses static
   labels and does not fetch data. Destination pages and Gem Studio retain their
   existing loading, empty, and error behavior.
@@ -112,6 +113,8 @@ state.
   active page and the next page interaction is not blocked by the menu layer.
 - If a user selects Open Gem Studio from Agent Settings > Appearance, then the
   full all-gems studio and season picker open.
+- If no session is active, then the home screen offers Open Gem Studio and it
+  opens the full all-gems studio.
 - If a user edits one agent in Appearance, then the embedded editor remains
   scoped to that agent.
 - If appearance data cannot be loaded or saved, then the existing Gem Studio
