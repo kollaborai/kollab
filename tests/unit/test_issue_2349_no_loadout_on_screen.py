@@ -78,6 +78,8 @@ def test_python_has_no_user_visible_loadout_text() -> None:
     for directory in paths:
         for path in sorted(directory.rglob("*.py")):
             source = path.read_text(encoding="utf-8")
+            if "loadout" not in source.lower():
+                continue
             tree = ast.parse(source, filename=str(path))
             visitor = _VisibleStringVisitor(set(ALLOWLIST))
             visitor.visit(tree)
