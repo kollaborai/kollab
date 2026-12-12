@@ -202,7 +202,9 @@ export function mountMascotHost(
           const drewFrame = drawFrames(input, ctx, canvas, activitySince);
           if (drewFrame) onAvailabilityChange?.(true);
           else {
+            // Nothing moves for this activity (offline with no offline frames): the poster stays and frees its live slot.
             drawPoster(ctx, canvas, poster);
+            view.live = false;
             if (!poster) onAvailabilityChange?.(false);
           }
         }
