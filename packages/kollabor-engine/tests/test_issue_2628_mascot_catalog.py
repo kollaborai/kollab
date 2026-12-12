@@ -909,3 +909,13 @@ def test_a_scan_marker_inside_metadata_is_not_a_scan():
     metadata = b"\xff\xe1" + (len(fake_scan) + 2).to_bytes(2, "big") + fake_scan
     with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
         mascot_catalog.validate_poster(TINY_JPEG[:start_of_scan] + metadata + b"\xff\xd9", "poster.jpg")
+
+
+# Ninth clean-room round, on 9bd984f13: this test failed before its fix.
+
+
+def test_an_empty_scan_closed_early_is_refused():
+    start_of_scan = TINY_JPEG.index(b"\xff\xda")
+    header_end = start_of_scan + 2 + int.from_bytes(TINY_JPEG[start_of_scan + 2 : start_of_scan + 4], "big")
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(TINY_JPEG[:header_end] + b"\xff\xd9\x12\xff\xd9", "poster.jpg")
