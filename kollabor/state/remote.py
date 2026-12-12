@@ -294,7 +294,7 @@ class RemoteStateService(StateService):
         if not isinstance(result, dict):
             raise TypeError("state.set_context_threshold expected dict")
         if result.get("error_code") == "context_threshold_save_failed":
-            raise RuntimeError(str(result.get("error") or "Loadout threshold save failed"))
+            raise RuntimeError(str(result.get("error") or "Profile threshold save failed"))
         if result.get("error"):
             _raise_for_error(result)
         return ContextCompactionSnapshot.from_dict(result)

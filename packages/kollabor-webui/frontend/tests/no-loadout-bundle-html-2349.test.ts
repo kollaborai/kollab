@@ -1,0 +1,15 @@
+import { expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { checkBundle } from "../scripts/no-loadout-bundle-2349.mjs";
+
+it("rejects user-visible loadout text in raw HTML bundle content", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "kollab-2349-html-"));
+  try {
+    writeFileSync(path.join(directory, "index.html"), "<main>Saved loadouts</main>");
+    expect(() => checkBundle(directory)).toThrow(/Saved loadouts/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

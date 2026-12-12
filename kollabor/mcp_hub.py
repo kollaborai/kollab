@@ -113,7 +113,7 @@ def _tools() -> list[Tool]:
         tool("hub_ask", "Ask an agent and wait for its final turn, or a question back. Circular asks return busy.",
              {"to": address, "question": text, "thread": thread,
               "timeout": {"type": "number", "minimum": 1, "maximum": 600, "default": 300}}, ["to", "question"]),
-        tool("hub_spawn", "Start an agent on a named LLM profile or loadout with an initial task. "
+        tool("hub_spawn", "Start an agent with a named Provider or Profile and an initial task. "
              "identity picks a specific roster identity.",
              {"name": text, "task": text, "llm": text, "identity": text}, ["name", "task", "llm"]),
         tool("task_checkpoint", "Save progress on a Hub task you were given; resets its reminder.",

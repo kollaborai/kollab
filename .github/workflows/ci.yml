@@ -403,6 +403,7 @@ jobs:
           mkdir -p "$KOLLAB_BROWSER_RESULTS_DIR"
           if [ "${{ matrix.lane }}" = "core" ]; then
             npm run build
+            node scripts/no-loadout-bundle-2349.mjs dist
             npm run test:e2e:runner
             npm run inventory:controls -- "$KOLLAB_BROWSER_RESULTS_DIR/control-candidates.json"
           fi
