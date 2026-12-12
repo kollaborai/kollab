@@ -1005,3 +1005,27 @@ def test_a_broken_texture_is_named_as_a_texture():
     broken = _gray_png(2, 2)[:-12]
     with pytest.raises(mascot_catalog.MascotValidationError, match="^invalid_texture:visual.model$"):
         mascot_catalog.validate_glb(_textured_glb(broken))
+
+
+# Thirteenth clean-room round, on 99f99a6d4: this test failed before its fix.
+
+
+def test_sparse_bind_matrices_are_refused():
+    data = _skinned_glb("ClayRig")
+    length = struct.unpack_from("<I", data, 12)[0]
+    document = json.loads(data[20 : 20 + length])
+    binary = data[20 + length + 8 :]
+    offset = len(binary)  # one sparse override: Root's bind matrix becomes sixteen 2.0 values
+    binary += bytes(4) + struct.pack("<16f", *[2.0] * 16)
+    document["buffers"][0]["byteLength"] = len(binary)
+    document["bufferViews"] += [
+        {"buffer": 0, "byteOffset": offset, "byteLength": 1},
+        {"buffer": 0, "byteOffset": offset + 4, "byteLength": 64},
+    ]
+    document["accessors"][4]["sparse"] = {
+        "count": 1,
+        "indices": {"bufferView": 5, "componentType": 5121},
+        "values": {"bufferView": 6},
+    }
+    with pytest.raises(mascot_catalog.MascotValidationError, match="^invalid_skin:visual.model$"):
+        mascot_catalog.validate_glb(_glb(document, binary))
