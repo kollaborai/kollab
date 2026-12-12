@@ -1,6 +1,8 @@
 import codex from "@/components/icons/brands/codex-color.svg";
 import claude from "@/components/icons/brands/claude-color.svg";
 import gemini from "@/components/icons/brands/gemini-color.svg";
+import type { Profile } from "@/api";
+import { isCustom, isHarness } from "@/components/panels/provider-url";
 import { cn } from "@/lib/utils";
 
 /** Vendored brand marks, see brands/README.md. Rendering them makes no request. */
@@ -15,6 +17,13 @@ const brandByKey = new Map<string, Brand>([
   ["codex", "codex"], ["codex-acp", "codex"],
   ["gemini", "gemini"], ["antigravity", "gemini"],
 ]);
+
+/** Whether a provider or harness key has a mark. */
+export const hasMark = (id?: string | null): id is string => !!id && brandByKey.has(id);
+
+/** The key a saved Profile's mark comes from: a harness's adapter, else its provider. A custom endpoint has none. */
+export const profileMarkKey = (profile: Profile) =>
+  isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
 
 export function ProviderMark({ id, size = 16, decorative = false, className }: {
   id?: string | null;
