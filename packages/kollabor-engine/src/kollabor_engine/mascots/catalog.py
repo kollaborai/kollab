@@ -1099,15 +1099,11 @@ def validate_poster(data: bytes, filename: str) -> str:
             cursor += length
         # Dimensions alone are not a picture: a scan with coded bytes must follow and the end marker must close
         # it (GLB buffer views may pad with zeros after it).
-        image = data.rstrip(b"\x00")
         scan_header = int.from_bytes(data[scan + 2 : scan + 4], "big") if scan else 0
-        if (
-            not width
-            or not height
-            or scan_header < 8  # length, component count and at least one component selector
-            or scan + 2 + scan_header >= len(image) - 2  # no entropy-coded bytes before the end marker
-            or not image.endswith(b"\xff\xd9")
-        ):
+        coded = scan + 2 + scan_header
+        # Coded data stuffs every 0xFF it holds, so the first end marker after the scan header is the real one.
+        end = data.find(b"\xff\xd9", coded) if scan_header >= 8 else -1  # 8: length, count and one selector
+        if not width or not height or end <= coded or data[end + 2 :].strip(b"\x00"):
             _fail("invalid_poster", "poster")
         mime = "image/jpeg"
     if not (1 <= width <= 512 and 1 <= height <= 512):
