@@ -400,8 +400,7 @@ fn child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 /// with the image's LD_LIBRARY_PATH loads the image's libraries.
 fn without_appimage_env(mut command: Command) -> Command {
     if let Some(appdir) = std::env::var("APPDIR").ok().filter(|dir| !dir.is_empty()) {
-        let vars = std::env::vars_os()
-            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+        let vars = std::env::vars_os();
         for (name, value) in appimage_env_changes(&appdir, vars) {
             match value {
                 Some(value) => command.env(name, value),
@@ -418,19 +417,35 @@ fn without_appimage_env(mut command: Command) -> Command {
 /// `None` removes the variable.
 fn appimage_env_changes(
     appdir: &str,
-    vars: impl Iterator<Item = (String, String)>,
-) -> Vec<(String, Option<String>)> {
-    let appdir = appdir.trim_end_matches('/');
-    let inside = |path: &str| path == appdir || path.starts_with(&format!("{appdir}/"));
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let appdir = Path::new(appdir);
     vars.filter_map(|(name, value)| {
-        if name == "APPIMAGE" {
+        if name == std::ffi::OsStr::new("APPIMAGE") {
             return Some((name, None));
         }
-        if !value.contains(appdir) {
+
+        let mut found_image_path = false;
+        let kept: Vec<_> = std::env::split_paths(&value)
+            .filter(|entry| !entry.as_os_str().is_empty())
+            .filter(|entry| {
+                if entry.starts_with(appdir) {
+                    found_image_path = true;
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect();
+        if !found_image_path {
             return None;
         }
-        let kept: Vec<&str> = value.split(':').filter(|entry| !entry.is_empty() && !inside(entry)).collect();
-        let changed = (!kept.is_empty() && value.contains(':')).then(|| kept.join(":"));
+
+        let changed = if kept.is_empty() {
+            None
+        } else {
+            std::env::join_paths(kept).ok()
+        };
         Some((name, changed))
     })
     .collect()
@@ -1457,8 +1472,18 @@ mod tests {
     use std::net::TcpListener;
 
     fn appimage_env(vars: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
-        let vars = vars.iter().map(|(name, value)| (name.to_string(), value.to_string()));
-        let mut changes = appimage_env_changes("/tmp/.mount_kollabX", vars);
+        let vars = vars
+            .iter()
+            .map(|(name, value)| (std::ffi::OsString::from(*name), std::ffi::OsString::from(*value)));
+        let mut changes: Vec<_> = appimage_env_changes("/tmp/.mount_kollabX", vars)
+            .into_iter()
+            .map(|(name, value)| {
+                (
+                    name.into_string().expect("environment name is UTF-8"),
+                    value.map(|value| value.into_string().expect("test value is UTF-8")),
+                )
+            })
+            .collect();
         changes.sort();
         changes
     }
