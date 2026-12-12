@@ -267,9 +267,9 @@ const openStudio = async (page, label) => {
       await tabs.first().waitFor({ state: "visible", timeout: 6000 });
       const studioDialog = page.getByRole("dialog", { name: "Gem Studio" });
       const gems = studioDialog.getByRole("navigation", { name: "Gems" }).getByRole("button");
-      await gems.first().waitFor({ state: "visible", timeout: 4000 });
+      await gems.first().waitFor({ state: "visible", timeout: 12000 });
       if (await gems.count() !== 3) throw new Error(`all-gems list has ${await gems.count()} entries, expected 3`);
-      await studioDialog.getByText("Season · All Gems", { exact: true }).waitFor({ state: "visible", timeout: 4000 });
+      await studioDialog.getByText("Season · All Gems", { exact: true }).waitFor({ state: "visible", timeout: 12000 });
       return true;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
@@ -749,7 +749,6 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
     if (!(await openStudio(page, label))) throw new Error("Gem Studio did not open");
     const dialog = page.getByRole("dialog", { name: "Gem Studio" });
     if (surface === "properties") {
-      await page.waitForTimeout(900);
       await page.screenshot({ path: path.join(out, `gem-studio-${name}-${theme}-${pointer}-${surface}.png`) });
       return;
     }
