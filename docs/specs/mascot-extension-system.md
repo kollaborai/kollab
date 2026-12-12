@@ -110,7 +110,7 @@ Strict UTF-8 JSON, `schemaVersion: 1`, unknown and duplicate keys rejected. Comm
   `overlay2d` (bounded primitive draw lists per pose), `mesh3d` (`model`: a GLB with its origin at the slot
   anchor), `skinnedMesh3d` (`model` matching the character's named skin), `coat`.
 - Character: `poster`, `visual.format` `gltf` (`model`, `frame` box, `activities` map of clip and loop) or
-  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame, at most 60 frames and 30 s per
+  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame (a frame without one keeps the last set earlier in its sequence, else `defaultAnchors`), at most 60 frames and 30 s per
   sequence), and optional `slots` (slot to `profile`, `format`, `anchor` or `skin`, and `layer` for 2D). A `gltf` character's slots take `mesh3d` or `skinnedMesh3d` parts and a `frames2d` character's take `overlay2d`, the formats each renderer draws.
 - Gem headwear uses profile `gem.crown.v1` with an `overlay2d` visual and `fit` (`band`, `fit`, `rise` in (0, 1],
   `coat` `perch` or `press`).
@@ -141,7 +141,15 @@ clip. PNG posters and textures are read chunk by chunk with checksums through IE
 inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster, 1024x1024
 per embedded texture,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
-URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, dense (not sparse) inverse bind matrices, nodes forming
+URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, vertex attributes
+with the accessor type, component type, normalization and vertex count glTF 2.0 gives them, one set of four bone
+influences (`JOINTS_0` and `WEIGHTS_0`) on every primitive of a skinned node with joint indices inside its
+skin, triangle indices that are unsigned integers naming the primitive's own vertices in whole triangles, accessors
+on their component boundary, declared POSITION bounds that match the vertices (morph target POSITION bounds are
+required), morph targets (POSITION, NORMAL and COLOR_0, the ones three.js loads) moving the same vertices with mesh
+weights for each target, unit node rotations, keyframe
+values shaped for their path and counted per keyframe (per target for weights), one channel per node property,
+non-empty anchor names, dense (not sparse) inverse bind matrices, nodes forming
 trees (one parent each, scene roots listed once), sparse accessors whose views hold their counts and whose indices
 rise inside the accessor, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
 node that draws a mesh), nodes, joints, clips and keyframes (times read from the binary data, not the declared
@@ -156,9 +164,9 @@ PUT returns 409 `appearance_conflict`, a new reference that does not resolve ret
 saved reference whose files are gone round-trips unchanged. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
-Three.js renders glTF characters on the gem renderer's WebGL context (one avatar context per page). Activities
+Three.js renders every glTF character on one shared WebGL context, separate from the gem renderer's, so a page holds at most two avatar contexts. Activities
 map through `activity.ts`: exact activity, then `working` for typing, reading, searching, messaging and tasking,
-then `idle`. Loops play until the state changes; one-shots hold their last pose; 150 ms cross-fades in 3D. Live
+then `idle`. An `offline` agent whose character has no offline animation shows its still. Loops play until the state changes; one-shots hold their last pose, and entering one plays it from the start (straight from a loop of the same clip, it finishes that cycle); 150 ms cross-fades in 3D. Live
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
 instances at 30 fps each; rows, chips and tiles use stills.
 

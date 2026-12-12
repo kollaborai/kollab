@@ -33,6 +33,7 @@ export const browserSuites = Object.freeze([
   { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
   { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
   { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
+  { name: "mascot-host", script: "tests/acceptance/mascot-host-2630.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
