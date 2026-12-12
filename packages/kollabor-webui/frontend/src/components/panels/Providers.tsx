@@ -55,8 +55,12 @@ const providerLabel = (profile: Profile) => {
   const provider = profile.provider || "Direct Connection";
   return DEFAULTS[provider.toLowerCase()] ?? `${provider.slice(0, 1).toUpperCase()}${provider.slice(1)} API`;
 };
-const countModels = (profile: Profile, choices: ModelChoice[]) =>
-  new Set(choices.filter((choice) => choice.profile === profile.name).map((choice) => choice.model || profile.model || "").filter(Boolean)).size;
+// A Provider's models: what the pickers offer, plus its own model and the ones switched off (#2343).
+const providerModels = (profile: Profile, choices: ModelChoice[]) => [...new Set([
+  ...choices.filter((choice) => choice.profile === profile.name).map((choice) => choice.model || profile.model || ""),
+  ...(isHarness(profile) ? [] : [profile.model ?? "", ...(profile.hidden_models ?? [])]),
+].filter(Boolean))];
+const countModels = (profile: Profile, choices: ModelChoice[]) => providerModels(profile, choices).length;
 const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
   if (jobs[job]?.use === profile) return "Use";
   if (jobs[job]?.fallback === profile) return "Fallback";
@@ -358,11 +362,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
               </div>
             )}
             {!isHarness(selected) ? (() => {
-              const models = [...new Set([
-                ...choices.filter((choice) => choice.profile === selected.name).map((choice) => choice.model),
-                selected.model ?? "",
-                ...(selected.hidden_models ?? []),
-              ].filter(Boolean))];
+              const models = providerModels(selected, choices);
               return <div className="space-y-2" aria-label="Models">
                 <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
                 <ModelVisibilityList models={models} hidden={selected.hidden_models ?? []} defaultModel={selected.model ?? ""} search={modelSearch} onSearch={setModelSearch} onHiddenChange={(hidden) => saveHiddenModels(selected.name, hidden)} className="bg-input/30" rowClassName="min-h-11" />
