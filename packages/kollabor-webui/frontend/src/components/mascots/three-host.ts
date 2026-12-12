@@ -17,7 +17,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { resolveActivity } from "./activity";
 import { isCompatiblePart } from "./compatibility";
-import { bindSkinnedAttachment, disposeSkinnedSkeletons } from "./skinned-attachment";
+import { bindSkinnedAttachment, disposeSkinnedSkeletons, nodeByFileName } from "./skinned-attachment";
 import { LiveSlotBudget } from "./live-slot-budget";
 import type {
   AnimationClipSpec,
@@ -297,8 +297,8 @@ export async function mountThreeMascot(
       checkAbort();
       const selectedSlot = character.slots?.[part.slot];
       if (part.visual.format === "mesh3d" && selectedSlot?.format === "mesh3d") {
-        if (attachment.animations.length) throw new Error("Rigid wearable GLB cannot declare animation");
-        const anchor = model.scene.getObjectByName(selectedSlot.anchor);
+        // A rigid part never plays clips; any its file holds are ignored, as the catalog allows them.
+        const anchor = nodeByFileName(model, selectedSlot.anchor);
         if (!anchor) throw new Error("Rigid wearable anchor is missing");
         anchor.add(attachment.scene);
       } else if (part.visual.format === "skinnedMesh3d" && selectedSlot?.format === "skinnedMesh3d") {
