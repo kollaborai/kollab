@@ -292,3 +292,18 @@ def test_install_leaves_a_same_named_manifest_that_holds_another_item(env):
 
     assert json.loads(draft.read_text(encoding="utf-8"))["id"] == "local.mine"
     assert _files(library) == ["characters", "characters/local.puddle.json"]
+
+
+def test_first_add_keeps_a_file_the_person_put_where_a_package_file_goes(env):
+    service, library = env["service"], env["library"]
+    own = library / "assets" / "local.puddle" / "poster.png"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"mine")
+    before = _files(library)
+
+    result = asyncio.run(service.add("mascot:puddle"))
+
+    assert not result["ok"]
+    assert "assets/local.puddle/poster.png: other_file" in result["message"]
+    assert own.read_bytes() == b"mine"
+    assert _files(library) == before

@@ -347,3 +347,15 @@ def test_docs_explain_anchor_holding_and_schema_refusals():
 def test_guide_says_to_redraw_the_poster():
     guide = (REPO / "docs/guides/make-your-own-mascot.md").read_text()
     assert "python3 draw-poster.py poster.png" in guide
+
+
+def test_skill_lists_every_activity_the_catalog_accepts():
+    from kollabor_engine.mascots.catalog import _ACTIVITIES
+
+    line = next(
+        line
+        for line in (REPO / "bundles/skills/mascot-creation/SKILL.md").read_text().splitlines()
+        if line.startswith("- `activities` holds `idle`")
+    )
+    paragraph = (REPO / "bundles/skills/mascot-creation/SKILL.md").read_text().split(line, 1)[1].split("\n- ", 1)[0]
+    assert {name for name in _ACTIVITIES if f"`{name}`" not in line + paragraph} == set()
