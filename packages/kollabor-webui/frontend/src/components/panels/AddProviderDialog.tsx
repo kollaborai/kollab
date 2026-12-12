@@ -132,6 +132,10 @@ export function AddProviderDialog({
   const [checkedConnection, setCheckedConnection] = useState(false);
   const [commandError, setCommandError] = useState("");
   const [installCommand, setInstallCommand] = useState("");
+  const [installable, setInstallable] = useState("");
+  const [installing, setInstalling] = useState(false);
+  const [installFailure, setInstallFailure] = useState<{ error: string; message: string } | null>(null);
+  const [showInstallCommand, setShowInstallCommand] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -327,6 +331,17 @@ export function AddProviderDialog({
     } catch (reason) { setError(errorText(reason)); return null; }
     finally { setBusy(false); }
   };
+  const installAdapter = async () => {
+    setInstalling(true);
+    setInstallFailure(null);
+    try {
+      const result = await api.installAcpAdapter(installable);
+      if (result.success) { setInstalling(false); await checkConnection(); return; }
+      setInstallFailure({ error: result.error ?? "", message: result.message || "The install failed." });
+    } catch (reason) { setInstallFailure({ error: "", message: errorText(reason) }); }
+    setInstalling(false);
+  };
+
   const checkConnection = async () => {
     const executable = command.trim();
     if (choice.kind === "harness" && !executable) {
@@ -343,6 +358,8 @@ export function AddProviderDialog({
       setCheckedConnection(false);
       setCommandError("");
       setInstallCommand("");
+      setInstallable("");
+      setInstallFailure(null);
       setBusy(true); setError(""); setStatus("");
       const commandParts = [executable, ...parsedArgs];
       const environmentValues = Object.fromEntries(environmentRows.flatMap(({ name: key, value }) =>
@@ -359,6 +376,7 @@ export function AddProviderDialog({
       };
       const result = await api.checkProvider(checkBody);
       setInstallCommand(result.install_command ?? "");
+      setInstallable(result.installable ?? "");
       const models = result.models ?? [];
       setDiscoveredModels(models);
       setModelCount(choice.kind === "harness" ? null : models.length);
@@ -409,7 +427,12 @@ export function AddProviderDialog({
             {modelCount !== null && !error ? <p role="status" className="flex items-center gap-1 text-sm text-highlight"><TickCircleFilled aria-hidden="true" className="size-4" />Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
             {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-            {installCommand ? <div aria-label="Install Command" className="space-y-2 rounded-lg bg-muted/50 p-3"><h3 className="text-sm font-semibold">Install Command</h3><p className="text-xs text-muted-foreground">Shown when the command is not found on this computer.</p><div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div></div> : null}
+            {installable ? <div aria-label="Install Adapter" className="space-y-2 rounded-lg bg-muted/50 p-3">
+              <p className="text-sm">Kollab needs to install the {installable === "codex-cli" ? "Codex" : "Claude Code"} adapter.</p>
+              <Button type="button" variant="secondary" className="pointer-coarse:min-h-11" disabled={installing || busy} onClick={() => void installAdapter()}>{installing ? "Installing…" : "Install"}</Button>
+              {installFailure?.error === "node_missing" ? <p role="alert" className="text-sm text-destructive">Node.js is needed to install this adapter. Get it from <a className="underline" href="https://nodejs.org" target="_blank" rel="noreferrer">nodejs.org</a>, then try again.</p> : installFailure ? <p role="alert" className="text-sm text-destructive">{installFailure.message}</p> : null}
+              {installCommand ? <div className="space-y-2"><button type="button" aria-expanded={showInstallCommand} className="text-xs text-muted-foreground underline" onClick={() => setShowInstallCommand((shown) => !shown)}>Show Command</button>{showInstallCommand ? <div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div> : null}</div> : null}
+            </div> : installCommand ? <div aria-label="Install Command" className="space-y-2 rounded-lg bg-muted/50 p-3"><h3 className="text-sm font-semibold">Install Command</h3><p className="text-xs text-muted-foreground">Shown when the command is not found on this computer.</p><div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div></div> : null}
             {(choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 ? <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-model">Model</Label><Input ref={modelInputRef} id="provider-model" aria-label="Model" className="pointer-coarse:min-h-11" value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model name" />{checkedConnection ? <p className="text-muted-foreground text-xs">No models found. Enter a model name to continue.</p> : error ? <p className="text-muted-foreground text-xs">Enter a model name to continue.</p> : null}</div> : null}
           </div>
           {discoveredModels.length ? <div className="space-y-2" aria-label="Discovered Models">

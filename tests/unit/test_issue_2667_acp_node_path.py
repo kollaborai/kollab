@@ -5,8 +5,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import pytest
-
 from kollabor.llm import acp_bridge
 from kollabor.llm.acp_bridge import ACPProfile
 
@@ -33,7 +31,7 @@ def test_finds_newest_nvm_node_under_bare_path(tmp_path):
     newest = _fake_tool(tmp_path / ".nvm/versions/node/v22.2.0/bin", "node", "v22.2.0")
     _fake_tool(tmp_path / ".nvm/versions/node/v9.0.0/bin", "node", "v9.0.0")
 
-    found = _finder().find_node(search_path=BARE_PATH, home=tmp_path)
+    found = _finder().find_node(search_path=BARE_PATH, home=tmp_path, fixed_dirs=())
 
     assert found == str(newest)
 
@@ -43,7 +41,7 @@ def test_nvm_versions_sort_numerically_not_lexically(tmp_path):
     newest = _fake_tool(tmp_path / ".nvm/versions/node/v20.0.0/bin", "node", "v20.0.0")
     _fake_tool(tmp_path / ".nvm/versions/node/v18.0.0/bin", "node", "v18.0.0")
 
-    assert _finder().find_node(search_path=BARE_PATH, home=tmp_path) == str(newest)
+    assert _finder().find_node(search_path=BARE_PATH, home=tmp_path, fixed_dirs=()) == str(newest)
 
 
 def test_node_on_path_wins_over_version_managers(tmp_path):
@@ -58,7 +56,7 @@ def test_node_on_path_wins_over_version_managers(tmp_path):
 def test_rejects_node_older_than_18(tmp_path):
     _fake_tool(tmp_path / ".nvm/versions/node/v16.20.0/bin", "node", "v16.20.0")
 
-    assert _finder().find_node(search_path=BARE_PATH, home=tmp_path) == ""
+    assert _finder().find_node(search_path=BARE_PATH, home=tmp_path, fixed_dirs=()) == ""
 
 
 def test_homebrew_fallback_locations(tmp_path):
