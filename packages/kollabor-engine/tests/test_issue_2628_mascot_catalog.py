@@ -919,3 +919,24 @@ def test_an_empty_scan_closed_early_is_refused():
     header_end = start_of_scan + 2 + int.from_bytes(TINY_JPEG[start_of_scan + 2 : start_of_scan + 4], "big")
     with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
         mascot_catalog.validate_poster(TINY_JPEG[:header_end] + b"\xff\xd9\x12\xff\xd9", "poster.jpg")
+
+
+# Tenth clean-room round, on b6c68aba3: this test failed before its fix.
+
+
+@pytest.mark.parametrize(
+    "children",
+    [
+        [{"name": "Body", "mesh": 0, "children": ""}],
+        [{"name": "Body", "mesh": 0, "children": [1, 1]}, {"name": "Hand"}],
+        [{"name": "Body", "mesh": 0, "children": [2]}, {"name": "Arm", "children": [2]}, {"name": "Hand"}],
+    ],
+    ids=["not-a-list", "listed-twice", "two-parents"],
+)
+def test_nodes_form_a_tree(children):
+    document, binary = _triangle_document()
+    document["nodes"] = children
+    listed = {child for node in children if isinstance(node.get("children"), list) for child in node["children"]}
+    document["scenes"][0]["nodes"] = [index for index in range(len(children)) if index not in listed]
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_node"):
+        mascot_catalog.validate_glb(_glb(document, binary))
