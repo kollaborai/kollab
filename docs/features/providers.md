@@ -36,6 +36,10 @@ Select **Add Provider** to open the three steps:
    available, then select **Add Provider**. For an API key connection, you can
    read the key from a named environment variable instead of pasting it.
 
+When adding the first harness Provider, Kollab uses the models found by the
+successful connection check while the saved Provider's model catalog refreshes.
+The first Profile is created from that catalog and assigned to Default.
+
 The **Profiles** table lists saved model choices. Its **Default**, **Voice**,
 and **Utility** columns show each Profile's job assignment. A job cell cycles
 through **Use**, **Fallback**, and a dash when selected. A Profile can be
