@@ -129,6 +129,7 @@ import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { chatToRestore } from "@/restore-chat";
 import { useRosters } from "@/hooks/use-rosters";
+import { createRequestPick, createWithPick, needsFallbackApply, pickNotTaken, resolveStartChoice } from "@/components/shell/pick-start";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
@@ -699,6 +700,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     /** What the chat ran when the notice was raised (`runningKey`): the notice describes that. */
     ran: string;
     retrying: boolean;
+    /** Whether a retry that applies keeps the pick: true only for a pick the user made by hand (#2312). */
+    remember: boolean;
   } | null>(null);
   const [creationError, setCreationError] = useState<string | null>(null);
   // The sidebar row being opened, and why it could not be: a failed open keeps
@@ -1283,23 +1286,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [workspacePath, startedFor]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
-  const startChoiceFor = async (folder: string): Promise<ModelChoice> => {
-    const shown = { profile: selectedProfile, ...selectedPick };
-    // The form shows this folder's default already, or a model picked by hand: that is what starts.
-    if (pickedByHandRef.current || folder === (startedFor ?? "")) return shown;
-    // This folder's answer is still on its way (or never came): ask now, so a session never starts on another
-    // folder's default.
-    try {
-      const result = await api.listProfiles(folder);
-      const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
-      return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
-    } catch {
-      return shown;
-    }
-  };
+  const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
+    resolveStartChoice({
+      shown: { profile: selectedProfile, ...selectedPick },
+      folder,
+      startedFor,
+      pickedByHand: pickedByHandRef.current,
+      forOfflineAgent,
+      folderDefault: async () => {
+        const result = await api.listProfiles(folder);
+        const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
+        return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
+      },
+    });
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string } = {}): Promise<boolean> => {
+  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string; restore?: boolean } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1311,8 +1313,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setCreationError(null);
     try {
       const folder = pick.workspace || workspacePath.trim();
-      const start = await startChoiceFor(folder);
-      const session = await api.createSession({
+      // An offline agent comes back on what it last ran on (#2312): the engine restores that. One that never
+      // ran starts on this folder's default (#957), as New Session does, and the engine says which it was.
+      const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore));
+      const keptByHand = !pick.restore && pickedByHandRef.current; // only a pick made in the form is the agent's own
+      const created = await createWithPick((body) => api.createSession(body), {
+        restore_pick: pick.restore || undefined,
         profile: start.profile || "default",
         // Pin what New Session shows. "default" is only a placeholder until
         // such a bundle exists (the first daemon start seeds it).
@@ -1324,19 +1330,51 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         identity: pick.identity || selectedIdentity || undefined,
         approval_mode: "trust_all",
         workspace: folder || undefined,
+        // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
+        // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
+        ...createRequestPick(start, keptByHand),
       });
-      if (start.model || start.effort) {
-        // A session starts on a profile; the picked model and effort go on next.
+      const session = created.session;
+      if (session.pick_save_warning) setError(session.pick_save_warning);
+      if (created.pickError) {
+        // The agent started on the profile's own: say why, and Try Again applies the chosen pick (#2312).
+        setPickFailure({
+          sessionId: session.session_id,
+          pick: start,
+          reason: created.pickError,
+          ran: runningKey(session),
+          retrying: false,
+          remember: keptByHand,
+        });
+      }
+      if (!created.pickError && needsFallbackApply(start, session)) {
+        // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
-        await applyModelChoice(api, session, pick).catch((reason) =>
+        // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).
+        await applyModelChoice(api, session, pick, keptByHand)
+          .then((applied) => {
+            if (applied.pick_save_warning) setError(applied.pick_save_warning);
+          })
+          .catch((reason) =>
           setPickFailure({
             sessionId: session.session_id,
             pick,
             reason: errorText(reason),
             ran: runningKey(stateAfterPick(reason, session)),
             retrying: false,
+            remember: keptByHand,
           }),
         );
+      }
+      const notTaken = pickNotTaken(session, keptByHand);
+      if (notTaken) {
+        // Say so rather than leave the agent on a default it was not picked for (#2312); Try Again re-applies the pick.
+        setPickFailure({
+          sessionId: session.session_id,
+          ...notTaken,
+          ran: runningKey(session),
+          retrying: false,
+        });
       }
       // The session list must hold the new chat before it becomes the active one.
       await loadSessions();
@@ -1366,6 +1404,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       identity,
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
+      restore: true,
     });
   };
 
@@ -1575,6 +1614,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
+    // A pick that applied but could not be saved would be lost on restart (#2312): say so in the existing error banner.
+    if (updated.pick_save_warning) setError(updated.pick_save_warning);
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
     // change made by hand, even one that only partly applied) the notice is no longer news; a change that did not
     // move it leaves the notice and its Try Again as they were.
@@ -1596,7 +1637,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const trying = { ...failed, retrying: true };
     setPickFailure(trying);
     try {
-      handleSessionUpdated(await applyModelChoice(api, session, failed.pick));
+      handleSessionUpdated(await applyModelChoice(api, session, failed.pick, failed.remember));
       setPickFailure((current) => (current === trying ? null : current)); // applied: the notice goes
     } catch (reason) {
       // Only the notice this retry started takes its failure: one dismissed meanwhile stays gone, and a newer

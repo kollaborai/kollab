@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 import logging
 import math
 import os
@@ -494,20 +495,26 @@ class TerminalLLMChat:
         # an explicit flag beats the loadout field it would otherwise inherit
         # (spec R1/R2). save_to_config=False keeps a launch flag from rewriting
         # the user's saved profile (R3).
-        if model_override or effort_override:
+        # The engine sets KOLLAB_LAUNCH_CLEAR_EFFORT for an agent whose saved pick has no level: the model's own
+        # default, which must beat a level the profile configures (#2312). No CLI flag can say "none".
+        clear_effort = os.environ.pop("KOLLAB_LAUNCH_CLEAR_EFFORT", "") == "1" and not effort_override
+        if model_override or effort_override or clear_effort:
             target = self.profile_manager.active_profile_name
             active_profile = self.profile_manager.get_profile(target)
             if getattr(active_profile, "provider", "") == "acp":
-                raise ValueError(
-                    f"--model/--effort are not supported for ACP profile '{target}'; "
-                    "the ACP harness owns these settings"
-                )
+                if model_override or effort_override:
+                    raise ValueError(
+                        f"--model/--effort are not supported for ACP profile '{target}'; "
+                        "the ACP harness owns these settings"
+                    )
             else:
                 overrides: dict[str, Any] = {"save_to_config": False}
                 if model_override:
                     overrides["model"] = model_override
                 if effort_override:
                     overrides["effort"] = effort_override
+                elif clear_effort:
+                    overrides["effort"] = ""
                 if self.profile_manager.update_profile(target, **overrides):
                     logger.info(
                         "Applied launch overrides to profile '%s': %s",
@@ -1547,7 +1554,14 @@ class TerminalLLMChat:
             return
         try:
             loadout = getattr(self, "_startup_acp_loadout", None)
-            if loadout and loadout[0] == profile.name:
+            # A pick the engine handed over (a saved or chosen model) outranks the startup loadout's: the loadout
+            # would clear it and start the harness on what nobody picked for this agent (#2312).
+            picked = self._seed_acp_launch_pick(
+                orchestrator,
+                profile.name,
+                (loadout[1], loadout[2]) if loadout and loadout[0] == profile.name else None,
+            )
+            if loadout and loadout[0] == profile.name and not picked:
                 await orchestrator.start(profile, loadout=(loadout[1], loadout[2]))
             else:
                 await orchestrator.start(profile)
@@ -1580,6 +1594,35 @@ class TerminalLLMChat:
             raise
         self.acp_orchestrator = orchestrator
         logger.info("ACP runner started for identity=%s profile=%s", identity, profile.name)
+
+    @staticmethod
+    def _seed_acp_launch_pick(
+        orchestrator: Any, profile_name: str, loadout: tuple[str, str] | None = None
+    ) -> bool:
+        """A harness refuses --model/--effort, so the engine hands a saved pick over in KOLLAB_ACP_LAUNCH_PICK (#2312).
+        It becomes this session's options for the profile, which the harness takes while it starts, before it is
+        ready for a turn: a mesh message cannot reach it on its default first. A refusal is announced as a restore
+        notice. The variable is spent so a restart of this process does not replay a stale pick. True when seeded."""
+        raw = os.environ.pop("KOLLAB_ACP_LAUNCH_PICK", "")
+        if not raw:
+            return False
+        try:
+            pick = json.loads(raw)
+        except ValueError:
+            logger.warning("KOLLAB_ACP_LAUNCH_PICK is not valid JSON; ignored")
+            return False
+        if not isinstance(pick, dict) or pick.get("profile") != profile_name:
+            return False  # picked for another profile: it is not this harness's
+        options = {key: pick[key] for key in ("model", "effort") if isinstance(pick.get(key), str) and pick[key]}
+        if options and loadout:
+            # A pick that names only one of the two keeps the startup loadout's other one, as a launch flag would
+            # over a loadout (the explicit field wins, the rest is inherited): never silently the harness default.
+            for key, value in zip(("model", "effort"), loadout):
+                if value and key not in options:
+                    options[key] = value
+        if options:
+            orchestrator._session_options[profile_name] = options
+        return bool(options)
 
     async def _submit_cli_initial_message(self, message: str) -> Dict[str, Any]:
         """Submit a CLI-provided initial prompt through user-input hooks."""

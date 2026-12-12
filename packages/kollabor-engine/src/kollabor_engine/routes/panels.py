@@ -21,7 +21,7 @@ from kollabor.user_input_source import UserInputSource
 
 from ..server import get_session_registry
 from ..session import EngineSession
-from .sessions import _live_model, apply_profile_mirror
+from .sessions import _live_model, apply_profile_mirror, remember_pick
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["panels"])
@@ -365,12 +365,21 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
             owner = await _network_owner(session)
             if owner is not None:
                 target = owner[0]
+        remember = payload.pop("_remember", True) is not False  # False: a default or a retry, not a choice (#2312)
         outcome = await target.state.panel_action(name, action, payload)
         if name == "connect" and isinstance(outcome.get("panel"), dict):
             outcome = {**outcome, "panel": await _with_computer_networks(session, outcome["panel"])}
     except Exception as exc:
         return _failure(session_id, exc)
     await _refresh_profile_mirror(session)
+    if name == "model" and action == "pick" and outcome.get("ok") and remember:
+        try:
+            snap = await session.state.get_active_profile()
+            warning = remember_pick(session, snap.name, _live_model(snap) or "", getattr(snap, "effort", None) or "")
+        except Exception as exc:
+            warning = f"The model pick could not be saved, so a restart will not keep it: {exc}"
+        if warning:
+            outcome = {**outcome, "pick_save_warning": warning}
     # per-field errors are a rejected request; ok False without errors is an
     # outcome (a failed connection test) and stays 200
     status = 400 if not outcome.get("ok") and outcome.get("errors") else 200

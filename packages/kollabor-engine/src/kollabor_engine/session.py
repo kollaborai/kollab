@@ -192,6 +192,11 @@ class EngineSession:
         self._profile_revision = 0
         self.agent = agent
         self.requested_identity = identity
+        # The model and effort the daemon starts on, from a saved or live pick (#2312): {"model", "effort"}.
+        self.launch_pick: Dict[str, str] = {}
+        # The profile that pick was made for: after a switch to another profile (an automatic one is not a pick) a
+        # respawn must not hand it a model that belongs to the old one.
+        self.launch_pick_profile = ""
         self.approval_mode = approval_mode
         # Actionable warnings for facts that could not be read or saved.
         # They never carry private transport or filesystem details, and None
@@ -351,6 +356,7 @@ class EngineSession:
                 "env": getattr(self.profile, "env", None) or {},
                 "pass_env": getattr(self.profile, "pass_env", None) or (),
             }).resolve()
+        pick = self.launch_pick if self.launch_pick_profile in ("", profile_name) else {}
         self.daemon = await get_daemon_pool().spawn(
             self.session_id,
             profile=profile_name or None,
@@ -365,6 +371,10 @@ class EngineSession:
             stop_on_owner_exit=self.stop_on_owner_exit,
             webui_owned=self.webui_owned,
             resume_conversation_id=resume_conversation_id,
+            model=pick.get("model") or None,
+            effort=pick.get("effort") or None,
+            clear_effort=bool(pick) and not pick.get("effort"),  # a pick with no level: the model's own default
+            harness_pick=is_acp,  # a harness refuses --model/--effort and takes its pick from the environment
         )
         if on_spawned is not None:
             await on_spawned(self)

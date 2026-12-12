@@ -1200,6 +1200,10 @@ class DaemonPool:
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
         resume_conversation_id: Optional[str] = None,
+        model: Optional[str] = None,
+        effort: Optional[str] = None,
+        harness_pick: bool = False,
+        clear_effort: bool = False,
         base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
         """Start a daemon while serializing lifecycle changes for its session."""
@@ -1218,6 +1222,10 @@ class DaemonPool:
                 stop_on_owner_exit=stop_on_owner_exit,
                 webui_owned=webui_owned,
                 resume_conversation_id=resume_conversation_id,
+                model=model,
+                effort=effort,
+                harness_pick=harness_pick,
+                clear_effort=clear_effort,
                 base_env=base_env,
             )
 
@@ -1237,6 +1245,10 @@ class DaemonPool:
         stop_on_owner_exit: bool = False,
         webui_owned: bool = False,
         resume_conversation_id: Optional[str] = None,
+        model: Optional[str] = None,
+        effort: Optional[str] = None,
+        harness_pick: bool = False,
+        clear_effort: bool = False,
         base_env: Optional[Dict[str, str]] = None,
     ) -> DaemonHandle:
         """Start a daemon and reserve its identity only while startup is pending."""
@@ -1267,6 +1279,12 @@ class DaemonPool:
             argv += ["--agent", agent]
         if profile:
             argv += ["--llm", profile]
+        # A saved pick goes on the command line, so the agent's first turn already runs on it (#2312).
+        # A harness refuses --model/--effort, so its pick goes in the environment (below).
+        if model and not harness_pick:
+            argv += ["--model", model]
+        if effort and not harness_pick:
+            argv += ["--effort", effort]
 
         # Plugin agent runs can supply a deliberately filtered environment.
         env = dict(os.environ if base_env is None else base_env)
@@ -1279,6 +1297,15 @@ class DaemonPool:
         # The daemon's MCP layer forwards these to MCP subprocesses (see
         # MCPIntegration's ambient-env fallback); the session id routes UI
         # effects back to this session. Never inherit another identity's token.
+        # Never inherit another agent's pick from the engine's own env.
+        env.pop("KOLLAB_ACP_LAUNCH_PICK", None)
+        env.pop("KOLLAB_LAUNCH_CLEAR_EFFORT", None)
+        if clear_effort and not harness_pick:
+            env["KOLLAB_LAUNCH_CLEAR_EFFORT"] = "1"
+        if harness_pick and (model or effort):
+            env["KOLLAB_ACP_LAUNCH_PICK"] = json.dumps(
+                {"profile": profile or "", "model": model or "", "effort": effort or ""}
+            )
         env["MENTIKO_SESSION_ID"] = session_id
         if user_token:
             env["MENTIKO_SESSION_TOKEN"] = user_token

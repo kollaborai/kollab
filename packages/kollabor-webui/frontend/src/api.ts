@@ -15,6 +15,10 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
 });
 
 export type Session = {
+  /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
+  /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
+  pick_save_warning?: string;
+  pick_restore?: { profile: string; model: string; effort: string; error?: string };
   /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
   plugin?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
@@ -1490,12 +1494,13 @@ export class EngineApi {
     name: string,
     model?: string,
     effort?: string,
+    remember = true, // false: a default or a retry, not a choice the agent should keep (#2312)
   ) {
     return this.json<Session>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       {
         method: "POST",
-        body: JSON.stringify({ name, model, effort }),
+        body: JSON.stringify({ name, model, effort, ...(remember ? {} : { remember: false }) }),
       },
     );
   }

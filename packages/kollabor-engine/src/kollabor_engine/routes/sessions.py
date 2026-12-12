@@ -13,13 +13,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
+from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 from kollabor_config.atomic_write import write_text_atomic
 
-from .. import hidden_agents, sidebar_order
+from .. import agent_models, hidden_agents, sidebar_order
 from ..daemon_pool import get_daemon_pool
 from ..folders import hub_folder
 from ..history_paging import (
@@ -203,6 +204,15 @@ class CreateSessionRequest(BaseModel):
     profile: Optional[str] = None
     agent: Optional[str] = None
     identity: Optional[str] = None
+    # Start the agent on the model and effort last picked for it (#2312). The reply's
+    # ``pick_restore`` says what was asked and, when it did not apply, why.
+    restore_pick: bool = False
+    # A model and effort chosen for this start (New Session's form or its folder default). They go on the daemon's
+    # launch like a saved pick, so no turn can reach it on the profile's own first (#2312). ``remember`` keeps them as
+    # the agent's own pick, for a choice the user made by hand; a default is never kept.
+    model: Optional[str] = None
+    effort: Optional[str] = None
+    remember: bool = False
     system_prompt: Optional[str] = None
     # Instructions for this agent from whoever launched it (a team seat: role,
     # reporting chain). The daemon adds them to its hub context
@@ -223,6 +233,8 @@ class SetProfileRequest(BaseModel):
     name: str
     model: Optional[str] = None
     effort: Optional[str] = None
+    # False: the client applied a default or a retry, not a choice, so the agent is not pinned to it (#2312).
+    remember: bool = True
 
 
 def _sanitize_system_prompt(prompt: Optional[str]) -> Optional[str]:
@@ -366,6 +378,21 @@ async def create_session(body: CreateSessionRequest, request: Request):
     if agent_profile not in (None, "", "default") and body.profile in (None, "default"):
         effective_profile = agent_profile
 
+    # An agent started from the sidebar runs on what it last ran on. Resolved before the daemon exists, so
+    # its first turn is on that model; a pick that cannot be honored stops the start instead of running a default.
+    saved_pick = None
+    if body.restore_pick and body.identity:
+        try:
+            saved_pick = agent_models.recall(body.identity, workspace)
+        except agent_models.StoreUnreadable as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"The saved model choice for {body.identity} could not be read, so it was not started on a "
+                f"default: {exc}. Repair or remove that file, or pick a model in New Session.",
+            ) from exc
+        if saved_pick:
+            effective_profile = saved_pick["profile"]
+
     # Merge MCP servers: deduplicate, agent's list appended to caller's
     effective_mcp_servers = list(body.mcp_servers)
     if agent_data:
@@ -476,11 +503,31 @@ async def create_session(body: CreateSessionRequest, request: Request):
         pm = ProfileManager(local_folder=Path(workspace)) if workspace else ProfileManager()
         effective_profile = effective_profile or pm.active_profile_name
         profile = pm.get_profile(effective_profile)
+        if not profile and saved_pick:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{body.identity} last ran on profile '{effective_profile}', which no longer exists, so it "
+                "was not started on a default. Add that profile back, or pick a model for it in New Session.",
+            )
         if not profile:
             raise HTTPException(
                 status_code=404, detail=f"Profile '{effective_profile}' not found"
             )
         assert profile is not None  # narrowed by raise above
+        if saved_pick and _retired_model(profile, saved_pick["model"]):
+            raise HTTPException(
+                status_code=409,
+                detail=f"{body.identity} last ran on {saved_pick['model']}, which the model catalog has retired for "
+                f"profile '{effective_profile}', so it was not started on a default. Pick another in New Session.",
+            )
+
+    # A pick chosen just now that the engine can name as unlaunchable is refused before any daemon exists, marked so
+    # the client may start once more on the profile's own. A launch that merely fails is never marked: it may be
+    # about anything, and a second create would hide it.
+    if saved_pick is None and (body.model or body.effort) and not body.credentials:
+        why = _unlaunchable_pick(profile, effective_profile, body.model or "", body.effort or "")
+        if why:
+            return _pick_refused(409, why)
 
     # Provider variants use the canonical engine provider id from the resolved
     # profile, never a display label or the profile's user-facing name.
@@ -518,6 +565,18 @@ async def create_session(body: CreateSessionRequest, request: Request):
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        # A harness (ACP) refuses --model/--effort: its daemon takes the pick from the environment, before it is ready.
+        acp = getattr(profile, "provider", "") == "acp"
+        launch = saved_pick
+        if launch is None and (body.model or body.effort) and not body.credentials:
+            launch = {
+                "profile": getattr(profile, "name", None) or effective_profile or "",
+                "model": body.model or "",
+                "effort": body.effort or "",
+            }
+        if launch:
+            session.launch_pick = {"model": launch["model"], "effort": launch["effort"]}
+            session.launch_pick_profile = launch["profile"]
 
         if handover_store is not None:
             session.on_persistence_changed = handover_store.register_session
@@ -564,9 +623,137 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
         logger.info("Session %s created", session_id)
         remember_workspace(getattr(session, "workspace", None))
-        return await asyncio.to_thread(session.to_dict)
+        restore = save_warning = None
+        if launch:
+            # a pick sent to be kept is one the user chose; a folder default or Learn launch is only requested
+            which = "saved" if saved_pick else ("chosen" if body.remember else "requested")
+            restore = await _check_restored(session, launch, acp, which=which)
+            if saved_pick is None and body.remember and "error" not in restore:
+                save_warning = await _remember_confirmed(session, launch["profile"])
+        session_data = await asyncio.to_thread(session.to_dict)
+        return {
+            **session_data,
+            **({"pick_restore": restore} if restore else {}),
+            **({"pick_save_warning": save_warning} if save_warning else {}),
+        }
     finally:
         _release_session_id(session_id)
+
+
+def _unlaunchable_pick(profile: Any, name: Any, model: str, effort: str) -> str:
+    """Why a chosen model/effort can never launch on the profile, or "". Only what the catalog states for sure."""
+    if getattr(profile, "provider", "") == "acp":
+        return ""  # a harness's models are its own
+    if model and _retired_model(profile, model):
+        return f"{model} is retired from the model catalog for profile '{name}'."
+    from kollabor_ai.model_registry import effort_levels
+
+    # No model named: the launch model is not known here (a loadout may change it), so an effort alone is not judged.
+    levels = effort_levels(model) if model else None
+    if effort and levels is not None and effort not in levels:
+        taken = ", ".join(levels) or "none"
+        return f"{model} takes no reasoning effort '{effort}' (it takes: {taken})."
+    return ""
+
+
+def _pick_refused(status: int, detail: str) -> JSONResponse:
+    """A launch carrying a chosen pick failed and its daemon is already stopped: no session exists, so the client may
+    start the agent once more on the profile's own. Any other failure carries no such mark and is never retried."""
+    return JSONResponse(status_code=status, content={"detail": detail, "pick_refused": True})
+
+
+def _remember_snapshot(session: Any, snapshot: Any, fallback_name: str) -> Optional[str]:
+    """Keep what the daemon reports as the agent's pick, never the requested value. Returns why it was not saved."""
+    confirmed = _live_model(snapshot)
+    if confirmed is None:
+        return "The agent did not confirm its model, so the pick was not kept for a restart."
+    return remember_pick(
+        session,
+        getattr(snapshot, "name", None) or fallback_name,
+        confirmed,
+        getattr(snapshot, "effort", None) or "",
+    )
+
+
+async def _remember_confirmed(session: Any, profile: str) -> Optional[str]:
+    """Read back what the daemon runs after a start on a chosen pick and keep it."""
+    try:
+        snapshot = await session.state.get_active_profile()
+    except Exception as exc:
+        return f"What {profile} runs could not be read back, so the pick was not kept for a restart: {exc}"
+    return _remember_snapshot(session, snapshot, profile)
+
+
+def remember_pick(session: Any, profile: str, model: str, effort: str) -> Optional[str]:
+    """Keep what a user picked as its agent's last pick (#2312). The values are the daemon's answer to the
+    switch, never the session's mirror. Returns why it was not saved, else None."""
+    identity = getattr(getattr(session, "daemon", None), "identity", "") or getattr(session, "requested_identity", None)
+    if not identity or not profile:
+        return "This chat has no agent identity or profile, so its model pick cannot be kept for a restart."
+    session.launch_pick = {"model": model, "effort": effort}  # a respawn of this agent starts on it
+    session.launch_pick_profile = profile
+    return agent_models.remember(identity, getattr(session, "workspace", None), profile, model, effort)
+
+
+def _retired_model(profile: Any, model: str) -> bool:
+    """True when the catalog lists ``model`` for the profile's provider only as retired. A model the catalog
+    does not know (a custom endpoint's own) is not retired: it cannot be judged."""
+    if not model:
+        return False
+    from kollabor_ai.model_registry import list_models_for_provider
+
+    provider = getattr(profile, "provider", "")
+    live = {name for name, _ in list_models_for_provider(provider)}
+    return model not in live and model in {name for name, _ in list_models_for_provider(provider, True)}
+
+
+async def _check_restored(
+    session: Any, pick: Dict[str, str], harness: bool = False, which: str = "saved"
+) -> Dict[str, str]:
+    """A daemon started on the saved pick (a native one on its command line, a harness one from its environment,
+    applied before it was ready for a turn): read back what it runs. ``error`` says where it does not match, so
+    the client shows it.
+
+    A blank saved effort is the model's own default: the picker's "no level" row, which clears a profile's
+    configured effort. A native daemon that still reports one gets it cleared here. A harness keeps its own level
+    (its blank row means "the harness's"), so a blank effort is not compared there."""
+    try:
+        snapshot = await session.state.get_active_profile()
+    except Exception as exc:
+        return {**pick, "error": f"What {pick['profile']} runs could not be read back: {exc}"}
+    apply_profile_mirror(
+        session,
+        getattr(snapshot, "name", None) or pick["profile"],
+        _live_model(snapshot, pick["model"] or None),
+        getattr(snapshot, "effort", None),
+        snapshot=snapshot,
+    )
+    if not harness and not pick["effort"] and getattr(snapshot, "effort", ""):
+        logger.warning(
+            "session %s: its launch did not clear the profile's configured effort; clearing it now",
+            getattr(session, "session_id", "?"),
+        )
+        try:
+            snapshot = await session.state.set_active_profile(pick["profile"], model=pick["model"] or None, effort="")
+        except Exception as exc:
+            return {**pick, "error": f"{pick['profile']} could not clear its configured effort: {exc}"}
+        apply_profile_mirror(
+            session,
+            getattr(snapshot, "name", None) or pick["profile"],
+            _live_model(snapshot, pick["model"] or None),
+            getattr(snapshot, "effort", None),
+            snapshot=snapshot,
+        )
+    model = _live_model(snapshot) or ""
+    effort = getattr(snapshot, "effort", "") or ""
+    wrong = [
+        f"{name} {have}"
+        for name, saved, have in (("model", pick["model"], model), ("effort", pick["effort"], effort))
+        if (saved and saved != have) or (name == "effort" and not saved and have and not harness)
+    ]
+    if wrong:
+        return {**pick, "error": f"{pick['profile']} kept " + " and ".join(wrong) + f" instead of the {which} pick."}
+    return pick
 
 
 def _replacing_agent(session: Any) -> bool:
@@ -1295,8 +1482,12 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         snapshot=snapshot,
     )
 
+    save_warning = None
+    if body.remember:
+        save_warning = _remember_snapshot(session, snapshot, body.name)
     result = getattr(snapshot, "to_dict", None)
     return {
+        **({"pick_save_warning": save_warning} if save_warning else {}),
         "ok": True,
         "session_id": session_id,
         "profile": result() if callable(result) else snapshot,
