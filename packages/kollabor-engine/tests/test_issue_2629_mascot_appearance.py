@@ -546,3 +546,18 @@ async def test_a_new_unknown_character_with_an_empty_slot_map_is_refused(client,
     assert refused.json()["detail"] == {"code": "invalid_mascot_reference", "field": "partsByCharacter.local.missing"}
     gem = {"revision": current, "gems": {"lapis": {"partsByCharacter": {"kollab.gem": {}}}}}
     assert (await client.put("/agents/appearance", json=gem)).status_code == 200
+
+
+# Clean-room review round 12, on 8c750deed: a damaged appearance file refuses every save, and reopening the editor
+# cannot repair it, so the refusal has its own code and names the file to fix or move.
+@pytest.mark.asyncio
+async def test_a_damaged_appearance_file_is_named_in_the_refusal(client, appearance_store):
+    revision = (await client.get("/agents/appearance")).json()["revision"]
+    appearance_store.parent.mkdir(parents=True, exist_ok=True)
+    appearance_store.write_text("{broken", encoding="utf-8")
+
+    response = await client.put("/agents/appearance", json={"revision": revision, "gems": {}})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "appearance_unreadable", "field": "~/hub/appearance.json"}
+    assert appearance_store.read_text(encoding="utf-8") == "{broken"
