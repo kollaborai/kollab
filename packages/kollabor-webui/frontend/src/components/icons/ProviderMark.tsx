@@ -1,0 +1,29 @@
+import codex from "@/components/icons/brands/codex-color.svg";
+import claude from "@/components/icons/brands/claude-color.svg";
+import gemini from "@/components/icons/brands/gemini-color.svg";
+import { cn } from "@/lib/utils";
+
+/** Vendored brand marks, see brands/README.md. Rendering them makes no request. */
+export const marks = { codex, claude, gemini };
+type Brand = keyof typeof marks;
+
+const names: Record<Brand, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+
+/** Provider and harness keys that have a mark. A key missing here renders no mark. */
+const brandByKey = new Map<string, Brand>([
+  ["claude", "claude"], ["claude-code", "claude"], ["claude-agent-acp", "claude"], ["anthropic", "claude"],
+  ["codex", "codex"], ["codex-acp", "codex"],
+  ["gemini", "gemini"], ["antigravity", "gemini"],
+]);
+
+export function ProviderMark({ id, size = 16, decorative = false, className }: {
+  id?: string | null;
+  size?: number;
+  /** Set when a visible label already names the provider, so the image is skipped by screen readers. */
+  decorative?: boolean;
+  className?: string;
+}) {
+  const brand = id ? brandByKey.get(id) : undefined;
+  if (!brand) return null;
+  return <img src={marks[brand]} alt={decorative ? "" : names[brand]} width={size} height={size} className={cn("shrink-0", className)} />;
+}

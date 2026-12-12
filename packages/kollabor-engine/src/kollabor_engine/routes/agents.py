@@ -567,6 +567,35 @@ async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]
     return {**stored, "home": home, "crew": sorted(crew)}
 
 
+@router.get("/mascots")
+async def list_mascots() -> Dict[str, Any]:
+    """The installed mascot library (#2628): characters, parts and the files that failed validation."""
+    from ..mascots import refresh_catalog
+
+    catalog = await asyncio.to_thread(refresh_catalog)
+    return {"catalogRevision": catalog.revision, "items": list(catalog.items), "errors": list(catalog.errors)}
+
+
+@router.get("/mascots/{item_id}/{revision}/{role}")
+async def get_mascot_asset(item_id: str, revision: str, role: str) -> Response:
+    """One validated model or poster from the catalog snapshot it was listed in; 404 once that revision is gone."""
+    from ..mascots import read_asset
+
+    try:
+        data, media_type = await asyncio.to_thread(read_asset, item_id, revision, role)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Mascot asset unavailable") from None
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=300, immutable",
+            "Vary": "Authorization",
+        },
+    )
+
+
 def _headshot_path(key: str) -> Path:
     # Look keys can contain folder paths. Hashing preserves their identity without
     # allowing any part of the key to become a filesystem path.
