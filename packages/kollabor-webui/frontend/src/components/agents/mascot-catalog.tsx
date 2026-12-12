@@ -49,6 +49,8 @@ export class InvalidMascotCatalogError extends Error {
 type ApiCache = {
   snapshot: MascotCatalogSnapshot | null;
   catalogRequest: Promise<MascotCatalogSnapshot> | null;
+  /** A refresh waiting for the request in flight; refreshes made before its read starts share it. */
+  queuedRefresh: Promise<MascotCatalogSnapshot> | null;
   assets: Map<string, Promise<Blob>>;
 };
 
@@ -68,7 +70,7 @@ function record(value: unknown): value is JsonObject {
 function getApiCache(api: EngineApi): ApiCache {
   let cache = apiCaches.get(api);
   if (!cache) {
-    cache = { snapshot: null, catalogRequest: null, assets: new Map() };
+    cache = { snapshot: null, catalogRequest: null, queuedRefresh: null, assets: new Map() };
     apiCaches.set(api, cache);
   }
   return cache;
@@ -111,27 +113,43 @@ function parseCatalog(value: unknown): MascotCatalogSnapshot {
   return { revision: value.catalogRevision, items, errors: errors.slice(0, 256) };
 }
 
-/** One cached request per EngineApi instance; forced refreshes coalesce with an in-flight read. */
+/**
+ * One cached request per EngineApi instance. A plain read joins the request in flight. A refresh asks again after
+ * it, because that read may have started before the change the refresh follows (an Apps add, a CLI install);
+ * refreshes made before that new read starts share it.
+ */
 export function getMascotCatalog(api: EngineApi, refresh = false): Promise<MascotCatalogSnapshot> {
   const cache = getApiCache(api);
-  if (cache.catalogRequest) return cache.catalogRequest;
-  if (!refresh && cache.snapshot) return Promise.resolve(cache.snapshot);
+  const pending = cache.catalogRequest;
+  if (pending && !refresh) return pending;
+  if (!pending && !refresh && cache.snapshot) return Promise.resolve(cache.snapshot);
+  if (pending && cache.queuedRefresh) return cache.queuedRefresh;
 
-  const request = api.getMascotCatalog<unknown>().then(parseCatalog).then(
+  let request!: Promise<MascotCatalogSnapshot>;
+  const read = pending
+    ? pending.then(() => undefined, () => undefined).then(() => {
+        if (cache.queuedRefresh === request) cache.queuedRefresh = null;
+        return api.getMascotCatalog<unknown>();
+      })
+    : api.getMascotCatalog<unknown>();
+  request = read.then(parseCatalog).then(
     (snapshot) => {
-      if (cache.catalogRequest === request) {
-        if (cache.snapshot?.revision !== snapshot.revision) cache.assets.clear();
-        cache.snapshot = snapshot;
-        cache.catalogRequest = null;
-      }
+      if (cache.catalogRequest === request) cache.catalogRequest = null;
+      // Reads run one after another (a refresh waits for the read in flight), so this one is the newest. The
+      // same revision is the same catalog: keep the object, so loads holding it stay current.
+      if (cache.snapshot?.revision === snapshot.revision) return cache.snapshot;
+      cache.assets.clear();
+      cache.snapshot = snapshot;
       return snapshot;
     },
     (error: unknown) => {
+      if (cache.queuedRefresh === request) cache.queuedRefresh = null;
       if (cache.catalogRequest === request) cache.catalogRequest = null;
       throw error;
     },
   );
   cache.catalogRequest = request;
+  if (pending) cache.queuedRefresh = request;
   return request;
 }
 

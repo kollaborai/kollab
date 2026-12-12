@@ -1,4 +1,4 @@
-import { activitySequence, drawShapes, frameAt, resolveAnchors, type AnchorPose } from "./frames2d";
+import { activitySequence, anchorsAt, drawShapes, frameAt, type AnchorPose } from "./frames2d";
 import { isCompatiblePart } from "./compatibility";
 import { acquireMascotScheduler } from "./scheduler";
 import type { Mascot3DBackend, ThreeMascotInstance } from "./three-host";
@@ -56,15 +56,13 @@ function drawPoster(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, po
   ctx.drawImage(poster.image, 0, 0, width, height);
 }
 
-function drawFrames(input: MascotRenderInput, ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, startedAt: number, priorAnchors: Record<string, AnchorPose>, priorActivity: { value: string | null }): boolean {
+function drawFrames(input: MascotRenderInput, ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, startedAt: number, elapsedMs?: number): boolean {
   const character = input.appearance.character;
   if (character.visual.format !== "frames2d") return false;
   const sequence = activitySequence(character.visual.activities, input.activity);
   if (!sequence) return false;
-  const { frame } = frameAt(sequence, performance.now() - startedAt);
-  const anchors = resolveAnchors(character.visual.defaultAnchors, frame, priorAnchors, priorActivity.value !== input.activity);
-  Object.assign(priorAnchors, anchors);
-  priorActivity.value = input.activity;
+  const { frame, index } = frameAt(sequence, elapsedMs ?? performance.now() - startedAt);
+  const anchors = anchorsAt(character.visual.defaultAnchors, sequence, index);
   const { width, height } = fitCanvas(ctx, canvas);
   const busy = ["typing", "reading", "searching", "messaging", "tasking"].includes(input.activity);
   const drawPart = (part: MascotPartItem, pose: AnchorPose) => {
@@ -107,9 +105,8 @@ export function mountMascotHost(
   let dead = false;
   let generation = 0;
   let liveAbort: AbortController | null = null;
+  let contextLost = false;
   let activitySince = performance.now();
-  const anchors: Record<string, AnchorPose> = {};
-  const anchorActivity = { value: null as string | null };
   let visible = typeof IntersectionObserver === "undefined";
   // A still (a row, reduced motion) is one drawn frame of the model with its parts; set once it is on the canvas.
   let stillDrawn = false;
@@ -134,23 +131,31 @@ export function mountMascotHost(
     }
     const visual = input.appearance.character.visual;
     const moving = input.presentation.live && !input.presentation.reducedMotion;
-    // An offline agent without an offline clip stops moving; its still is the idle frame (the row greys it).
-    if (visible && visual.format === "gltf" && !(moving && input.activity === "offline" && !visual.activities.offline)) {
-      // Stills wait behind every moving instance for a slot, draw one frame and give it back.
+    // An offline agent without an offline clip shows its poster.
+    if (visible && !contextLost && visual.format === "gltf" && !(input.activity === "offline" && !visual.activities.offline)) {
+      // Stills use a separate serialized slot, draw one frame and give it back.
       // three.js loads only once a model draws, so pages without a character never download it.
       const { mountThreeMascot } = await import("./three-host");
       if (dead || revision !== generation) return;
       const mounted = await mountThreeMascot(canvas, input.appearance.character, input.appearance.parts, input.activity, loadAsset, performance.now(), backend, {
         priority: moving ? input.presentation.priority : -1,
         signal: attempt.signal,
+        still: !moving,
       });
       if (dead || revision !== generation) {
         mounted?.dispose();
         return;
       }
+      mounted?.updateActivity(input.activity, activitySince);
+      if (input.activity === "offline" && !visual.activities.offline) {
+        mounted?.dispose();
+        drawPoster(ctx, canvas, poster);
+        return;
+      }
       if (mounted && moving) {
         renderer?.dispose();
         renderer = mounted;
+        lease.scheduler.requestFrame();
         onAvailabilityChange?.(true);
       } else if (mounted) {
         // The poster shows no parts; the model's first frame does, so a picked hat shows in every row.
@@ -167,6 +172,12 @@ export function mountMascotHost(
       } else if (!poster && !attempt.signal.aborted) {
         onAvailabilityChange?.(false);
       }
+    } else if (visible && visual.format === "frames2d" && !moving && Object.keys(input.appearance.parts ?? {}).length) {
+      const still = { ...input, activity: "idle" as const };
+      if (drawFrames(still, ctx, canvas, activitySince, 0)) {
+        stillDrawn = true;
+        onAvailabilityChange?.(true);
+      }
     } else if (!poster && !attempt.signal.aborted && visible
       && !(visual.format === "frames2d" && input.presentation.live && !input.presentation.reducedMotion)) {
       onAvailabilityChange?.(false);
@@ -179,14 +190,21 @@ export function mountMascotHost(
     reducedMotion: input.presentation.reducedMotion,
     priority: input.presentation.priority ?? 0,
     lastFrameAt: 0,
+    get ready() {
+      return input.appearance.character.visual.format !== "gltf" || renderer !== null;
+    },
     draw(now: number, delta: number) {
-      if (!visible || !input.presentation.live || input.presentation.reducedMotion) return;
+      if (!visible || !input.presentation.live || input.presentation.reducedMotion
+        || (contextLost && input.appearance.character.visual.format === "gltf")) return;
       try {
         if (renderer) renderer.draw(now, delta);
         else if (input.appearance.character.visual.format === "frames2d") {
-          const drewFrame = drawFrames(input, ctx, canvas, activitySince, anchors, anchorActivity);
+          const drewFrame = drawFrames(input, ctx, canvas, activitySince);
           if (drewFrame) onAvailabilityChange?.(true);
-          else if (!poster) onAvailabilityChange?.(false);
+          else {
+            drawPoster(ctx, canvas, poster);
+            if (!poster) onAvailabilityChange?.(false);
+          }
         }
       } catch {
         renderer?.dispose();
@@ -199,16 +217,20 @@ export function mountMascotHost(
   };
   const unregister = lease.scheduler.register(view);
   const onContextRestored = () => {
-    if (dead || !visible || !input.presentation.live || input.presentation.reducedMotion) return;
-    view.live = true;
+    contextLost = false;
+    if (dead || input.appearance.character.visual.format !== "gltf") return;
+    renderer?.dispose();
+    renderer = null;
+    stillDrawn = false;
+    view.live = input.presentation.live && !input.presentation.reducedMotion;
+    if (!visible) return;
     void load(++generation);
     lease.scheduler.requestFrame();
   };
   const onContextLost = () => {
-    if (dead) return;
-    generation += 1;
-    renderer?.dispose();
-    renderer = null;
+    if (dead || input.appearance.character.visual.format !== "gltf") return;
+    contextLost = true;
+    if (!renderer) { generation += 1; liveAbort?.abort(); }
     view.live = false;
     drawPoster(ctx, canvas, poster);
   };
@@ -222,6 +244,13 @@ export function mountMascotHost(
     if (visible) {
       lease.scheduler.requestFrame();
       if (!renderer && !stillDrawn) void load(++generation);
+    } else {
+      generation += 1;
+      liveAbort?.abort();
+      renderer?.dispose();
+      renderer = null;
+      stillDrawn = false;
+      drawPoster(ctx, canvas, poster);
     }
   });
   observer?.observe(canvas);
@@ -261,12 +290,15 @@ export function mountMascotHost(
       }
       if (old.activity !== next.activity && next.activity === "offline"
         && next.appearance.character.visual.format === "gltf" && !next.appearance.character.visual.activities.offline) {
+        liveAbort?.abort();
+        generation += 1;
         renderer?.dispose();
         renderer = null;
+        stillDrawn = false;
         drawPoster(ctx, canvas, poster);
       }
       if (old.activity === "offline" && next.activity !== "offline" && !renderer
-        && next.presentation.live && !next.presentation.reducedMotion && visible) void load(++generation);
+        && visible) void load(++generation);
       if (old.appearance.parts !== next.appearance.parts && visible) {
         renderer?.dispose();
         renderer = null;

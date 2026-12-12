@@ -40,7 +40,9 @@ Priority score = 5 x 3 x 2 / (5 + 1) = 5.
    offers (Hat for `headwear`). The gem-only tabs (Shape, Eyes, Hair, Aura, Color) and Random Look hide; the
    preview keeps its height so the editor does not move.
 5. Hat tab for a character: None, then the installed hats that fit its slot. Each installed hat that does not fit
-   is named on its own line: "Hamburger Hat fits the Roster look only."
+   is named on its own line: "Hamburger Hat fits the Roster look only." A saved hat that is no longer installed,
+   or no longer fits, is not shown as None: "<name> isn't installed on this computer, so <character> shows no hat.
+   Pick another one or None." Saving keeps it, so it returns if it is reinstalled.
 6. Hat tab for the gem: the built-in groups as today, then an Installed group with installed gem hats.
 7. Save stores the pick; every place the agent's avatar shows uses it.
 
@@ -109,7 +111,7 @@ Strict UTF-8 JSON, `schemaVersion: 1`, unknown and duplicate keys rejected. Comm
   `overlay2d` (bounded primitive draw lists per pose), `mesh3d` (`model`: a GLB with its origin at the slot
   anchor), `skinnedMesh3d` (`model` matching the character's named skin), `coat`.
 - Character: `poster`, `visual.format` `gltf` (`model`, `frame` box, `activities` map of clip and loop) or
-  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame, at most 60 frames and 30 s per
+  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame (a frame without one keeps the last set earlier in its sequence, else `defaultAnchors`), at most 60 frames and 30 s per
   sequence), and optional `slots` (slot to `profile`, `format`, `anchor` or `skin`, and `layer` for 2D).
 - Gem headwear uses profile `gem.crown.v1` with an `overlay2d` visual and `fit` (`band`, `fit`, `rise` in (0, 1],
   `coat` `perch` or `press`).
@@ -138,14 +140,14 @@ clips and keyframes. One invalid entry never hides the valid ones.
 ### Appearance (#2629)
 `AvatarSpec` gains `{kind: "mascot", id}`. `gems[lookKey]` gains `partsByCharacter` (character ID to slot to item
 ID, or null for None; `kollab.gem` is the built-in gem). `GET/PUT /agents/appearance` carry a `revision`; a stale
-PUT returns 409 `appearance_conflict`, a new reference that does not resolve returns 422 with its field, and a
-saved reference whose files are gone round-trips unchanged. Saves and birth recording share one lock.
+PUT returns 409 `appearance_conflict`, a new reference that does not resolve returns 422 with its field (a character key is a reference even when its slot map is empty), and a
+saved reference whose files are gone round-trips unchanged. A PUT's shape is checked before its revision (a `season` that is not a slug, a `gems` or look that is not an object, and malformed mascot picks are refused, never dropped, since dropping them would erase what is saved): a
+malformed body returns 422 even when its revision is also stale, since a rebase cannot repair it. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
-Three.js renders glTF characters on one WebGL context that every character on the page shares (the gem renderer
-keeps its own). Activities
+Three.js renders every glTF character on one shared WebGL context, separate from the gem renderer's, so a page holds at most two avatar contexts. Activities
 map through `activity.ts`: exact activity, then `working` for typing, reading, searching, messaging and tasking,
-then `idle`. Loops play until the state changes; one-shots hold their last pose; 150 ms cross-fades in 3D. Live
+then `idle`. An `offline` agent whose character has no offline animation shows its still. Loops play until the state changes; one-shots hold their last pose, and entering one plays it from the start (straight from a loop of the same clip, it finishes that cycle); 150 ms cross-fades in 3D. Live
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
 instances at 30 fps each; rows, chips and tiles use stills.
 

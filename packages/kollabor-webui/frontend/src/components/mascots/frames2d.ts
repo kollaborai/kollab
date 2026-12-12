@@ -61,3 +61,14 @@ export function resolveAnchors(
   const result: Record<string, AnchorPose> = { ...defaults, ...(first ? {} : previous), ...frame.anchors };
   return result;
 }
+
+/** A frame's anchors from its sequence alone: the defaults, then each anchor set up to and including that frame. */
+export function anchorsAt(
+  defaults: Readonly<Record<string, AnchorPose>>,
+  sequence: Frames2DActivity,
+  index: number,
+): Record<string, AnchorPose> {
+  return sequence.frames
+    .slice(0, index + 1)
+    .reduce<Record<string, AnchorPose>>((held, frame, at) => resolveAnchors(defaults, frame, held, at === 0), {});
+}
