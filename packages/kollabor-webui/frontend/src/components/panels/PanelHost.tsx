@@ -227,6 +227,7 @@ export function PanelHost({
   tab,
   onTabChange,
   intent,
+  settingsJump,
   onChanged,
   onProfilesChanged,
   onSessionUpdated,
@@ -247,6 +248,8 @@ export function PanelHost({
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   intent: { action: PanelIntent; nonce: number } | null;
+  /** Bumped when Settings opens on a named screen (#2671). */
+  settingsJump?: number;
   /** An action changed something other views show (profile, model, session). */
   onChanged: () => void;
   /** The Profile list changed (Providers): the app reloads its Profiles. */
@@ -496,7 +499,7 @@ export function PanelHost({
   // `/connect code` and `/connect knocks`: run once the Network tab is ready.
   const networkReady = tabs.network.status === "ready";
   useEffect(() => {
-    if (!open || !intent || consumed.current === intent.nonce) return;
+    if (!open || !intent || intent.action === "add_provider" || consumed.current === intent.nonce) return;
     if (tab !== "network" || !networkReady) return;
     consumed.current = intent.nonce;
     const pushed = intent.action === "halt" ? "connect-halt" : "connect-knocks";
@@ -882,7 +885,7 @@ export function PanelHost({
         ? "session"
       : agentTab;
   const agentContent = (
-    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
+    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
       caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}</DialogDescription>}>
@@ -926,7 +929,7 @@ export function PanelHost({
   const appContent = selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
-    <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} /></Suspense>
+    <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} addProviderRequest={intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
@@ -945,7 +948,7 @@ export function PanelHost({
     </div>
   );
   const body = mode === "agent" ? agentContent : (
-    <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)}
+    <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}>
       <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
