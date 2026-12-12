@@ -75,9 +75,9 @@ describe("Provider logos (#2668)", () => {
 
   it("renders no mark on a tile that has none", async () => {
     await renderAddProvider();
-    expect(tile("ChatGPT").querySelector("img")).toBeNull();
-    expect(tile("OpenRouter").querySelector("img")).toBeNull();
+    // ChatGPT and OpenRouter gained marks in #2689; Local ACP Command and Custom Endpoint stay without one.
     expect(tile("Local ACP Command").querySelector("img")).toBeNull();
+    expect(tile("Custom Endpoint").querySelector("img")).toBeNull();
   });
 
   it("shows the brand mark beside each Providers row that has one", async () => {
@@ -94,6 +94,6 @@ describe("Provider logos (#2668)", () => {
     const row = (name: string) => host.querySelector(`button[aria-label="${name}"]`);
     expect(markName(row("Claude Code")!)).toBe("Claude");
     expect(markName(row("Gemini API")!)).toBe("Gemini");
-    expect(row("OpenAI API")?.querySelector("img")).toBeNull();
+    expect(markName(row("OpenAI API")!)).toBe("OpenAI");
   });
 });
