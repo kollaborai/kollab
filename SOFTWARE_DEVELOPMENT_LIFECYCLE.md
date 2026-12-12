@@ -236,12 +236,12 @@ pusher, and enforces strict current-base status, resolved threads, and only the
 `merge` method. Its required checks are `ci/tests`, `ci/standards-check`, and
 `ci/security-scan`. The `ci/tests` aggregate includes the required Linux and
 macOS agent-shell sandbox jobs, so it cannot pass unless both platforms pass.
-Reviewers must verify every changed platform with a successful runtime result.
-A successful platform-specific required CI job for the exact reviewed head
+Reviewers may run the relevant tests directly on every changed platform. A
+successful platform-specific required CI job for the exact reviewed head also
 counts as runtime evidence when it runs the relevant tests on that platform. A
 maintainer or human reviewer may also supply runtime evidence tied to the exact
-reviewed head. If neither source is available, the review cannot PASS while a
-changed platform remains unverified. The
+reviewed head. If no successful runtime evidence is available from these
+sources, the review cannot PASS while a changed platform remains unverified. The
 `kollaborai` owner readback showed an empty bypass list and
 `current_user_can_bypass=never`. Repository auto-merge is off. Run
 `.github/scripts/setup-branch-protection.sh --check` with an identity that has
