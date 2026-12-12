@@ -3,16 +3,23 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
-import type { AvatarSpec, EngineApi } from "@/api";
+import { ApiError, type AvatarSpec, type EngineApi } from "@/api";
 import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
-import { useGemLook, useLookKey } from "@/components/gems/gem-appearance";
+import { GEM_PAD } from "@/components/gems/gem-specs";
+import { useGemAppearance, useGemLook, useLookKey } from "@/components/gems/gem-appearance";
+import { projectMascotHostSelection } from "@/components/mascots/catalog-projection";
+import { mountMascotHost } from "@/components/mascots/host";
+import type { MascotAssetLoader, MascotHostHandle, MascotRenderInput } from "@/components/mascots/types";
 import { cn } from "@/lib/utils";
-import { imageSource, initialsOf, inkFor, isGemAvatar, tileColor } from "./avatar-model";
+import { imageSource, initialsOf, inkFor, isGemAvatar, mascotActivityFor, tileColor } from "./avatar-model";
+import { MascotCatalogChangedError, MascotCatalogProvider, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot, type ResolvedMascotSelection } from "./mascot-catalog";
 import { useWheelSize } from "./use-wheel-size";
 
 export type AvatarProps = GemAvatarProps & {
@@ -22,6 +29,8 @@ export type AvatarProps = GemAvatarProps & {
   displayName?: string | null;
   /** The folder whose project roster an image comes from, when it is not the engine's own. */
   folder?: string | null;
+  /** An installed character animates only where this is "active" (the open chat, Welcome, the composer); rows stay still. */
+  animationPriority?: "active" | "still";
 };
 
 type LoadImage = (path: string) => Promise<string | null>;
@@ -57,7 +66,11 @@ export function AvatarImageProvider({ api, children }: { api: EngineApi; childre
     },
     [api],
   );
-  return <AvatarImageContext.Provider value={load}>{children}</AvatarImageContext.Provider>;
+  return (
+    <AvatarImageContext.Provider value={load}>
+      <MascotCatalogProvider api={api}>{children}</MascotCatalogProvider>
+    </AvatarImageContext.Provider>
+  );
 }
 
 /** The picture of an image avatar: undefined until it is in, null when it cannot be shown. */
@@ -102,13 +115,27 @@ export function MascotAvatar({ spot, maxScale, size = 32, ...props }: AvatarProp
  * color in the same layout box: a picture, an emoji, or initials. An avatar
  * picked in the studio (Properties → Avatar) replaces the roster's.
  */
-export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
+export function Avatar({ avatar, displayName, folder, animationPriority, ...gem }: AvatarProps) {
   // New Session gives us its selected workspace as `folder` (also used to fetch
   // roster images); key the shared look by that folder unless the caller names
   // another location explicitly.
   const where = gem.where ?? folder;
-  const look = useGemLook(useLookKey(gem.gem, where));
+  const lookKey = useLookKey(gem.gem, where);
+  const look = useGemLook(lookKey);
   const shown = look.avatar ?? avatar;
+  if (shown?.kind === "mascot") {
+    return (
+      <CharacterAvatar
+        lookKey={lookKey}
+        roster={avatar}
+        displayName={displayName}
+        folder={folder}
+        animationPriority={animationPriority}
+        gem={{ ...gem, where }}
+        color={look.color ?? gem.color}
+      />
+    );
+  }
   if (isGemAvatar(shown)) return <GemAvatar {...gem} where={where} />;
   return (
     <FlatAvatar
@@ -118,6 +145,213 @@ export function Avatar({ avatar, displayName, folder, ...gem }: AvatarProps) {
       {...gem}
       color={look.color ?? gem.color}
     />
+  );
+}
+
+/**
+ * An installed character: what the saved look picked, resolved against the engine's catalog. One that is not
+ * installed falls back to the roster's avatar, then the gem. It draws the figure itself, as a gem does; a still
+ * poster unless this is an active view.
+ */
+function CharacterAvatar({
+  lookKey,
+  roster,
+  displayName,
+  folder,
+  animationPriority,
+  gem,
+  color,
+}: {
+  lookKey: string;
+  roster: AvatarSpec | null | undefined;
+  displayName: string | null | undefined;
+  folder: string | null | undefined;
+  animationPriority: AvatarProps["animationPriority"];
+  gem: GemAvatarProps;
+  color: readonly number[] | null | undefined;
+}) {
+  const catalog = useMascotCatalog();
+  const appearance = useGemAppearance();
+  const api = appearance?.api;
+  const snapshot = catalog?.snapshot ?? null;
+  const selection = useMemo(
+    () => (snapshot ? resolveMascotSelection({ snapshot, appearance: appearance?.appearance ?? null, lookKey, rosterAvatar: roster }) : null),
+    [snapshot, appearance?.appearance, lookKey, roster],
+  );
+  const size = gem.size ?? 32;
+  if (!selection || !api || !snapshot) {
+    // Still loading: hold the box so the row does not jump. Without a catalog (dev pages) the gem shows.
+    if (catalog?.loading) return <span aria-hidden="true" className={cn("inline-flex shrink-0", gem.className)} style={{ width: `${size / 16}rem`, height: `${size / 16}rem` }} />;
+    return <GemAvatar {...gem} />;
+  }
+  if (isGemAvatar(selection.avatar)) return <GemAvatar {...gem} />;
+  if (selection.avatar.kind !== "mascot") {
+    return <FlatAvatar avatar={selection.avatar} displayName={displayName} folder={folder ?? ""} {...gem} color={color} />;
+  }
+  return (
+    <CharacterCanvas
+      key={`${selection.catalogRevision}:${selection.avatar.id}`}
+      api={api}
+      onAssetGone={catalog?.refresh}
+      snapshot={snapshot}
+      selection={selection}
+      size={size}
+      label={gem.label}
+      displayName={displayName}
+      live={gem.live}
+      animationPriority={animationPriority}
+      state={gem.state}
+      activity={gem.activity}
+      color={color}
+      className={gem.className}
+    />
+  );
+}
+
+function useReducedMotion(): boolean {
+  const query = "(prefers-reduced-motion: reduce)";
+  const [reduced, setReduced] = useState(() => typeof window !== "undefined" && window.matchMedia?.(query).matches === true);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia(query);
+    const update = () => setReduced(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return reduced;
+}
+
+/** A character and its parts by id and revision: a revision names its exact files. */
+function appearanceKey(appearance: MascotRenderInput["appearance"]): string {
+  const parts = Object.entries(appearance.parts ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([slot, part]) => `${slot}=${part.id}@${part.revision}`);
+  return [`${appearance.character.id}@${appearance.character.revision}`, ...parts].join("|");
+}
+
+function CharacterCanvas({
+  api,
+  snapshot,
+  selection,
+  size,
+  label,
+  displayName,
+  live,
+  animationPriority,
+  state,
+  activity,
+  color,
+  className,
+  onAssetGone,
+}: {
+  api: EngineApi;
+  onAssetGone?: () => Promise<unknown>;
+  snapshot: MascotCatalogSnapshot;
+  selection: ResolvedMascotSelection;
+  size: number;
+  label?: string;
+  displayName?: string | null;
+  live?: boolean;
+  animationPriority?: "active" | "still";
+  state?: string | null;
+  activity?: AvatarProps["activity"];
+  color?: readonly number[] | null;
+  className?: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hostRef = useRef<MascotHostHandle | null>(null);
+  const reducedMotion = useReducedMotion();
+  const [unavailable, setUnavailable] = useState(false);
+  // The host reloads the model when it is handed a new character or parts object. Keep the last ones while the same
+  // revisions are picked, so an activity change or another agent's look does not reload this one.
+  const lastAppearance = useRef<MascotRenderInput["appearance"] | null>(null);
+  const projected = useMemo(() => {
+    const next = projectMascotHostSelection(api, snapshot, selection, {
+        activity: mascotActivityFor(state, live, activity),
+        viewport: { width: size * GEM_PAD, height: size * GEM_PAD, devicePixelRatio: typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2) },
+        presentation: {
+          live: live !== false && animationPriority === "active",
+          reducedMotion,
+          priority: animationPriority === "active" ? 100 : 0,
+        },
+      });
+    if (!next) return null;
+    const last = lastAppearance.current;
+    const appearance = last && appearanceKey(last) === appearanceKey(next.input.appearance) ? last : next.input.appearance;
+    lastAppearance.current = appearance;
+    return { ...next, input: { ...next.input, appearance } };
+  }, [api, snapshot, selection, state, live, activity, size, reducedMotion, animationPriority]);
+  // The host keeps the loader it was mounted with; each projection only allows its own picks, so route to the latest.
+  const loadAssetRef = useRef(projected?.loadAsset);
+  loadAssetRef.current = projected?.loadAsset;
+  // A 404 means the engine's catalog moved on (a package was replaced): read it once more, and a new revision
+  // mounts this canvas afresh under its new key. Once per mount, so an asset that is really gone cannot loop.
+  const goneRef = useRef(onAssetGone);
+  goneRef.current = onAssetGone;
+  const refreshed = useRef(false);
+  useLayoutEffect(() => {
+    if (!projected) {
+      hostRef.current?.dispose();
+      hostRef.current = null;
+      setUnavailable(true);
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (hostRef.current) hostRef.current.update(projected.input);
+    else {
+      const loadAsset: MascotAssetLoader = (manifest, role) => {
+        const latest = loadAssetRef.current;
+        if (!latest) return Promise.reject(new MascotCatalogChangedError());
+        return latest(manifest, role).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 404 && !refreshed.current) {
+            refreshed.current = true;
+            void goneRef.current?.().catch(() => undefined);
+          }
+          throw error;
+        });
+      };
+      hostRef.current = mountMascotHost(canvas, projected.input, loadAsset, undefined, (available) => setUnavailable(!available));
+    }
+  }, [projected]);
+  useLayoutEffect(
+    () => () => {
+      hostRef.current?.dispose();
+      hostRef.current = null;
+    },
+    [],
+  );
+  const rem = (px: number) => `${px / 16}rem`;
+  const a11y = label ? { role: "img" as const, "aria-label": label } : { "aria-hidden": true as const };
+  const name = selection.avatar.kind === "mascot" ? selection.avatar.id : "";
+  const rgb = tileColor(color, name);
+  const tile = size * 0.8;
+  const overhang = ((GEM_PAD - 1) / 2) * size;
+  return (
+    <span
+      {...a11y}
+      className={cn("relative inline-flex shrink-0 items-center justify-center", live === false && "opacity-50 grayscale", className)}
+      style={{ width: rem(size), height: rem(size) }}
+    >
+      {unavailable ? (
+        // The character cannot draw here: its initials on a tile, like a picture that fails.
+        <span
+          aria-hidden="true"
+          className="inline-flex shrink-0 items-center justify-center leading-none font-semibold select-none"
+          style={{ width: rem(tile), height: rem(tile), borderRadius: rem(tile * 0.22), background: `rgb(${rgb.join(",")})`, color: inkFor(rgb), fontSize: rem(tile * 0.4) }}
+        >
+          {initialsOf(displayName ?? label, name)}
+        </span>
+      ) : null}
+      {/* Drawn GEM_PAD times the box, overhanging it as a gem does, so a character matches the gems beside it. */}
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute block"
+        style={{ left: rem(-overhang), top: rem(-overhang), width: rem(size * GEM_PAD), height: rem(size * GEM_PAD) }}
+      />
+    </span>
   );
 }
 
