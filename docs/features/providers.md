@@ -47,6 +47,8 @@ and session titles. If a selected Profile hits a usage limit, rate limit, or
 expired sign-in, Kollab reports the problem and offers that job's fallback; it
 does not switch automatically. If Utility is unset, those short tasks use
 Default.
+An OpenAI-compatible `429` response with `insufficient_quota` is reported as a
+usage limit, so the notice points to adding credit or choosing another Profile.
 
 In the Agents library, **Launch** opens a sheet to choose a folder and Profile
 for one agent. Choosing **Default** uses the Default job Profile, even when the
