@@ -1029,3 +1029,18 @@ def test_sparse_bind_matrices_are_refused():
     }
     with pytest.raises(mascot_catalog.MascotValidationError, match="^invalid_skin:visual.model$"):
         mascot_catalog.validate_glb(_glb(document, binary))
+
+
+# Clean-room review round 15, on f2518c5d5: links above the library folder (a moved ~/.kollab, macOS's /var) are
+# the user's own layout; the no-link rule covers the library folder and everything under it.
+def test_library_under_a_linked_parent_folder_loads(tmp_path):
+    real = tmp_path / "real-home"
+    _install(real / "mascots", "local.hamburger-hat.json", _hat())
+    linked = tmp_path / "home"
+    try:
+        linked.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
+    snapshot = mascot_catalog.build_catalog(linked / "mascots")
+    assert snapshot.errors == ()
+    assert [item["id"] for item in snapshot.items if item.get("source") == "local"] == [_hat()["id"]]

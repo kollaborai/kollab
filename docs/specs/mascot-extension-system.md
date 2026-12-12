@@ -134,7 +134,8 @@ The examples in `bundles/mascots/examples/` are the reference packages and pass 
   a manifest.
 
 ### Validation (`packages/kollabor-engine/src/kollabor_engine/mascots/catalog.py`)
-Regular files only, no symlinks or reparse points along the path (the library folder itself included), read
+Regular files only, no symlinks or reparse points from the library folder down to each file (the library folder
+itself included; folders above it, such as a moved home or config folder, may be links), read
 through opened handles that never wait on a pipe, with size checks on the bytes used. Every glTF activity names a
 clip. PNG posters and textures are read chunk by chunk with checksums through IEND, and their image data must
 inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster, 1024x1024
