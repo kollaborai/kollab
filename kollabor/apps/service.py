@@ -120,7 +120,12 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
         raise ValueError("the folder has no character or part manifest")
     for _, path, manifest in package:
         item_id = manifest.get("id")
-        if not isinstance(item_id, str) or not re.fullmatch(r"[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+", item_id):
+        # The engine catalog's ID rule, checked before an ID becomes a folder name.
+        if (
+            not isinstance(item_id, str)
+            or len(item_id) > 64
+            or not re.fullmatch(r"[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+", item_id)
+        ):
             raise ValueError(f"{path.name}: invalid_id at id")
         visual = manifest.get("visual")
         assets = [("poster", manifest.get("poster"))] if "poster" in manifest else []
