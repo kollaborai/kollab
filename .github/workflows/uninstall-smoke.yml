@@ -6,6 +6,9 @@ name: uninstall-smoke
 # - windows: uv tool, pip, the desktop app's NSIS installer, a Credential
 #   Manager entry and data folders, removed by uninstall.ps1 in Windows
 #   PowerShell 5.1, the version every Windows ships.
+# Both install the newest release. The weekly run catches a release that changed
+# what Kollab installs; the drift tests in tests/unit/test_issue_2780_* catch the
+# same change in the PR that makes it.
 
 on:
   pull_request:
@@ -14,6 +17,8 @@ on:
       - uninstall.ps1
       - scripts/uninstall_smoke.sh
       - .github/workflows/uninstall-smoke.yml
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -38,9 +43,6 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      # Any released NSIS installer works: the test needs its Uninstall entry.
-      DESKTOP_SETUP: https://github.com/kollaborai/kollab/releases/download/v0.31.0/kollab-desktop-windows-x86_64-0.31.0-setup.exe
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,9 +60,13 @@ jobs:
       - name: Install Kollab with uv, pip and the desktop installer
         shell: pwsh
         run: |
-          uv tool install kollab
-          python -m pip install --quiet kollab
-          Invoke-WebRequest $env:DESKTOP_SETUP -OutFile "$env:RUNNER_TEMP\kollab-setup.exe"
+          $latest = curl.exe -fsSLI -o NUL -w '%{url_effective}' https://github.com/kollaborai/kollab/releases/latest
+          $version = $latest -replace '.*/v', ''
+          "Kollab $version"
+          uv tool install "kollab==$version"
+          python -m pip install --quiet "kollab==$version"
+          $setup = "https://github.com/kollaborai/kollab/releases/download/v$version/kollab-desktop-windows-x86_64-$version-setup.exe"
+          Invoke-WebRequest $setup -OutFile "$env:RUNNER_TEMP\kollab-setup.exe"
           Start-Process "$env:RUNNER_TEMP\kollab-setup.exe" -ArgumentList '/S' -Wait
           New-Item -ItemType Directory -Force "$env:USERPROFILE\.kollab", "$env:APPDATA\ai.kollabor.kollab" | Out-Null
           '{}' | Set-Content "$env:USERPROFILE\.kollab\config.json"

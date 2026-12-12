@@ -7,13 +7,18 @@ touched. KOLLAB_UNINSTALL_ROOT moves /Applications and /etc into the sandbox.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import tomllib
+from fnmatch import fnmatch
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -508,3 +513,100 @@ def test_ps1_refuses_without_a_console_or_yes(box: Sandbox) -> None:
     assert "Run it again with -Yes" in result.stdout
     assert (box.home / ".kollab").exists()
     assert "uninstall" not in box.calls()
+
+
+# Drift guards: the uninstallers hardcode names that other files produce. Each
+# test reads the producer, so renaming a service, folder, keyring entry, bundle id
+# or package without updating uninstall.sh / uninstall.ps1 fails here.
+
+
+def _found(pattern: str, path: Path) -> str:
+    match = re.search(pattern, path.read_text(encoding="utf-8"))
+    assert match, f"{pattern} not found in {path.name}"
+    return match.group(1)
+
+
+@pytest.mark.parametrize("dev", [False, True], ids=["stable", "dev"])
+def test_uninstall_globs_match_the_service_names_kollab_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dev: bool
+) -> None:
+    import kollabor_config.config_utils as config_utils
+    from kollabor import service
+    from plugins.hub import relay_selfhost
+
+    monkeypatch.setattr(config_utils, "is_dev_runtime", lambda: dev)
+    monkeypatch.setattr(relay_selfhost, "is_dev_runtime", lambda: dev)
+    plist_glob = _found(r'LaunchAgents"/(\S+\.plist)', UNINSTALL_SH)
+    unit_glob = _found(r'systemd/system"/(\S+\.service)', UNINSTALL_SH)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    launchd = service._Manager(tmp_path / "My Project")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(service, "has_systemd", lambda: True)
+    systemd = service._Manager(tmp_path / "My Project")
+    relay = relay_selfhost.unit_name(SimpleNamespace(domain="relay.example.com:8443"))
+
+    assert fnmatch(service._plist_path(launchd.label).name, plist_glob)
+    assert fnmatch(f"{systemd.label}.service", unit_glob)
+    assert fnmatch(f"{relay}.service", unit_glob)
+    assert f'"$ROOT{service.SYSTEMD_DIR}"' in UNINSTALL_SH.read_text(encoding="utf-8")
+
+
+def test_uninstallers_name_the_folders_keys_and_app_kollab_uses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import kollabor_paths
+
+    from kollabor_ai.providers import security
+
+    sh = UNINSTALL_SH.read_text(encoding="utf-8")
+    ps1 = UNINSTALL_PS1.read_text(encoding="utf-8")
+    keyring = []
+    for dev in (False, True):
+        monkeypatch.setattr(security, "is_dev_runtime", lambda dev=dev: dev)
+        keyring.append(security.APIKeyManager.service_name())
+    tauri = json.loads(
+        (REPO_ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+    )
+    bin_default = _found(
+        r'BIN_DIR="\$\{KOLLAB_INSTALL_DIR:-([^}]+)\}"', REPO_ROOT / "install.sh"
+    )
+    deb_runtime = _found(
+        r'files = \{"([^"]+)"', REPO_ROOT / "scripts/desktop_release.py"
+    )
+    venv = _found(r"python3 -m venv ~/(\S+)", REPO_ROOT / "README.md")
+
+    for name in (
+        kollabor_paths.APP_CONFIG_DIR_NAME,
+        kollabor_paths.DEV_CONFIG_DIR_NAME,
+    ):
+        assert name in sh and name in ps1, name
+    for name in keyring:
+        assert f"-s {name}" in sh or f"service {name}" in sh, name
+    assert re.fullmatch(
+        _found(r"-match '\^\(\.\+@\)\?(.+)\$'", UNINSTALL_PS1), keyring[0]
+    )
+    assert re.fullmatch(
+        _found(r"-match '\^\(\.\+@\)\?(.+)\$'", UNINSTALL_PS1), keyring[1]
+    )
+    assert tauri["identifier"] in sh and tauri["identifier"] in ps1
+    assert f"DisplayName -eq '{tauri['productName']}'" in ps1
+    assert f"KOLLAB_INSTALL_DIR:-{bin_default}}}" in sh
+    assert deb_runtime in sh
+    assert venv in sh
+
+
+def test_pip_patterns_cover_every_package_kollab_ships() -> None:
+    dists = [
+        tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]["name"]
+    ]
+    for pyproject in sorted(REPO_ROOT.glob("packages/*/pyproject.toml")):
+        dists.append(tomllib.loads(pyproject.read_text())["project"]["name"])
+    patterns = {
+        "uninstall.sh": _found(r"s/\^(\([^)]*\))==", UNINSTALL_SH),
+        "uninstall.ps1": _found(r"-match '\^(\([^)]*\))=='", UNINSTALL_PS1),
+    }
+
+    for script, pattern in patterns.items():
+        missed = [dist for dist in dists if not re.fullmatch(pattern, dist)]
+        assert not missed, f"{script} would leave {missed} installed"

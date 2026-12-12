@@ -10,7 +10,11 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${KOLLAB_SMOKE_VERSION:-0.31.0}"
+# The newest stable release, so a release that changes what Kollab installs
+# shows up here; KOLLAB_SMOKE_VERSION pins one.
+latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/kollaborai/kollab/releases/latest)"
+VERSION="${KOLLAB_SMOKE_VERSION:-${latest##*/v}}"
+echo "Kollab $VERSION"
 RELEASE="https://github.com/kollaborai/kollab/releases/download/v$VERSION"
 OS="$(uname -s)"
 KOLLAB="$HOME/.local/bin/kollab"

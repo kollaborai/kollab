@@ -100,16 +100,20 @@ The unit file above, with stubs for every external command. The PowerShell cases
 the real-process case carry `host_process_enumeration`, so they run in the guarded
 CI/tests job (ubuntu runners have pwsh).
 
-Live checks:
-- Windows: `.github/workflows/uninstall-smoke.yml` installs Kollab with uv, pip and the
-  released NSIS installer on a Windows runner, adds data and a Credential Manager entry,
-  then runs `uninstall.ps1 -Yes -Purge` in Windows PowerShell 5.1 and checks every install
-  is gone while a decoy credential and a decoy python process survive.
-- Linux: a systemd container with the released .deb, the release binary from
-  `install.sh` and a real `kollab service install`; `uninstall.sh --yes --purge` removed
-  all of them and stopped the service.
-- macOS: `uninstall.sh --dry-run` on a Mac with Kollab.app, a uv tool install and a
-  source checkout.
+Live checks, in `.github/workflows/uninstall-smoke.yml` (on PRs that change the
+uninstallers, and weekly), each against the newest release:
+- Windows: installs Kollab with uv, pip and the NSIS installer, adds data and a Credential
+  Manager entry, then runs `uninstall.ps1 -Yes -Purge` in Windows PowerShell 5.1 and checks
+  every install is gone while a decoy credential and a decoy python process survive.
+- Linux and macOS: `scripts/uninstall_smoke.sh` installs the release binary, the desktop
+  app (.deb / Kollab.app) and a real `kollab service`, adds data, a keychain item and a
+  decoy process, runs `uninstall.sh --yes --purge` and checks the same.
+
+Drift: the uninstallers hardcode names other files produce (service labels, data
+folders, keyring services, the bundle id, the .deb runtime path, the install dir, the
+package names). Drift tests in the unit file read each producer, so a rename that misses
+the uninstallers fails CI in the PR that makes it. The weekly smoke catches what a
+release changes beyond those names.
 
 ## Measuring success
 N/A: no telemetry; an uninstall report is an issue.
@@ -119,5 +123,5 @@ README "Uninstall"; `changes/2780.added.md`. kollabor.ai can serve the scripts n
 its install command later.
 
 ## Open questions
-None. Not yet run for real: the macOS removal (launchd unit, Kollab.app, keychain) and
-Homebrew, which only run against stubs and a dry run.
+None. Not run for real: Homebrew removal and the Linux Secret Service keyring (CI
+runners have none), which run only against stubs.
