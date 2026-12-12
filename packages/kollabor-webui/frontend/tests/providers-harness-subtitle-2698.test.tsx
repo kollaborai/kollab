@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 describe("Providers names each harness's adapter (#2698)", () => {
-  it("shows the adapter, never the masked command argument", async () => {
+  it("shows the adapter in the row and the ACP Command field, not the mask", async () => {
     const api = {
       listProfiles: vi.fn().mockResolvedValue({ profiles: harness, providers: [] }),
       listModelChoices: vi.fn().mockResolvedValue({ choices: [] }),
@@ -37,6 +37,8 @@ describe("Providers names each harness's adapter (#2698)", () => {
     await act(async () => {});
     const row = host.querySelector<HTMLButtonElement>('button[aria-label="Claude Code"]');
     expect(row?.textContent).toContain("claude-agent-acp");
-    expect(host.textContent).not.toContain(MASK);
+    expect(row?.textContent).not.toContain(MASK);
+    const command = [...host.querySelectorAll("h3")].find((heading) => heading.textContent === "ACP Command")?.nextElementSibling;
+    expect(command?.textContent).toBe("claude-agent-acp");
   });
 });
