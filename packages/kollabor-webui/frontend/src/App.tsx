@@ -575,6 +575,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const previousPageOpenRef = useRef(pageOpen);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
   const [agents, setAgents] = useState<AgentPoolEntry[]>([]);
   const [liveAgents, setLiveAgents] = useState<LiveAgent[]>([]);
@@ -762,6 +763,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     try {
       const p = await api.listProfiles(workspacePathRef.current.trim());
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      setProfilesLoaded(true);
     } catch {
       // Keep last known profiles if unavailable.
     }
@@ -1212,6 +1214,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       if (!mounted || operation !== operationRef.current) return;
       const nextProfiles = profileResult.profiles || [];
       setProfiles(nextProfiles);
+      setProfilesLoaded(true);
       setLoadouts(loadoutResult.loadouts || []);
       const nextAgents = agentResult || [];
       setAgents(nextAgents);
@@ -1629,6 +1632,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           whatsNewActive={whatsNewActive}
           sessions={sessions}
           profiles={profiles}
+          profilesLoaded={profilesLoaded}
           api={api}
           agents={agents}
           liveAgents={liveAgents}
