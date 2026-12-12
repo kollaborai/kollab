@@ -327,3 +327,23 @@ def test_reinstall_keeps_a_file_the_installed_manifest_does_not_name(env, tmp_pa
     assert own.read_bytes() == b"mine"
     installed = json.loads((library / "characters" / "local.puddle.json").read_text(encoding="utf-8"))
     assert installed["poster"] == "poster.png"
+
+
+def test_a_reinstall_with_a_changed_asset_is_the_users_own_and_stays(env, tmp_path):
+    """Review round 14: ownership covers every file Apps wrote, not only the manifests."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    mine = tmp_path / "my-puddle"
+    shutil.copytree(env["examples"] / "puddle", mine)
+    poster = (env["examples"] / "clay-walker" / "poster.png").read_bytes()
+    assert poster != (mine / "poster.png").read_bytes()
+    (mine / "poster.png").write_bytes(poster)
+    install_mascot_package(read_mascot_package(mine), library)  # what `kollab --mascot install` runs
+
+    row = _row(service, "mascot:puddle")
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+    with pytest.raises(ValueError, match="can't be removed from Apps"):
+        asyncio.run(service.remove("mascot:puddle"))
+    assert (library / "assets" / "local.puddle" / "poster.png").read_bytes() == poster
