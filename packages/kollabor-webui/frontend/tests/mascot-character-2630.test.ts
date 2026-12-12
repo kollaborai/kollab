@@ -71,7 +71,8 @@ function syntheticSkin(jointNames: string[], options: { restJoint?: string; inve
     animations: [] as AnimationClip[],
     parser: {
       json: { nodes, skins: [{ name: "WalkerSkin", joints: jointNames.map((name) => nodeByName.get(name)!) }] },
-      associations: new Map([[mesh, { nodes: meshNode }]]),
+      // As GLTFLoader leaves it: every node object, bones included, keeps its node index.
+      associations: new Map<object, { nodes: number }>([[mesh, { nodes: meshNode }], ...jointNames.map((name, index): [object, { nodes: number }] => [bones.get(name)!, { nodes: index }])]),
     },
   };
   return { gltf: gltf as unknown as import("three/addons/loaders/GLTFLoader.js").GLTF, mesh, bones };
