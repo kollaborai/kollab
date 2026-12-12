@@ -508,3 +508,11 @@ async def test_gems_and_looks_that_are_not_objects_are_refused(client, mascot_ro
     not_a_look = await client.put("/agents/appearance", json={"revision": current, "gems": {"lapis": "x"}})
     assert not_a_look.status_code == 422
     assert not_a_look.json()["detail"] == {"code": "invalid_appearance", "field": "gems.lapis"}
+
+
+@pytest.mark.asyncio
+async def test_a_season_that_is_not_a_slug_is_refused(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    bad = await client.put("/agents/appearance", json={"revision": current, "season": 5, "gems": {}})
+    assert bad.status_code == 422
+    assert bad.json()["detail"] == {"code": "invalid_appearance", "field": "season"}
