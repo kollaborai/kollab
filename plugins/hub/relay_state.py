@@ -13,6 +13,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from kollabor_paths import get_config_directory
 from nacl.exceptions import CryptoError
 from nacl.signing import SigningKey, VerifyKey
 
@@ -232,7 +233,7 @@ def is_machine_network_state_dir(state_dir: Path, root: Path | None = None) -> b
     a layout is an error, never permission to treat its state as isolated.
     """
     try:
-        base = _resolved_state_path(root if root is not None else Path.home() / ".kollab")
+        base = _resolved_state_path(root if root is not None else get_config_directory())
         state_dir = _resolved_state_path(Path(state_dir))
         if state_dir.parent == _resolved_state_path(base / "network"):
             return True
@@ -281,7 +282,7 @@ def default_workspace_state_dir(workspace: Path) -> Path:
         if (base / "networks" / "unjoined").is_dir():
             return base / "networks" / "unjoined"
     digest = hashlib.sha256(str(workspace.resolve()).encode()).hexdigest()
-    return Path.home() / ".kollab" / "network" / digest
+    return get_config_directory() / "network" / digest
 
 
 def _load_device_primary(networks: Path) -> str:

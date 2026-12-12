@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import psutil
@@ -58,7 +58,13 @@ def relative_path(value: Any, what: str) -> str:
     if not isinstance(value, str) or not value or "\\" in value or "\0" in value:
         raise EvalError(f"{what} must be a relative path within the project")
     path = PurePosixPath(value)
-    if path.is_absolute() or ".." in path.parts or not path.parts or ".git" in path.parts:
+    if (
+        path.is_absolute()
+        or PureWindowsPath(value).drive
+        or ".." in path.parts
+        or not path.parts
+        or ".git" in path.parts
+    ):
         raise EvalError(f"{what} must be a relative path within the project")
     return value
 
