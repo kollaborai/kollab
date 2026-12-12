@@ -225,7 +225,7 @@ class OpenAIResponsesProvider(LLMProvider):
 
     Configuration:
         api_key: OpenAI API key (sk- or sk-proj- prefix)
-        model: Model identifier (default: gpt-5.6-luna)
+        model: Model identifier (default: gpt-6-luna)
         store_responses: Enable server-side response storage for state management
         base_url: Optional custom endpoint (default: https://api.openai.com/v1)
         temperature: Sampling temperature (0.0-2.0)
@@ -446,6 +446,7 @@ class OpenAIResponsesProvider(LLMProvider):
                     "openai_responses",
                     response.status_code,
                     response.headers,
+                    error_code=error_info.get("code"),
                     response_body=error_data,
                 ) from safe_goal_error_cause(error)
 
@@ -531,6 +532,7 @@ class OpenAIResponsesProvider(LLMProvider):
                         "openai_responses",
                         response.status_code,
                         response.headers,
+                        error_code=error_info.get("code"),
                         response_body=error_data,
                     ) from safe_goal_error_cause(error)
 
@@ -707,6 +709,7 @@ class OpenAIResponsesProvider(LLMProvider):
                         "openai_responses",
                         response.status_code,
                         response.headers,
+                        error_code=error_info.get("code"),
                         response_body=error_data,
                     ) from safe_goal_error_cause(error)
 
