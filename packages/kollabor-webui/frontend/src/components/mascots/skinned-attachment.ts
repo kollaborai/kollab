@@ -1,4 +1,5 @@
 import {
+  Mesh,
   SkinnedMesh,
   type BufferAttribute,
   type Object3D,
@@ -41,7 +42,8 @@ function skinJointNames(document: SkinDocument, skin: JsonSkin): string[] {
   const joints = skin.joints;
   if (!Array.isArray(joints) || !joints.length || joints.length > 64) throw new Error("Skin has no supported joint list");
   const names = joints.map((index) => document.nodes?.[index]?.name);
-  if (names.some((name) => typeof name !== "string" || !name.trim()) || new Set(names).size !== names.length) {
+  // Any non-empty name, as the engine's catalog accepts.
+  if (names.some((name) => typeof name !== "string" || !name) || new Set(names).size !== names.length) {
     throw new Error("Skin joints must have unique names");
   }
   return names as string[];
@@ -53,21 +55,41 @@ function skinnedMeshes(gltf: GLTF, skinIndex: number): SkinnedMesh[] {
   const result: SkinnedMesh[] = [];
   gltf.scene.traverse((object) => {
     if (!(object instanceof SkinnedMesh)) return;
-    const nodeIndex = associations.get(object)?.nodes;
+    // The mesh's node is its nearest object the loader tagged with a node index: the mesh itself, or, when the
+    // mesh has several primitives or its node is a joint, the Group or Bone the loader wraps it in.
+    let owner: Object3D | null = object;
+    let nodeIndex = associations.get(owner)?.nodes;
+    while (nodeIndex === undefined && (owner = owner.parent)) nodeIndex = associations.get(owner)?.nodes;
     if (nodeIndex !== undefined && document.nodes?.[nodeIndex]?.skin === skinIndex) result.push(object);
   });
   return result;
 }
 
-function skeletonByName(mesh: SkinnedMesh, names: readonly string[]): Map<string, { index: number; inverse: number[] }> {
+/** A loaded object's glTF node name as the file writes it; the loader renames nodes ("Head Anchor" loads as "Head_Anchor"). */
+function fileNodeName(gltf: GLTF, object: Object3D): string | undefined {
+  const index = (gltf.parser.associations as Map<Object3D, Association>).get(object)?.nodes;
+  return index === undefined ? undefined : (gltf.parser.json as SkinDocument).nodes?.[index]?.name;
+}
+
+/** The object a glTF node became, found by the node's name in the file. */
+export function nodeByFileName(gltf: GLTF, name: string): Object3D | undefined {
+  let found: Object3D | undefined;
+  gltf.scene.traverse((object) => {
+    if (!found && fileNodeName(gltf, object) === name) found = object;
+  });
+  return found;
+}
+
+function skeletonByName(gltf: GLTF, mesh: SkinnedMesh, names: readonly string[]): Map<string, { index: number; inverse: number[] }> {
   const bones = mesh.skeleton.bones;
   if (bones.length !== names.length || mesh.skeleton.boneInverses.length !== names.length) {
     throw new Error("Loaded skeleton does not match its skin joint list");
   }
   const byName = new Map<string, { index: number; inverse: number[] }>();
   bones.forEach((bone, index) => {
-    if (bone.name !== names[index] || byName.has(bone.name)) throw new Error("Loaded skeleton joint order or names do not match the skin");
-    byName.set(bone.name, { index, inverse: mesh.skeleton.boneInverses[index]!.toArray() });
+    const name = fileNodeName(gltf, bone);
+    if (name === undefined || name !== names[index] || byName.has(name)) throw new Error("Loaded skeleton joint order or names do not match the skin");
+    byName.set(name, { index, inverse: mesh.skeleton.boneInverses[index]!.toArray() });
   });
   return byName;
 }
@@ -81,6 +103,26 @@ function skinIndexAttribute(mesh: SkinnedMesh): BufferAttribute {
 }
 
 /** Dispose each skeleton owned by a scene tree once, including shared clothing skeletons. */
+/**
+ * A mesh with skin weights that a node without a skin also uses loads as a SkinnedMesh with no skeleton, which
+ * three.js can neither draw nor dispose. Swap each for a plain mesh drawing the same shape at rest.
+ */
+export function plainUnboundSkins(gltf: GLTF): void {
+  const associations = gltf.parser?.associations as Map<Object3D, Association> | undefined;
+  const unbound: SkinnedMesh[] = [];
+  gltf.scene.traverse((object) => {
+    if (object instanceof SkinnedMesh && !object.skeleton) unbound.push(object);
+  });
+  for (const mesh of unbound) {
+    const plain = new Mesh(mesh.geometry, mesh.material).copy(mesh, false);
+    for (const child of [...mesh.children]) plain.add(child);
+    mesh.parent?.add(plain);
+    mesh.removeFromParent();
+    const association = associations?.get(mesh);
+    if (association) associations!.set(plain, association);
+  }
+}
+
 export function disposeSkinnedSkeletons(root: Object3D): void {
   const skeletons = new Set<Skeleton>();
   root.traverse((object) => {
@@ -92,7 +134,7 @@ export function disposeSkinnedSkeletons(root: Object3D): void {
 /** Validate a wearable skin against the selected character skin, then bind it to that instance's live bones. */
 export function bindSkinnedAttachment(character: GLTF, clothing: GLTF, skinName: string): void {
   if (clothing.animations.length) throw new Error("Skinned wearable GLB cannot declare animation");
-  if (!skinName.trim()) throw new Error("Selected character skin must have a name");
+  if (!skinName) throw new Error("Selected character skin must have a name");
   const characterDocument = character.parser.json as SkinDocument;
   const clothingDocument = clothing.parser.json as SkinDocument;
   const matchingSkins = (characterDocument.skins ?? []).flatMap((skin, index) => skin.name === skinName ? [index] : []);
@@ -120,24 +162,24 @@ export function bindSkinnedAttachment(character: GLTF, clothing: GLTF, skinName:
   const clothingMeshes = skinnedMeshes(clothing, 0);
   if (!characterMeshes.length || !clothingMeshes.length) throw new Error("Skin must be used by a skinned mesh");
   const targetSkeleton = characterMeshes[0]!.skeleton;
-  const targetByName = skeletonByName(characterMeshes[0]!, characterNames);
+  const targetByName = skeletonByName(character, characterMeshes[0]!, characterNames);
   for (const mesh of characterMeshes.slice(1)) {
     if (mesh.skeleton !== targetSkeleton) throw new Error("Character skin uses multiple skeleton instances");
-    skeletonByName(mesh, characterNames);
+    skeletonByName(character, mesh, characterNames);
   }
 
   const remaps = new Map<string, number>();
   for (const name of characterNames) {
     const target = targetByName.get(name)!;
     const clothingMesh = clothingMeshes[0]!;
-    const source = skeletonByName(clothingMesh, clothingNames).get(name)!;
+    const source = skeletonByName(clothing, clothingMesh, clothingNames).get(name)!;
     // The engine's compatible_skin contract uses each named joint's inverse bind matrix
     // to establish the shared skin coordinate space. Validate it before rebinding.
     if (!sameNumbers(source.inverse, target.inverse)) throw new Error(`Wearable inverse bind matrix differs for joint ${name}`);
     remaps.set(String(source.index), target.index);
   }
   for (const mesh of clothingMeshes.slice(1)) {
-    const source = skeletonByName(mesh, clothingNames);
+    const source = skeletonByName(clothing, mesh, clothingNames);
     for (const name of characterNames) {
       if (!sameNumbers(source.get(name)!.inverse, targetByName.get(name)!.inverse)) {
         throw new Error(`Wearable inverse bind matrix differs for joint ${name}`);
