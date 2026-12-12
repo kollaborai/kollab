@@ -2089,7 +2089,7 @@
       "src/components/panels/ModelVisibilityList.tsx:25:46:Input",
       "src/components/panels/ModelVisibilityList.tsx:25:249:Button",
       "src/components/panels/ModelVisibilityList.tsx:25:377:Button",
-      "src/components/panels/ModelVisibilityList.tsx:30:9:Switch",
+      "src/components/panels/ModelVisibilityList.tsx:31:9:Switch",
       "src/components/panels/NetworkPanel.tsx:42:13:input",
       "src/components/panels/NetworkPanel.tsx:61:16:p",
       "src/components/panels/NetworkPanel.tsx:85:12:FieldRenderer",

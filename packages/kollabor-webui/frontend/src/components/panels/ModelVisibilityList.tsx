@@ -26,7 +26,8 @@ export function ModelVisibilityList({ models, hidden, defaultModel, search, onSe
     {models.length ? <div data-model-catalog className={cn("max-h-64 overflow-y-auto rounded-lg px-3 max-sm:max-h-none max-sm:overflow-visible", className)}>{shown.map((model) => {
       const locked = model === defaultModel;
       return <div key={model} data-model-row className={cn("flex items-center justify-between gap-3 border-b last:border-b-0", rowClassName)}>
-        <span className="min-w-0 flex-1 break-words font-mono text-sm">{model}{locked ? <span className="text-muted-foreground ml-2 font-sans text-xs">Default</span> : null}</span>
+        <span className="min-w-0 flex-1 break-words font-mono text-sm">{model}</span>
+        {locked ? <span className="text-muted-foreground shrink-0 text-xs">Default</span> : null}
         <Switch aria-label={`Show ${model}`} checked={locked || !hidden.includes(model)} disabled={locked} onCheckedChange={(on) => onHiddenChange(on ? hidden.filter((item) => item !== model) : [...hidden, model])} />
       </div>;
     })}</div> : null}
