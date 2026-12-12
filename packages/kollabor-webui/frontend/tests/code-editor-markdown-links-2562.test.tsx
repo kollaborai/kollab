@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const codeFetch = vi.fn();
+vi.mock("@/lib/code-fetch", () => ({
+  codeFetch: (...args: unknown[]) => codeFetch(...args),
+  unwrapCodeData: (raw: { data: unknown }) => raw.data,
+}));
+
+import { EditorPane } from "@/components/code/editor-pane";
+import { useEditorStore } from "@/components/code/editor-store";
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  codeFetch.mockReset();
+  codeFetch.mockResolvedValue({ ok: true, json: async () => ({ data: { content: "# Target file" } }) });
+  useEditorStore.setState({
+    fileCache: new Map(),
+    panes: [{ id: "pane-2562", openPaths: [], activePath: null }],
+    activePaneId: "pane-2562",
+    splitTree: { type: "leaf", paneId: "pane-2562" },
+  });
+  useEditorStore.getState().openFile(
+    "pane-2562",
+    "/work/docs/guide.md",
+    "guide.md",
+    ".md",
+    "[Next guide](next.md)",
+  );
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+});
+
+test("clicking a relative Markdown link opens its target in the Code Editor", async () => {
+  await act(async () => {
+    root.render(<EditorPane paneId="pane-2562" rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />);
+  });
+
+  const link = host.querySelector<HTMLAnchorElement>('a[href="next.md"]');
+  expect(link).not.toBeNull();
+  await act(async () => link!.click());
+
+  expect(useEditorStore.getState().panes[0]?.activePath).toBe("/work/docs/next.md");
+  expect(codeFetch).toHaveBeenCalledWith(
+    "/api/fs/file?workspace=%2Fwork&path=%2Fwork%2Fdocs%2Fnext.md",
+  );
+  expect(host.textContent).toContain("Target file");
+});
