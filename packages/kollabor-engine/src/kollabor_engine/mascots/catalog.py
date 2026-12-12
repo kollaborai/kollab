@@ -455,7 +455,9 @@ def _validate_manifest(
                     _fail("missing_clip", f"visual.activities.{activity}.clip")
         for slot, spec in raw.get("slots", {}).items():
             if spec["format"] == "mesh3d":
-                if not isinstance(spec.get("anchor"), str) or spec["anchor"] not in model_info["nodes"]:
+                # A non-empty node name, as overlay2d anchors are: the host never anchors on "".
+                anchor = spec.get("anchor")
+                if not isinstance(anchor, str) or not anchor or anchor not in model_info["nodes"]:
                     _fail("invalid_anchor", f"slots.{slot}.anchor")
             if spec["format"] == "skinnedMesh3d" and spec["skin"] not in model_info["usedSkins"]:
                 _fail("invalid_skin", f"slots.{slot}.skin")
