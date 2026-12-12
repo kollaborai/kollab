@@ -307,3 +307,23 @@ def test_first_add_keeps_a_file_the_person_put_where_a_package_file_goes(env):
     assert "assets/local.puddle/poster.png: other_file" in result["message"]
     assert own.read_bytes() == b"mine"
     assert _files(library) == before
+
+
+def test_reinstall_keeps_a_file_the_installed_manifest_does_not_name(env, tmp_path):
+    library = env["library"]
+    install_mascot_package(read_mascot_package(env["examples"] / "puddle"), library)
+    own = library / "assets" / "local.puddle" / "alternate.png"
+    own.write_bytes(b"mine")
+    rebuilt = tmp_path / "rebuilt"
+    shutil.copytree(env["examples"] / "puddle", rebuilt)
+    manifest = json.loads((rebuilt / "local.puddle.json").read_text(encoding="utf-8"))
+    manifest["poster"] = "alternate.png"
+    (rebuilt / "local.puddle.json").write_text(json.dumps(manifest), encoding="utf-8")
+    shutil.copyfile(rebuilt / "poster.png", rebuilt / "alternate.png")
+
+    with pytest.raises(ValueError, match=r"assets/local\.puddle/alternate\.png: other_file"):
+        install_mascot_package(read_mascot_package(rebuilt), library)
+
+    assert own.read_bytes() == b"mine"
+    installed = json.loads((library / "characters" / "local.puddle.json").read_text(encoding="utf-8"))
+    assert installed["poster"] == "poster.png"
