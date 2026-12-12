@@ -121,3 +121,9 @@ def test_hub_feed_and_console_are_not_offered_on_the_web():
     offered = _web_subcommands(registry, "hub")
     assert "status" in offered
     assert "feed" not in offered and "console" not in offered
+
+
+def test_skills_modal_subcommands_are_not_offered_on_the_web():
+    by_name = {entry["name"]: entry for entry in _palette()}
+    offered = [sub["name"] for sub in by_name["skills"]["subcommands"]]
+    assert offered == ["load", "unload"]
