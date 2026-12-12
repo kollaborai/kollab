@@ -117,17 +117,18 @@ async function main() {
     });
     await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     try {
-      await page.getByTestId("new-session-options").waitFor({ state: "visible", timeout: 10000 });
+      await page.getByRole("button", { name: "Agents", exact: true }).dispatchEvent("click");
+      await page.getByRole("heading", { name: "Agents", exact: true }).waitFor({ state: "visible", timeout: 10000 });
+      await page.getByRole("tab", { name: /Teams/ }).dispatchEvent("click");
+      await page.locator('section[aria-label="Preview Team"]').waitFor({ state: "visible", timeout: 10000 });
     } catch (error) {
       console.error(`Page text: ${await page.locator("body").innerText()}`);
       console.error(`Mocked requests: ${requests.join(", ")}`);
       throw error;
     }
-    await page.getByTestId("new-session-options").click();
-    await page.getByRole("button", { name: "Launch a Team", exact: true }).click();
-    await page.locator('section[aria-label="Preview Team"]').waitFor({ state: "visible" });
     await page.setViewportSize({ width: 390, height: 844 });
-    const aliceRow = page.locator('section[aria-label="Preview Team"] li').filter({ hasText: "Alice" });
+    const teamSection = page.locator('section[aria-label="Preview Team"]');
+    const aliceRow = teamSection.locator("li").filter({ hasText: "Alice" });
     const aliceButton = aliceRow.getByRole("button");
     await aliceButton.waitFor({ state: "visible" });
     assert.equal((await aliceButton.innerText()).match(/Lead/g)?.length, 1, "lead role should appear once on Alice's roster row");
@@ -143,7 +144,7 @@ async function main() {
       console.log("Team roster lead row passed at 390px; saved teams-list-390-light.png.");
       return;
     }
-    await page.locator('section[aria-label="Preview Team"]').getByRole("button", { name: "Configure & Launch", exact: true }).click();
+    await teamSection.getByRole("button", { name: "Configure & Launch", exact: true }).click();
     await page.getByRole("heading", { name: "Launch Preview Team", exact: true }).waitFor({ state: "visible" });
 
     const tree = page.locator('section[aria-labelledby="team-launch-preview-heading"]');
