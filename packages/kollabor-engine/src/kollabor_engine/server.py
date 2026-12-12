@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import time
 import traceback
 from contextlib import asynccontextmanager
@@ -219,6 +220,18 @@ async def _warm_model_choices() -> None:
         logger.warning("model picker warm-up failed", exc_info=True)
 
 
+def stop_daemon_on_shutdown(session: Any, *, mode: str, desktop: bool) -> bool:
+    """Whether engine shutdown stops this session's agent (#2674).
+
+    "keep" leaves every agent running. Inside the desktop app the app itself
+    stops agents (Stop Agents) through the engine before it quits, so shutdown
+    leaves them. Otherwise only agents the web UI does not own are stopped.
+    """
+    if mode == "keep" or desktop:
+        return False
+    return not session.webui_owned
+
+
 @asynccontextmanager
 async def _engine_lifespan(app: FastAPI):
     """Reown WebUI agents at startup; detach only those agents at shutdown."""
@@ -346,9 +359,16 @@ async def _engine_lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Voice shutdown failed")
         try:
+            config.reload()  # the setting may have changed since start
+            quit_mode = str(config.get("application.quit_agents", "ask") or "ask")
+            in_desktop = bool(os.environ.get("KOLLAB_DESKTOP_CHANNEL"))
             for session in list(_sessions.values()):
                 try:
-                    await session.shutdown(stop_daemon=not session.webui_owned)
+                    await session.shutdown(
+                        stop_daemon=stop_daemon_on_shutdown(
+                            session, mode=quit_mode, desktop=in_desktop
+                        )
+                    )
                 except Exception:
                     logger.exception("session shutdown failed for %s", session.session_id)
             _sessions.clear()
