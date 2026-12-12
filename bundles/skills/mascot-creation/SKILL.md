@@ -53,7 +53,8 @@ Gem hat (`kind: part`, `slot: headwear`, `profile: gem.crown.v1`, `visual.format
   missing activity plays `idle` (or `working` for busy states); a missing `offline` activity shows the poster
   when the agent is offline. Each has `loop` and 1 to 60 `frames`; each frame has
   `durationMs` (33 to 2000) and `shapes`, at most 30 seconds per activity.
-- `anchors` per frame (`[x, y, rotation, scale]`) move the hat slot; `defaultAnchors` covers frames without one.
+- `anchors` per frame (`[x, y, rotation, scale]`) move the hat slot; a frame without one keeps the last anchor set earlier in its activity, else
+  `defaultAnchors`.
 - `poster.png` is the still shown in lists: edit the `ellipse(...)` calls in `draw-poster.py` (pixel
   coordinates in a 512 by 512 image, so 512 times the manifest's numbers) to match the `idle` first frame, then
   run `python3 draw-poster.py poster.png`.
@@ -75,7 +76,8 @@ kollab --mascot install ~/kollab-mascots/sprout
 
 It checks the package with the same rules the app uses and adds it to `~/.kollab/mascots/`. A refusal names the
 file, the problem and the field, for example `local.sprout.json: invalid_duration at
-visual.activities.idle.frames[0].durationMs`: fix that field and run it again. Running it again after a change
+visual.activities.idle.frames[0].durationMs`: fix that field and run it again. A refusal at schema means the file's shape is wrong (a missing, extra or
+mistyped field): compare it with the starter's JSON. Running it again after a change
 replaces the installed copy. Commit after each install that works.
 
 ## 5. Tell the person where it is

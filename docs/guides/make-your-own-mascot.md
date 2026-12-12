@@ -24,7 +24,7 @@ gem hats in the Hat tab, both under Installed.
 2. Record the starter: `cd ~/kollab-mascots/<name> && git init -q && git add -A && git commit -qm "Start from the starter"`.
 3. Edit the JSON (and for `clay-walker`, `author.mjs`, then `npm install && npm run build`).
 4. Install it: `kollab --mascot install ~/kollab-mascots/<name>`. If something is wrong it names the file and the
-   field; fix it and run the command again.
+   field (`schema` means the file's shape is wrong: compare it with the starter); fix it and run the command again.
 
 The full rules are in the [mascot spec](../specs/mascot-extension-system.md), and the skill
 (`bundles/skills/mascot-creation/SKILL.md`) has a shorter version.

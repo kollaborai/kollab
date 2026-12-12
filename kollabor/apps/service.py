@@ -146,8 +146,17 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
     if clash:
         raise ValueError(f"another package in your library already uses {', '.join(clash)}")
     root_exists = mascots_dir.exists()
+    # What the library already reports, so the install is refused only for problems it causes.
+    before = build_catalog(mascots_dir) if root_exists else None
+    known = {(e["file"], e["code"], e["field"]) for e in before.errors} if before else set()
+    kept = {item["id"] for item in before.items if item.get("source") == "local"} if before else set()
     mascots_dir.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(dir=mascots_dir, prefix=".apps-"))
+    try:
+        staging = Path(tempfile.mkdtemp(dir=mascots_dir, prefix=".apps-"))
+    except BaseException:
+        if not root_exists:
+            mascots_dir.rmdir()
+        raise
     placed: list[Path] = []
     backups: list[tuple[Path, Path]] = []
     created_dirs: list[Path] = []
@@ -186,10 +195,10 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
         problems = [
             f"{e['file']}: {e['code']} at {e['field']}"
             for e in snapshot.errors
-            if e["file"] in names | {"mascots", "characters", "parts"}
+            if e["file"] in names or (e["file"], e["code"], e["field"]) not in known
         ]
         loaded = {item["id"] for item in snapshot.items if item.get("source") == "local"}
-        if problems or not {manifest["id"] for _, _, manifest in package} <= loaded:
+        if problems or not {manifest["id"] for _, _, manifest in package} | kept <= loaded:
             raise ValueError("; ".join(problems) or "the package did not load")
     except BaseException:
         try:
