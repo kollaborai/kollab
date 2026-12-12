@@ -497,7 +497,7 @@ function RuntimeShell({
               <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
                 <Suspense fallback={<ViewLoading />}>
                   <TerminalView
-                    key={`${session.device ?? ""}:${workspace}`}
+                    key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
