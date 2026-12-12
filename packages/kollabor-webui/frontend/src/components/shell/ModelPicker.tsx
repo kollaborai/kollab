@@ -116,14 +116,18 @@ export function ModelPicker({
 
   const choices = useMemo<ModelChoice[]>(
     () =>
-      loaded
-        ? withoutBuiltinDuplicates(rowsForProfiles(loaded, profiles), profiles, value)
-        : profiles.map((profile) => ({
-            profile: profile.name,
-            provider: profile.provider || "",
-            model: profile.provider === "acp" ? "" : profile.model || "",
-            effort: "",
-          })),
+      withoutBuiltinDuplicates(
+        loaded
+          ? rowsForProfiles(loaded, profiles)
+          : profiles.map((profile) => ({
+              profile: profile.name,
+              provider: profile.provider || "",
+              model: profile.provider === "acp" ? "" : profile.model || "",
+              effort: "",
+            })),
+        profiles,
+        value,
+      ),
     [loaded, profiles, value],
   );
   // One rail entry per profile, in list order.
