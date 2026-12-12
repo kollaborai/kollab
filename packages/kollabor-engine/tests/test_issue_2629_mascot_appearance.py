@@ -494,3 +494,17 @@ async def test_clearing_every_pick_of_a_look_is_not_malformed(client, mascot_roo
         json={"revision": current, "gems": {"lapis": {"partsByCharacter": {}}}},
     )
     assert cleared.status_code == 200
+
+
+# Clean-room review round 6, on 2b9d17f87: a gems value or a look that is not an object normalized to nothing,
+# so a save erased the saved picks.
+@pytest.mark.asyncio
+async def test_gems_and_looks_that_are_not_objects_are_refused(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    for revision in (current, "0" * 64):
+        not_a_map = await client.put("/agents/appearance", json={"revision": revision, "gems": []})
+        assert not_a_map.status_code == 422
+        assert not_a_map.json()["detail"] == {"code": "invalid_appearance", "field": "gems"}
+    not_a_look = await client.put("/agents/appearance", json={"revision": current, "gems": {"lapis": "x"}})
+    assert not_a_look.status_code == 422
+    assert not_a_look.json()["detail"] == {"code": "invalid_appearance", "field": "gems.lapis"}
