@@ -1314,7 +1314,7 @@ class PluginDispatcher:
             raise ValueError("Invalid engine symbol")
         path, source = await asyncio.to_thread(_read_engine_entry, context, filename)
         try:
-            vendor = _acquire_vendor(context.root)
+            vendor = await asyncio.to_thread(_acquire_vendor, context.root)
         except ValueError as exc:
             raise ValueError("Vendored module name clash or invalid vendor") from exc
         module_name = f"_kollab_plugin_engine_{uuid.uuid4().hex}"
