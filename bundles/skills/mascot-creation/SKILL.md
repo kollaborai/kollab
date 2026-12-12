@@ -49,8 +49,10 @@ Gem hat (`kind: part`, `slot: headwear`, `profile: gem.crown.v1`, `visual.format
 2D character (`kind: character`, `visual.format: frames2d`):
 
 - Coordinates are in a 1 by 1 box: (0, 0) top left, (1, 1) bottom right. Keep the body inside 0.15 to 0.85.
-- `activities` holds `idle` (required), and any of `thinking`, `speaking`, `working`, `error`, `offline`. A
-  missing activity plays `idle` (or `working` for busy states); a missing `offline` activity shows the poster
+- `activities` holds `idle` (required), and any of `thinking`, `speaking`, `working`, `typing`, `reading`,
+  `searching`, `messaging`, `tasking`, `waiting`, `dreaming`, `dance`, `booting`, `error`, `offline`. A missing
+  activity plays `idle`; `typing`, `reading`, `searching`, `messaging` and `tasking` play `working` first if it is
+  there. A missing `offline` activity shows the poster
   when the agent is offline. Each has `loop` and 1 to 60 `frames`; each frame has
   `durationMs` (33 to 2000) and `shapes`, at most 30 seconds per activity.
 - `anchors` per frame (`[x, y, rotation, scale]`) move the hat slot; a frame without one keeps the last anchor set earlier in its activity, else

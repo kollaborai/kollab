@@ -167,6 +167,15 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
                 other = None
             if other != manifest["id"]:
                 raise ValueError(f"{folder}/{path.name}: other_item at id (it is not {manifest['id']}, so it stays)")
+    # An asset file is the package's own only when its manifest is already installed (a reinstall).
+    for folder, path, manifest in package:
+        if (mascots_dir / folder / path.name).exists():
+            continue
+        for name in _mascot_assets(manifest):
+            asset = mascots_dir / "assets" / manifest["id"] / name
+            if asset.exists():
+                rel = asset.relative_to(mascots_dir).as_posix()
+                raise ValueError(f"{rel}: other_file (it is not from this package, so it stays)")
     root_exists = mascots_dir.exists()
     # What the library already reports, so the install is refused only for problems it causes.
     before = build_catalog(mascots_dir) if root_exists else None
