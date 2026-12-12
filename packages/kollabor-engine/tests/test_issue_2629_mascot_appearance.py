@@ -518,6 +518,21 @@ async def test_a_season_that_is_not_a_slug_is_refused(client, mascot_root):
     assert bad.json()["detail"] == {"code": "invalid_appearance", "field": "season"}
 
 
+@pytest.mark.asyncio
+async def test_oversized_document_returns_too_large(client):
+    revision = (await client.get("/agents/appearance")).json()["revision"]
+    response = await client.put(
+        "/agents/appearance",
+        json={
+            "revision": revision,
+            "gems": {},
+            "padding": "x" * (gem_appearance.MAX_APPEARANCE_BYTES + 1),
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "appearance_too_large"
+
+
 # Clean-room review round 7, on 80020af5e: an empty slot map under a new character was normalized away, so the
 # reference check (round 3) never saw it.
 @pytest.mark.asyncio
