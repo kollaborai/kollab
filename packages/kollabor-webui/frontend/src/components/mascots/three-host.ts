@@ -17,7 +17,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { resolveActivity } from "./activity";
 import { isCompatiblePart } from "./compatibility";
-import { bindSkinnedAttachment, disposeSkinnedSkeletons } from "./skinned-attachment";
+import { bindSkinnedAttachment, disposeSkinnedSkeletons, nodeByFileName, plainUnboundSkins } from "./skinned-attachment";
 import { LiveSlotBudget } from "./live-slot-budget";
 import type {
   AnimationClipSpec,
@@ -90,7 +90,7 @@ export function inspectGLB(bytes: ArrayBuffer): GLBJson {
   if (buffers.length !== 1 || buffers[0]?.uri || !Number.isInteger(byteLength) || byteLength > binaryLength || binaryLength - byteLength > 3) {
     throw new Error("GLB must use one embedded binary buffer");
   }
-  if (document.scenes?.length !== 1 || document.scene !== 0 || (document.nodes ?? []).some((node) => node.camera !== undefined)) {
+  if (document.scenes?.length !== 1 || (document.scene ?? 0) !== 0 || (document.nodes ?? []).some((node) => node.camera !== undefined)) {
     throw new Error("GLB must have one camera-free scene");
   }
   if ((document.nodes?.length ?? 0) > 128 || (document.skins ?? []).some((skin) => (skin.joints?.length ?? 0) > 64)
@@ -175,7 +175,10 @@ function disposeObject(root: Object3D): void {
 }
 
 function parseGLB(bytes: ArrayBuffer): Promise<GLTF> {
-  return new Promise((resolve, reject) => new GLTFLoader().parse(bytes, "", resolve, reject));
+  return new Promise<GLTF>((resolve, reject) => new GLTFLoader().parse(bytes, "", resolve, reject)).then((gltf) => {
+    plainUnboundSkins(gltf);
+    return gltf;
+  });
 }
 
 export type ThreeMascotInstance = {
@@ -297,8 +300,8 @@ export async function mountThreeMascot(
       checkAbort();
       const selectedSlot = character.slots?.[part.slot];
       if (part.visual.format === "mesh3d" && selectedSlot?.format === "mesh3d") {
-        if (attachment.animations.length) throw new Error("Rigid wearable GLB cannot declare animation");
-        const anchor = model.scene.getObjectByName(selectedSlot.anchor);
+        // A rigid part never plays clips; any its file holds are ignored, as the catalog allows them.
+        const anchor = nodeByFileName(model, selectedSlot.anchor);
         if (!anchor) throw new Error("Rigid wearable anchor is missing");
         anchor.add(attachment.scene);
       } else if (part.visual.format === "skinnedMesh3d" && selectedSlot?.format === "skinnedMesh3d") {
@@ -368,8 +371,12 @@ export async function mountThreeMascot(
       camera.aspect = aspect;
       const fit = Math.max(frame.size[1], frame.size[0] / aspect, frame.size[2]);
       const distance = fit * 0.5 / Math.tan((fov * Math.PI) / 360) / 0.8;
-      camera.position.copy(center).add(new Vector3(0, 0, Math.max(distance, 1)));
+      const z = Math.max(distance, 1);
+      camera.position.copy(center).add(new Vector3(0, 0, z));
       camera.lookAt(center);
+      // The clip range follows the frame, so any frame size the catalog accepts stays in view.
+      camera.near = z / 100;
+      camera.far = z + Math.max(...frame.size) * 2;
       camera.updateProjectionMatrix();
       if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         canvas.width = pixelWidth;

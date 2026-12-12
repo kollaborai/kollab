@@ -719,6 +719,26 @@
       "limitation": "Persistence and error workflows still need isolated browser fixtures."
     },
     {
+      "name": "Mascot host rendering",
+      "controls": [
+        "mascot canvas rendering",
+        "character and fitted part rendering",
+        "rendering at device pixel density"
+      ],
+      "states": [
+        "reference characters render visible pixels",
+        "matching skinned parts render and mismatched parts are rejected",
+        "canvas dimensions match device pixel density"
+      ],
+      "status": "automated",
+      "suites": [
+        "mascot-host"
+      ],
+      "coverage": [
+        "tests/acceptance/mascot-host-2630.browser.mjs"
+      ]
+    },
+    {
       "name": "Voice and PhoneLink",
       "controls": [
         "voice room",

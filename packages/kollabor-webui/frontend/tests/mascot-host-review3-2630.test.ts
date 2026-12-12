@@ -19,7 +19,7 @@ function skin(jointNames: string[]) {
   nodes.push({ name: "Mesh", skin: 0 });
   const gltf = {
     scene, scenes: [scene], animations: [],
-    parser: { json: { nodes, skins: [{ name: "WalkerSkin", joints: jointNames.map((_, index) => index) }] }, associations: new Map([[mesh, { nodes: jointNames.length }]]) },
+    parser: { json: { nodes, skins: [{ name: "WalkerSkin", joints: jointNames.map((_, index) => index) }] }, associations: new Map<object, { nodes: number }>([[mesh, { nodes: jointNames.length }], ...bones.map((bone, index): [object, { nodes: number }] => [bone, { nodes: index }])]) },
   };
   return { gltf: gltf as unknown as GLTF, mesh };
 }
