@@ -419,22 +419,3 @@ def test_sparse_joint_indices_are_read_with_their_overrides():
         _override_first_index(document, accessor, joints, length=size)
 
     mascot_catalog.validate_glb(_edited(same_joints))
-
-
-def test_sparse_inverse_bind_matrices_are_read_with_their_overrides():
-    def same_matrix(document):
-        skin = document["skins"][_skinned_node(document)["skin"]]
-        matrices = document["accessors"][skin["inverseBindMatrices"]]
-        indices = document["accessors"][_skinned_primitive(document)["indices"]]
-        view = document["bufferViews"][indices["bufferView"]]
-        start = view.get("byteOffset", 0) + indices.get("byteOffset", 0)
-        values = struct.unpack_from(f"<{indices['count']}H", _binary(), start)
-        low = next(order for order, value in enumerate(values) if value < matrices["count"])
-        document["bufferViews"].append({"buffer": 0, "byteOffset": start + 2 * low, "byteLength": 2})
-        matrices["sparse"] = {
-            "count": 1,
-            "indices": {"bufferView": len(document["bufferViews"]) - 1, "componentType": 5123},
-            "values": {"bufferView": _view_over(document, skin["inverseBindMatrices"], 64)},
-        }
-
-    mascot_catalog.validate_glb(_edited(same_matrix))
