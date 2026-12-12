@@ -239,3 +239,67 @@ def test_authoring_docs_explain_name_limit_and_git_init():
     for document in (skill, guide):
         assert "40 characters" in document
         assert "git init -q" in document
+
+
+@pytest.mark.parametrize("destination", ["library", "characters", "parts", "assets", "assets/local.blob"])
+@pytest.mark.parametrize("obstruction", ["symlink", "file"])
+def test_install_refuses_unsafe_destination_folders(tmp_path, destination, obstruction):
+    folder = tmp_path / "blob"
+    new_mascot_folder("clay-walker", folder, EXAMPLES)
+    package = read_mascot_package(folder)
+    library = tmp_path / "library"
+    target = library if destination == "library" else library / destination
+    target.parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("untouched")
+    if obstruction == "symlink":
+        target.symlink_to(outside, target_is_directory=True)
+    else:
+        target.write_text("untouched")
+    before = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    with pytest.raises(ValueError, match=target.name):
+        install_mascot_package(package, library)
+    assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == before
+    assert [p.name for p in outside.iterdir()] == ["keep"]
+    assert (outside / "keep").read_text() == "untouched"
+
+
+def test_install_rolls_back_when_real_catalog_exceeds_entry_limit(tmp_path):
+    folder = tmp_path / "zzz"
+    new_mascot_folder("puddle", folder, EXAMPLES)
+    library = tmp_path / "library"
+    parts = library / "parts"
+    parts.mkdir(parents=True)
+    template = json.loads((EXAMPLES / "hamburger-hat" / "local.hamburger-hat.json").read_text())
+    for index in range(256):
+        item = {**template, "id": f"local.existing-{index:03d}"}
+        (parts / f"local.existing-{index:03d}.json").write_text(json.dumps(item))
+    assert len(build_catalog(library).items) == 256
+    before = {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()}
+    before_dirs = {p.relative_to(library) for p in library.rglob("*") if p.is_dir()}
+    with pytest.raises(ValueError, match="too_many_entries"):
+        install_mascot_package(read_mascot_package(folder), library)
+    assert {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()} == before
+    assert {p.relative_to(library) for p in library.rglob("*") if p.is_dir()} == before_dirs
+
+
+def test_skill_explains_offline_poster_fallback():
+    skill = (REPO / "bundles/skills/mascot-creation/SKILL.md").read_text()
+    assert "missing `offline` activity shows the poster" in skill
+
+
+def test_install_rolls_back_when_real_catalog_exceeds_asset_budget(tmp_path, monkeypatch):
+    from kollabor_engine.mascots import catalog
+
+    library = tmp_path / "library"
+    for name in ("blob", "zzz"):
+        new_mascot_folder("puddle", tmp_path / name, EXAMPLES)
+    install_mascot_package(read_mascot_package(tmp_path / "blob"), library)
+    before = {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()}
+    before_dirs = {p.relative_to(library) for p in library.rglob("*") if p.is_dir()}
+    monkeypatch.setattr(catalog, "MAX_CATALOG_ASSET_BYTES", (tmp_path / "blob" / "poster.png").stat().st_size)
+    with pytest.raises(ValueError, match="catalog_asset_budget"):
+        install_mascot_package(read_mascot_package(tmp_path / "zzz"), library)
+    assert {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()} == before
+    assert {p.relative_to(library) for p in library.rglob("*") if p.is_dir()} == before_dirs
