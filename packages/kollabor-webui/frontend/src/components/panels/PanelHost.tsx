@@ -228,6 +228,7 @@ export function PanelHost({
   onTabChange,
   intent,
   onChanged,
+  onProfilesChanged,
   onSessionUpdated,
   mode = "app",
   onModeChange,
@@ -248,6 +249,8 @@ export function PanelHost({
   intent: { action: PanelIntent; nonce: number } | null;
   /** An action changed something other views show (profile, model, session). */
   onChanged: () => void;
+  /** The Profile list changed (Providers): the app reloads its Profiles. */
+  onProfilesChanged?: () => void;
   onSessionUpdated: (session: Session) => void;
   mode?: "app" | "agent";
   onModeChange?: (mode: "app" | "agent") => void;
@@ -923,7 +926,7 @@ export function PanelHost({
   const appContent = selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
-    <Suspense fallback={null}><Providers api={api} /></Suspense>
+    <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
