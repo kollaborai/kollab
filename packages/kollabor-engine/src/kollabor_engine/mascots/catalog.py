@@ -611,7 +611,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
     total_accessor_values = 0
     scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
-    joint_highest: dict[int, int] = {}  # unsigned byte or short VEC4 accessor -> its largest value, read from the data
+    uint_highest: dict[int, int] = {}  # dense unsigned SCALAR or VEC4 accessor -> its largest value, read from the data
     for accessor_index, accessor in enumerate(accessors):
         if not isinstance(accessor, dict) or set(accessor) - {
             "bufferView",
@@ -714,17 +714,17 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                     low, high = min(low, value), max(high, value)
             if data_type == "SCALAR" and "sparse" not in accessor:
                 scalar_ranges[accessor_index] = (low, high)
-        if data_type == "VEC4" and component_type in {5121, 5123} and "sparse" not in accessor:
-            highest = 0
+        if data_type in {"SCALAR", "VEC4"} and component_type in {5121, 5123, 5125} and "sparse" not in accessor:
+            highest, width = 0, type_width[data_type]
             if "bufferView" in accessor:
                 view = views[accessor["bufferView"]]
                 size = component_bytes[component_type]
-                stride = view.get("byteStride", 4 * size)
+                stride = view.get("byteStride", width * size)
                 start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-                fmt = "<" + ("B" if size == 1 else "H") * 4
+                fmt = "<" + {1: "B", 2: "H", 4: "I"}[size] * width
                 for sample in range(count):
                     highest = max(highest, *struct.unpack_from(fmt, bin_chunk, start + sample * stride))
-            joint_highest[accessor_index] = highest
+            uint_highest[accessor_index] = highest
     for image in gltf.get("images", []):
         if (
             "uri" in image
@@ -803,10 +803,22 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 index = primitive["indices"]
                 if type(index) is not int or not 0 <= index < len(accessors):
                     _fail("invalid_mesh", "visual.model")
-                element_count = accessors[index]["count"]
+                # glTF: dense unsigned SCALAR integers naming this primitive's vertices, never the type's
+                # largest value (kept for primitive restart).
+                indices = accessors[index]
+                if (
+                    indices["type"] != "SCALAR"
+                    or indices.get("normalized", False)
+                    or index not in uint_highest
+                    or uint_highest[index] >= min(vertex_count, 256 ** component_bytes[indices["componentType"]] - 1)
+                ):
+                    _fail("invalid_mesh", "visual.model")
+                element_count = indices["count"]
             mode = primitive.get("mode", 4)
             if mode not in {4, 5, 6}:
                 _fail("invalid_primitive_mode", "visual.model")
+            if mode == 4 and element_count % 3:
+                _fail("invalid_mesh", "visual.model")  # a triangle list holds whole triangles
             triangles = max(0, element_count - (2 if mode in {5, 6} else 0))
             mesh_triangles[-1] += triangles // (1 if mode in {5, 6} else 3)
     skins = gltf.get("skins", [])
@@ -966,7 +978,11 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             # ponytail: a sparse JOINTS_0 is refused rather than read; read its values if an exporter needs it.
             for primitive in meshes[node["mesh"]]["primitives"]:
                 joints = primitive["attributes"].get("JOINTS_0")
-                if joints not in joint_highest or joint_highest[joints] >= len(skins[node["skin"]]["joints"]):
+                if (
+                    joints not in uint_highest
+                    or accessors[joints]["type"] != "VEC4"
+                    or uint_highest[joints] >= len(skins[node["skin"]]["joints"])
+                ):
                     _fail("invalid_mesh", "visual.model")
             skinned_nodes += 1
         if "matrix" in node and any(key in node for key in ("translation", "rotation", "scale")):
