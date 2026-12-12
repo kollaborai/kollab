@@ -1,8 +1,8 @@
 # Provider sign-in status
 
-Issue: #2342  
-Status: Implemented  
-Owner: Kollab maintainers  
+Issue: #2342
+Status: Implemented
+Owner: Kollab maintainers
 Priority score: 6 | Blocks go-live: no
 
 ## Problem
