@@ -484,3 +484,36 @@ def test_apps_does_not_repair_a_copy_put_in_another_way(env):
     assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
     assert not result["ok"]
     assert (library / "characters" / "local.puddle.json").exists()
+
+
+def test_a_manifest_put_back_by_hand_is_the_persons(env):
+    """Review round 21: Apps owns the exact files it placed; a manifest copied back by hand, even unchanged, is not."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    manifest = library / "characters" / "local.puddle.json"
+    data = manifest.read_bytes()
+    manifest.unlink()
+    manifest.write_bytes(data)
+
+    row = _row(service, "mascot:puddle")
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+    with pytest.raises(ValueError, match="can't be removed from Apps"):
+        asyncio.run(service.remove("mascot:puddle"))
+    assert manifest.read_bytes() == data
+
+
+def test_an_asset_put_back_by_hand_is_the_persons(env):
+    """Review round 21: the same holds for a model or poster file copied back by hand."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    poster = library / "assets" / "local.puddle" / "poster.png"
+    data = poster.read_bytes()
+    poster.unlink()
+    poster.write_bytes(data)
+
+    row = _row(service, "mascot:puddle")
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
