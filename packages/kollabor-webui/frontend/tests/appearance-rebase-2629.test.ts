@@ -204,3 +204,17 @@ test("same mascot slot conflict keeps the second window's pick", async () => {
   assert.equal(result.base.revision, "r2");
   assert.equal(result.draft.gems?.lapis.partsByCharacter?.["kollab.gem"].headwear, "local.helmet");
 });
+
+// Clean-room review round 2, on 53f5bd87e: a pick made while a save is in flight was dropped when the save
+// came back with a conflict, because the editor took the conflict's draft whole.
+test("a pick made while a save is in flight survives the save's conflict", () => {
+  const sent: GemAppearance = { revision: "r1", season: "none", gems: { "lapis": { hat: "party" } } };
+  const now: GemAppearance = { ...sent, gems: { "lapis": { hat: "party", eyes: "kawaii" } } };
+  const conflict: GemAppearance = { revision: "r3", season: "valentines", gems: { "lapis": { hat: "party" } } };
+  assert.deepEqual(look.draftAfterConflict(sent, now, conflict), {
+    revision: "r3",
+    season: "valentines",
+    gems: { "lapis": { hat: "party", eyes: "kawaii" } },
+  });
+  assert.deepEqual(look.draftAfterConflict(sent, sent, conflict), conflict);
+});
