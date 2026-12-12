@@ -50,6 +50,13 @@ Default.
 An OpenAI-compatible `429` response with `insufficient_quota` is reported as a
 usage limit, so the notice points to adding credit or choosing another Profile.
 
+In the Agents library, **Launch** opens a sheet to choose a folder and Profile
+for one agent. Choosing **Default** uses the Default job Profile, even when the
+agent declares a Profile. **Configure & Launch** opens the team sheet, where
+each member can use a different Profile. From the terminal, launch a team with
+`kollab --hub org <team> --member-profile NAME=PROFILE`; repeat the flag to
+choose Profiles for more members.
+
 For a harness Provider, saved ACP command and argument text is private. The
 browser receives only a marker (`••••••••`) when a command is configured, or an
 empty command when it is not. It also receives the known adapter label or
