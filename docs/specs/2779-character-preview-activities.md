@@ -128,6 +128,8 @@ network request or persisted state.
   change. The test is written before the implementation and fails without it.
 - Verify the existing Appearance and gem preview tests, TypeScript check,
   workflow inventory, browser acceptance proof, responsive layouts and build.
+- Review the spec text against the implementation and acceptance criteria; no
+  runtime test exercises the documentation itself.
 
 ## Measuring success
 Acceptance is met when Clay Walker exposes six controls and Puddle (2D) exposes
