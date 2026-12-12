@@ -519,6 +519,7 @@ def test_state_dir_for_falls_back_to_the_folders_default_dir(tmp_path, monkeypat
             return []
 
     monkeypatch.setattr(membership_runtime, "Memberships", Empty)
+    monkeypatch.setattr(hr, "_unjoined_state_dir", lambda _workspace: [])
     monkeypatch.setattr(relay_state, "default_workspace_state_dir", lambda folder: tmp_path)
     monkeypatch.setattr(hr, "_network_of", lambda folder, state_dir: "net1")
     assert hr._state_dir_for(FOLDER, "net1") == tmp_path

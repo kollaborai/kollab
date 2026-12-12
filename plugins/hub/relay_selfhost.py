@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from aiohttp import web
+from kollabor_paths import get_config_directory, is_dev_runtime
 
 from kollabor.binary import kollab_argv
 
@@ -108,7 +109,7 @@ def say(message: str) -> None:
 
 def default_state_dir(target: DiscoveryTarget) -> Path:
     name = target.origin.removeprefix("https://").replace(":", "-")
-    return Path.home() / ".kollab" / "relay" / name
+    return get_config_directory() / "relay" / name
 
 
 def default_trusted(bind: str) -> tuple[str, ...]:
@@ -269,6 +270,7 @@ Wants=network-online.target
 Type=simple
 User=@USER@
 ExecStart=@EXEC@
+Environment=KOLLAB_RUNTIME_CHANNEL=@CHANNEL@
 Restart=on-failure
 RestartSec=5
 UMask=0077
@@ -330,7 +332,10 @@ def socket_unit_lines(settings: Settings) -> str:
 
 
 def unit_name(settings: Settings) -> str:
-    return "kollab-relay-" + settings.domain.replace(":", "-")
+    # Stable names contain no colon, including origins with a port. Reserve
+    # that delimiter so no valid stable domain can name a dev service.
+    suffix = ":dev" if is_dev_runtime() else ""
+    return f"kollab-relay{suffix}-" + settings.domain.replace(":", "-")
 
 
 def systemd_unit(settings: Settings) -> str:
@@ -340,6 +345,8 @@ def systemd_unit(settings: Settings) -> str:
     except (KeyError, OSError):
         user = "kollab"
     command = shlex.join(["kollab", "relay", "serve", *flags(settings)])
+    if is_dev_runtime():
+        command = "env KOLLAB_RUNTIME_CHANNEL=dev " + command
     argv = [*kollab_argv(), "relay", "serve", *flags(settings, state=True)]
     return _render(
         _SYSTEMD,
@@ -348,6 +355,7 @@ def systemd_unit(settings: Settings) -> str:
         USER=user,
         COMMAND=command,
         EXEC=shlex.join(argv),
+        CHANNEL="dev" if is_dev_runtime() else "stable",
         STATE=str(settings.state_dir),
         SOCKET=socket_unit_lines(settings),
     )
@@ -510,7 +518,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--domain", required=True, help="what people type after /connect, e.g. agents.example.com")
     parser.add_argument(
-        "--state-dir", type=Path, help="signing key and revision counter; back it up (default ~/.kollab/relay/<domain>)"
+        "--state-dir", type=Path,
+        help="signing key and revision counter; back it up (default <channel-state>/relay/<domain>)",
     )
     parser.add_argument(
         "--bind", default=DEFAULT_BIND, help="literal listen address; the TLS proxy connects here (default loopback)"
