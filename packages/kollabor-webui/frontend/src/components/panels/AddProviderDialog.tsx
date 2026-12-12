@@ -42,6 +42,23 @@ export const DEFAULTS: Record<string, string> = {
   openai: "OpenAI API", openai_responses: "ChatGPT", openrouter: "OpenRouter", gemini: "Gemini API",
   azure: "Azure OpenAI", azure_openai: "Azure OpenAI", custom: "Local Models",
 };
+// OpenAI format API providers for the Add Provider search (#2344). Each base URL was read
+// from the provider's own docs. Picking one fills a Custom Endpoint with it.
+export const MORE_PROVIDERS: Array<{ label: string; baseUrl: string }> = [
+  { label: "Cerebras", baseUrl: "https://api.cerebras.ai/v1" },
+  { label: "DeepInfra", baseUrl: "https://api.deepinfra.com/v1/openai" },
+  { label: "DeepSeek", baseUrl: "https://api.deepseek.com" },
+  { label: "Fireworks AI", baseUrl: "https://api.fireworks.ai/inference/v1" },
+  { label: "Groq", baseUrl: "https://api.groq.com/openai/v1" },
+  { label: "Hugging Face", baseUrl: "https://router.huggingface.co/v1" },
+  { label: "Mistral", baseUrl: "https://api.mistral.ai/openai/v1" },
+  { label: "Moonshot (Kimi)", baseUrl: "https://api.moonshot.ai/v1" },
+  { label: "Nebius Token Factory", baseUrl: "https://api.tokenfactory.nebius.com/v1" },
+  { label: "Perplexity", baseUrl: "https://api.perplexity.ai" },
+  { label: "Together AI", baseUrl: "https://api.together.ai/v1" },
+  { label: "xAI", baseUrl: "https://api.x.ai/v1" },
+  { label: "Z.ai", baseUrl: "https://api.z.ai/api/paas/v4" },
+];
 const HARNESS_CHOICES: Array<ProviderChoice | (typeof NOT_BUILT)[number]> = [
   ...CHOICES.filter((item) => item.kind === "harness" && item.id !== "acp"),
   ...NOT_BUILT,
@@ -126,6 +143,8 @@ export function AddProviderDialog({
   const [modelSearch, setModelSearch] = useState("");
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [apiFormat, setApiFormat] = useState<"openai" | "anthropic">("openai");
+  const [moreSearch, setMoreSearch] = useState("");
+  const [morePick, setMorePick] = useState("");
   const [flowId, setFlowId] = useState("");
   const [oauthContext, setOauthContext] = useState<Record<string, unknown>>({});
   const [modelCount, setModelCount] = useState<number | null>(null);
@@ -140,6 +159,20 @@ export function AddProviderDialog({
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const choice = CHOICES.find((item) => item.id === choiceId) ?? CHOICES[3];
   const editing = Boolean(profile);
+  const moreMatches = MORE_PROVIDERS.filter((item) => item.label.toLocaleLowerCase().includes(moreSearch.trim().toLocaleLowerCase()));
+  // A tile click or new typing replaces a picked API provider, along with the address it filled in.
+  const dropMorePick = () => {
+    if (!morePick) return;
+    setMorePick("");
+    setBaseUrl("");
+  };
+  const pickMore = (item: (typeof MORE_PROVIDERS)[number]) => {
+    setChoiceId("custom");
+    setApiFormat("openai");
+    setBaseUrl(item.baseUrl);
+    setMorePick(item.label);
+    setMoreSearch(item.label);
+  };
   const duplicate = useMemo(() => profiles.some((item) =>
     item.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase() && item.name !== profile?.name,
   ), [profiles, name, profile?.name]);
@@ -167,6 +200,8 @@ export function AddProviderDialog({
     setDiscoveredModels([]);
     setModelSearch("");
     setApiFormat(profile?.provider === "anthropic" ? "anthropic" : "openai");
+    setMoreSearch("");
+    setMorePick("");
     setStep(initialStep);
     setFlowId("");
     setOauthContext({});
@@ -384,10 +419,10 @@ export function AddProviderDialog({
       </DialogHeader>
       <div data-dialog-scroll-viewport className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
         {step === "provider" ? <div className="space-y-5">
-          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => "id" in item ? <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { setChoiceId(item.id); setCommand(item.adapter ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button> : <button type="button" key={item.label} disabled className="cursor-not-allowed rounded-lg bg-muted/50 p-3 text-left opacity-60"><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span></button>)}</div></section>
-          <section><h3 className="text-sm font-semibold">Direct Connections</h3><p className="text-muted-foreground mt-1 text-xs">Kollab runs the model itself on its own engine, with its own tools, hooks and agents.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => setChoiceId(item.id)} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div><div aria-disabled="true" className="bg-muted/50 mt-2 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2"><span className="text-sm text-muted-foreground">More API providers: Groq, DeepSeek, Mistral, xAI, Together...</span><span className="shrink-0 text-xs text-muted-foreground">Not built yet</span></div></section>
+          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => "id" in item ? <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); setCommand(item.adapter ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button> : <button type="button" key={item.label} disabled className="cursor-not-allowed rounded-lg bg-muted/50 p-3 text-left opacity-60"><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span></button>)}</div></section>
+          <section><h3 className="text-sm font-semibold">Direct Connections</h3><p className="text-muted-foreground mt-1 text-xs">Kollab runs the model itself on its own engine, with its own tools, hooks and agents.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id && !morePick} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id && !morePick ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id && !morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div><div className="mt-2 space-y-1"><div className="relative"><Input aria-label="More API providers" className="pr-9 pointer-coarse:min-h-11" placeholder="More API providers: Groq, DeepSeek, Mistral, xAI, Together..." value={moreSearch} onChange={(event) => { dropMorePick(); setMoreSearch(event.target.value); }} />{morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-highlight" /> : null}</div>{moreSearch.trim() && !morePick ? (moreMatches.length ? <div className="flex flex-col gap-1">{moreMatches.map((item) => <button type="button" key={item.label} onClick={() => pickMore(item)} className="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-left transition-colors hover:bg-muted pointer-coarse:min-h-11"><span className="shrink-0 text-sm font-medium">{item.label}</span><span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{new URL(item.baseUrl).host}</span></button>)}</div> : <p className="px-1 text-xs text-muted-foreground">No provider matches. Custom Endpoint takes any other OpenAI format API.</p>) : null}</div></section>
         </div> : null}
-        {step === "name" ? <div className="w-full max-w-[520px] space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{choice.label}</span><span className="text-muted-foreground">{choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">ID</Label><Input id="provider-id" aria-label="ID" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}
+        {step === "name" ? <div className="w-full max-w-[520px] space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{morePick || choice.label}</span><span className="text-muted-foreground">{morePick ? "Custom Endpoint" : choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">ID</Label><Input id="provider-id" aria-label="ID" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}
         {step === "connect" ? <div className="w-full space-y-4">
           <div><h3 className="font-semibold">{name || choice.label}</h3><p className="text-xs text-muted-foreground">{choice.connectionDescription}</p></div>
           {choice.kind === "harness" ? <>
@@ -423,7 +458,7 @@ export function AddProviderDialog({
       <DialogFooter className="shrink-0 flex-col-reverse items-stretch justify-between gap-2 border-t bg-muted/30 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
         <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && !readKeyFromEnv && choice.kind !== "harness" && choice.kind !== "signin" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
-          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
+          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? (morePick || DEFAULTS[choice.id])); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>
   </Dialog>;
