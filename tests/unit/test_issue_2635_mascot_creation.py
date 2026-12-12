@@ -397,3 +397,13 @@ def test_a_manifest_named_like_an_npm_file_is_explained(tmp_path):
 
     with pytest.raises(ValueError, match=r"package\.json and package-lock\.json are npm files"):
         read_mascot_package(folder) or install_mascot_package([], tmp_path / "mascots")
+
+
+def test_a_long_manifest_name_still_reports_its_file_code_and_field(tmp_path):
+    """Review round 15: the engine cuts a diagnostic's file name to 128 characters, and the error must survive that."""
+    folder = tmp_path / "long"
+    folder.mkdir()
+    name = "x" * 125 + ".json"
+    shutil.copyfile(EXAMPLES / "hamburger-hat" / "local.hamburger-hat.json", folder / name)
+    with pytest.raises(ValueError, match=rf"{name[:128]}: filename_mismatch at id"):
+        install_mascot_package(read_mascot_package(folder), tmp_path / "library")

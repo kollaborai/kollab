@@ -347,3 +347,21 @@ def test_a_reinstall_with_a_changed_asset_is_the_users_own_and_stays(env, tmp_pa
     with pytest.raises(ValueError, match="can't be removed from Apps"):
         asyncio.run(service.remove("mascot:puddle"))
     assert (library / "assets" / "local.puddle" / "poster.png").read_bytes() == poster
+
+
+def test_a_changed_asset_stays_when_another_package_file_was_taken_out(env):
+    """Review round 15: a changed poster is the person's even after they took the package's hat out."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:clay-walker"))["ok"]
+    poster = (env["examples"] / "puddle" / "poster.png").read_bytes()
+    (library / "assets" / "local.clay-walker" / "poster.png").write_bytes(poster)
+    (library / "parts" / "local.clay-walker-headwear.json").unlink()
+    (library / "assets" / "local.clay-walker-headwear" / "headwear.glb").unlink()
+
+    row = _row(service, "mascot:clay-walker")
+    result = asyncio.run(service.add("mascot:clay-walker"))
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+    assert not result["ok"]
+    assert (library / "assets" / "local.clay-walker" / "poster.png").read_bytes() == poster
