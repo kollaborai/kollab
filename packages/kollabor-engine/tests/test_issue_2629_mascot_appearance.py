@@ -411,3 +411,30 @@ def test_appearance_selection_counts_reject_truncation():
     too_many = {f"local.character-{index}": {} for index in range(gem_appearance.MAX_PART_CHARACTERS + 1)}
     with pytest.raises(gem_appearance.AppearanceInvalid, match="partsByCharacter"):
         gem_appearance.validate_appearance_bounds({"gems": {"lapis": {"partsByCharacter": too_many}}})
+
+
+@pytest.mark.asyncio
+async def test_new_part_removed_after_catalog_read_is_rejected(client, mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    await client.get("/agents/mascots")
+    (mascot_root / "parts" / "local.hamburger-hat.json").unlink()
+    revision = (await client.get("/agents/appearance")).json()["revision"]
+    response = await client.put("/agents/appearance", json={
+        "revision": revision,
+        "gems": {"lapis": {"partsByCharacter": {"kollab.gem": {"headwear": "local.hamburger-hat"}}}},
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"]["field"] == "partsByCharacter.kollab.gem.headwear"
+
+
+@pytest.mark.asyncio
+async def test_new_part_installed_after_catalog_read_is_accepted(client, mascot_root):
+    await client.get("/agents/mascots")
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    revision = (await client.get("/agents/appearance")).json()["revision"]
+    response = await client.put("/agents/appearance", json={
+        "revision": revision,
+        "gems": {"lapis": {"partsByCharacter": {"kollab.gem": {"headwear": "local.hamburger-hat"}}}},
+    })
+    assert response.status_code == 200
+    assert response.json()["gems"]["lapis"]["partsByCharacter"]["kollab.gem"]["headwear"] == "local.hamburger-hat"
