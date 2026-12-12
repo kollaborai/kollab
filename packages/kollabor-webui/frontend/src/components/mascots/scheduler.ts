@@ -4,6 +4,8 @@ export type ScheduledView = {
   reducedMotion: boolean;
   priority: number;
   lastFrameAt: number;
+  /** False while it cannot draw yet (a 3D model waiting for a slot), so it never takes a turn from one that can. */
+  ready?: boolean;
   draw(now: number, deltaSeconds: number): void;
 };
 
@@ -20,7 +22,7 @@ export class MascotScheduler {
     const delta = this.previousAt ? Math.min((now - this.previousAt) / 1000, 0.1) : 0;
     this.previousAt = now;
     const active = [...this.views]
-      .filter((view) => view.visible && view.live && !view.reducedMotion)
+      .filter((view) => view.visible && view.live && !view.reducedMotion && view.ready !== false)
       .sort((a, b) => b.priority - a.priority || Number(this.active.has(b)) - Number(this.active.has(a)))
       .slice(0, 4);
     this.active = new Set(active);

@@ -159,6 +159,7 @@ export function mountMascotHost(
       if (mounted && moving) {
         renderer?.dispose();
         renderer = mounted;
+        lease.scheduler.requestFrame();
         onAvailabilityChange?.(true);
       } else if (mounted) {
         // The poster shows no parts; the model's first frame does, so a picked hat shows in every row.
@@ -193,6 +194,9 @@ export function mountMascotHost(
     reducedMotion: input.presentation.reducedMotion,
     priority: input.presentation.priority ?? 0,
     lastFrameAt: 0,
+    get ready() {
+      return input.appearance.character.visual.format !== "gltf" || renderer !== null;
+    },
     draw(now: number, delta: number) {
       if (!visible || !input.presentation.live || input.presentation.reducedMotion
         || (contextLost && input.appearance.character.visual.format === "gltf")) return;
