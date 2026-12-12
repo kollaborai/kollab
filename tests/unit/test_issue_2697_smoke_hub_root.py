@@ -55,12 +55,16 @@ def test_upgrade_presence_lookup_uses_agent_channel_and_restores_previous(monkey
     from windows_project_upgrade_smoke import lookup_agent_presence
 
     class Directory:
+        # LocalAgentDirectory fixes its config and socket roots when it is built.
+        def __init__(self):
+            assert __import__("os").environ["KOLLAB_RUNTIME_CHANNEL"] == "dev"
+
         def agents(self, project):
             assert project == Path("workspace")
             assert __import__("os").environ["KOLLAB_RUNTIME_CHANNEL"] == "dev"
             return ["agent"]
 
-    assert lookup_agent_presence(Directory(), Path("workspace"), "dev") == ["agent"]
+    assert lookup_agent_presence(Directory, Path("workspace"), "dev") == ["agent"]
     assert __import__("os").environ["KOLLAB_RUNTIME_CHANNEL"] == "stable"
 
 
@@ -78,7 +82,7 @@ def test_upgrade_presence_lookup_restores_channel_when_lookup_raises(monkeypatch
             raise RuntimeError("directory failed")
 
     try:
-        lookup_agent_presence(Directory(), Path("workspace"), "dev")
+        lookup_agent_presence(Directory, Path("workspace"), "dev")
     except RuntimeError as error:
         assert str(error) == "directory failed"
     else:
