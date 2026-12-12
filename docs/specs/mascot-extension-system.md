@@ -110,7 +110,7 @@ Strict UTF-8 JSON, `schemaVersion: 1`, unknown and duplicate keys rejected. Comm
   `overlay2d` (bounded primitive draw lists per pose), `mesh3d` (`model`: a GLB with its origin at the slot
   anchor), `skinnedMesh3d` (`model` matching the character's named skin), `coat`.
 - Character: `poster`, `visual.format` `gltf` (`model`, `frame` box, `activities` map of clip and loop) or
-  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame, at most 60 frames and 30 s per
+  `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame (a frame without one keeps the last set earlier in its sequence, else `defaultAnchors`), at most 60 frames and 30 s per
   sequence), and optional `slots` (slot to `profile`, `format`, `anchor` or `skin`, and `layer` for 2D).
 - Gem headwear uses profile `gem.crown.v1` with an `overlay2d` visual and `fit` (`band`, `fit`, `rise` in (0, 1],
   `coat` `perch` or `press`).
@@ -145,7 +145,7 @@ saved reference whose files are gone round-trips unchanged. Saves and birth reco
 ### Rendering (#2630)
 Three.js renders every glTF character on one shared WebGL context, separate from the gem renderer's, so a page holds at most two avatar contexts. Activities
 map through `activity.ts`: exact activity, then `working` for typing, reading, searching, messaging and tasking,
-then `idle`. An `offline` agent whose character has no offline animation shows its still. Loops play until the state changes; one-shots hold their last pose; 150 ms cross-fades in 3D. Live
+then `idle`. An `offline` agent whose character has no offline animation shows its still. Loops play until the state changes; one-shots hold their last pose, and entering one plays it from the start (straight from a loop of the same clip, it finishes that cycle); 150 ms cross-fades in 3D. Live
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
 instances at 30 fps each; rows, chips and tiles use stills.
 

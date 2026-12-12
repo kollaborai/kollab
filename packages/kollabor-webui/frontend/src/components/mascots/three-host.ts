@@ -335,9 +335,12 @@ export async function mountThreeMascot(
     const previous = instance.action;
     const action = mixer.clipAction(clip);
     if (action === previous) {
+      // A one-shot entered from another one-shot of the same clip plays again; from a loop it finishes the cycle.
+      const restart = !spec.loop && action.loop === LoopOnce;
       action.setLoop(spec.loop ? LoopRepeat : LoopOnce, spec.loop ? Infinity : 1);
       action.clampWhenFinished = !spec.loop;
       if (spec.loop) { action.paused = false; action.enabled = true; }
+      if (restart) { action.reset(); action.play(); }
       return;
     }
     action.reset();

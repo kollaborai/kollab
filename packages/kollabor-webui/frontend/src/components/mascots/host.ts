@@ -1,4 +1,4 @@
-import { activitySequence, drawShapes, frameAt, resolveAnchors, type AnchorPose } from "./frames2d";
+import { activitySequence, anchorsAt, drawShapes, frameAt, type AnchorPose } from "./frames2d";
 import { isCompatiblePart } from "./compatibility";
 import { acquireMascotScheduler } from "./scheduler";
 import type { Mascot3DBackend, ThreeMascotInstance } from "./three-host";
@@ -56,15 +56,13 @@ function drawPoster(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, po
   ctx.drawImage(poster.image, 0, 0, width, height);
 }
 
-function drawFrames(input: MascotRenderInput, ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, startedAt: number, priorAnchors: Record<string, AnchorPose>, priorActivity: { value: string | null }, elapsedMs?: number): boolean {
+function drawFrames(input: MascotRenderInput, ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, startedAt: number, elapsedMs?: number): boolean {
   const character = input.appearance.character;
   if (character.visual.format !== "frames2d") return false;
   const sequence = activitySequence(character.visual.activities, input.activity);
   if (!sequence) return false;
-  const { frame } = frameAt(sequence, elapsedMs ?? performance.now() - startedAt);
-  const anchors = resolveAnchors(character.visual.defaultAnchors, frame, priorAnchors, priorActivity.value !== input.activity);
-  Object.assign(priorAnchors, anchors);
-  priorActivity.value = input.activity;
+  const { frame, index } = frameAt(sequence, elapsedMs ?? performance.now() - startedAt);
+  const anchors = anchorsAt(character.visual.defaultAnchors, sequence, index);
   const { width, height } = fitCanvas(ctx, canvas);
   const busy = ["typing", "reading", "searching", "messaging", "tasking"].includes(input.activity);
   const drawPart = (part: MascotPartItem, pose: AnchorPose) => {
@@ -109,8 +107,6 @@ export function mountMascotHost(
   let liveAbort: AbortController | null = null;
   let contextLost = false;
   let activitySince = performance.now();
-  const anchors: Record<string, AnchorPose> = {};
-  const anchorActivity = { value: null as string | null };
   let visible = typeof IntersectionObserver === "undefined";
   // A still (a row, reduced motion) is one drawn frame of the model with its parts; set once it is on the canvas.
   let stillDrawn = false;
@@ -178,7 +174,7 @@ export function mountMascotHost(
       }
     } else if (visible && visual.format === "frames2d" && !moving && Object.keys(input.appearance.parts ?? {}).length) {
       const still = { ...input, activity: "idle" as const };
-      if (drawFrames(still, ctx, canvas, activitySince, anchors, anchorActivity, 0)) {
+      if (drawFrames(still, ctx, canvas, activitySince, 0)) {
         stillDrawn = true;
         onAvailabilityChange?.(true);
       }
@@ -203,7 +199,7 @@ export function mountMascotHost(
       try {
         if (renderer) renderer.draw(now, delta);
         else if (input.appearance.character.visual.format === "frames2d") {
-          const drewFrame = drawFrames(input, ctx, canvas, activitySince, anchors, anchorActivity);
+          const drewFrame = drawFrames(input, ctx, canvas, activitySince);
           if (drewFrame) onAvailabilityChange?.(true);
           else {
             drawPoster(ctx, canvas, poster);
