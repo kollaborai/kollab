@@ -1,16 +1,15 @@
 """Per-member working folders when launching a team (#2346)."""
 
 import json
+import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from kollabor_engine import server
+from kollabor_engine import session as session_module
 from kollabor_engine.server import create_app  # type: ignore[import-not-found]
 from test_rosters_routes import FakeHub, teams_routes
-from plugins.hub import project_scope
 
 import kollabor_ai
 
@@ -21,6 +20,7 @@ async def team_client(tmp_path, monkeypatch):
     outside_repo = tmp_path / "member-workspace"
     (project / ".kollab" / "teams").mkdir(parents=True)
     outside_repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
     (project / ".kollab" / "teams" / "crew.json").write_text(
         json.dumps(
             {
@@ -42,7 +42,7 @@ async def team_client(tmp_path, monkeypatch):
         return {"session_id": f"s-{len(spawn_requests)}", "identity": body.identity}
 
     monkeypatch.setattr(teams_routes, "create_session", fake_spawn)
-    monkeypatch.setattr(project_scope, "resolve_project_root", lambda folder: Path(project))
+    monkeypatch.delenv("KOLLAB_PROJECT_ROOT", raising=False)
 
     class Profiles:
         def __init__(self, local_folder=None):
@@ -67,10 +67,11 @@ async def test_member_folder_reaches_session_workspace_and_team_root_reaches_its
     )
 
     assert response.status_code == 200
-    member = next(call for call in spawn_requests if call.identity.endswith("/member"))
+    member = next(call for call in spawn_requests if call.identity == "member")
     assert member.workspace == member_folder
     assert member.hub_project_root == team_folder
-    lead = next(call for call in spawn_requests if call.identity.endswith("/lead"))
+    assert not (Path(member_folder) / ".git").exists()
+    lead = next(call for call in spawn_requests if call.identity == "lead")
     assert lead.workspace == team_folder
     assert lead.hub_project_root is None
 
@@ -120,6 +121,33 @@ async def test_members_without_folder_entry_use_the_team_folder(team_client):
     )
 
     assert response.status_code == 200
-    member = next(call for call in spawn_requests if call.identity.endswith("/member"))
+    member = next(call for call in spawn_requests if call.identity == "member")
     assert member.workspace == team_folder
     assert member.hub_project_root is None
+
+
+@pytest.mark.asyncio
+async def test_session_spawn_receives_only_its_hub_project_root(tmp_path, monkeypatch):
+    calls = []
+
+    class Pool:
+        async def spawn(self, session_id, **kwargs):
+            calls.append((session_id, kwargs))
+            return object()
+
+    monkeypatch.setattr(session_module, "get_daemon_pool", lambda: Pool())
+    session = session_module.EngineSession(
+        session_id="member-session",
+        profile=None,
+        workspace=str(tmp_path),
+        hub_project_root="/team/project-root",
+    )
+    async def no_events():
+        return None
+
+    monkeypatch.setattr(session, "_track_events", no_events)
+
+    await session.initialize()
+
+    assert calls[0][1]["workspace"] == str(tmp_path)
+    assert calls[0][1]["base_env"]["KOLLAB_PROJECT_ROOT"] == "/team/project-root"
