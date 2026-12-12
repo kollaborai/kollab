@@ -50,7 +50,7 @@ import {
   type EyeStyle,
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
-import { draftAfterConflict, draftAfterSave, resolveGemLook, withLook } from "./gem-look";
+import { draftAfterConflict, draftAfterSave, gemHatPick, resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
 type Rgb = [number, number, number];
@@ -244,6 +244,13 @@ function StudioBody({
     const parts = target.partsByCharacter ?? {};
     set({ partsByCharacter: { ...parts, [characterId]: { ...parts[characterId], [slot]: id } } });
   };
+  // Installed gem hats (#2632) save as the built-in gem's headwear part; one replaces the built-in hat.
+  const gemHats = selection?.avatar.kind === "gem" ? (selection.compatibleParts.headwear ?? []) : [];
+  const savedGemHat = selection?.avatar.kind === "gem" ? selection.parts.headwear : undefined;
+  // A saved hat that is gone or no longer fits draws nothing: the chips show the built-in hat drawn instead.
+  const gemHat = savedGemHat?.status === "selected" ? savedGemHat.id : null;
+  const goneGemHat = savedGemHat?.status === "missing" || savedGemHat?.status === "incompatible" ? savedGemHat : null;
+  const pickHat = (patch: Partial<GemLook>, installed: string | null) => set(gemHatPick(target, patch, installed));
   const born = resolveGemLook({ born: draft.born, crew: draft.crew }, key, GEM_LOOK_VOCABULARY);
   const bornHat = HAT_STYLES.find((hat) => hat.id === born.bornHat)?.label;
   const baseColor = current?.color ?? (isPoolGem(current?.name) ? undefined : born.bornColor);
@@ -398,7 +405,7 @@ function StudioBody({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => set({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() })}
+                  onClick={() => pickHat({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() }, null)}
                   disabled={!current}
                 >
                   <ShuffleFilled className="size-4" />
@@ -463,15 +470,12 @@ function StudioBody({
                         <TabsContent key={slot} value={`slot-${slot}`} className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                           <div className="flex flex-col gap-3">
                             {pickedPart?.status === "missing" || pickedPart?.status === "incompatible" ? (
-                              <p role="status" className="flex items-start gap-1.5 text-xs text-pretty">
-                                <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
-                                <span>
-                                  {pickedPart.status === "missing"
-                                    ? `${mascotName(pickedPart.id)} isn't installed on this computer`
-                                    : `${partName(snapshot, pickedPart.id)} no longer fits ${characterLabel}`}
-                                  , so {characterLabel} shows no {(SLOT_TABS[slot] ?? slot).toLowerCase()}. Pick another one or None.
-                                </span>
-                              </p>
+                              <GoneNotice>
+                                {pickedPart.status === "missing"
+                                  ? `${mascotName(pickedPart.id)} isn't installed on this computer`
+                                  : `${partName(snapshot, pickedPart.id)} no longer fits ${characterLabel}`}
+                                , so {characterLabel} shows no {(SLOT_TABS[slot] ?? slot).toLowerCase()}. Pick another one or None.
+                              </GoneNotice>
                             ) : null}
                             <div className="flex flex-wrap gap-1.5">
                               {/* A saved part that is gone or no longer fits is not None: saving keeps it, and it returns if reinstalled. */}
@@ -567,11 +571,19 @@ function StudioBody({
 
                 <TabsContent value="hat" className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                   <div className="flex flex-col gap-3">
+                    {goneGemHat && snapshot ? (
+                      <GoneNotice>
+                        {goneGemHat.status === "missing"
+                          ? `${mascotName(goneGemHat.id)} isn't installed on this computer`
+                          : `${partName(snapshot, goneGemHat.id)} no longer fits ${name}`}
+                        , so {name} wears the hat picked below. Pick another one.
+                      </GoneNotice>
+                    ) : null}
                     <div className="flex flex-wrap gap-1.5">
-                      <Chip active={!target.hat} onClick={() => set({ hat: undefined })}>
+                      <Chip active={!gemHat && !target.hat} onClick={() => pickHat({ hat: undefined }, null)}>
                         Born
                       </Chip>
-                      <Chip active={target.hat === "auto"} onClick={() => set({ hat: "auto" })}>
+                      <Chip active={!gemHat && target.hat === "auto"} onClick={() => pickHat({ hat: "auto" }, null)}>
                         Auto
                       </Chip>
                     </div>
@@ -583,13 +595,25 @@ function StudioBody({
                         <p className="text-muted-foreground text-[0.6875rem] font-medium">{group}</p>
                         <div className="flex flex-wrap gap-1.5">
                           {HAT_STYLES.filter((hat) => hat.group === group).map((hat) => (
-                            <Chip key={hat.id} active={target.hat === hat.id} onClick={() => set({ hat: hat.id })}>
+                            <Chip key={hat.id} active={!gemHat && target.hat === hat.id} onClick={() => pickHat({ hat: hat.id }, null)}>
                               {hat.label}
                             </Chip>
                           ))}
                         </div>
                       </div>
                     ))}
+                    {gemHats.length ? (
+                      <div className="flex flex-col gap-1.5">
+                        <p className="text-muted-foreground text-[0.6875rem] font-medium">Installed</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {gemHats.map((part) => (
+                            <Chip key={String(part.id)} active={gemHat === part.id} onClick={() => pickHat({}, String(part.id))}>
+                              {String(part.label)}
+                            </Chip>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </TabsContent>
 
@@ -1091,6 +1115,16 @@ function fitsLabel(snapshot: MascotCatalogSnapshot, part: Record<string, unknown
 }
 
 /** An installed part's label, else the name mascotName gives a part that is gone. */
+/** Says a saved pick is gone or no longer fits, and what shows instead. */
+function GoneNotice({ children }: { children: ReactNode }) {
+  return (
+    <p role="status" className="flex items-start gap-1.5 text-xs text-pretty">
+      <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
 function partName(snapshot: MascotCatalogSnapshot, id: string): string {
   const label = snapshot.items.find((item) => item.id === id)?.manifest.label;
   return typeof label === "string" ? label : mascotName(id);
@@ -1194,13 +1228,10 @@ function AvatarPanel({
   return (
     <div className="flex flex-col gap-3">
       {missing ? (
-        <p role="status" className="flex items-start gap-1.5 text-xs text-pretty">
-          <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
-          <span>
-            {missing} isn't installed on this computer, so {agentName(agent.name, agent.display_name)} shows its roster look. Pick
-            another avatar below{appsOpen ? ", or use Get More to reinstall it" : ""}.
-          </span>
-        </p>
+        <GoneNotice>
+          {missing} isn't installed on this computer, so {agentName(agent.name, agent.display_name)} shows its roster look. Pick
+          another avatar below{appsOpen ? ", or use Get More to reinstall it" : ""}.
+        </GoneNotice>
       ) : null}
       <div className="grid grid-cols-3 gap-2">
         {options.map((option) => (

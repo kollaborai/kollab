@@ -32,7 +32,7 @@ user-supplied renderer code. Installing from Apps and the authoring skill are #2
 Priority score = 5 x 3 x 2 / (5 + 1) = 5.
 
 ## User experience
-1. The person installs a package: today by copying files into `~/.kollab/mascots/`, after #2144 from Apps.
+1. The person installs a package from Apps (Mascots section, #2634) or by copying files into `~/.kollab/mascots/`.
 2. They open an agent's Agent Settings → Appearance. Opening it reloads the engine's catalog.
 3. Avatar tab: the built-in tiles (Roster, Gem, Initials, Emoji, Picture), then an Installed row with one tile
    per installed character, then Get More (opens Apps) and "Or ask <agent> to design one with you."
@@ -43,7 +43,9 @@ Priority score = 5 x 3 x 2 / (5 + 1) = 5.
    is named on its own line: "Hamburger Hat fits the Roster look only." A saved hat that is no longer installed,
    or no longer fits, is not shown as None: "<name> isn't installed on this computer, so <character> shows no hat.
    Pick another one or None." Saving keeps it, so it returns if it is reinstalled.
-6. Hat tab for the gem: the built-in groups as today, then an Installed group with installed gem hats.
+6. Hat tab for the gem: the built-in groups as today, then an Installed group with installed gem hats. A saved
+   installed hat that is gone or no longer fits is named the same way: "<name> isn't installed on this computer,
+   so <agent> wears the hat picked below. Pick another one." The chips mark the built-in hat the gem wears instead.
 7. Save stores the pick; every place the agent's avatar shows uses it.
 
 Loading: catalog tiles show their poster; the preview shows the poster until the model is ready. Empty: with
@@ -171,6 +173,10 @@ map through `activity.ts`: exact activity, then `working` for typing, reading, s
 then `idle`. An `offline` agent whose character has no offline animation shows its still. Loops play until the state changes; one-shots hold their last pose, and entering one plays it from the start (straight from a loop of the same clip, it finishes that cycle); 150 ms cross-fades in 3D. Live
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
 instances at 30 fps each; rows, chips and tiles use stills.
+
+Gem headwear (#2632) draws in the gem renderer's hat phase, fitted like a built-in hat: `perch` sits on hair or fur,
+`press` flattens the coat under it. An installed hat replaces the picked, born and seasonal hat; an offline gem goes
+bare-headed. Picking a built-in hat, Born or Auto clears the installed one.
 
 ## Configuration
 The library folder is the only setting: it is `mascots/` inside the engine's config directory (`~/.kollab`). Caps
