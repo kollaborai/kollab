@@ -7,6 +7,7 @@ import { appearanceErrorText } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
 import { isMascotPartCompatible, mascotName, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
+import { WORKING_ACTIVITIES } from "@/components/mascots/activity";
 import { titleCase } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,9 +61,12 @@ function characterStageActivities(character: Record<string, unknown>) {
   const visual = character.visual;
   if (!isRecord(visual) || !isRecord(visual.activities)) return [];
   const activities = visual.activities;
-  return (["idle", "thinking", "working", "speaking", "dance", "error", "dreaming", "waiting", "booting", "offline"] as const)
-    .filter((option) => activities[option] !== undefined)
-    .map((option) => ({ value: option === "working" ? "typing" as const : option, label: titleCase(option) }));
+  const workingValue = [...WORKING_ACTIVITIES].find((activity) => activities[activity] === undefined);
+  return (["idle", "thinking", "working", ...WORKING_ACTIVITIES, "speaking", "dance", "error", "dreaming", "waiting", "booting", "offline"] as const)
+    .flatMap((option) => {
+      const value = option === "working" ? workingValue : option;
+      return activities[option] !== undefined && value ? [{ value, label: titleCase(option) }] : [];
+    });
 }
 
 const HAT_GROUPS = [...new Set(HAT_STYLES.map((hat) => hat.group))];
