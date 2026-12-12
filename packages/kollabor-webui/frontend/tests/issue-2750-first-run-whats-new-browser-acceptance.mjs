@@ -30,10 +30,36 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.routeWebSocket(/.*/, (socket) => socket.close());
-  const fixtures = makeFixtures();
+  const fixtures = makeFixtures({ poolEntries: [] });
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
-    if (["fetch", "xhr"].includes(route.request().resourceType())) return fixtures.respond(route);
+    if (["fetch", "xhr"].includes(route.request().resourceType())) {
+      const endpoint = url.pathname.replace(/^\/api(?=\/)/, "");
+      if (endpoint === "/sessions") {
+        return route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            sessions: [],
+            network: { device: "fresh-install", folder: "", live: false, remote: [], contacts: [], networks: [] },
+            offline: [],
+            hidden: [],
+          }),
+        });
+      }
+      if (endpoint.startsWith("/profiles")) {
+        return route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({ active: "default", profiles: [{ name: "default", provider: "auto" }] }),
+        });
+      }
+      if (endpoint.startsWith("/agents")) {
+        return route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({ agents: [], live: [], active: [], available: [] }),
+        });
+      }
+      return fixtures.respond(route);
+    }
     if (url.origin !== origin) return route.abort();
     if (/kollab-changelog[^/]*\.js$/.test(url.pathname)) {
       return route.fulfill({ contentType: "text/javascript", body: `export default ${JSON.stringify(markdown)};` });
