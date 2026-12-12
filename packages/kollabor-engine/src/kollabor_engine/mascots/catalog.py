@@ -1119,7 +1119,9 @@ def validate_poster(
         coded = scan + 2 + scan_header
         # Coded data stuffs every 0xFF it holds, so the first end marker after the scan header is the real one.
         end = data.find(b"\xff\xd9", coded) if scan_header >= 8 else -1  # 8: length, count and one selector
-        if not width or not height or end <= coded or data[end + 2 :].strip(b"\x00"):
+        # A scan opens with coded data, never a marker (restart markers come only after coded blocks).
+        opens_coded = coded < len(data) and (data[coded] != 0xFF or data[coded + 1 : coded + 2] == b"\x00")
+        if not width or not height or end <= coded or not opens_coded or data[end + 2 :].strip(b"\x00"):
             _fail("invalid_poster", "poster")
         mime = "image/jpeg"
     if not (1 <= width <= max_side and 1 <= height <= max_side):
