@@ -21,7 +21,13 @@ function htmlText(source) {
   for (const [part] of source.matchAll(token)) {
     if (!part.startsWith("<")) text += part;
   }
-  return text.replace(/&nbsp;|&#(?:0*32|0*160|x0*20|x0*a0);/gi, " ");
+  return text.replace(/&nbsp;|&#(?:x([\da-f]+)|(\d+));/gi, (entity, hex, decimal) => {
+    if (entity.toLowerCase() === "&nbsp;") return " ";
+    const codePoint = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
+    return Number.isInteger(codePoint) && codePoint <= 0x10ffff
+      ? String.fromCodePoint(codePoint)
+      : "\ufffd";
+  });
 }
 
 function decodeJavaScriptEscapes(text) {
