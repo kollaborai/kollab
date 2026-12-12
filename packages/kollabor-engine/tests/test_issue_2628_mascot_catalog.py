@@ -851,3 +851,50 @@ def test_sparse_views_must_hold_what_they_promise():
     }
     with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_accessor"):
         mascot_catalog.validate_glb(_glb(document, binary))
+
+
+# Seventh clean-room round, on 921276a97: each test below failed before its fix.
+
+
+def _triangle_document() -> tuple[dict, bytes]:
+    binary = bytes(36)
+    return {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "Body", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(binary)}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+    }, binary
+
+
+def test_a_primitive_material_must_exist():
+    document, binary = _triangle_document()
+    document["meshes"][0]["primitives"][0]["material"] = 999
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_mesh"):
+        mascot_catalog.validate_glb(_glb(document, binary))
+    document["materials"] = [{"name": "Clay"}]
+    document["meshes"][0]["primitives"][0]["material"] = 0
+    mascot_catalog.validate_glb(_glb(document, binary))
+
+
+def test_a_material_texture_must_exist():
+    document, binary = _triangle_document()
+    document["materials"] = [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 999}}}]
+    document["meshes"][0]["primitives"][0]["material"] = 0
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_material"):
+        mascot_catalog.validate_glb(_glb(document, binary))
+
+
+def test_a_skin_skeleton_must_be_a_node():
+    data = _skinned_glb("clay-walker.body")
+    length = struct.unpack_from("<I", data, 12)[0]
+    document = json.loads(data[20 : 20 + length])
+    binary = data[20 + length + 8 :]
+    document["skins"][0]["skeleton"] = 999
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_skin"):
+        mascot_catalog.validate_glb(_glb(document, binary))
+    document["skins"][0]["skeleton"] = 1
+    mascot_catalog.validate_glb(_glb(document, binary))
