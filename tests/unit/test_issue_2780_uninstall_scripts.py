@@ -511,7 +511,6 @@ def test_ps1_processes_match_on_the_program_not_a_mention(tmp_path: Path) -> Non
 
 
 @needs_pwsh
-@pytest.mark.xfail(strict=True, reason="#2780: the name match is a prefix")
 def test_ps1_lookalike_program_names_are_not_kollab(tmp_path: Path) -> None:
     # Review finding: '^kollab' force-stopped any program whose name starts so.
     lookalikes = [

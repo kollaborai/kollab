@@ -85,9 +85,13 @@ jobs:
       - name: Uninstall with -Purge (Windows PowerShell 5.1) and check what is left
         shell: pwsh
         run: |
-          # A process named kollab-* must be stopped; a python that only mentions kollab must not.
-          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\kollab-probe.exe"
-          $kollab = Start-Process "$env:RUNNER_TEMP\kollab-probe.exe" -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+          # A process named kollab.exe must be stopped; one named kollab-helper.exe and a
+          # python that only mentions kollab must not.
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\probe" | Out-Null
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\probe\kollab.exe"
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\probe\kollab-helper.exe"
+          $kollab = Start-Process "$env:RUNNER_TEMP\probe\kollab.exe" -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+          $helper = Start-Process "$env:RUNNER_TEMP\probe\kollab-helper.exe" -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
           $decoy = Start-Process python -ArgumentList '-c', '"import time; time.sleep(900)  # -m kollabor_cli_main"' -PassThru -WindowStyle Hidden
 
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -Yes -Purge
@@ -106,7 +110,9 @@ jobs:
           $creds = cmdkey /list | Out-String
           if ($creds -match 'openai@kollab') { $fail += 'kollab credential' }
           if ($creds -notmatch 'keep-me') { $fail += 'decoy credential was deleted' }
-          if (Get-Process -Id $kollab.Id -ErrorAction SilentlyContinue) { $fail += 'kollab-probe still running' }
+          if (Get-Process -Id $kollab.Id -ErrorAction SilentlyContinue) { $fail += 'kollab.exe probe still running' }
+          if (-not (Get-Process -Id $helper.Id -ErrorAction SilentlyContinue)) { $fail += 'kollab-helper.exe was stopped' }
+          Stop-Process -Id $helper.Id -Force -ErrorAction SilentlyContinue
           if (-not (Get-Process -Id $decoy.Id -ErrorAction SilentlyContinue)) { $fail += 'decoy python was stopped' }
           Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue
           if ($fail) { throw "wrong after uninstall: $($fail -join ', ')" }

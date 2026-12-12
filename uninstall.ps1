@@ -41,7 +41,7 @@ function Test-Command([string]$Name) {
 # mentions kollab: kollab.exe / kollab-desktop.exe, or Python running kollab's
 # console script or one of its modules.
 function Test-KollabProcess([string]$Name, [string]$CommandLine) {
-    if ($Name -match '^kollab') { return $true }
+    if ($Name -match '^kollab(-desktop)?(\.exe)?$') { return $true }
     if ($Name -notmatch '^python') { return $false }
     # The interpreter (quoted or not), its flags, then kollab's script or module.
     $CommandLine -match ('^\s*("[^"]*"|\S+)(\s+-[A-Za-z]+)*\s+(' +
