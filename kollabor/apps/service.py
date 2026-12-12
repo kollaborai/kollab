@@ -22,7 +22,10 @@ from typing import Any, Awaitable, BinaryIO, Callable
 
 from kollabor_agent import MCPManager
 from kollabor_agent.agent_manager import Skill
-from kollabor_config.config_utils import get_bundled_skills_dir
+from kollabor_config.config_utils import (
+    get_bundled_skills_dir,
+    get_local_config_directory,
+)
 
 from . import registry
 from .catalog import TOKEN_RE, load_catalog
@@ -440,7 +443,7 @@ class AppsService:
         tiers = [
             (get_bundled_skills_dir(), "bundled"),
             (self.skills_dir, "global"),
-            (self.workspace / ".kollab" / "skills", "local"),
+            (get_local_config_directory(self.workspace) / "skills", "local"),
         ]
         found: dict[str, tuple[Skill, str]] = {}
         for tier_dir, source in tiers:
