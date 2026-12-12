@@ -5,6 +5,7 @@ import json
 import struct
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -754,3 +755,44 @@ def test_truncated_jpeg_poster_is_refused():
     start_of_scan = TINY_JPEG.index(b"\xff\xda")
     with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
         mascot_catalog.validate_poster(TINY_JPEG[:start_of_scan], "poster.jpg")
+
+
+# Fifth clean-room round, on 3fcb88198: each test below failed before its fix.
+
+
+def test_no_scanned_manifest_loses_its_diagnostic(mascot_root):
+    (mascot_root / "parts").mkdir(parents=True, exist_ok=True)
+    for n in range(mascot_catalog.MAX_ENTRIES + 1):
+        (mascot_root / "parts" / f"local.bad{n:03}.json").write_text("{", encoding="utf-8")
+    errors = mascot_catalog.build_catalog(mascot_root).errors
+    assert {"file": "mascots", "code": "too_many_entries", "field": "catalog"} in errors
+    assert sum(error["code"] == "invalid_json" for error in errors) == mascot_catalog.MAX_ENTRIES
+
+
+def test_png_with_undecodable_image_data_is_refused():
+    png = _tiny_png()
+    start = png.index(b"IDAT") - 4
+    length = struct.unpack_from(">I", png, start)[0]
+    garbage = b"x" * length
+    chunk = struct.pack(">I", length) + b"IDAT" + garbage + struct.pack(">I", zlib.crc32(b"IDAT" + garbage))
+    broken = png[:start] + chunk + png[start + 12 + length :]
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(broken, "poster.png")
+
+
+def test_every_primitive_attribute_must_name_an_accessor():
+    binary = bytes(36)
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "Body", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 999}}]}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(binary)}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+    }
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_mesh"):
+        mascot_catalog.validate_glb(_glb(document, binary))
+    document["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = 0
+    mascot_catalog.validate_glb(_glb(document, binary))
