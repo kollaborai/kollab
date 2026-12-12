@@ -165,7 +165,7 @@ async function openSessionPage(browser, baseUrl, options = {}, width = 0) {
   // Narrow screens collapse the sidebar; the session flow needs it open.
   const toggle = shell.page.getByRole("button", { name: "Toggle Sidebar", exact: true });
   if (await toggle.isVisible().catch(() => false)) await toggle.click();
-  await shell.page.getByRole("button", { name: "Learn", exact: true }).waitFor({ state: "visible" });
+  await shell.page.getByRole("button", { name: "Help", exact: true }).waitFor({ state: "visible" });
   await shell.page.getByText(/Learn Test Hub/).waitFor({ state: "visible" });
   await shell.page.getByTestId("new-session-options").click();
   await shell.page.getByRole("button", { name: "Start Session", exact: true }).last().click();

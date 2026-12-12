@@ -1,6 +1,6 @@
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type ReactNode } from "react";
-import { ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
+import { BrushFilled, ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
@@ -150,13 +150,15 @@ export function GemStudio({
 }
 
 /** The per-agent editor, rendered directly inside Agent Settings without a nested dialog. */
-export function AgentAppearance({ agents, focus, onDone }: {
+export function AgentAppearance({ agents, focus, onDone, onOpenStudio }: {
   agents: readonly AgentPoolEntry[];
   focus: StudioFocus;
   onDone: () => void;
+  /** Opens the Gem Studio for every gem and the season; the footer has no icon for it. */
+  onOpenStudio?: () => void;
 }) {
   const pinned = agents.find((agent) => agent.name === focus.gem) ?? null;
-  return <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} embedded />;
+  return <StudioBody agents={agents} pinned={pinned} focus={focus} onDone={onDone} onOpenStudio={onOpenStudio} embedded />;
 }
 
 function StudioBody({
@@ -164,6 +166,7 @@ function StudioBody({
   pinned: pooled,
   focus,
   onDone,
+  onOpenStudio,
   embedded = false,
 }: {
   agents: readonly AgentPoolEntry[];
@@ -171,6 +174,7 @@ function StudioBody({
   pinned: AgentPoolEntry | null;
   focus: StudioFocus | null;
   onDone: () => void;
+  onOpenStudio?: () => void;
   embedded?: boolean;
 }) {
   const studio = useGemAppearance();
@@ -631,7 +635,7 @@ function StudioBody({
             </Button>
           ) : null}
         </div>
-        {embedded ? null : <Button type="button" variant="outline" onClick={onDone}>Cancel</Button>}
+        {embedded ? (onOpenStudio ? <Button type="button" variant="ghost" onClick={onOpenStudio}><BrushFilled className="size-4" />Open Gem Studio</Button> : null) : <Button type="button" variant="outline" onClick={onDone}>Cancel</Button>}
         <Button
           type="button"
           onClick={() => void save()}

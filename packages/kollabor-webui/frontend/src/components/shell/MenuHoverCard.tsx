@@ -2,8 +2,6 @@ import { type CSSProperties, type ElementType, type ReactElement, useRef, useSta
 import { HoverCard as HoverCardPrimitive } from "radix-ui";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import {
-  BookFilled,
-  BrushFilled,
   CategoryFilled,
   Code1Filled,
   CodeFilled,
@@ -13,8 +11,8 @@ import {
   GalleryFilled,
   Hierarchy2Filled,
   LinkCircleFilled,
-  MagicStarFilled,
   MessageAddFilled,
+  MessageQuestionFilled,
   MessageTextFilled,
   EraserFilled,
   Microphone2Filled,
@@ -155,10 +153,10 @@ export const MENU_CARDS = {
     icon: PeopleFilled,
     color: MENU_COLORS.session,
   },
-  learn: {
-    title: "Learn",
-    description: "Short guides to Kollab, each with its steps and the commands to run.",
-    icon: BookFilled,
+  help: {
+    title: "Help",
+    description: "Learn: short guides to Kollab, with the commands to run. What’s New: release notes for every version, newest first.",
+    icon: MessageQuestionFilled,
     color: MENU_COLORS.view,
   },
   prChain: {
@@ -166,18 +164,6 @@ export const MENU_CARDS = {
     description: "Read-only view of the pr-chain workflow: the newest PRs and issues it tracks, and what it did last.",
     icon: LinkCircleFilled,
     color: MENU_COLORS.view,
-  },
-  whatsNew: {
-    title: "What’s New",
-    description: "Release notes for every version, newest first, with what is merged but not released yet.",
-    icon: MagicStarFilled,
-    color: MENU_COLORS.view,
-  },
-  gemStudio: {
-    title: "Gem Studio",
-    description: "Dress each gem's eyes, hat and color, and pick the season for all of them, on a live stage. Save makes every gem follow.",
-    icon: BrushFilled,
-    color: MENU_COLORS.settings,
   },
   // The composer's mic, in its two states.
   voiceStart: {
