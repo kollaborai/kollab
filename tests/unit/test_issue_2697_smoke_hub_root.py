@@ -1,6 +1,7 @@
 """Windows smoke readers use the same runtime channel as the launched source CLI."""
 
 import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -171,3 +172,15 @@ def test_upgrade_config_loader_layers_project_state_only_on_stable_channel(
     monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
     dev = ConfigLoader(ConfigManager(global_config), fast_mode=True)
     assert "upgrade_probe" not in dev._load_user_config_with_fallback()
+
+
+def test_relay_watchdog_prints_every_thread_stack_then_interrupts(tmp_path: Path) -> None:
+    fired = threading.Event()
+    stacks = tmp_path / "stacks.txt"
+    with stacks.open("w") as out:
+        timer = relay_smoke.arm_watchdog(0.05, interrupt=fired.set, out=out)
+        assert fired.wait(5)
+        timer.join(5)
+    text = stacks.read_text()
+    assert "still running after" in text
+    assert "test_relay_watchdog_prints_every_thread_stack_then_interrupts" in text
