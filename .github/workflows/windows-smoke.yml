@@ -151,6 +151,9 @@ jobs:
           if ($LASTEXITCODE -eq 5) { exit 0 }
 
       - name: Relay halt smoke
+        timeout-minutes: 15
+        env:
+          PYTHONUNBUFFERED: "1"
         run: uv run python scripts/windows_relay_halt_smoke.py --kollab .venv/Scripts/kollab.exe
 
       # The #450 gate: `kollab relay serve` gets past the service.key privacy check and
