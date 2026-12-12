@@ -296,6 +296,9 @@ class SubcommandInfo:
     name: str
     args: str  # e.g., "<name> <command>" or "[name]"
     description: str
+    # Opens a fullscreen terminal view with no web screen: the web palette
+    # leaves it out (#2671).
+    terminal_only: bool = False
 
 
 @dataclass

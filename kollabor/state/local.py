@@ -1696,7 +1696,7 @@ class LocalStateService(StateService):
             subcommands: list[dict[str, str]] = []
             for subcommand in getattr(command, "subcommands", ()) or ():
                 sub_name = str(getattr(subcommand, "name", "") or "").strip()
-                if not sub_name:
+                if not sub_name or getattr(subcommand, "terminal_only", False):
                     continue
                 subcommands.append(
                     {
