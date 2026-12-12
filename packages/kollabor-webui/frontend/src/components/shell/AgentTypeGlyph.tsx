@@ -1,4 +1,5 @@
 import type { AgentPoolEntry } from "@/api";
+import { roleDisplayName } from "@/components/panels/panel-model";
 
 type AgentTypeSource = Pick<AgentPoolEntry, "agent_type" | "agent">;
 
@@ -44,11 +45,12 @@ export function resolveSidebarAgentType(
   return entryType ?? (entry ? "default" : undefined);
 }
 
-export function AgentTypeGlyph({ type }: { type?: string }) {
-  const label = nonBlank(type);
-  if (!label) return null;
+export function AgentTypeGlyph({ type, displayName }: { type?: string; displayName?: string }) {
+  const id = nonBlank(type);
+  if (!id) return null;
+  const label = roleDisplayName(id, displayName);
 
-  const normalizedType = label.toLowerCase();
+  const normalizedType = id.toLowerCase();
   const glyph = Object.prototype.hasOwnProperty.call(AGENT_TYPE_GLYPHS, normalizedType)
     ? AGENT_TYPE_GLYPHS[normalizedType]
     : UNKNOWN_AGENT_TYPE_GLYPH;

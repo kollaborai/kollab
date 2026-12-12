@@ -9,7 +9,7 @@ import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { LaunchChoice } from "@/components/agents/launch-choices";
 import { presenceActivity } from "@/components/gems/activity";
 import type { Activity } from "@/components/gems/gem-face";
-import { agentStatus, bundleName, titleCase } from "@/components/panels/panel-model";
+import { agentStatus, bundleName, roleDisplayName, titleCase } from "@/components/panels/panel-model";
 import { groupNetworkTree } from "@/components/shell/agent-network";
 import { liveAgentOf } from "@/components/shell/live-agent";
 import { KollabLogo } from "@/components/icons/kollab-logo";
@@ -269,6 +269,11 @@ export function AppSidebar({
     () => new Map(agents.map((agent) => [agent.name, agent])),
     [agents],
   );
+  const roleTitle = (type: string | undefined, folder: string | null | undefined) => {
+    const normalize = (value: string) => value.trim().replace(/\/+$/, "");
+    if (!type || normalize(folder || "") !== normalize(workspacePath)) return undefined;
+    return bundles.find((bundle) => bundle.name === type)?.display_name;
+  };
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
 
@@ -446,7 +451,7 @@ export function AppSidebar({
                           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex min-w-0 items-baseline text-sm leading-snug font-medium">
                               <span className={ROW_NAME}>{heading}</span>
-                              <AgentTypeGlyph type={agentType} />
+                              <AgentTypeGlyph type={agentType} displayName={session.device ? undefined : roleTitle(agentType, session.workspace)} />
                             </span>
                             <span className="text-muted-foreground flex min-w-0 items-center gap-1 truncate text-[0.8125rem] leading-snug">
                               {note && !note.error ? (
@@ -511,7 +516,7 @@ export function AppSidebar({
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="text-muted-foreground flex min-w-0 items-baseline text-sm leading-snug font-medium">
                           <span className="min-w-0 truncate">{offlineName(agent)}</span>
-                          <AgentTypeGlyph type={resolveSidebarAgentType(poolByName.get(agent.identity))} />
+                          <AgentTypeGlyph type={resolveSidebarAgentType(poolByName.get(agent.identity))} displayName={roleTitle(resolveSidebarAgentType(poolByName.get(agent.identity)), agent.workspace)} />
                         </span>
                         <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug">
                           Offline · {lastRanLabel(agent.last_ran)}
@@ -596,7 +601,7 @@ export function AppSidebar({
                         {/* No profile suffix: a web session always sends the Model
                             field's profile, so the bundle's preferred one never
                             applies ("coder · default" also read as two agents). */}
-                        {bundleName(bundle.name)}
+                        {roleDisplayName(bundle.name, bundle.display_name)}
                       </SelectItem>
                     ))}
                   </SelectContent>

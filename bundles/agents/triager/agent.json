@@ -1,4 +1,6 @@
 {
+  "display_name": "Triager",
+  "division": "Kollab Maintainers",
   "description": "Issue triager - classifies, prioritizes, dedupes, and stale-checks kollaborai/kollab issues into dry-run label batches for human approval.",
   "tools": [
     "terminal",

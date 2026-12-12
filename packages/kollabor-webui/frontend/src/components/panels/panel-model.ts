@@ -164,6 +164,19 @@ export function bundleName(bundle?: string | null): string {
   return titleCase(bundle || "default");
 }
 
+/** A role's own title takes precedence over the label derived from its ID. */
+export function roleDisplayName(bundle?: string | null, displayName?: string | null): string {
+  return displayName || bundleName(bundle);
+}
+
+/** Look up the title in the effective bundles for the relevant folder. */
+export function roleNameFromBundles(
+  bundle: string | null | undefined,
+  bundles: readonly { name: string; display_name?: string | null }[],
+): string {
+  return roleDisplayName(bundle, bundles.find((item) => item.name === (bundle || "default"))?.display_name);
+}
+
 /** An online agent's state for people ("idle" reads "Idle"); one that reports none is Online. Every list of agents reads its status here. */
 export function agentStatus(state?: string | null): string {
   return state ? titleCase(state) : "Online";

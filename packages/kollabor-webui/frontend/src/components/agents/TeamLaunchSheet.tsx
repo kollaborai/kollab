@@ -5,7 +5,8 @@ import type { EngineApi, Loadout, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
 import type { TeamSelectionPreference } from "@/components/agents/team-preferences";
-import { bundleName, titleCase } from "@/components/panels/panel-model";
+import { roleNameFromBundles, titleCase } from "@/components/panels/panel-model";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -47,6 +48,7 @@ export function TeamLaunchSheet({
   onBack: () => void;
   onLaunched: () => void;
 }) {
+  const bundles = useRoleBundles(api, folder);
   const [selectedProfile, setSelectedProfile] = useState(TEAM_DEFAULT_PROFILE);
   const [memberProfileValues, setMemberProfiles] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -261,7 +263,7 @@ export function TeamLaunchSheet({
                     </span>
                   </div>
                   <span className="order-1 text-muted-foreground truncate text-xs sm:order-2">
-                    {bundleName(member.agent || member.persona.agent)}
+                    {roleNameFromBundles(member.agent || member.persona.agent, bundles)}
                   </span>
                   <span className="order-2 text-muted-foreground text-xs sm:hidden">Profile</span>
                   <Select
@@ -376,7 +378,7 @@ export function TeamLaunchSheet({
                     {row.lead ? <span className="text-muted-foreground font-normal"> · Lead</span> : null}
                   </span>
                   <span className="text-muted-foreground min-w-0 break-words text-xs">
-                    {row.member.role || bundleName(row.member.agent)}
+                    {row.member.role || roleNameFromBundles(row.member.agent || row.member.persona.agent, bundles)}
                   </span>
                 </li>
               ))}

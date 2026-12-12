@@ -21,7 +21,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import type { AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
+import type { AgentBundleEntry, AgentPoolEntry, NetworkAgent, SlashCommand } from "@/api";
 import { Avatar, MascotAvatar } from "@/components/agents/Avatar";
 import type { Activity } from "@/components/gems/gem-face";
 import { resolveAgentSender, type HubNote } from "@/hub-notes";
@@ -365,6 +365,7 @@ const HUB_SEND_TOOL_UIS = ["hub_msg", "hub_reply", "hub_broadcast"].map((toolNam
 // over ToolFallback — see components/assistant-ui/thread.tsx.
 export const Thread: FC<{
   agents?: readonly AgentPoolEntry[];
+  bundles?: readonly AgentBundleEntry[];
   commands?: readonly SlashCommand[];
   commandCatalogStatus?: "loading" | "ready" | "empty" | "unavailable" | "fallback";
   onRetryCommands?: () => void;
@@ -393,10 +394,10 @@ export const Thread: FC<{
   queuePanel?: ReactNode;
   /** A harness session takes no Send Now: it steers a message into its running turn. */
   harness?: boolean;
-}> = ({ agents = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, harness = false }) => (
+}> = ({ agents = [], bundles = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, harness = false }) => (
   <PoolContext.Provider value={agents}>
   <WhereContext.Provider value={device || workspace}>
-  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents }}>
+  <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents, bundles }}>
     <WelcomeContext.Provider
       value={
         identity

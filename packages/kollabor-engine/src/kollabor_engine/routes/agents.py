@@ -653,7 +653,7 @@ async def list_agent_bundles(
     POST /sessions resolves ``agent`` in, so a listed name launches there.
     """
     try:
-        from kollabor_agent.agent_manager import AgentManager
+        from kollabor_agent.agent_manager import AgentManager, default_display_name
     except ImportError:
         return {"bundles": [], "count": 0}
 
@@ -664,12 +664,15 @@ async def list_agent_bundles(
             lambda: AgentManager(project_path=Path(folder) if folder else None).list_agents()
         )
         for agent in listed_agents:
+            name = str(getattr(agent, "name", "") or "")
             description = str(getattr(agent, "description", "") or "")
             profile = getattr(agent, "profile", None)
             bundles.append(
                 {
-                    "name": str(getattr(agent, "name", "") or ""),
+                    "name": name,
                     "description": description,
+                    "display_name": str(getattr(agent, "display_name", "") or default_display_name(name)),
+                    "division": str(getattr(agent, "division", "") or ""),
                     "profile": profile,
                     "skills": list(getattr(agent, "default_skills", []) or []),
                 }

@@ -15,6 +15,11 @@ If the prompt library cannot load, the page shows the error and a **Retry** butt
 
 A role is an agent bundle (`default`, `coder`, `koordinator`...). Its list follows render order: the role's own sections, then library sections, then the per-turn **Session Context**, which every role sends ahead of the newest message and which cannot be unticked.
 
+Role labels use the bundle's `display_name` from `agent.json`, falling back to
+the title-cased bundle ID. The ID remains the value used in commands and saved
+prompt settings. A bundle can also declare a `division`; roles are not grouped
+by division on this page.
+
 - Tick or untick a section to change what the role sends. It saves at once.
 - Editing a Defaults section from a role saves a copy for that role only. **Reset to Library** goes back to the shared text.
 - **Variants** tailor a role per model. All Models is the base. **+ Variant** copies it and names the providers that switch to it (for example `ollama` for Local Models). The active profile's provider picks the variant at render time.

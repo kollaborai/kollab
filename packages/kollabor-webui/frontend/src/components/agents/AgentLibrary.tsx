@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDownFilled, FlashFilled } from "@aliimam/icons";
 import {
   errorText,
+  type AgentBundleEntry,
   type EngineApi,
   type LibraryProblem,
   type Loadout,
@@ -21,7 +22,8 @@ import {
   writeTeamSelectionPreferences,
   type TeamSelectionPreference,
 } from "@/components/agents/team-preferences";
-import { bundleName, titleCase } from "@/components/panels/panel-model";
+import { roleNameFromBundles, titleCase } from "@/components/panels/panel-model";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -55,6 +57,7 @@ function PersonaRow({
   lead = false,
   seat,
   size = 40,
+  bundles,
 }: {
   persona: Persona;
   folder: string;
@@ -62,12 +65,13 @@ function PersonaRow({
   lead?: boolean;
   seat?: TeamMember;
   size?: number;
+  bundles: readonly AgentBundleEntry[];
 }) {
   const [open, setOpen] = useState(false);
   // A role that only repeats the name (an inline team seat) adds nothing under it.
   const named = seat?.role || persona.role;
   const role = named === persona.display_name ? "" : named;
-  const bundle = bundleName(seat?.agent || persona.agent);
+  const bundle = roleNameFromBundles(seat?.agent || persona.agent, bundles);
   const prompt = persona.prompt.trim();
   return (
     <li style={indent ? { paddingLeft: `${indent * 1.5}rem` } : undefined}>
@@ -135,7 +139,7 @@ function PersonaRow({
   );
 }
 
-function RosterSection({ roster, folderRoster, folder }: { roster: Roster; folderRoster: string; folder: string }) {
+function RosterSection({ roster, folderRoster, folder, bundles }: { roster: Roster; folderRoster: string; folder: string; bundles: readonly AgentBundleEntry[] }) {
   return (
     <section aria-label={roster.display_name || roster.name}>
       <h3 className="flex flex-wrap items-baseline gap-x-2 px-2 text-sm font-semibold">
@@ -147,14 +151,14 @@ function RosterSection({ roster, folderRoster, folder }: { roster: Roster; folde
       {roster.description ? <p className="text-muted-foreground mt-0.5 px-2 text-xs">{roster.description}</p> : null}
       <ul className="mt-1.5 flex flex-col">
         {roster.personas.map((persona) => (
-          <PersonaRow key={persona.name} persona={persona} folder={folder} />
+          <PersonaRow key={persona.name} persona={persona} folder={folder} bundles={bundles} />
         ))}
       </ul>
     </section>
   );
 }
 
-function TeamSection({ team, folder, onConfigure }: { team: Team; folder: string; onConfigure: () => void }) {
+function TeamSection({ team, folder, bundles, onConfigure }: { team: Team; folder: string; bundles: readonly AgentBundleEntry[]; onConfigure: () => void }) {
   return (
     <section aria-label={titleCase(team.name)}>
       <div className="flex flex-col items-start gap-3 px-2 sm:flex-row sm:justify-between">
@@ -178,6 +182,7 @@ function TeamSection({ team, folder, onConfigure }: { team: Team; folder: string
             key={row.member.persona.name}
             persona={row.member.persona}
             folder={folder}
+            bundles={bundles}
             indent={row.depth}
             lead={row.lead}
             seat={row.member}
@@ -237,6 +242,7 @@ function LibraryBody({
   onLaunchOpen?: () => void;
 }) {
   const [folder, setFolder] = useState(workspace);
+  const bundles = useRoleBundles(api, folder);
   const [rosters, setRosters] = useState<RostersResponse | null>(null);
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [problems, setProblems] = useState<LibraryProblem[]>([]);
@@ -387,7 +393,7 @@ function LibraryBody({
         ) : tab === "rosters" ? (
           rosters.rosters.length ? (
             rosters.rosters.map((roster) => (
-              <RosterSection key={roster.name} roster={roster} folderRoster={rosters.default} folder={folder} />
+              <RosterSection key={roster.name} roster={roster} folderRoster={rosters.default} folder={folder} bundles={bundles} />
             ))
           ) : (
             <p className="text-muted-foreground px-2 text-sm">No rosters found.</p>
@@ -398,6 +404,7 @@ function LibraryBody({
               key={team.name}
               team={team}
               folder={folder}
+              bundles={bundles}
               onConfigure={() => {
                 onLaunchOpen?.();
                 setLaunchFolder(folder);

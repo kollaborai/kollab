@@ -32,6 +32,17 @@ their next turn; active skills that remain available stay active.
 
 ## Contract
 
+An `agent.json` may provide string `display_name` and `division` fields. The
+agent manager carries them through its runtime objects and metadata cache; a
+missing or empty display name falls back to the title-cased bundle ID and a
+missing division to an empty string. These labels do not change bundle IDs,
+resolution precedence, or saved settings.
+
+`GET /prompts` and `GET /agents/bundles` include `display_name` and `division`
+on each bundle, including the default role. The web UI uses the effective
+display name wherever a bundle is named and falls back to its existing ID
+label if metadata is unavailable. Division grouping is outside this contract.
+
 Routes are added to the engine agents router:
 
 - `GET /agents/bundles/{name}?workspace=<absolute-folder>` returns
@@ -105,6 +116,10 @@ missing type renders as untyped and logs one warning per session start.
 
 ## Scenarios
 
+- If a role declares a display name, pickers and role details show it while
+  continuing to send and save its unchanged bundle ID.
+- If role metadata is missing, the ID-derived name and an empty division are
+  returned on both fresh and cached reads.
 - If an agent resolves from a project directory, then reads report `project`.
 - If no project or global copy exists, then a bundled read reports `bundled`.
 - If a bundled prompt is edited globally, then the bundle remains unchanged and

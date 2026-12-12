@@ -259,6 +259,12 @@ class AgentRuntime:
     """Human-readable description from agent.json.
     Displayed in agent lists, hub feed, mobile app."""
 
+    display_name: str = ""
+    """Human-readable role title from the bundle."""
+
+    division: str = ""
+    """Division declared by the bundle, if any."""
+
     profile: Optional[str] = None
     """Preferred LLM profile name (e.g. 'claude-sonnet').
     None means use the session default."""
@@ -513,6 +519,8 @@ class AgentRuntime:
             "tools": self.tools,
             "profile": self.profile,
             "description": self.description,
+            "display_name": self.display_name,
+            "division": self.division,
             "default_skills": self.default_skills,
             "capabilities": self.capabilities,
             "vault_enabled": self.vault_enabled,
@@ -576,6 +584,8 @@ class AgentRuntime:
             # definition
             "name": self.name,
             "description": self.description,
+            "display_name": self.display_name,
+            "division": self.division,
             "profile": self.profile,
             "source": self.source,
             "directory": str(self.directory) if self.directory else None,
@@ -707,6 +717,8 @@ class AgentRuntime:
             # definition
             name=agent.name,
             description=agent.description,
+            display_name=getattr(agent, "display_name", ""),
+            division=getattr(agent, "division", ""),
             profile=agent.profile,
             source=agent.source,
             directory=agent.directory,
@@ -753,6 +765,8 @@ class AgentRuntime:
         if agent is not None:
             rt.name = agent.name
             rt.description = agent.description
+            rt.display_name = getattr(agent, "display_name", "")
+            rt.division = getattr(agent, "division", "")
             rt.profile = agent.profile
             rt.source = agent.source
             rt.directory = str(agent.directory) if agent.directory else None

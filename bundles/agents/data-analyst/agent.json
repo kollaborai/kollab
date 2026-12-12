@@ -1,4 +1,6 @@
 {
+  "display_name": "Data Analyst",
+  "division": "Data",
   "description": "Data analysis and visualization specialist for Python pandas, matplotlib, and SQL",
   "tools": ["*"],
   "skills": [
