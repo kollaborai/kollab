@@ -225,6 +225,7 @@ function LibraryBody({
   loadouts,
   initialTab,
   onLaunched,
+  onLaunchOpen,
 }: {
   api: EngineApi;
   workspace: string;
@@ -232,6 +233,8 @@ function LibraryBody({
   loadouts: Loadout[];
   initialTab: "rosters" | "teams";
   onLaunched: () => void;
+  /** A team's launch sheet opened: the Profiles it offers are reloaded. */
+  onLaunchOpen?: () => void;
 }) {
   const [folder, setFolder] = useState(workspace);
   const [rosters, setRosters] = useState<RostersResponse | null>(null);
@@ -396,6 +399,7 @@ function LibraryBody({
               team={team}
               folder={folder}
               onConfigure={() => {
+                onLaunchOpen?.();
                 setLaunchFolder(folder);
                 setActiveTeam(team);
               }}
@@ -419,6 +423,7 @@ export function AgentLibrary({
   loadouts,
   initialTab = "rosters",
   onLaunched,
+  onLaunchOpen,
 }: {
   api: EngineApi;
   open: boolean;
@@ -431,6 +436,8 @@ export function AgentLibrary({
   initialTab?: "rosters" | "teams";
   /** A team was started: the sidebar should list its agents now. */
   onLaunched: () => void;
+  /** A team's launch sheet opened: the Profiles it offers are reloaded. */
+  onLaunchOpen?: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -443,6 +450,7 @@ export function AgentLibrary({
           loadouts={loadouts}
           initialTab={initialTab}
           onLaunched={onLaunched}
+          onLaunchOpen={onLaunchOpen}
         />
       </DialogContent>
     </Dialog>
