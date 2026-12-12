@@ -207,13 +207,11 @@ def _validate_activity_map(value: Any, field: str) -> dict[str, Any]:
             _fail("invalid_activity", f"{field}.{activity}")
         if not isinstance(row, dict):
             _fail("invalid_activity", f"{field}.{activity}")
-        _keys(row, {"clip", "loop", "frames"}, f"{field}.{activity}", {"loop"})
+        _keys(row, {"clip", "loop"}, f"{field}.{activity}", {"loop"})
         if not isinstance(row["loop"], bool):
             _fail("invalid_activity", f"{field}.{activity}.loop")
         if "clip" in row and (not isinstance(row["clip"], str) or not row["clip"] or len(row["clip"]) > 128):
             _fail("invalid_activity", f"{field}.{activity}.clip")
-        if "frames" in row and (type(row["frames"]) is not int or not 1 <= row["frames"] <= 60):
-            _fail("invalid_activity", f"{field}.{activity}.frames")
         out[activity] = row
     return out
 
@@ -1296,7 +1294,8 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
             items.append(item)
             for role, payload in item_assets.items():
                 assets[(item_id, item_revision, role)] = payload
-            revision_parts.append(item_id.encode() + b"\x00" + item_revision.encode())
+            # The whole published item counts, its source included, so moving it between libraries is a change.
+            revision_parts.append(json.dumps(item, sort_keys=True).encode())
         except MascotValidationError as exc:
             # Diagnostics contain only the safe basename/ID, never an absolute path.
             safe_name = filename[:128]

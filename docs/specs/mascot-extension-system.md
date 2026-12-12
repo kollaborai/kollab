@@ -124,8 +124,9 @@ The examples in `bundles/mascots/examples/` are the reference packages and pass 
 - `GET /agents/mascots` → `{catalogRevision, items, errors}`. Each item is the normalized manifest plus `source`
   (`local` or `bundled`), `revision` (SHA-256 of the manifest and its asset bytes) and, for an item with files,
   `assets` (role → URL); an item drawn only from its manifest, such as an `overlay2d` hat, has no `assets`.
-  Each error is `{file, code, field}` with a basename, never a full path. `catalogRevision` covers the items
-  and the errors, so a package that starts or stops failing changes it.
+  Each error is `{file, code, field}` with a basename, never a full path. `catalogRevision` covers every published
+  item (its `source` included) and the errors, so a package that starts or stops failing, or moves between the
+  local and bundled libraries, changes it.
 - `GET /agents/mascots/{id}/{revision}/{role}` → the validated bytes of `model` or `poster` from the snapshot
   that listed them, with `X-Content-Type-Options: nosniff` and private caching. A revision that is no longer
   current returns 404; the client refreshes the catalog at most once and retries.
