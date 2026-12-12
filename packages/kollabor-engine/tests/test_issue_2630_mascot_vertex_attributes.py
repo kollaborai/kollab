@@ -27,10 +27,10 @@ def _skinned_primitive(document: dict) -> dict:
     return next(p for mesh in document["meshes"] for p in mesh["primitives"] if "JOINTS_0" in p["attributes"])
 
 
-def _refused(edit) -> None:
+def _refused(edit, code: str = "invalid_mesh") -> None:
     with pytest.raises(mascot_catalog.MascotValidationError) as refused:
         mascot_catalog.validate_glb(_edited(edit))
-    assert (refused.value.code, refused.value.field) == ("invalid_mesh", "visual.model")
+    assert (refused.value.code, refused.value.field) == (code, "visual.model")
 
 
 def test_the_bundled_body_is_accepted():
@@ -149,3 +149,119 @@ def test_a_triangle_list_with_a_partial_triangle_is_refused():
         document["accessors"][_skinned_primitive(document)["indices"]]["count"] -= 1
 
     _refused(partial_triangle)
+
+
+def _position(document: dict) -> dict:
+    return document["accessors"][_skinned_primitive(document)["attributes"]["POSITION"]]
+
+
+def test_position_bounds_that_do_not_match_the_vertices_are_refused():
+    # three.js sizes a mesh's bounding sphere from these, so stale bounds cull a visible mesh.
+    def stale_bounds(document):
+        position = _position(document)
+        position["min"] = [value + 10000 for value in position["min"]]
+        position["max"] = [value + 10000 for value in position["max"]]
+
+    _refused(stale_bounds, "invalid_accessor")
+
+
+def test_bounds_written_with_fewer_digits_are_accepted():
+    def rounded(document):
+        for accessor in document["accessors"]:
+            for key in ("min", "max"):
+                if key in accessor and accessor["componentType"] == 5126:
+                    accessor[key] = [round(value, 5) for value in accessor[key]]
+
+    mascot_catalog.validate_glb(_edited(rounded))
+
+
+def test_an_accessor_off_its_component_boundary_is_refused():
+    def shifted(document):
+        indices = document["accessors"][_skinned_primitive(document)["indices"]]
+        indices["byteOffset"] = indices.get("byteOffset", 0) + 1
+        indices["count"] -= 3
+
+    _refused(shifted, "invalid_accessor")
+
+
+def test_a_node_rotation_that_is_not_a_unit_quaternion_is_refused():
+    def doubled(document):
+        node = next(node for node in document["nodes"] if "rotation" in node)
+        node["rotation"] = [2 * value for value in node["rotation"]]
+
+    _refused(doubled, "invalid_node")
+
+
+def _morphed(document: dict) -> tuple[dict, dict]:
+    mesh = next(mesh for mesh in document["meshes"] if any("targets" in p for p in mesh["primitives"]))
+    return mesh, next(p for p in mesh["primitives"] if "targets" in p)
+
+
+def test_a_morph_target_position_without_bounds_is_refused():
+    # three.js grows the mesh bounds by each target's POSITION bounds; without them a morphed mesh can be culled.
+    def no_target_bounds(document):
+        target = document["accessors"][_morphed(document)[1]["targets"][0]["POSITION"]]
+        del target["min"], target["max"]
+
+    _refused(no_target_bounds)
+
+
+def test_a_morph_target_with_another_vertex_count_is_refused():
+    def short_target(document):
+        _mesh, primitive = _morphed(document)
+        count = document["accessors"][primitive["attributes"]["POSITION"]]["count"]
+        primitive["targets"][0]["POSITION"] = next(
+            index
+            for index, accessor in enumerate(document["accessors"])
+            if accessor["type"] == "VEC3" and accessor["componentType"] == 5126 and accessor["count"] != count
+        )
+
+    _refused(short_target)
+
+
+def test_mesh_weights_for_another_number_of_morph_targets_are_refused():
+    _refused(lambda document: _morphed(document)[0]["weights"].append(0))
+
+
+def _sampler(document: dict, path: str) -> tuple[dict, dict, dict]:
+    animation = document["animations"][0]
+    channel = next(channel for channel in animation["channels"] if channel["target"]["path"] == path)
+    return animation, channel, animation["samplers"][channel["sampler"]]
+
+
+def test_keyframe_values_with_another_count_than_the_times_are_refused():
+    def short_values(document):
+        document["accessors"][_sampler(document, "rotation")[2]["output"]]["count"] -= 1
+
+    _refused(short_values, "invalid_animation")
+
+
+def test_keyframe_values_of_the_wrong_type_for_the_path_are_refused():
+    def translations_as_rotations(document):
+        _animation, _channel, rotation = _sampler(document, "rotation")
+        rotation["output"] = _sampler(document, "translation")[2]["output"]
+
+    _refused(translations_as_rotations, "invalid_animation")
+
+
+def test_morph_weight_keyframes_need_one_value_per_target():
+    def one_value_per_time(document):
+        _animation, _channel, weights = _sampler(document, "weights")
+        weights["output"] = weights["input"]  # one float per keyframe time, for a mesh with two targets
+
+    _refused(one_value_per_time, "invalid_animation")
+
+
+def test_an_unknown_interpolation_is_refused():
+    def quadratic(document):
+        _sampler(document, "rotation")[2]["interpolation"] = "QUADRATIC"
+
+    _refused(quadratic, "invalid_animation")
+
+
+def test_two_channels_driving_the_same_node_property_are_refused():
+    def doubled_channel(document):
+        animation, channel, _sampler_ = _sampler(document, "rotation")
+        animation["channels"].append(dict(channel))
+
+    _refused(doubled_channel, "invalid_animation")
