@@ -706,10 +706,10 @@ class Agent:
                 description = config.get("description", "")
                 display_value = config.get("display_name")
                 division_value = config.get("division")
-                if display_value is not None and not isinstance(display_value, str):
-                    raise ValueError("display_name must be a string or null")
-                if division_value is not None and not isinstance(division_value, str):
-                    raise ValueError("division must be a string or null")
+                if "display_name" in config and not isinstance(display_value, str):
+                    raise ValueError("display_name must be a string")
+                if "division" in config and not isinstance(division_value, str):
+                    raise ValueError("division must be a string")
                 display_name = display_value or display_name
                 division = division_value or ""
                 default_skills = config.get("default_skills", [])
