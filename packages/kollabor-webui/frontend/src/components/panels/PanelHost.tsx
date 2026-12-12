@@ -227,6 +227,7 @@ export function PanelHost({
   tab,
   onTabChange,
   intent,
+  settingsJump,
   onChanged,
   onSessionUpdated,
   mode = "app",
@@ -246,6 +247,8 @@ export function PanelHost({
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   intent: { action: PanelIntent; nonce: number } | null;
+  /** Bumped when Settings opens on a named screen (#2671). */
+  settingsJump?: number;
   /** An action changed something other views show (profile, model, session). */
   onChanged: () => void;
   onSessionUpdated: (session: Session) => void;
@@ -879,7 +882,7 @@ export function PanelHost({
         ? "session"
       : agentTab;
   const agentContent = (
-    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)}
+    <SettingsShell areas={agentAreas} selected={shownAgentTab} onSelect={(next) => onAgentTabChange?.(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
       caption={<DialogDescription className="truncate text-xs">For {session.identity ? agentName(session.identity, displayName) : "Agent"}</DialogDescription>}>
@@ -942,7 +945,7 @@ export function PanelHost({
     </div>
   );
   const body = mode === "agent" ? agentContent : (
-    <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)}
+    <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}>
       <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
