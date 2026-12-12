@@ -1,0 +1,31 @@
+{
+  "display_name": "Transaction Coordinator",
+  "description": "Tracks contract-to-close tasks, documents and party updates",
+  "division": "Real Estate",
+  "tools": [
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "file-append",
+    "web-search",
+    "web-fetch",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": [
+    "transaction-coordinator-playbook"
+  ],
+  "vault_enabled": true
+}

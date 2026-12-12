@@ -1,0 +1,31 @@
+{
+  "display_name": "Real Estate Agent Assistant",
+  "description": "Prepares listings, comparable sales and client follow-up for agents",
+  "division": "Real Estate",
+  "tools": [
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "file-append",
+    "web-search",
+    "web-fetch",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": [
+    "real-estate-agent-assistant-playbook"
+  ],
+  "vault_enabled": true
+}
