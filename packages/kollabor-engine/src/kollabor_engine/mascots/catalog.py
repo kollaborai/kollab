@@ -491,7 +491,8 @@ def _check_vertex_attributes(attributes: dict[str, Any], accessors: list[dict[st
         types, components, normalized = rule
         if accessor["type"] not in types or accessor["componentType"] not in components:
             _fail("invalid_mesh", "visual.model")
-        if normalized and accessor["componentType"] != 5126 and accessor.get("normalized") is not True:
+        # Integer kinds of TEXCOORD, COLOR and WEIGHTS are normalized; joint indices and floats never are.
+        if accessor.get("normalized", False) is not (normalized and accessor["componentType"] != 5126):
             _fail("invalid_mesh", "visual.model")
         if semantic in {"JOINTS", "WEIGHTS"}:
             pair = ("WEIGHTS" if semantic == "JOINTS" else "JOINTS") + name[len(semantic):]
@@ -632,6 +633,9 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             or count < 1
             or count > 1_000_000
             or data_type not in type_width
+            # glTF: normalized is a boolean, and true only for byte and short integers.
+            or type(accessor.get("normalized", False)) is not bool
+            or (accessor.get("normalized") is True and component_type not in {5120, 5121, 5122, 5123})
         ):
             _fail("invalid_accessor", "visual.model")
         total_accessor_values += count * type_width[data_type]
