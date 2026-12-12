@@ -230,6 +230,10 @@ Session > Launch a Team opens the same sheet with the current workspace and
 profile prefilled. In the effective reporting tree, long member names and roles
 wrap to remain readable on phone-sized screens.
 
+Choose Launch beside a roster agent to open its single-agent sheet. On larger
+screens, this sheet stays close to its contents; on phones, it uses the full
+available height.
+
 ### system_prompt.md
 
 The main prompt file can include other files:
