@@ -11,7 +11,7 @@ test("custom dialog close and cancel primitives remain in the control inventory"
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
   const candidates = await inventoryControls(frontendRoot);
   const controls = [
-    ["src/components/apps/AppsDialog.tsx", "DialogClose", 337],
+    ["src/components/apps/AppsDialog.tsx", "DialogClose", 341],
     ["src/components/shell/ProfilesDialog.tsx", "AlertDialogCancel", 618],
   ];
   const audited = new Set(inventory.staticControlCandidates.candidates);

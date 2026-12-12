@@ -1000,7 +1000,7 @@ export type PanelPicker = PanelBase & {
 export type AppRowState = "available" | "added" | "off" | "unavailable";
 
 export type AppRow = PanelRow & {
-  kind: "mcp" | "cli" | "skill";
+  kind: "mcp" | "cli" | "skill" | "mascot";
   state: AppRowState;
   publisher?: string | null;
   homepage?: string | null;
