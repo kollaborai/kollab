@@ -884,14 +884,18 @@ async def test_expired_replay_and_entity_ledgers_are_pruned_without_reusing_old_
 
 
 @pytest.mark.asyncio
-async def test_entity_identifier_cap_rejects_atomically_then_recovers_after_lease():
+async def test_entity_identifier_cap_rejects_atomically_then_recovers_after_lease(
+    monkeypatch,
+):
+    now = [1_000]
+    monkeypatch.setattr(queue_module.time, "monotonic_ns", lambda: now[0])
     queue = WebMessageQueue(
         scope_id="conversation-owner-a",
         max_operations=10,
         max_items=10,
         max_batch_items=1,
         max_entity_ids=3,
-        operation_retry_lease_seconds=0.005,
+        operation_retry_lease_seconds=5 / 1e9,
     )
     old_batch_id = queue.new_batch_id()
     old_request_id = queue.new_request_id()
@@ -913,7 +917,7 @@ async def test_entity_identifier_cap_rejects_atomically_then_recovers_after_leas
     assert (await queue.snapshot()).revision == before.revision
     assert len(queue._batch_owners) + len(queue._item_owners) == 2
 
-    await asyncio.sleep(0.01)
+    now[0] += 10_000_000
     await queue.enqueue_batch(
         queue.new_operation_id(),
         queue.new_batch_id(),
@@ -984,11 +988,15 @@ async def test_remove_and_claim_race_has_one_serialized_winner():
 
 
 @pytest.mark.asyncio
-async def test_operation_ledger_saturates_with_explicit_rejection_and_keeps_old_replay():
+async def test_operation_ledger_saturates_with_explicit_rejection_and_keeps_old_replay(
+    monkeypatch,
+):
+    now = [1_000]
+    monkeypatch.setattr(queue_module.time, "monotonic_ns", lambda: now[0])
     queue = WebMessageQueue(
         scope_id="conversation-owner-a",
         max_operations=1,
-        operation_retry_lease_seconds=0.003,
+        operation_retry_lease_seconds=3 / 1e9,
     )
     items = (WebMessage(_request_id(queue, "request-1"), b"body"),)
     first = await queue.enqueue_batch(
@@ -1009,7 +1017,7 @@ async def test_operation_ledger_saturates_with_explicit_rejection_and_keeps_old_
         )
     assert (await queue.snapshot()).revision == first.revision
 
-    await asyncio.sleep(0.01)
+    now[0] += 10_000_000
     second = await queue.enqueue_batch(
         _op(queue, "op-after-expiry"),
         _batch_id(queue, "batch-after-expiry"),
