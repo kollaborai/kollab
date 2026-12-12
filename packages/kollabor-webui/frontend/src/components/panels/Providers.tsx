@@ -246,7 +246,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged }: { api: Engi
         setNotice(result.message || "Connection checked.");
         setChoices(listOf((await api.listModelChoices("", true))?.choices));
       }
-      else setError(result.error || result.message || "Connection check failed.");
+      else setError(result.message || result.error || "Connection check failed.");
     } catch (reason) {
       setError(messageOf(reason));
     }
