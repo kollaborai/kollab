@@ -28,7 +28,7 @@ def test_role_metadata_names_the_role_and_has_no_terminal():
     meta = json.loads((ROLE / "agent.json").read_text(encoding="utf-8"))
     assert meta["display_name"] == "Dispute Resolution Specialist"
     assert meta["division"] == "Legal"
-    assert meta["skills"] == ["dispute-playbook"]
+    assert "dispute-playbook" in meta["skills"]
     assert "terminal" not in meta["tools"]
 
 

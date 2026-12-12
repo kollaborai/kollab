@@ -54,7 +54,7 @@ def test_role_metadata(role_id, display_name, division, handoff):
     )
     assert meta["display_name"] == display_name
     assert meta["division"] == division
-    assert meta["skills"] == [f"{role_id}-playbook"]
+    assert f"{role_id}-playbook" in meta["skills"]
     assert meta["tools"] == exemplar["tools"]
     assert "terminal" not in meta["tools"]
     assert meta["vault_enabled"] is True

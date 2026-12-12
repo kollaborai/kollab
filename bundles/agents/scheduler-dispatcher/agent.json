@@ -25,7 +25,8 @@
     "compact"
   ],
   "skills": [
-    "scheduler-dispatcher-playbook"
+    "scheduler-dispatcher-playbook",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }

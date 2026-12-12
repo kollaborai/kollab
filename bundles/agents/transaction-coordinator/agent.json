@@ -25,7 +25,8 @@
     "compact"
   ],
   "skills": [
-    "transaction-coordinator-playbook"
+    "transaction-coordinator-playbook",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }
