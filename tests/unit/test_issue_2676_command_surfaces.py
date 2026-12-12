@@ -32,7 +32,7 @@ def test_a_command_that_opens_a_screen_names_it():
 
 def test_a_command_that_runs_in_chat_has_no_screen():
     by_name = {entry["name"]: entry for entry in _palette()}
-    for name in ("help", "permissions", "skills", "new"):
+    for name in ("help", "permissions", "new"):
         assert by_name[name]["surfaces"] == "both", name
         assert not by_name[name].get("screen"), name
 

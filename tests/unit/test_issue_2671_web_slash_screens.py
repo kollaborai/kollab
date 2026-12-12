@@ -67,3 +67,11 @@ def test_commands_with_no_web_screen_leave_the_palette():
     names = {entry["name"] for entry in _palette()}
     assert "matrix" not in names
     assert "altview-example" not in names
+
+
+@pytest.mark.parametrize("typed", ["skills", "skill"])
+def test_skills_opens_apps_where_the_web_ui_lists_skills(typed):
+    assert panel_for_command(typed) == "apps"
+    assert "needs the terminal UI" not in _needs_terminal_reply(typed)
+    by_name = {entry["name"]: entry for entry in _palette()}
+    assert by_name["skills"]["panel"] == "apps"
