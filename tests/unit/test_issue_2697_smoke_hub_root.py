@@ -135,10 +135,13 @@ def test_upgrade_smoke_environment_setup_restores_parent_runtime_channel(monkeyp
 
     from windows_project_upgrade_smoke import setup_smoke_environment
 
-    setup_smoke_environment({"KOLLAB_RUNTIME_CHANNEL": "dev", "SMOKE_MARKER": "yes"})
+    # setup_smoke_environment replaces the whole environment, as the smoke process needs;
+    # patch.dict puts this test process's environment back afterwards (PATH included).
+    with patch.dict(os.environ):
+        setup_smoke_environment({"KOLLAB_RUNTIME_CHANNEL": "dev", "SMOKE_MARKER": "yes"})
 
-    assert os.environ["KOLLAB_RUNTIME_CHANNEL"] == "stable"
-    assert os.environ["SMOKE_MARKER"] == "yes"
+        assert os.environ["KOLLAB_RUNTIME_CHANNEL"] == "stable"
+        assert os.environ["SMOKE_MARKER"] == "yes"
 
 
 def test_upgrade_config_loader_layers_project_state_only_on_stable_channel(
