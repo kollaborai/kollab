@@ -5,6 +5,8 @@ import openai from "@/components/icons/brands/openai.svg";
 import openrouter from "@/components/icons/brands/openrouter.svg";
 import azure from "@/components/icons/brands/azure-color.svg";
 import opencode from "@/components/icons/brands/opencode.svg";
+import type { Profile } from "@/api";
+import { isCustom, isHarness } from "@/components/panels/provider-url";
 import { cn } from "@/lib/utils";
 
 /** Vendored brand marks, see brands/README.md. Rendering them makes no request. */
@@ -27,6 +29,13 @@ const brandByKey = new Map<string, Brand>([
   ["azure", "azure"], ["azure_openai", "azure"],
   ["opencode", "opencode"],
 ]);
+
+/** Whether a provider or harness key has a mark. */
+export const hasMark = (id?: string | null): id is string => !!id && brandByKey.has(id);
+
+/** The key a saved Profile's mark comes from: a harness's adapter, else its provider. A custom endpoint has none. */
+export const profileMarkKey = (profile: Profile) =>
+  isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
 
 export function ProviderMark({ id, size = 16, decorative = false, className }: {
   id?: string | null;
