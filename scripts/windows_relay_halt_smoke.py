@@ -7,10 +7,12 @@ A halt from win-a stops win-b's agent, and a resume win-b proposes and win-a con
 restarts launches held during the halt. This runs only on CI.
 """
 
+import _thread
 import argparse
 import asyncio
 import contextlib
 import datetime
+import faulthandler
 import importlib
 import ipaddress
 import json
@@ -126,6 +128,30 @@ def start_agent(
             stdout=stream,
             stderr=stream,
         )
+
+
+# Before #1744 the whole smoke took about 2.5 minutes on a hosted runner.
+WATCHDOG_SECONDS = 600
+
+
+def arm_watchdog(seconds: float, interrupt=_thread.interrupt_main, out=None) -> threading.Timer:
+    """Past `seconds`, print every thread's stack and interrupt the smoke.
+
+    The interrupt lands in main()'s error path, which prints the agent and relay logs and
+    stops every process the smoke started, so a hang ends with evidence instead of a lost runner.
+    """
+
+    def fire() -> None:
+        stream = out or sys.stderr
+        print(f"windows relay halt smoke: still running after {seconds:.0f}s; thread stacks:", file=stream, flush=True)
+        faulthandler.dump_traceback(file=stream, all_threads=True)
+        stream.flush()
+        interrupt()
+
+    timer = threading.Timer(seconds, fire)
+    timer.daemon = True
+    timer.start()
+    return timer
 
 
 def wait_until(check, timeout: float, what: str, why=None) -> None:
@@ -851,6 +877,7 @@ def main() -> int:
         print("no kollab on PATH; pass --kollab PATH")
         return 2
     args.kollab = os.path.abspath(args.kollab)
+    arm_watchdog(WATCHDOG_SECONDS)
     address, DOMAIN = discovery_address()
     print(f"discovery DNS: {DOMAIN} -> {address}")
 
