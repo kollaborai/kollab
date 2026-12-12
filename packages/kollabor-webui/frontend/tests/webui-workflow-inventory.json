@@ -698,6 +698,26 @@
       "limitation": "Real remote services and peer membership workflows require isolated service fixtures and are not automated here."
     },
     {
+      "name": "Responsive Prompts editor surface",
+      "controls": [
+        "Prompt section editor",
+        "Back to sections and Close editor",
+        "Prompt section row"
+      ],
+      "states": [
+        "open editor at phone, tablet and desktop widths",
+        "close and reopen editor at phone and tablet widths"
+      ],
+      "status": "partial",
+      "suites": [
+        "prompts-overlay"
+      ],
+      "coverage": [
+        "tests/acceptance/prompts-overlay-2360.browser.mjs (isolated fixture)"
+      ],
+      "limitation": "The fixture checks editor surface, navigation and overflow; it does not exercise prompt persistence, live data or physical devices."
+    },
+    {
       "name": "Apps, prompts and Gem Studio",
       "controls": [
         "app navigation",
