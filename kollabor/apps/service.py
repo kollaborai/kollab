@@ -211,7 +211,7 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
                 (staging / "assets" / manifest["id"]).mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path.parent / asset, staging / "assets" / manifest["id"] / asset)
         snapshot = build_catalog(staging)
-        names = {path.name for _, path, _ in package}
+        names = {path.name[:128] for _, path, _ in package}  # the engine cuts diagnostic file names to 128
         problems = [f"{e['file']}: {e['code']} at {e['field']}" for e in snapshot.errors if e["file"] in names]
         loaded = {item["id"] for item in snapshot.items if item.get("source") == "local"}
         if problems or loaded != {manifest["id"] for _, _, manifest in package}:
@@ -828,15 +828,17 @@ class AppsService:
                 return False
 
         manifests = [same(self.mascots_dir / folder / path.name, path) for folder, path, _ in package]
-        # Its assets count too once every manifest matches: a reinstall can keep the manifest and change a poster.
+        # The assets of each manifest Apps wrote count too: a reinstall can keep a manifest and change its poster,
+        # and Add would write over them. A file where a missing manifest's asset goes is Add's other_file refusal.
         assets = [
             same(self.mascots_dir / "assets" / manifest["id"] / name, path.parent / name)
-            for _, path, manifest in package
+            for (_, path, manifest), written in zip(package, manifests)
+            if written
             for name in _mascot_assets(manifest)
         ]
         if all(manifests) and False not in assets:
             return "added", "", "", ["remove"]
-        if all(manifests) or False in manifests:
+        if False in manifests or False in assets:
             return "added", "Your own copy is installed, so Apps leaves it alone", "", []
         return "available", "", "", ["add"]
 
