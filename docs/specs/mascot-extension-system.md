@@ -32,7 +32,7 @@ user-supplied renderer code. Installing from Apps and the authoring skill are #2
 Priority score = 5 x 3 x 2 / (5 + 1) = 5.
 
 ## User experience
-1. The person installs a package: today by copying files into `~/.kollab/mascots/`, after #2144 from Apps.
+1. The person installs a package from Apps (Mascots section, #2634) or by copying files into `~/.kollab/mascots/`.
 2. They open an agent's Agent Settings → Appearance. Opening it reloads the engine's catalog.
 3. Avatar tab: the built-in tiles (Roster, Gem, Initials, Emoji, Picture), then an Installed row with one tile
    per installed character, then Get More (opens Apps) and "Or ask <agent> to design one with you."
