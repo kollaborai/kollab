@@ -1096,3 +1096,12 @@ def test_a_linked_bundled_library_is_not_read(tmp_path, monkeypatch, mascot_root
     monkeypatch.setattr(config_utils, "_get_bundled_dir", lambda name: linked)
     snapshot = mascot_catalog.build_catalog(mascot_root)
     assert "local.hamburger-hat" not in [item["id"] for item in snapshot.items]
+
+
+# Clean-room review round 17, on a3e24daf1: marker segment bytes after a scan header were taken for coded data.
+def test_jpeg_scan_without_coded_data_is_refused():
+    start_of_scan = TINY_JPEG.index(b"\xff\xda")
+    scan_header = b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00"
+    app1 = b"\xff\xe1\x00\x04\x12\x34"
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(TINY_JPEG[:start_of_scan] + scan_header + app1 + b"\xff\xd9", "poster.jpg")
