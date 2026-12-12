@@ -3,12 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 function hasVisibleLoadoutText(text) {
-  const term = /loadouts?/i.exec(text);
-  if (!term) return false;
-  const index = term.index;
-  return /^Loadouts?$/.test(text)
-    || /\s/.test(text[index - 1] ?? "")
-    || /\s/.test(text[index + term[0].length] ?? "");
+  for (const term of text.matchAll(/loadouts?/gi)) {
+    const index = term.index ?? 0;
+    if (/^Loadouts?$/.test(text)
+      || /\s/.test(text[index - 1] ?? "")
+      || /\s/.test(text[index + term[0].length] ?? "")) return true;
+  }
+  return false;
 }
 
 // One pass over the markup that keeps only text runs: a comment, a script or style
