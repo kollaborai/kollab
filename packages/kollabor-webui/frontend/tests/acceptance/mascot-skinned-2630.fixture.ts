@@ -162,8 +162,16 @@ window.addEventListener("pagehide", () => { first.dispose(); second.dispose(); r
   const idleInitial = redStats(firstCanvas); const workingInitial = redStats(secondCanvas); const mismatchInitial = redStats(mismatchCanvas);
   first.update(input(matching, "working"));
   second.update(input(matching, "idle"));
+  // The 150 ms cross-fade runs on the clock, not on frames: under load 45 frames can end mid-blend, so wait
+  // until both canvases have left their first pose, for up to 10 s.
   await waitFrames(45);
-  const idleAfter = redStats(secondCanvas); const workingAfter = redStats(firstCanvas);
+  let idleAfter = redStats(secondCanvas); let workingAfter = redStats(firstCanvas);
+  const deadline = performance.now() + 10_000;
+  while (performance.now() < deadline
+    && (Math.abs(idleInitial.centroidY! - workingAfter.centroidY!) < 20 || Math.abs(workingInitial.centroidY! - idleAfter.centroidY!) < 20)) {
+    await waitFrames(5);
+    idleAfter = redStats(secondCanvas); workingAfter = redStats(firstCanvas);
+  }
   const statusValue = { idleInitial, workingInitial, mismatchInitial, idleAfter, workingAfter };
   if (idleInitial.count === 0 || workingInitial.count === 0 || mismatchInitial.count !== 0
     || Math.abs(idleInitial.centroidY! - workingAfter.centroidY!) < 20
