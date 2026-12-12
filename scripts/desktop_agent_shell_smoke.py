@@ -53,7 +53,9 @@ def main() -> None:
             "SHELL": "/bin/zsh" if Path("/bin/zsh").exists() else "/bin/bash",
             "PEX_INTERPRETER": "1",
         }
+        mode = "unsandboxed" if args.no_sandbox else "sandboxed"
         smoke = SMOKE.replace("agent_sandbox=True", f"agent_sandbox={not args.no_sandbox}")
+        smoke = smoke.replace("sandboxed ", f"{mode} ")
         result = subprocess.run(
             [str(runtime), "-c", smoke],
             cwd=work,
@@ -69,7 +71,6 @@ def main() -> None:
                 f"packaged runtime agent shell smoke failed ({result.returncode}):\n"
                 f"{result.stderr[-4000:]}"
             )
-        mode = "unsandboxed" if args.no_sandbox else "sandboxed"
         expected = {f"{mode} echo hi: passed", f"{mode} git status: passed"}
         missing = expected.difference(result.stdout.splitlines())
         if missing:
