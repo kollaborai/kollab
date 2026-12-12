@@ -13784,11 +13784,17 @@ class HubPlugin(BasePlugin):
                     "org",
                     "[team] [mission]",
                     "Choose a team, roster, lead, and mission to launch",
+                    terminal_only=True,
                 ),
                 SubcommandInfo("orgs", "", "List available teams"),
-                SubcommandInfo("feed", "", "Live dashboard of agent activity"),
                 SubcommandInfo(
-                    "console", "", "Agent management console (sidebar + feed)"
+                    "feed", "", "Live dashboard of agent activity", terminal_only=True
+                ),
+                SubcommandInfo(
+                    "console",
+                    "",
+                    "Agent management console (sidebar + feed)",
+                    terminal_only=True,
                 ),
                 SubcommandInfo("spawn", "<name> <task>", "Spawn a new agent"),
                 SubcommandInfo(

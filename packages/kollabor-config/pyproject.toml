@@ -14,4 +14,4 @@ dependencies = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/kollabor_config"]
+packages = ["src/kollabor_config", "src/kollabor_paths"]
