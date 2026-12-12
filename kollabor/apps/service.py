@@ -119,41 +119,63 @@ def _same_file(installed: Path, shipped: Path) -> bool | None:
 
 
 def _mascot_ledger(mascots_dir: Path) -> Path:
-    # Manifest IDs Apps put in, beside the library so the engine never reads it: Apps repairs and removes only these.
+    # The exact files Apps placed, beside the library so the engine never reads it: Apps repairs and removes only these.
     return mascots_dir.with_name("mascots-from-apps.json")
 
 
-def mascots_from_apps(mascots_dir: Path) -> set[str]:
-    """The manifest IDs Apps added; an unreadable record means none, so Apps then leaves every mascot alone."""
+def _file_identity(path: Path) -> list[int] | None:
+    # ponytail: inode and mtime, so a copy by hand gets a new pair; a copy keeping mtime on a reused inode would pass.
     try:
-        ids = json.loads(_mascot_ledger(mascots_dir).read_text(encoding="utf-8")).get("ids")
+        stat = path.stat()
+    except OSError:
+        return None
+    return [stat.st_ino, stat.st_mtime_ns]
+
+
+def _mascot_files(package: list[tuple[str, Path, dict[str, Any]]]) -> list[str]:
+    """Library-relative paths of a package's manifests and assets."""
+    manifests = [f"{folder}/{path.name}" for folder, path, _ in package]
+    return manifests + [f"assets/{m['id']}/{name}" for _, _, m in package for name in _mascot_assets(m)]
+
+
+def mascots_from_apps(mascots_dir: Path) -> dict[str, list[int]]:
+    """Library-relative path to the identity of each file Apps placed; an unreadable record means none."""
+    try:
+        files = json.loads(_mascot_ledger(mascots_dir).read_text(encoding="utf-8")).get("files")
     except (OSError, ValueError, AttributeError):
-        return set()
-    return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+        return {}
+    if not isinstance(files, dict):
+        return {}
+    return {key: value for key, value in files.items() if isinstance(key, str) and isinstance(value, list)}
 
 
 @contextmanager
-def _mascot_ledger_change(mascots_dir: Path, ids: set[str], *, apps: bool) -> Iterator[None]:
-    """Record (apps) or forget the IDs before any file changes, and put the record back if the change fails."""
+def _mascot_ledger_change(mascots_dir: Path) -> Iterator[Callable[[dict[str, list[int] | None]], None]]:
+    """Yield a writer that sets (an identity) or drops (None) entries before files change; undone if they fail."""
     path = _mascot_ledger(mascots_dir)
-    current = mascots_from_apps(mascots_dir)
-    wanted = current | ids if apps else current - ids
-    if wanted == current:
-        yield
-        return
-    before = path.read_bytes() if path.exists() else None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"ids": sorted(wanted)}, indent=2), encoding="utf-8")
+    before: list[bytes | None] = []  # the record as it was, kept at the first write
+
+    def write(changes: dict[str, list[int] | None]) -> None:
+        current = mascots_from_apps(mascots_dir)
+        wanted = {key: value for key, value in {**current, **changes}.items() if value is not None}
+        if wanted == current:
+            return
+        if not before:
+            before.append(path.read_bytes() if path.exists() else None)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"files": wanted}, indent=2, sort_keys=True), encoding="utf-8")
+
     try:
-        yield
+        yield write
     except BaseException:
-        try:
-            if before is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(before)
-        except OSError:
-            pass  # a leftover entry names files that are not there, and the next install clears it
+        if before:
+            try:
+                if before[0] is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(before[0])
+            except OSError:
+                pass  # a leftover entry pins an identity no file has, so Apps leaves that file alone
         raise
 
 
@@ -164,15 +186,22 @@ def install_mascot_package(
 
     Raises ValueError (naming each file, code and field) or OSError; on either, nothing new stays in the library.
     Installing a package again replaces its own files, so an author can rebuild and reinstall; other files in its
-    asset folders stay. Apps (by_apps) records the package as its own; any other install, such as
-    kollab --mascot install, makes it the person's, so Apps no longer repairs or removes it.
+    asset folders stay. Apps (by_apps) records the exact files it places; any other install, such as
+    kollab --mascot install, drops them from that record, so Apps no longer repairs or removes them.
     """
-    ids = {manifest["id"] for _, _, manifest in package if isinstance(manifest.get("id"), str)}
-    with _mascot_ledger_change(mascots_dir, ids, apps=by_apps):
-        _install_mascot_files(package, mascots_dir)
+    with _mascot_ledger_change(mascots_dir) as record:
+
+        def before_moves(staged: dict[str, Path]) -> None:  # moves keep each file's inode and mtime
+            record({rel: _file_identity(file) if by_apps else None for rel, file in staged.items()})
+
+        _install_mascot_files(package, mascots_dir, before_moves)
 
 
-def _install_mascot_files(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> None:
+def _install_mascot_files(
+    package: list[tuple[str, Path, dict[str, Any]]],
+    mascots_dir: Path,
+    before_moves: Callable[[dict[str, Path]], None],
+) -> None:
     from kollabor_engine.mascots import build_catalog
 
     if not package:
@@ -284,6 +313,7 @@ def _install_mascot_files(package: list[tuple[str, Path, dict[str, Any]]], masco
                 moves.extend((asset, target / asset.name) for asset in sorted(staged.iterdir()))
         for folder, path, _ in sorted(package, key=lambda entry: entry[0] != "parts"):  # manifests last
             moves.append((staging / folder / path.name, mascots_dir / folder / path.name))
+        before_moves({target.relative_to(mascots_dir).as_posix(): source for source, target in moves})
         for index, (source, target) in enumerate(moves):
             missing = []
             parent = target.parent
@@ -892,8 +922,9 @@ class AppsService:
         if False in manifests or False in assets:
             return "added", "Your own copy is installed, so Apps leaves it alone", "", []
         owned = mascots_from_apps(self.mascots_dir)
-        if any(written and manifest["id"] not in owned for (_, _, manifest), written in zip(package, manifests)):
-            # Put in another way, such as kollab --mascot install: Apps neither repairs nor removes it.
+        present = [rel for rel in _mascot_files(package) if (self.mascots_dir / rel).exists()]
+        if True in manifests and any(owned.get(rel) != _file_identity(self.mascots_dir / rel) for rel in present):
+            # Put in another way (kollab --mascot install, a copy by hand): Apps neither repairs nor removes it.
             return "added", "Your own copy is installed, so Apps leaves it alone", "", []
         if all(manifests) and all(assets):
             return "added", "", "", ["remove"]
@@ -912,8 +943,8 @@ class AppsService:
         return _result(True, f"Added {app['name']}. Pick it in Agent Settings, under Appearance.")
 
     def _remove_mascot(self, app: dict[str, Any]) -> None:
-        ids = {manifest["id"] for _, _, manifest in self._mascot_package(app)}
-        with _mascot_ledger_change(self.mascots_dir, ids, apps=False):
+        with _mascot_ledger_change(self.mascots_dir) as record:
+            record(dict.fromkeys(_mascot_files(self._mascot_package(app))))
             self._remove_mascot_files(app)
 
     def _remove_mascot_files(self, app: dict[str, Any]) -> None:
