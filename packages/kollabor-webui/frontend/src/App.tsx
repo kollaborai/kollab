@@ -1491,6 +1491,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const openSettings = useCallback((request?: PanelOpenRequest) => {
+    if (request && "screen" in request) {
+      // A slash command whose screen is not a Settings tab (#2671).
+      if (request.screen === "agents") {
+        setAgentLibraryInitialTab("rosters");
+        setAgentsOpen(true);
+      } else if (request.screen === "apps") {
+        setAppsOpen(true);
+      } else {
+        navigateToWhatsNew();
+      }
+      return;
+    }
     if (request?.tab === "session") {
       setAgentSettingsFor(activeId || null);
       setAgentSettingsTarget(activeSession ?? null);

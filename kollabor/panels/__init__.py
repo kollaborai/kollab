@@ -6,6 +6,7 @@ See ``kollabor.panels.base`` for the contract and
 
 from .base import (
     COMMAND_PANELS,
+    COMMAND_SCREENS,
     FIELD_TYPES,
     PANEL_LOCATIONS,
     PANEL_MODULES,
@@ -27,6 +28,7 @@ from .base import (
 
 __all__ = [
     "COMMAND_PANELS",
+    "COMMAND_SCREENS",
     "FIELD_TYPES",
     "PANEL_LOCATIONS",
     "PANEL_MODULES",

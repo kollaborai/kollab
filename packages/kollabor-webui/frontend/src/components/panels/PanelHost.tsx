@@ -493,7 +493,7 @@ export function PanelHost({
   // `/connect code` and `/connect knocks`: run once the Network tab is ready.
   const networkReady = tabs.network.status === "ready";
   useEffect(() => {
-    if (!open || !intent || consumed.current === intent.nonce) return;
+    if (!open || !intent || intent.action === "add_provider" || consumed.current === intent.nonce) return;
     if (tab !== "network" || !networkReady) return;
     consumed.current = intent.nonce;
     const pushed = intent.action === "halt" ? "connect-halt" : "connect-knocks";
@@ -923,7 +923,7 @@ export function PanelHost({
   const appContent = selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
-    <Suspense fallback={null}><Providers api={api} /></Suspense>
+    <Suspense fallback={null}><Providers api={api} addProviderRequest={intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
     sessionId ? <PromptsPage api={promptsApi} /> : <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Prompts load through a running agent. Open one from the sidebar to edit them.</p>
   ) : selectedAppArea === "plugins" ? (
