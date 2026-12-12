@@ -13,3 +13,13 @@ it("rejects user-visible loadout text in raw HTML bundle content", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it("decodes numeric character references before checking HTML copy", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "kollab-2349-html-entity-"));
+  try {
+    writeFileSync(path.join(directory, "index.html"), "<main>Saved load&#111;uts</main>");
+    expect(() => checkBundle(directory)).toThrow(/Saved loadouts/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
