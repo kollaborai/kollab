@@ -322,6 +322,16 @@ async def test_appearance_revision_conflict_and_missing_revision(client, mascot_
     )
     assert stale_missing.status_code == 409
     assert stale_missing.json()["detail"]["code"] == "appearance_conflict"
+    # Clean-room review round 4, on e313da9a8: shape is checked before the revision, so a malformed body that is
+    # also stale returns 422; a rebase could not repair it.
+    stale_malformed = await client.put(
+        "/agents/appearance",
+        json={
+            "revision": first["revision"],
+            "gems": {"lapis": {"avatar": {"kind": "mascot", "id": "../../outside"}}},
+        },
+    )
+    assert stale_malformed.status_code == 422
     stale = await client.put("/agents/appearance", json=selected)
     assert stale.status_code == 409
     assert stale.json()["detail"]["code"] == "appearance_conflict"

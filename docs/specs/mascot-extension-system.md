@@ -140,7 +140,8 @@ clips and keyframes. One invalid entry never hides the valid ones.
 `AvatarSpec` gains `{kind: "mascot", id}`. `gems[lookKey]` gains `partsByCharacter` (character ID to slot to item
 ID, or null for None; `kollab.gem` is the built-in gem). `GET/PUT /agents/appearance` carry a `revision`; a stale
 PUT returns 409 `appearance_conflict`, a new reference that does not resolve returns 422 with its field, and a
-saved reference whose files are gone round-trips unchanged. Saves and birth recording share one lock.
+saved reference whose files are gone round-trips unchanged. A PUT's shape is checked before its revision: a
+malformed body returns 422 even when its revision is also stale, since a rebase cannot repair it. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
 Three.js renders glTF characters on the gem renderer's WebGL context (one avatar context per page). Activities
