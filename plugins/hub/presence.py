@@ -81,7 +81,7 @@ def all_presence_dirs(
             candidates.update(projects_root.glob("*/presence"))
             candidates.update(projects_root.glob("*/hub/presence"))
 
-    socket_roots = {Path(SOCKET_DIR_ROOT), Path(hub_socket_root())}
+    socket_roots = {socket_dir_root(), Path(hub_socket_root())}
     if os.name == "nt" and os.environ.get("KOLLAB_RUNTIME_CHANNEL") != "dev":
         socket_roots.add(_system_home_directory() / ".kollab" / "hub-sockets")
 
@@ -140,8 +140,16 @@ def all_presence_dirs(
     return sorted(candidates, key=str)
 
 
-# The same per-platform root is used by the engine's discovery fallback.
-SOCKET_DIR_ROOT = hub_socket_root()
+def socket_dir_root() -> Path:
+    """Return the selected shared Hub socket root."""
+    override = globals().get("SOCKET_DIR_ROOT")
+    return Path(override) if override is not None else hub_socket_root()
+
+
+def __getattr__(name: str) -> Path:
+    if name == "SOCKET_DIR_ROOT":
+        return socket_dir_root()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def secure_socket_dir(path: Path, *, create: bool = True) -> Path:
@@ -276,9 +284,9 @@ def get_socket_dir() -> Path:
     from .project_scope import get_project_socket_key, is_project_scoped
 
     if is_project_scoped():
-        root = secure_socket_dir(SOCKET_DIR_ROOT)
+        root = secure_socket_dir(socket_dir_root())
         return secure_socket_dir(root / get_project_socket_key())
-    return secure_socket_dir(SOCKET_DIR_ROOT)
+    return secure_socket_dir(socket_dir_root())
 
 
 def pid_alive(pid: int) -> bool:
@@ -380,7 +388,7 @@ def _shared_socket_dirs() -> List[Path]:
     if os.name == "nt":
         return []
 
-    root = Path(SOCKET_DIR_ROOT)
+    root = socket_dir_root()
 
     def owned_private_directory(path: Path) -> bool:
         try:
@@ -411,7 +419,7 @@ def _logical_shared_hub_dir(
     presence_dir: Path, data: dict, config_dir: Path
 ) -> Path:
     """Return the HOME-backed logical hub path for a shared presence record."""
-    if presence_dir == Path(SOCKET_DIR_ROOT):
+    if presence_dir == socket_dir_root():
         return config_dir / "hub"
 
     project = data.get("project")
