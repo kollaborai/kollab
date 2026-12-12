@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from kollabor.panels.setup import SetupPanel
+from kollabor_ai.model_registry import resolve_default_model
 from tests.unit.test_setup_chatgpt_oauth_finish import FakeOAuthClient, FakeSetupContext
 
 
@@ -62,4 +63,4 @@ async def test_a_chosen_model_is_kept(monkeypatch):
 @pytest.mark.asyncio
 async def test_unreachable_catalog_falls_back_to_the_default(monkeypatch):
     model, _asked = await _finish(monkeypatch, {}, [])
-    assert model == "gpt-5.6-luna"
+    assert model == resolve_default_model("openai")

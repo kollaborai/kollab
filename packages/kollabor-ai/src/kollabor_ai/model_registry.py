@@ -490,6 +490,14 @@ def resolve_default_model(provider: str) -> Optional[str]:
     return str(default) if default else None
 
 
+def openai_default_model() -> str:
+    """The OpenAI and ChatGPT default model, read from provider_defaults.openai.
+
+    Every fallback reads this, so the default lives in that one catalog entry.
+    """
+    return resolve_default_model("openai") or ""
+
+
 def registry_provider_for(provider: str) -> str:
     """Map a kollab provider onto the one whose models it serves.
 

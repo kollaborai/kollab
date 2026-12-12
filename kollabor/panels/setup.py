@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from typing import Any, List, Optional
 from urllib.parse import urlparse
 
+from kollabor_ai.model_registry import openai_default_model
+
 from ..state.interface import ProfileActivationError
 from .base import PanelError, error_result, make_field, ok_result, unknown_action
 from .llm import short_error
@@ -60,7 +62,7 @@ PROVIDERS: List[ProviderChoice] = [
         default_base_url="https://api.openai.com/v1",
         key_hint="sk-... / sk-proj-...",
         key_url="https://platform.openai.com/api-keys",
-        default_model="gpt-5.6-luna",
+        default_model=openai_default_model(),
     ),
     ProviderChoice(
         key="openai-chatgpt",
@@ -68,7 +70,7 @@ PROVIDERS: List[ProviderChoice] = [
         provider="openai_responses",
         blurb="Use your ChatGPT subscription via OAuth — no API key needed.",
         default_base_url="https://chatgpt.com/backend-api/codex",
-        default_model="gpt-5.6-luna",
+        default_model=openai_default_model(),
         needs_key=False,
         oauth=True,
     ),
@@ -728,7 +730,7 @@ class SetupPanel:
                         "oauth_model",
                         "dropdown",
                         "Model",
-                        value=oauth_models[0] if oauth_models else "gpt-5.6-luna",
+                        value=oauth_models[0] if oauth_models else openai_default_model(),
                         options=oauth_models,
                     ),
                 ],
