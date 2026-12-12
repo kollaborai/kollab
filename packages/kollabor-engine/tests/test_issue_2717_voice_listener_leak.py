@@ -12,7 +12,8 @@ def original_listeners():
         return tuple(registry._revoke_listeners)
 
 
-def test_app_registers_voice_revoke_listener(original_listeners):
+def test_app_registers_voice_revoke_listener(original_listeners, monkeypatch):
+    monkeypatch.setattr("kollabor_engine.voice_livekit._free_port", lambda *args: 12345)
     create_app()
     registry = VOICE_ADMISSION_CAPABILITIES
     with registry._lock:
