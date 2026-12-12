@@ -663,6 +663,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  conversation_id?: string;
 };
 
 /** A sidebar row the user hid, for every client of this engine (engine: hidden_agents.py). `key` is hidden-agents.ts's; a running agent's entry names its `instance` and lasts as long as that process. */
