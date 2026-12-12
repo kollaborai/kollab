@@ -394,14 +394,11 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[data-slot="dialog-content"]')?.className).toContain("h-[640px]");
   });
 
-  it("shows the approved disabled harness and API-provider placeholders", async () => {
+  // #2345 made the OpenCode and Antigravity CLI tiles real; add-provider-harnesses-2345 covers them.
+  it("shows the harness tiles and the approved API-provider placeholder", async () => {
     await renderDialog();
     for (const label of ["OpenCode", "Antigravity CLI", "More API providers: Groq, DeepSeek, Mistral, xAI, Together..."]) {
       expect(host.textContent).toContain(label);
-    }
-    for (const title of ["OpenCode", "Antigravity CLI"]) {
-      const tile = [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.includes(title));
-      expect(tile?.disabled).toBe(true);
     }
     expect(host.textContent).toContain("Not built yet");
     const more = host.querySelector('[aria-disabled="true"]');
