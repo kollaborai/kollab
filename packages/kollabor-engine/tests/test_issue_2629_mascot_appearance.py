@@ -300,6 +300,8 @@ async def test_appearance_revision_conflict_and_missing_revision(client, mascot_
         "visual": {"format": "mesh3d", "model": "hat.glb"},
     }
     _install(mascot_root, "local.clay-hat.json", part, {"hat.glb": _minimal_glb()})
+    catalog = (await client.get("/agents/mascots")).json()
+    assert {item["id"] for item in catalog["items"]} >= {"local.clay-walker", "local.clay-hat"}, catalog
     selected = {
         "revision": first["revision"],
         "gems": {
@@ -310,7 +312,7 @@ async def test_appearance_revision_conflict_and_missing_revision(client, mascot_
         },
     }
     saved = await client.put("/agents/appearance", json=selected)
-    assert saved.status_code == 200
+    assert saved.status_code == 200, saved.json()
     assert saved.json()["revision"] != first["revision"]
     assert saved.json()["gems"]["lapis"]["avatar"] == {"kind": "mascot", "id": "local.clay-walker"}
     stale_missing = await client.put(
