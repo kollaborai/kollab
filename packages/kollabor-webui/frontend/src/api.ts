@@ -1122,7 +1122,7 @@ export function appearanceErrorText(error: unknown): string {
     ? (error.body as { detail?: unknown }).detail
     : undefined;
   if (detail && typeof detail === "object") {
-    const { code, field } = detail as { code?: unknown; field?: unknown };
+    const { code } = detail as { code?: unknown };
     if (code === "appearance_too_large") {
       return "This look has too many picks to save. Remove some characters or hats, then Save again.";
     }
@@ -1130,7 +1130,8 @@ export function appearanceErrorText(error: unknown): string {
       return "A character or hat in this look is no longer installed. Pick another one, then Save again.";
     }
     if (code === "invalid_appearance") {
-      return typeof field === "string" && field ? `This look could not be saved: ${field}.` : "This look could not be saved.";
+      // The engine's reason (a missing revision, bad data) means nothing here; reopening reloads the saved look.
+      return "This look could not be saved. Close Appearance, open it again, then redo your picks and Save.";
     }
   }
   return errorText(error);
