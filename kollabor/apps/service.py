@@ -194,13 +194,14 @@ def install_mascot_package(
         def before_moves(staged: dict[str, Path]) -> None:  # moves keep each file's inode and mtime
             record({rel: _file_identity(file) if by_apps else None for rel, file in staged.items()})
 
-        _install_mascot_files(package, mascots_dir, before_moves)
+        _install_mascot_files(package, mascots_dir, before_moves, mascots_from_apps(mascots_dir) if by_apps else None)
 
 
 def _install_mascot_files(
     package: list[tuple[str, Path, dict[str, Any]]],
     mascots_dir: Path,
     before_moves: Callable[[dict[str, Path]], None],
+    placed_by_apps: dict[str, list[int]] | None,
 ) -> None:
     from kollabor_engine.mascots import build_catalog
 
@@ -265,6 +266,13 @@ def _install_mascot_files(
                 raise ValueError(f"{folder}/{path.name}: other_item at id (it is not {manifest['id']}, so it stays)")
     # An asset file is the package's own when the installed manifest names it (a reinstall) or it holds the package's
     # own bytes (its manifest was taken out and the file left behind), so nothing of the person's is written over.
+    # For Apps it must also be the exact file Apps placed: a copy the person put back by hand stays theirs.
+    def left_behind(asset: Path, shipped: Path) -> bool:
+        if _same_file(asset, shipped) is not True:
+            return False
+        rel = asset.relative_to(mascots_dir).as_posix()
+        return placed_by_apps is None or placed_by_apps.get(rel) == _file_identity(asset)
+
     for folder, path, manifest in package:
         try:
             installed = json.loads((mascots_dir / folder / path.name).read_text(encoding="utf-8"))
@@ -273,7 +281,7 @@ def _install_mascot_files(
             owned = set()
         for name in _mascot_assets(manifest):
             asset = mascots_dir / "assets" / manifest["id"] / name
-            if asset.exists() and name not in owned and _same_file(asset, path.parent / name) is not True:
+            if asset.exists() and name not in owned and not left_behind(asset, path.parent / name):
                 rel = asset.relative_to(mascots_dir).as_posix()
                 raise ValueError(f"{rel}: other_file (it is not from this package, so it stays)")
     root_exists = mascots_dir.exists()
