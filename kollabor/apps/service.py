@@ -18,9 +18,10 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Awaitable, BinaryIO, Callable
+from typing import Any, Awaitable, BinaryIO, Callable, Iterator
 
 from kollabor_agent import MCPManager
 from kollabor_agent.agent_manager import Skill
@@ -117,13 +118,61 @@ def _same_file(installed: Path, shipped: Path) -> bool | None:
         return False
 
 
-def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> None:
+def _mascot_ledger(mascots_dir: Path) -> Path:
+    # Manifest IDs Apps put in, beside the library so the engine never reads it: Apps repairs and removes only these.
+    return mascots_dir.with_name("mascots-from-apps.json")
+
+
+def mascots_from_apps(mascots_dir: Path) -> set[str]:
+    """The manifest IDs Apps added; an unreadable record means none, so Apps then leaves every mascot alone."""
+    try:
+        ids = json.loads(_mascot_ledger(mascots_dir).read_text(encoding="utf-8")).get("ids")
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+
+
+@contextmanager
+def _mascot_ledger_change(mascots_dir: Path, ids: set[str], *, apps: bool) -> Iterator[None]:
+    """Record (apps) or forget the IDs before any file changes, and put the record back if the change fails."""
+    path = _mascot_ledger(mascots_dir)
+    current = mascots_from_apps(mascots_dir)
+    wanted = current | ids if apps else current - ids
+    if wanted == current:
+        yield
+        return
+    before = path.read_bytes() if path.exists() else None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"ids": sorted(wanted)}, indent=2), encoding="utf-8")
+    try:
+        yield
+    except BaseException:
+        try:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(before)
+        except OSError:
+            pass  # a leftover entry names files that are not there, and the next install clears it
+        raise
+
+
+def install_mascot_package(
+    package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path, *, by_apps: bool = False
+) -> None:
     """Validate a staged copy with the engine's validator, then move assets into place and manifests last.
 
     Raises ValueError (naming each file, code and field) or OSError; on either, nothing new stays in the library.
     Installing a package again replaces its own files, so an author can rebuild and reinstall; other files in its
-    asset folders stay.
+    asset folders stay. Apps (by_apps) records the package as its own; any other install, such as
+    kollab --mascot install, makes it the person's, so Apps no longer repairs or removes it.
     """
+    ids = {manifest["id"] for _, _, manifest in package if isinstance(manifest.get("id"), str)}
+    with _mascot_ledger_change(mascots_dir, ids, apps=by_apps):
+        _install_mascot_files(package, mascots_dir)
+
+
+def _install_mascot_files(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> None:
     from kollabor_engine.mascots import build_catalog
 
     if not package:
@@ -842,9 +891,11 @@ class AppsService:
         ]
         if False in manifests or False in assets:
             return "added", "Your own copy is installed, so Apps leaves it alone", "", []
+        owned = mascots_from_apps(self.mascots_dir)
+        if any(written and manifest["id"] not in owned for (_, _, manifest), written in zip(package, manifests)):
+            # Put in another way, such as kollab --mascot install: Apps neither repairs nor removes it.
+            return "added", "Your own copy is installed, so Apps leaves it alone", "", []
         if all(manifests) and all(assets):
-            if app["id"] not in self._mascots_from_apps():  # put in another way, such as kollab --mascot install
-                return "added", "Your own copy is installed, so Apps leaves it alone", "", []
             return "added", "", "", ["remove"]
         if True in manifests:  # the engine hides an item whose asset is gone; Add writes the missing files again
             return "available", "Some of its files are missing, so Add puts them back", "", ["add"]
@@ -855,29 +906,17 @@ class AppsService:
             package = self._mascot_package(app)
             if not package:
                 raise ValueError("this copy of Kollab has no files for it")
-            install_mascot_package(package, self.mascots_dir)
-            self._record_mascot(app["id"], added=True)
+            install_mascot_package(package, self.mascots_dir, by_apps=True)
         except (OSError, ValueError) as exc:
             return _result(False, f"Could not add {app['name']}: {exc}")
         return _result(True, f"Added {app['name']}. Pick it in Agent Settings, under Appearance.")
 
-    def _mascot_record(self) -> Path:
-        # The mascots Apps added, kept beside the library so the engine never reads it; only these get Remove.
-        return self.mascots_dir.with_name("mascots-from-apps.json")
-
-    def _mascots_from_apps(self) -> set[str]:
-        try:
-            ids = json.loads(self._mascot_record().read_text(encoding="utf-8")).get("apps")
-        except (OSError, ValueError, AttributeError):
-            return set()
-        return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
-
-    def _record_mascot(self, app_id: str, *, added: bool) -> None:
-        ids = self._mascots_from_apps()
-        ids = ids | {app_id} if added else ids - {app_id}
-        self._mascot_record().write_text(json.dumps({"apps": sorted(ids)}, indent=2), encoding="utf-8")
-
     def _remove_mascot(self, app: dict[str, Any]) -> None:
+        ids = {manifest["id"] for _, _, manifest in self._mascot_package(app)}
+        with _mascot_ledger_change(self.mascots_dir, ids, apps=False):
+            self._remove_mascot_files(app)
+
+    def _remove_mascot_files(self, app: dict[str, Any]) -> None:
         """Take out only the files Apps wrote, manifests first; if any of them cannot move, all of them go back.
 
         Each file moves into a holding folder inside the library before anything is deleted, so a refused step
@@ -914,7 +953,6 @@ class AppsService:
                 (self.mascots_dir / "assets" / manifest["id"]).rmdir()
             except OSError:
                 pass  # missing, or holds the person's own files
-        self._record_mascot(app["id"], added=False)
 
     def _on_path(self, exe: str) -> bool:
         return bool(self.which(exe))

@@ -34,4 +34,5 @@ The full rules are in the [mascot spec](../specs/mascot-extension-system.md), an
 ## Remove one
 
 Delete its manifest from `~/.kollab/mascots/characters/` or `~/.kollab/mascots/parts/`, then its folder in
-`~/.kollab/mascots/assets/`. Mascots added from Apps are removed from Apps.
+`~/.kollab/mascots/assets/`. Mascots added from Apps are removed from Apps. One you install with
+`kollab --mascot install`, even one Apps added first, is yours: Apps then leaves it alone.
