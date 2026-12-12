@@ -59,6 +59,11 @@ describe("Providers: choose which models show (#2343)", () => {
     expect([on("qwen3-32b"), on("llama-4-scout"), on("nomic-embed-text")]).toEqual([true, true, false]);
   });
 
+  it("counts hidden models in the Provider list the same as in its details", async () => {
+    await render();
+    expect(host.textContent).toContain("Custom Endpoint · 3 models");
+  });
+
   it("saves each switch at once, keeping earlier changes", async () => {
     await render();
     await click("Local Models");
