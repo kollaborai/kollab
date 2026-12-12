@@ -446,6 +446,7 @@ class OpenAIResponsesProvider(LLMProvider):
                     "openai_responses",
                     response.status_code,
                     response.headers,
+                    error_code=error_info.get("code"),
                     response_body=error_data,
                 ) from safe_goal_error_cause(error)
 
@@ -531,6 +532,7 @@ class OpenAIResponsesProvider(LLMProvider):
                         "openai_responses",
                         response.status_code,
                         response.headers,
+                        error_code=error_info.get("code"),
                         response_body=error_data,
                     ) from safe_goal_error_cause(error)
 
@@ -707,6 +709,7 @@ class OpenAIResponsesProvider(LLMProvider):
                         "openai_responses",
                         response.status_code,
                         response.headers,
+                        error_code=error_info.get("code"),
                         response_body=error_data,
                     ) from safe_goal_error_cause(error)
 
