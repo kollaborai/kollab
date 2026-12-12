@@ -265,3 +265,101 @@ def test_two_channels_driving_the_same_node_property_are_refused():
         animation["channels"].append(dict(channel))
 
     _refused(doubled_channel, "invalid_animation")
+
+
+def _binary() -> bytes:
+    data = BODY.read_bytes()
+    return data[20 + struct.unpack_from("<I", data, 12)[0] + 8 :]
+
+
+def _view_over(document: dict, accessor_index: int, length: int) -> int:
+    """A new strideless buffer view over the start of an accessor's own data, for sparse values."""
+    accessor = document["accessors"][accessor_index]
+    view = document["bufferViews"][accessor["bufferView"]]
+    document["bufferViews"].append(
+        {"buffer": 0, "byteOffset": view.get("byteOffset", 0) + accessor.get("byteOffset", 0), "byteLength": length}
+    )
+    return len(document["bufferViews"]) - 1
+
+
+def _first_vertex(document: dict, accessor_index: int) -> tuple[float, ...]:
+    accessor = document["accessors"][accessor_index]
+    view = document["bufferViews"][accessor["bufferView"]]
+    return struct.unpack_from("<3f", _binary(), view.get("byteOffset", 0) + accessor.get("byteOffset", 0))
+
+
+def _override_first_index(document: dict, target: dict, values_from: int) -> None:
+    """Make target a sparse accessor whose first-indexed vertex takes the first vertex of accessor values_from."""
+    primitive = _skinned_primitive(document)
+    indices = document["accessors"][primitive["indices"]]
+    target["sparse"] = {
+        "count": 1,
+        "indices": {
+            "bufferView": indices["bufferView"],
+            "byteOffset": indices.get("byteOffset", 0),
+            "componentType": indices["componentType"],
+        },
+        "values": {"bufferView": _view_over(document, values_from, 12)},
+    }
+
+
+def test_a_sparse_position_is_read_with_its_overrides():
+    # glTF allows sparse POSITION data; three.js applies the overrides, so the catalog does too.
+    def same_vertex(document):
+        index = _skinned_primitive(document)["attributes"]["POSITION"]
+        _override_first_index(document, document["accessors"][index], index)
+
+    mascot_catalog.validate_glb(_edited(same_vertex))
+
+
+def _outside(document: dict, accessor_index: int) -> int:
+    """A POSITION accessor whose first vertex lies outside the declared bounds of accessor_index."""
+    bounds = document["accessors"][accessor_index]
+    return next(
+        primitive["attributes"]["POSITION"]
+        for mesh in document["meshes"]
+        for primitive in mesh["primitives"]
+        if any(
+            not low - 1e-3 <= value <= high + 1e-3
+            for value, low, high in zip(
+                _first_vertex(document, primitive["attributes"]["POSITION"]), bounds["min"], bounds["max"]
+            )
+        )
+    )
+
+
+def test_a_sparse_position_override_outside_the_declared_bounds_is_refused():
+    def moved_vertex(document):
+        index = _skinned_primitive(document)["attributes"]["POSITION"]
+        _override_first_index(document, document["accessors"][index], _outside(document, index))
+
+    _refused(moved_vertex, "invalid_accessor")
+
+
+def test_a_sparse_morph_target_outside_its_declared_bounds_is_refused():
+    def moved_target(document):
+        target = _morphed(document)[1]["targets"][0]["POSITION"]
+        _override_first_index(document, document["accessors"][target], _outside(document, target))
+
+    _refused(moved_target, "invalid_accessor")
+
+
+def test_a_skin_may_carry_more_inverse_bind_matrices_than_joints():
+    # glTF asks for at least one matrix per joint; three.js reads one per joint.
+    def extra_matrix(document):
+        skin = document["skins"][_skinned_node(document)["skin"]]
+        floats = max(
+            (p["attributes"]["POSITION"] for mesh in document["meshes"] for p in mesh["primitives"]),
+            key=lambda index: document["accessors"][index]["count"],
+        )
+        document["accessors"].append(
+            {
+                "bufferView": _view_over(document, floats, 64 * (len(skin["joints"]) + 1)),
+                "componentType": 5126,
+                "count": len(skin["joints"]) + 1,
+                "type": "MAT4",
+            }
+        )
+        skin["inverseBindMatrices"] = len(document["accessors"]) - 1
+
+    mascot_catalog.validate_glb(_edited(extra_matrix))
