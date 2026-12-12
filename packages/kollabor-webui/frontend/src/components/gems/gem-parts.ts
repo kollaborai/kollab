@@ -73,7 +73,8 @@ export function drawGemCrownPart(ctx: CanvasRenderingContext2D, part: GemCrownPa
   // Like a character: the exact activity, else working for the working ones, else idle, else the default pose.
   const pose = resolveActivity(part.visual.poses, activity);
   const shapes = (pose ? part.visual.poses[pose as keyof typeof part.visual.poses] : undefined) ?? part.visual.poses.default;
-  if (!shapes) return;
+  // A band near zero scales the hat to Infinity; the canvas throws on that and would stop the gem's frame.
+  if (!shapes || ![fit.x, fit.y, fit.angle, fit.squash, fit.k].every(Number.isFinite)) return;
   const k = fit.k;
   ctx.save();
   ctx.translate(fit.x, fit.y);
