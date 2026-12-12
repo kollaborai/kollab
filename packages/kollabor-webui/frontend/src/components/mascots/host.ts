@@ -56,12 +56,12 @@ function drawPoster(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, po
   ctx.drawImage(poster.image, 0, 0, width, height);
 }
 
-function drawFrames(input: MascotRenderInput, ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, startedAt: number, priorAnchors: Record<string, AnchorPose>, priorActivity: { value: string | null }): boolean {
+function drawFrames(input: MascotRenderInput, ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, startedAt: number, priorAnchors: Record<string, AnchorPose>, priorActivity: { value: string | null }, elapsedMs?: number): boolean {
   const character = input.appearance.character;
   if (character.visual.format !== "frames2d") return false;
   const sequence = activitySequence(character.visual.activities, input.activity);
   if (!sequence) return false;
-  const { frame } = frameAt(sequence, performance.now() - startedAt);
+  const { frame } = frameAt(sequence, elapsedMs ?? performance.now() - startedAt);
   const anchors = resolveAnchors(character.visual.defaultAnchors, frame, priorAnchors, priorActivity.value !== input.activity);
   Object.assign(priorAnchors, anchors);
   priorActivity.value = input.activity;
@@ -137,13 +137,14 @@ export function mountMascotHost(
     const moving = input.presentation.live && !input.presentation.reducedMotion;
     // An offline agent without an offline clip shows its poster.
     if (visible && !contextLost && visual.format === "gltf" && !(input.activity === "offline" && !visual.activities.offline)) {
-      // Stills wait behind every moving instance for a slot, draw one frame and give it back.
+      // Stills use a separate serialized slot, draw one frame and give it back.
       // three.js loads only once a model draws, so pages without a character never download it.
       const { mountThreeMascot } = await import("./three-host");
       if (dead || revision !== generation) return;
       const mounted = await mountThreeMascot(canvas, input.appearance.character, input.appearance.parts, input.activity, loadAsset, performance.now(), backend, {
         priority: moving ? input.presentation.priority : -1,
         signal: attempt.signal,
+        still: !moving,
       });
       if (dead || revision !== generation) {
         mounted?.dispose();
@@ -173,6 +174,12 @@ export function mountMascotHost(
         }
       } else if (!poster && !attempt.signal.aborted) {
         onAvailabilityChange?.(false);
+      }
+    } else if (visible && visual.format === "frames2d" && !moving && Object.keys(input.appearance.parts ?? {}).length) {
+      const still = { ...input, activity: "idle" as const };
+      if (drawFrames(still, ctx, canvas, activitySince, anchors, anchorActivity, 0)) {
+        stillDrawn = true;
+        onAvailabilityChange?.(true);
       }
     } else if (!poster && !attempt.signal.aborted && visible
       && !(visual.format === "frames2d" && input.presentation.live && !input.presentation.reducedMotion)) {

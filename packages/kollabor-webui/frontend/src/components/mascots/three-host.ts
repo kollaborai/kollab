@@ -45,6 +45,7 @@ type Instance = {
 type SharedRenderer = { renderer: WebGLRenderer; canvas: HTMLCanvasElement; users: number; reserved: number; instances: Set<Instance> };
 let shared: SharedRenderer | null = null;
 const liveSlots = new LiveSlotBudget(4);
+const stillSlots = new LiveSlotBudget(1);
 
 type GLBJson = {
   buffers?: Array<{ byteLength?: number; uri?: string }>;
@@ -151,6 +152,7 @@ function releaseRenderer(owner: SharedRenderer): void {
 }
 
 function disposeObject(root: Object3D): void {
+  const images = new Set<ImageBitmap>();
   root.traverse((node) => {
     const mesh = node as Object3D & { geometry?: { dispose(): void }; material?: unknown };
     mesh.geometry?.dispose();
@@ -159,12 +161,16 @@ function disposeObject(root: Object3D): void {
       const material = item as { dispose?: () => void; [key: string]: unknown } | undefined;
       if (!material) continue;
       for (const value of Object.values(material)) {
-        const texture = value as { isTexture?: boolean; dispose?: () => void } | undefined;
-        if (texture?.isTexture) texture.dispose?.();
+        const texture = value as { isTexture?: boolean; image?: unknown; dispose?: () => void } | undefined;
+        if (texture?.isTexture) {
+          if (typeof ImageBitmap !== "undefined" && texture.image instanceof ImageBitmap) images.add(texture.image);
+          texture.dispose?.();
+        }
       }
       material.dispose?.();
     }
   });
+  images.forEach((image) => image.close());
   disposeSkinnedSkeletons(root);
 }
 
@@ -199,10 +205,10 @@ export async function mountThreeMascot(
   loadAsset: MascotAssetLoader,
   now: number,
   backend?: Mascot3DBackend,
-  options: { priority?: number; signal?: AbortSignal } = {},
+  options: { priority?: number; signal?: AbortSignal; still?: boolean } = {},
 ): Promise<ThreeMascotInstance | null> {
   if (character.visual.format !== "gltf") return null;
-  const releaseSlot = await liveSlots.acquire(options.priority ?? 0, options.signal);
+  const releaseSlot = await (options.still ? stillSlots : liveSlots).acquire(options.priority ?? 0, options.signal);
   if (!releaseSlot) return null;
   let cleanupResources: (() => void) | undefined;
   const abort = () => { releaseSlot(); cleanupResources?.(); };
@@ -229,17 +235,17 @@ export async function mountThreeMascot(
   const model = gltf;
   const owner = backend ? null : acquireRenderer();
   if (!backend && !owner) { disposeObject(gltf.scene); options.signal?.removeEventListener("abort", abort); releaseSlot(); return null; }
-  if (owner && owner.instances.size + owner.reserved >= 4) {
+  if (owner && !options.still && owner.instances.size + owner.reserved >= 4) {
     disposeObject(gltf.scene);
     releaseRenderer(owner);
     options.signal?.removeEventListener("abort", abort);
     releaseSlot();
     return null;
   }
-  if (owner) owner.reserved += 1;
+  if (owner && !options.still) owner.reserved += 1;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
-    if (owner) owner.reserved -= 1;
+    if (owner && !options.still) owner.reserved -= 1;
     disposeObject(gltf.scene);
     if (owner) releaseRenderer(owner);
     options.signal?.removeEventListener("abort", abort);
@@ -264,8 +270,8 @@ export async function mountThreeMascot(
   const mixer = new AnimationMixer(gltf.scene);
   const loadedObjects: Object3D[] = [gltf.scene];
   const instance: Instance = { canvas, ctx, scene, camera, gltf, mixer, action: null, activity: null, enteredAt: now, lastAt: now, generation: 0, loadedObjects };
-  if (owner) owner.reserved -= 1;
-  owner?.instances.add(instance);
+  if (owner && !options.still) owner.reserved -= 1;
+  if (!options.still) owner?.instances.add(instance);
   let disposed = false;
   cleanupResources = () => {
     if (disposed) return;
@@ -328,7 +334,12 @@ export async function mountThreeMascot(
     if (!clip) return;
     const previous = instance.action;
     const action = mixer.clipAction(clip);
-    if (action === previous) return;
+    if (action === previous) {
+      action.setLoop(spec.loop ? LoopRepeat : LoopOnce, spec.loop ? Infinity : 1);
+      action.clampWhenFinished = !spec.loop;
+      if (spec.loop) { action.paused = false; action.enabled = true; }
+      return;
+    }
     action.reset();
     action.setLoop(spec.loop ? LoopRepeat : LoopOnce, spec.loop ? Infinity : 1);
     action.clampWhenFinished = !spec.loop;
