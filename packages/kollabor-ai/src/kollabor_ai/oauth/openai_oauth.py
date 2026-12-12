@@ -35,6 +35,8 @@ from urllib.parse import quote as urlquote
 
 import aiohttp
 
+from ..model_registry import openai_default_model
+
 logger = logging.getLogger(__name__)
 
 # Constants from Codex CLI source (codex-rs/core/src/auth.rs)
@@ -627,7 +629,7 @@ async def query_codex_models(
     return [str(m.get("slug")) for m in details if m.get("slug")]
 
 
-def pick_best_model(models: List[str], fallback: str = "gpt-5.6-luna") -> str:
+def pick_best_model(models: List[str], fallback: Optional[str] = None) -> str:
     """Pick the best chat model from a codex catalog listing.
 
     Highest version wins; a flagship beats a lighter tier of the same version
@@ -637,13 +639,13 @@ def pick_best_model(models: List[str], fallback: str = "gpt-5.6-luna") -> str:
 
     Args:
         models: List of model ID strings.
-        fallback: Model to use if list is empty.
+        fallback: Model to use if list is empty. Defaults to the OpenAI default.
 
     Returns:
         Best model ID string.
     """
     if not models:
-        return fallback
+        return fallback or openai_default_model()
 
     import re
 
