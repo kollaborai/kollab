@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ArrowCircleLeftFilled, RefreshFilled, FlashFilled, RotateLeftFilled } from "@aliimam/icons";
 import type { EngineApi, Loadout, Team, TeamLaunchResult } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
-import { effectiveTeam, launchLines, teamRows } from "@/components/agents/team-model";
+import { effectiveTeam, launchLines, teamRowRoleLabel, teamRows } from "@/components/agents/team-model";
 import type { TeamSelectionPreference } from "@/components/agents/team-preferences";
 import { bundleName, titleCase } from "@/components/panels/panel-model";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
@@ -126,7 +126,7 @@ export function TeamLaunchSheet({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pointer-coarse:pr-12">
+      <div className="flex shrink-0 items-center gap-2 px-5 pr-12 pt-2 pointer-coarse:pt-1.5">
         <Button type="button" variant="ghost" size="sm" onClick={onBack} className="pointer-coarse:min-h-11">
           <ArrowCircleLeftFilled className="size-4" />
           Teams
@@ -375,9 +375,11 @@ export function TeamLaunchSheet({
                     {row.member.persona.display_name}
                     {row.lead ? <span className="text-muted-foreground font-normal"> · Lead</span> : null}
                   </span>
-                  <span className="text-muted-foreground min-w-0 break-words text-xs">
-                    {row.member.role || bundleName(row.member.agent)}
-                  </span>
+                  {teamRowRoleLabel(row, bundleName(row.member.agent)) ? (
+                    <span className="text-muted-foreground min-w-0 break-words text-xs">
+                      {teamRowRoleLabel(row, bundleName(row.member.agent))}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>

@@ -236,8 +236,18 @@ async function main() {
     await page.getByRole("heading", { name: "Launch Test Team", exact: true }).waitFor({ state: "visible" });
 
     const longLabel = "Cloud & Infrastructure Security Engineer";
-    await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).uncheck();
     const treePreview = page.locator('section[aria-labelledby="team-launch-preview-heading"]');
+    const leadRow = treePreview.locator("li").filter({ hasText: "Alice" });
+    assert.equal(
+      (await leadRow.innerText()).replace(/\s+/g, " ").trim(),
+      "Alice · Lead",
+      "the lead marker must not repeat a Lead role",
+    );
+    await page.screenshot({
+      path: path.join(proofOutput, "team-launch-reporting-tree-lead.png"),
+      fullPage: true,
+    });
+    await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).uncheck();
     await treePreview.getByText(`Not selected: ${longLabel}`, { exact: true }).waitFor({ state: "visible" });
     const carolRow = treePreview.locator("li").filter({ hasText: "Carol" });
     assert.equal(await carolRow.evaluate((node) => node.style.paddingLeft), "1.25rem");
