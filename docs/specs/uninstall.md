@@ -98,8 +98,18 @@ Done in #2780.
 ## Test plan
 The unit file above, with stubs for every external command. The PowerShell cases and
 the real-process case carry `host_process_enumeration`, so they run in the guarded
-CI/tests job (ubuntu runners have pwsh). Live check: `uninstall.sh --dry-run` on a Mac
-with Kollab.app, a uv tool install and a source checkout.
+CI/tests job (ubuntu runners have pwsh).
+
+Live checks:
+- Windows: `.github/workflows/uninstall-smoke.yml` installs Kollab with uv, pip and the
+  released NSIS installer on a Windows runner, adds data and a Credential Manager entry,
+  then runs `uninstall.ps1 -Yes -Purge` in Windows PowerShell 5.1 and checks every install
+  is gone while a decoy credential and a decoy python process survive.
+- Linux: a systemd container with the released .deb, the release binary from
+  `install.sh` and a real `kollab service install`; `uninstall.sh --yes --purge` removed
+  all of them and stopped the service.
+- macOS: `uninstall.sh --dry-run` on a Mac with Kollab.app, a uv tool install and a
+  source checkout.
 
 ## Measuring success
 N/A: no telemetry; an uninstall report is an issue.
@@ -109,5 +119,5 @@ README "Uninstall"; `changes/2780.added.md`. kollabor.ai can serve the scripts n
 its install command later.
 
 ## Open questions
-Not run on a real Windows machine: the Windows-only parts (Win32_Process, the NSIS
-registry entry, cmdkey output) are written from their documented formats.
+None. Not yet run for real: the macOS removal (launchd unit, Kollab.app, keychain) and
+Homebrew, which only run against stubs and a dry run.
