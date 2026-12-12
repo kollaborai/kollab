@@ -1,14 +1,18 @@
 name: uninstall-smoke
 
-# uninstall.ps1 against real installs on a Windows runner (#2780): uv tool, pip,
-# the desktop app's NSIS installer, a Credential Manager entry and data folders,
-# with a decoy credential and a decoy process that must survive. The removal
-# runs in Windows PowerShell 5.1, the version every Windows ships.
+# The uninstallers against real installs (#2780), with decoys that must survive.
+# - posix: scripts/uninstall_smoke.sh installs the release binary, the desktop
+#   app (.deb / Kollab.app) and a real `kollab service`, then runs uninstall.sh.
+# - windows: uv tool, pip, the desktop app's NSIS installer, a Credential
+#   Manager entry and data folders, removed by uninstall.ps1 in Windows
+#   PowerShell 5.1, the version every Windows ships.
 
 on:
   pull_request:
     paths:
+      - uninstall.sh
       - uninstall.ps1
+      - scripts/uninstall_smoke.sh
       - .github/workflows/uninstall-smoke.yml
   workflow_dispatch:
 
@@ -16,6 +20,21 @@ permissions:
   contents: read
 
 jobs:
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Kollab for real, then uninstall.sh --yes --purge
+        run: bash scripts/uninstall_smoke.sh
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
