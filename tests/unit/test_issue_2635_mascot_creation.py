@@ -359,3 +359,17 @@ def test_skill_lists_every_activity_the_catalog_accepts():
     )
     paragraph = (REPO / "bundles/skills/mascot-creation/SKILL.md").read_text().split(line, 1)[1].split("\n- ", 1)[0]
     assert {name for name in _ACTIVITIES if f"`{name}`" not in line + paragraph} == set()
+
+
+def test_an_id_longer_than_the_catalog_allows_is_refused_by_name(home, capsys):
+    folder = home / "blob"
+    new_mascot_folder("puddle", folder, EXAMPLES)
+    path = folder / "local.blob.json"
+    manifest = json.loads(path.read_text())
+    manifest["id"] = "local." + "a" * 300
+    path.write_text(json.dumps(manifest))
+
+    assert _mascot_cli(["install", str(folder)]) == 1
+
+    assert f"{path.name}: invalid_id at id" in capsys.readouterr().err
+    assert not (home / ".kollab" / "mascots").exists() or not list((home / ".kollab" / "mascots").rglob("*"))
