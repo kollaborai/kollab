@@ -464,6 +464,41 @@ def _validate_manifest(
     return raw, file_assets, model_info
 
 
+# glTF 2.0 core vertex attributes: accessor types and component types (5121 unsigned byte, 5123 unsigned short,
+# 5126 float), and whether an integer kind must be normalized. Names starting with "_" are the file's own.
+_VERTEX_ATTRIBUTES: dict[str, tuple[set[str], set[int], bool]] = {
+    "POSITION": ({"VEC3"}, {5126}, False),
+    "NORMAL": ({"VEC3"}, {5126}, False),
+    "TANGENT": ({"VEC4"}, {5126}, False),
+    "TEXCOORD": ({"VEC2"}, {5126, 5121, 5123}, True),
+    "COLOR": ({"VEC3", "VEC4"}, {5126, 5121, 5123}, True),
+    "JOINTS": ({"VEC4"}, {5121, 5123}, False),
+    "WEIGHTS": ({"VEC4"}, {5126, 5121, 5123}, True),
+}
+
+
+def _check_vertex_attributes(attributes: dict[str, Any], accessors: list[dict[str, Any]]) -> None:
+    """Each core attribute has its glTF accessor shape and the POSITION vertex count; JOINTS_n pairs with WEIGHTS_n."""
+    count = accessors[attributes["POSITION"]]["count"]
+    for name, index in attributes.items():
+        accessor = accessors[index]
+        if accessor["count"] != count:
+            _fail("invalid_mesh", "visual.model")
+        semantic = name.rsplit("_", 1)[0] if name[-1:].isdigit() else name
+        rule = _VERTEX_ATTRIBUTES.get(semantic)
+        if rule is None:
+            continue
+        types, components, normalized = rule
+        if accessor["type"] not in types or accessor["componentType"] not in components:
+            _fail("invalid_mesh", "visual.model")
+        if normalized and accessor["componentType"] != 5126 and accessor.get("normalized") is not True:
+            _fail("invalid_mesh", "visual.model")
+        if semantic in {"JOINTS", "WEIGHTS"}:
+            pair = ("WEIGHTS" if semantic == "JOINTS" else "JOINTS") + name[len(semantic):]
+            if pair not in attributes:
+                _fail("invalid_mesh", "visual.model")
+
+
 def validate_glb(data: bytes) -> dict[str, Any]:
     """Validate the bounded GLB container and its self-contained glTF references."""
     if len(data) < 20 or len(data) > MAX_GLB_BYTES:
@@ -744,6 +779,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             position = attributes["POSITION"]
             if type(position) is not int or not 0 <= position < len(accessors):
                 _fail("invalid_mesh", "visual.model")
+            _check_vertex_attributes(attributes, accessors)
             vertex_count = accessors[position]["count"]
             element_count = vertex_count
             if "indices" in primitive:
