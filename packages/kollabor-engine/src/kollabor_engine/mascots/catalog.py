@@ -53,7 +53,7 @@ _SLOTS = {"face", "eyes", "hair", "fur", "headwear", "eyewear", "clothing", "han
 _FORMATS = {"overlay2d", "coat", "mesh3d", "skinnedMesh3d", "gltf", "frames2d"}
 _PROFILES = {"gem.crown.v1", "gem.face.v1", "gem.coat.v1"}
 _SAFE_ASSET = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
-_MAX_CACHED_ROOTS = 2
+_MAX_CACHED_ROOTS = 1  # a different root (another HOME or channel) always rebuilds
 _CATALOGS: OrderedDict[str, MascotCatalog] = OrderedDict()
 _CATALOG_LOCK = threading.RLock()
 
@@ -1385,15 +1385,18 @@ def _catalog_directories(root: Path) -> list[tuple[str, Path, str, Path]]:
         bundled = config_utils._get_bundled_dir("mascots")
     except (ImportError, AttributeError):
         bundled = None
+    # Bundled roots are scanned at the path given, never through a link at the root itself; real paths only dedupe.
+    seen: set[str] = set()
     if bundled is not None:
-        bundled_roots.append(Path(bundled).resolve())
+        bundled_roots.append(Path(bundled))
+        seen.add(os.path.realpath(bundled))
     try:
         from importlib.resources import files
 
         resource = files("kollabor_engine").joinpath("mascots", "bundled")
         if resource.is_dir():
-            resource_root = Path(str(resource)).resolve()
-            if resource_root not in bundled_roots:
+            resource_root = Path(str(resource))
+            if os.path.realpath(resource_root) not in seen:
                 bundled_roots.append(resource_root)
     except (ImportError, ModuleNotFoundError, TypeError, OSError):
         pass
@@ -1406,7 +1409,8 @@ def _catalog_directories(root: Path) -> list[tuple[str, Path, str, Path]]:
 
 
 def _cache_key(root: Path) -> str:
-    return str(root.expanduser().resolve(strict=False))
+    # Not resolved: a root that is a link must not share the snapshot of the folder it points to.
+    return os.path.abspath(root.expanduser())
 
 
 def refresh_catalog() -> MascotCatalog:
