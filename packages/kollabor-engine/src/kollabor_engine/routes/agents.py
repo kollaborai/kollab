@@ -588,9 +588,15 @@ def _validate_new_mascot_references(
                 item = items.get(avatar["id"])
                 if item is None or item.get("kind") != "character":
                     raise MascotReferenceInvalid("avatar.id")
+        old_parts = old.get("partsByCharacter", {})
         for character_id, slots in look.get("partsByCharacter", {}).items():
-            old_slots = old.get("partsByCharacter", {}).get(character_id, {})
+            old_slots = old_parts.get(character_id, {})
             character = items.get(character_id)
+            # A new character key is a reference even when every slot in it is empty.
+            if character_id not in old_parts and character_id != "kollab.gem" and (
+                character is None or character.get("kind") != "character"
+            ):
+                raise MascotReferenceInvalid(f"partsByCharacter.{character_id}")
             for slot, part_id in slots.items():
                 if part_id is None or part_id == old_slots.get(slot):
                     continue

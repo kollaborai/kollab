@@ -167,6 +167,15 @@ export function draftAfterConflict(sent: GemAppearance, now: GemAppearance, conf
 }
 
 /** Save once, rebasing disjoint edits; overlapping edits require an explicit second Save. */
+/**
+ * The editor's draft after a successful save: null when nothing changed while the save was in flight (the editor
+ * closes), otherwise those newer picks on top of what was saved, for another Save.
+ */
+export function draftAfterSave(sent: GemAppearance, now: GemAppearance, saved: GemAppearance): GemAppearance | null {
+  const edited = appearancePaths(sent, now).some((path) => !sameJsonValue(valueAt(sent, path), valueAt(now, path)));
+  return edited ? rebaseGemAppearanceDraft(sent, now, saved) : null;
+}
+
 export async function saveGemAppearanceDraft(
   api: Pick<EngineApi, "saveGemAppearance" | "getGemAppearance">,
   base: GemAppearance,

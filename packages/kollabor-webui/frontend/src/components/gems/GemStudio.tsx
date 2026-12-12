@@ -47,7 +47,7 @@ import {
   type EyeStyle,
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
-import { draftAfterConflict, resolveGemLook, withLook } from "./gem-look";
+import { draftAfterConflict, draftAfterSave, resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
 type Rgb = [number, number, number];
@@ -179,6 +179,9 @@ function StudioBody({
   // What the editor opened on: a save that meets a newer copy merges only what changed since then.
   const [base, setBase] = useState<GemAppearance>(() => studio?.appearance ?? {});
   const [draft, setDraft] = useState<GemAppearance>(base);
+  // The draft as it is now, read when a save returns: picks can change while the save is in flight.
+  const latestDraft = useRef(draft);
+  useEffect(() => { latestDraft.current = draft; }, [draft]);
   const [selected, setSelected] = useState(focus?.gem ?? "");
   const [activity, setActivity] = useState<Activity>("idle");
   const [saving, setSaving] = useState(false);
@@ -229,7 +232,12 @@ function StudioBody({
         setDraft((now) => draftAfterConflict(draft, now, result.draft));
         setError({ message: "This look changed in another window. Your picks are kept; Save again to use them." });
       } else {
-        onDone();
+        const pending = draftAfterSave(draft, latestDraft.current, result.saved);
+        if (!pending) onDone();
+        else {
+          setBase(result.saved);
+          setDraft(pending);
+        }
       }
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : String(err) });
