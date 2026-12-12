@@ -694,6 +694,24 @@ async def check_provider(body: CreateProfileRequest):
         runner.stderr_callback = lambda _chunk: None
         try:
             await asyncio.wait_for(runner.start(), timeout=2 * _ACP_TEST_STARTUP_TIMEOUT_SECONDS + 0.25)
+            prompt = getattr(runner, "prompt", None)
+            if callable(prompt):
+                prompt_result = await asyncio.wait_for(
+                    prompt("Reply with exactly: OK"),
+                    timeout=_ACP_TEST_PROMPT_TIMEOUT_SECONDS,
+                )
+                if prompt_result.stop_reason != "end_turn":
+                    return {
+                        "success": False,
+                        "error": "prompt_failed",
+                        "message": "ACP initialized and created a session, but the test prompt did not complete.",
+                        "models": [],
+                    }
+            from kollabor_ai.acp_options import find_option, option_values
+
+            get_options = getattr(runner, "advertised_config_options", lambda: [])
+            model_option = find_option(get_options(), "model")
+            models = option_values(model_option) if model_option else []
         except Exception as exc:  # noqa: BLE001 - convert adapter failures to safe UI data
             error, message = _acp_test_error(exc)
             result = {"success": False, "error": error, "message": message, "models": []}
@@ -707,7 +725,7 @@ async def check_provider(body: CreateProfileRequest):
             return result
         finally:
             await _close_acp_test_runner(runner)
-        return {"success": True, "message": "ACP adapter connected.", "models": []}
+        return {"success": True, "message": "ACP adapter connected.", "models": models}
     if provider == "anthropic":
         base_url = body.base_url.strip() or "https://api.anthropic.com/v1"
         headers = {"anthropic-version": "2023-06-01"}
