@@ -111,7 +111,7 @@ Strict UTF-8 JSON, `schemaVersion: 1`, unknown and duplicate keys rejected. Comm
   anchor), `skinnedMesh3d` (`model` matching the character's named skin), `coat`.
 - Character: `poster`, `visual.format` `gltf` (`model`, `frame` box, `activities` map of clip and loop) or
   `frames2d` (frames of primitives with `durationMs` 33 to 2,000, anchors per frame, at most 60 frames and 30 s per
-  sequence), and optional `slots` (slot to `profile`, `format`, `anchor` or `skin`, and `layer` for 2D).
+  sequence), and optional `slots` (slot to `profile`, `format`, `anchor` or `skin`, and `layer` for 2D). A `gltf` character's slots take `mesh3d` or `skinnedMesh3d` parts and a `frames2d` character's take `overlay2d`, the formats each renderer draws.
 - Gem headwear uses profile `gem.crown.v1` with an `overlay2d` visual and `fit` (`band`, `fit`, `rise` in (0, 1],
   `coat` `perch` or `press`).
 - `overlay2d` primitives: `ellipse` (cx, cy, rx, ry), `roundedRect` (x, y, width, height, radius), `polygon` (3 to

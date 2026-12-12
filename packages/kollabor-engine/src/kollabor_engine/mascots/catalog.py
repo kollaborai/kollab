@@ -417,7 +417,9 @@ def _validate_manifest(
             _keys(spec, {"profile", "format", "anchor", "layer", "skin"}, f"slots.{slot}", {"profile", "format"})
             if not isinstance(spec["profile"], str) or not re.fullmatch(r"[a-z][a-z0-9.-]{1,63}", spec["profile"]):
                 _fail("invalid_profile", f"slots.{slot}.profile")
-            if spec["format"] not in {"overlay2d", "mesh3d", "skinnedMesh3d"}:
+            # A glTF character draws only 3D parts and a frames2d character only flat ones.
+            drawn = {"gltf": {"mesh3d", "skinnedMesh3d"}, "frames2d": {"overlay2d"}}.get(raw["visual"]["format"], set())
+            if spec["format"] not in drawn:
                 _fail("invalid_slot_format", f"slots.{slot}.format")
             if spec["format"] == "overlay2d":
                 anchor = spec.get("anchor")
@@ -455,9 +457,6 @@ def _validate_manifest(
             if spec["format"] == "mesh3d":
                 if not isinstance(spec.get("anchor"), str) or spec["anchor"] not in model_info["nodes"]:
                     _fail("invalid_anchor", f"slots.{slot}.anchor")
-            elif spec["format"] == "overlay2d" and visual["format"] == "gltf" \
-                and spec["anchor"] not in model_info["nodes"]:
-                _fail("invalid_anchor", f"slots.{slot}.anchor")
             if spec["format"] == "skinnedMesh3d" and spec["skin"] not in model_info["usedSkins"]:
                 _fail("invalid_skin", f"slots.{slot}.skin")
     return raw, file_assets, model_info
