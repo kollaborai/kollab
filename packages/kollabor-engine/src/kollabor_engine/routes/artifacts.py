@@ -7,6 +7,7 @@ serves their text, rooted at one directory computed from the session id, so
 no row-supplied path is ever trusted.
 """
 
+import asyncio
 import re
 import time
 from pathlib import Path
@@ -89,12 +90,17 @@ def _listing(session_id: str) -> list[dict[str, Any]]:
 @router.get("/{session_id}/artifacts")
 async def list_artifacts(session_id: str) -> dict[str, Any]:
     """The session's spilled tool outputs, newest first."""
-    return {"session_id": session_id, "artifacts": _listing(session_id)}
+    artifacts = await asyncio.to_thread(_listing, session_id)
+    return {"session_id": session_id, "artifacts": artifacts}
 
 
 @router.get("/{session_id}/artifacts/{ref}")
 async def read_artifact(session_id: str, ref: str) -> dict[str, Any]:
     """One artifact's text, capped; rows only ever reference text outputs."""
+    return await asyncio.to_thread(_read_artifact, session_id, ref)
+
+
+def _read_artifact(session_id: str, ref: str) -> dict[str, Any]:
     path = _artifact_path(session_id, ref)
     try:
         raw = path.read_bytes()[:_SERVE_BYTES]
