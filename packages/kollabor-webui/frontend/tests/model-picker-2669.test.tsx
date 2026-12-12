@@ -136,6 +136,25 @@ describe("model picker (#2669)", () => {
     ]);
     expect(rail()).toEqual(expect.arrayContaining(["claude-code", "codex-cli"]));
   });
+
+  it("hides covered built-ins in the profile fallback while model choices load", async () => {
+    const api = { listModelChoices: vi.fn(async () => { throw new Error("offline"); }) } as unknown as EngineApi;
+    await act(async () => {
+      root.render(
+        <ModelPicker
+          api={api}
+          profiles={profiles}
+          value={{ profile: "Claude Code", model: "haiku", effort: "low" }}
+          onPick={() => {}}
+        />,
+      );
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click();
+    });
+    expect(rail()).not.toContain("claude-code");
+    expect(rail()).not.toContain("codex-cli");
+  });
 });
 
 describe("session panel header (#2669)", () => {
