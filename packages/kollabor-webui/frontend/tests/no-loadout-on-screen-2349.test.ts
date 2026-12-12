@@ -59,6 +59,7 @@ describe("issue #2349 user-facing copy", () => {
     const hits: string[] = [];
     for (const path of sourceFiles(sourceRoot)) {
       const source = readFileSync(path, "utf8");
+      if (!/loadout/i.test(source)) continue;
       const ast = parse(source, { sourceType: "unambiguous", plugins: ["typescript", "jsx"] });
       findHits(ast, relative(frontendRoot, path), hits);
     }
