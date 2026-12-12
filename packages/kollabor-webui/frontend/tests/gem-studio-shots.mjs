@@ -252,7 +252,7 @@ const openStudio = async (page, label) => {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       // The studio opens from Agent Settings > Appearance; the footer has no icon for it (#2301).
-      const opened = await openProperties(page, label);
+      const opened = await openAppearance(page, label);
       if (!opened) throw new Error("Agent Settings did not open");
       const studioButton = opened.dialog.getByRole("button", { name: "Open Gem Studio" });
       await studioButton.waitFor({ state: "visible", timeout: 4000 });
@@ -267,35 +267,38 @@ const openStudio = async (page, label) => {
   console.log(`${label}: openStudio gave up after 3 attempts`);
   return false;
 };
-const openProperties = async (page, label) => {
-  // Whole-flow retry: a stray click can select a session and dismiss the
-  // dialog, so verify and measure inside the same window and return data.
+const openAppearance = async (page, label) => {
+  // Follow the public path through Settings > Agent Settings > Appearance.
+  let lastError = "no attempt completed";
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await page.keyboard.press("Escape");
       await page.waitForTimeout(500);
       if (!(await ensureSidebar(page))) throw new Error("sidebar did not open");
-      const row = page.getByRole("button", { name: /Sapphire.*demo/ }).first();
-      await row.waitFor({ state: "visible", timeout: 4000 });
-      // The double-click handler sits on the row's avatar span, not the button.
-      await row.locator("span").first().dblclick({ timeout: 4000 });
-      let dialog = page.getByRole("dialog", { name: "Sapphire" });
-      if (!(await dialog.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false))) {
-        // A closed studio stays mounted and hidden; pick the last dialog
-        // that carries the Look tablist instead.
-        dialog = page
-          .getByRole("dialog")
-          .filter({ has: page.getByRole("tablist", { name: "Look" }) })
-          .last();
-      }
+      await page
+        .locator('[data-sidebar="footer-actions"]')
+        .getByRole("button", { name: "Settings", exact: true })
+        .click({ timeout: 4000 });
+      const scope = page.getByRole("group", { name: "Settings scope" });
+      await scope.getByRole("button", { name: "Agent Settings", exact: true }).click({ timeout: 4000 });
+      const appearance = page
+        .getByRole("navigation", { name: "Settings areas" })
+        .getByRole("button", { name: "Appearance", exact: true });
+      await appearance.waitFor({ state: "visible", timeout: 6000 });
+      await appearance.click({ timeout: 4000 });
+      const dialog = page
+        .getByRole("dialog")
+        .filter({ has: page.getByRole("tablist", { name: "Look" }) })
+        .last();
       const lookTabs = dialog.getByRole("tablist", { name: "Look" }).getByRole("tab");
       await lookTabs.first().waitFor({ state: "visible", timeout: 6000 });
       return { dialog, count: await lookTabs.count(), look: await rowRects(lookTabs) };
-    } catch {
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
       await page.waitForTimeout(600);
     }
   }
-  console.log(`${label}: openProperties gave up after 3 attempts`);
+  console.log(`${label}: openAppearance gave up after 3 attempts: ${lastError}`);
   return null;
 };
 const verifyHeaderScroll = async (page, dialog, label) => {
@@ -729,7 +732,7 @@ const capture = async (browser, name, width, height, theme, surface, pointer) =>
     if (!(await openStudio(page, label))) throw new Error("Gem Studio did not open");
     let dialog = page.getByRole("dialog", { name: "Gem Studio" });
     if (surface === "properties") {
-      const result = await openProperties(page, label);
+      const result = await openAppearance(page, label);
       if (!result) throw new Error("Properties did not open");
       dialog = result.dialog;
     }
@@ -861,7 +864,7 @@ const captureNonGem = async (browser, pointer) => {
       failures.push(`${label}: unexpected native pointer media ${JSON.stringify(media)}`);
     console.log(`${label}/native-media`, JSON.stringify(media));
     if (!(await openStudio(page, label))) throw new Error("Gem Studio did not open");
-    const result = await openProperties(page, label);
+    const result = await openAppearance(page, label);
     if (!result) throw new Error("Properties did not open");
     await page.waitForTimeout(900);
     await recordInitialFocus(page, result.dialog, label);
