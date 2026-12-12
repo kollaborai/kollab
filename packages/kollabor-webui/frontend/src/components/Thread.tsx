@@ -63,6 +63,7 @@ const Welcome: FC = () => {
             color={gem.pool?.color}
             state={gem.pool?.active ? gem.pool.state : "idle"}
             live
+            animationPriority="active"
             season="auto"
             follow
             size={112}
@@ -106,6 +107,7 @@ const ComposerGem: FC = () => {
         color={gem.pool?.color}
         state={gem.pool?.active ? gem.pool.state : "idle"}
         live
+        animationPriority="active"
         activity={gem.activity}
         season="auto"
         follow

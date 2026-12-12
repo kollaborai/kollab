@@ -37,9 +37,10 @@ import {
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, coatCrown, coatMesh, coatPress, dressCoat, type CoatStyle } from "./gem-fur";
 import { drawn } from "./gem-look";
+import { drawGemCrownPart, isGemCrownPart, type GemCrownPart } from "./gem-parts";
 import { HOLDS, LEAVE, drawHeld, drawKeyHands, drawProps, handsTaken } from "./gem-props";
 import { MODE_OF, ROUTINES, plainLook, rotate, type Rotation, type Routine, type RoutineClock, type RoutineMode } from "./gem-routines";
-import { gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
+import { GEM_PAD, gemMood, gemSpec, type GemCut, type GemMood, type GemSpec } from "./gem-specs";
 import {
   BLINK,
   DANCE,
@@ -81,7 +82,8 @@ import {
  * seated on the body every frame, so they turn, squash and breathe with it.
  */
 
-export const GEM_PAD = 1.6;
+// GEM_PAD lives in gem-specs.ts so avatars can size their canvas without loading three.js.
+export { GEM_PAD };
 
 /**
  * The gem is drawn FIT of its layout box and SINK (a fraction of the box) lower
@@ -116,6 +118,8 @@ export type GemProps = {
   face?: EyeStyle | "none";
   /** "auto" dresses the gem for its caste. */
   hat?: HatStyle | "auto";
+  /** An installed hat (gem-parts.ts); it replaces `hat`, the born hat and a seasonal one. */
+  hatPart?: GemCrownPart | null;
   /** Eyes and body turn toward the pointer. */
   follow?: boolean;
   /** Seasonal dressing; "auto" follows the calendar. */
@@ -271,6 +275,8 @@ type Pending = {
   /** Null when it draws no face. */
   seat: Seat | null;
   hat: HatFit | null;
+  /** An installed hat and where it sits, in place of `hat`. */
+  hatPart: { part: GemCrownPart; fit: HatFit } | null;
   faceScale: number;
   /** The face's stretch along a fast dart. */
   stretch: [number, number];
@@ -531,11 +537,13 @@ function coats(props: GemProps): { hair?: CoatStyle; fur?: CoatStyle } {
  * coat under it flat (`pressed`), one open on top (a crown, horns) lets it
  * stand around it. Headphones arc over the coat.
  */
-function hatBand(props: GemProps, hat: Exclude<HatStyle, "none">, head: Head) {
+function hatBand(props: GemProps, hat: Exclude<HatStyle, "none"> | GemCrownPart["visual"]["fit"]["coat"], head: Head) {
   const { hair, fur } = coats(props);
   const over = hat === "headphones";
   const lift = over ? Math.max(coatCrown(hair), coatCrown(fur)) : Math.max(coatPress(hair), coatPress(fur));
-  return { by: head.by + lift, bx: head.bx + (over ? 0.6 : 1) * lift, lift, pressed: COVERS.has(hat) && !!(hair || fur) };
+  // An installed hat says itself whether it covers the crown ("press") or stands open on it ("perch").
+  const covers = hat === "press" || (hat !== "perch" && COVERS.has(hat));
+  return { by: head.by + lift, bx: head.bx + (over ? 0.6 : 1) * lift, lift, pressed: covers && !!(hair || fur) };
 }
 
 class GemEngine {
@@ -1302,8 +1310,19 @@ class GemEngine {
    * the head, and pressed down or shrunk to stay inside the layout box.
    */
   private hatFit(avatar: Avatar, hat: Exclude<HatStyle, "none">, vis: number, px: number, g: number): HatFit {
+    return this.fitHat(avatar, HAT_SIZES[hat], hat, vis, px, g);
+  }
+
+  /** hatFit for a built-in hat (its HAT_SIZES entry) or an installed one (its own fit and coat rule). */
+  private fitHat(
+    avatar: Avatar,
+    size: { band: number; fit: number; rise: number },
+    hat: Parameters<typeof hatBand>[1],
+    vis: number,
+    px: number,
+    g: number,
+  ): HatFit {
     const body = this.body as Mesh;
-    const size = HAT_SIZES[hat];
     const head = headFor(weights, avatar.spec.build, size.fit);
     // Over hair or fur the hat rides up and opens out by the coat's depth under it.
     const { by, bx, lift: coat } = hatBand(avatar.props, hat, head);
@@ -1350,11 +1369,12 @@ class GemEngine {
     const glow = Math.min(1.1, avatar.glow + avatar.burst * 0.6);
     const face = avatar.props.face ?? "pill";
     const season = avatar.props.season === "auto" ? seasonFor() : (avatar.props.season ?? "none");
-    const hatProp = avatar.props.hat ?? "auto";
-    // A bubbled (offline) gem rests bare-headed.
+    // A bubbled (offline) gem rests bare-headed. An installed hat replaces the picked, born and seasonal one.
+    const crown = activity !== "offline" && isGemCrownPart(avatar.props.hatPart) ? avatar.props.hatPart : null;
+    const hatProp = crown ? "none" : avatar.props.hat ?? "auto";
     const hat = activity === "offline" ? "none" : hatProp === "auto" ? autoHat(avatar.props.caste, season, avatar.seed) : hatProp;
     // Without a face nothing is seated, the hat included.
-    this.pose(avatar, activity, t, glow, face === "none" ? "none" : hat);
+    this.pose(avatar, activity, t, glow, face === "none" ? "none" : hat, face === "none" ? null : crown);
     const px = avatar.px;
     // WebGL counts rows from the bottom.
     renderer.setViewport(sx, this.atlas - sy - px, px, px);
@@ -1405,7 +1425,7 @@ class GemEngine {
           }
         : {}),
     };
-    const pending: Pending = { avatar, frame, sx, sy, glow, seat: null, hat: null, faceScale: FACE_SCALE, stretch: [1, 1] };
+    const pending: Pending = { avatar, frame, sx, sy, glow, seat: null, hat: null, hatPart: null, faceScale: FACE_SCALE, stretch: [1, 1] };
     if (face === "none") return pending;
 
     // The face, hat and held tools are seated on the surface, so they ride the
@@ -1422,6 +1442,10 @@ class GemEngine {
     const vy = Math.abs(avatar.gaze[1].v);
     pending.stretch = [1 + Math.min(vx * 0.01, 0.04) - Math.min(vy * 0.005, 0.02), 1 + Math.min(vy * 0.01, 0.04) - Math.min(vx * 0.005, 0.02)];
     if (frame.hat !== "none") pending.hat = this.hatFit(avatar, frame.hat, pending.seat.vis, px, g);
+    else if (crown) {
+      const fit = crown.visual.fit;
+      pending.hatPart = { part: crown, fit: this.fitHat(avatar, fit, fit.coat, pending.seat.vis, px, g) };
+    }
     return pending;
   }
 
@@ -1459,10 +1483,19 @@ class GemEngine {
    * to it (a beret's sides curve up, and a heart's lobes stand at its edges).
    */
   private crownClip(p: Pending, px: number): Path2D | null {
-    const fit = p.hat;
     const hat = p.frame.hat;
-    if (!fit || hat === "none" || !COVERS.has(hat)) return null;
-    const half = 0.55 * HAT_SIZES[hat].band * fit.k;
+    const installed = p.hatPart?.part.visual.fit;
+    const fit = installed ? p.hatPart?.fit : p.hat;
+    if (!fit) return null;
+    let band: number;
+    if (installed) {
+      if (installed.coat !== "press") return null;
+      band = installed.band;
+    } else {
+      if (hat === "none" || !COVERS.has(hat)) return null;
+      band = HAT_SIZES[hat].band;
+    }
+    const half = 0.55 * band * fit.k;
     const cos = Math.cos(fit.angle);
     const sin = Math.sin(fit.angle);
     const path = new Path2D();
@@ -1526,6 +1559,7 @@ class GemEngine {
 
     // The hat goes on first, so a face turned toward a headphone cup passes in front.
     if (p.hat) drawHat(frame, p.hat);
+    else if (p.hatPart) drawGemCrownPart(ctx, p.hatPart.part, frame.activity, p.hatPart.fit);
 
     // The face, holiday lights and glints are paint on the body: drawn apart,
     // trimmed to its silhouette (wide shades on a turned gem never stick out),
@@ -1609,7 +1643,7 @@ class GemEngine {
   }
 
   /** The body's pose, shape and colors for this frame. */
-  private pose(avatar: Avatar, activity: Activity, t: number, glow: number, hat: HatStyle) {
+  private pose(avatar: Avatar, activity: Activity, t: number, glow: number, hat: HatStyle, crown: GemCrownPart | null = null) {
     const body = this.body;
     const material = this.material;
     if (!body || !material) return;
@@ -1752,7 +1786,9 @@ class GemEngine {
       const { hair, fur } = coats(avatar.props);
       const gem = { weights, rest: avatar.rest, face: faceHeight(weights), unitPx: (avatar.gemPx * FIT) / FRAME };
       // A hat over the crown presses the coat flat under its band.
-      const pulled = hat === "none" ? null : hatBand(avatar.props, hat, headFor(weights, avatar.spec.build, HAT_SIZES[hat].fit));
+      const pulled = crown
+        ? hatBand(avatar.props, crown.visual.fit.coat, headFor(weights, avatar.spec.build, crown.visual.fit.fit))
+        : hat === "none" ? null : hatBand(avatar.props, hat, headFor(weights, avatar.spec.build, HAT_SIZES[hat].fit));
       const band = pulled?.pressed ? { y: pulled.by, r: pulled.bx } : null;
       dressCoat(this.hairCoat, material, hair, hairColor, gem, band);
       dressCoat(this.furCoat, material, fur, furColor, gem, band);

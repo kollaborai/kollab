@@ -5,6 +5,8 @@
  */
 
 import type { AvatarSpec } from "../../api.ts";
+import type { Activity } from "../gems/gem-face.ts";
+import { gemMood } from "../gems/gem-specs.ts";
 
 type Rgb = readonly [number, number, number];
 
@@ -71,4 +73,23 @@ export function isGemAvatar(avatar: AvatarSpec | null | undefined): avatar is { 
 /** The identity a New Session or a launch sends: a plain name, or `roster/name` for a roster the folder does not draw from. */
 export function launchRef(persona: { name: string; roster?: string }, folderRoster: string): string {
   return persona.roster && persona.roster !== folderRoster ? `${persona.roster}/${persona.name}` : persona.name;
+}
+
+const ACTIVITIES = new Set<Activity>([
+  "idle", "thinking", "reading", "typing", "speaking", "searching", "messaging", "tasking",
+  "error", "waiting", "dreaming", "dance", "booting", "offline",
+]);
+
+/** The activity a character plays: offline when the agent is, else the shown activity, else one read from its state. */
+export function mascotActivityFor(
+  state: string | null | undefined,
+  live: boolean | undefined,
+  activity?: Activity | null,
+): Activity {
+  if (live === false) return "offline";
+  if (activity) return activity;
+  const normalized = state?.toLowerCase();
+  if (normalized && ACTIVITIES.has(normalized as Activity)) return normalized as Activity;
+  const mood = gemMood(state, true);
+  return mood === "working" ? "thinking" : mood;
 }

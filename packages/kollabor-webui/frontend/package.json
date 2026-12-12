@@ -33,6 +33,8 @@
     "test:e2e:composer-touch-slot": "node tests/acceptance/composer-touch-slot-1908.browser.mjs",
     "test:e2e:chat-follow": "node tests/acceptance/chat-follow-2035.browser.mjs",
     "test:e2e:failed-turn-label": "node tests/acceptance/failed-turn-label-2043.browser.mjs",
+    "test:e2e:mascot-host": "node tests/acceptance/mascot-host-2630.browser.mjs",
+    "test:e2e:gem-crown": "node tests/acceptance/gem-crown-2632.browser.mjs",
     "test:e2e:failed-turn-error": "node tests/acceptance/failed-turn-error-2040.browser.mjs",
     "test:e2e:chat-stream-failure": "node tests/acceptance/chat-stream-failure.browser.mjs",
     "test:e2e:live-pending-input": "node tests/acceptance/live-pending-input.browser.mjs",
