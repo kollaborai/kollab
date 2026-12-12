@@ -92,6 +92,18 @@ class Sandbox:
         return self.log.read_text(encoding="utf-8")
 
 
+def info_plist(bundle_id: str, comment: str = "") -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0"><dict>'
+        f"<key>CFBundleIdentifier</key><string>{bundle_id}</string>"
+        f"<key>Comment</key><string>{comment}</string>"
+        "</dict></plist>\n"
+    )
+
+
 @pytest.fixture
 def box(tmp_path: Path) -> Sandbox:
     sandbox = Sandbox(tmp_path)
@@ -274,11 +286,7 @@ def test_macos_service_and_app_are_removed(box: Sandbox) -> None:
     plist = box.make("Library/LaunchAgents/ai.kollabor.kollab-proj-1a2b3c4d.plist")
     app = box.system / "Applications/Kollab.app"
     (app / "Contents").mkdir(parents=True)
-    (app / "Contents/Info.plist").write_text(
-        "<plist><dict><key>CFBundleIdentifier</key>"
-        "<string>ai.kollabor.kollab</string></dict></plist>",
-        encoding="utf-8",
-    )
+    (app / "Contents/Info.plist").write_text(info_plist("ai.kollabor.kollab"))
     other = box.home / "Applications/Kollab.app/Contents"
     other.mkdir(parents=True)
     (other / "Info.plist").write_text("<plist>com.example.other</plist>")
@@ -290,6 +298,22 @@ def test_macos_service_and_app_are_removed(box: Sandbox) -> None:
     assert "launchctl bootout gui/" in box.calls()
     assert not app.exists()
     assert other.exists()
+    assert "is not Kollab's" in result.stdout
+
+
+@pytest.mark.skipif(not DARWIN, reason="Kollab.app is macOS")
+@pytest.mark.xfail(strict=True, reason="#2780: the bundle id is grepped, not read")
+def test_a_lookalike_app_naming_the_id_elsewhere_is_left_alone(box: Sandbox) -> None:
+    # Review finding: the id anywhere in Info.plist was enough to delete the app.
+    app = box.system / "Applications/Kollab.app"
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents/Info.plist").write_text(
+        info_plist("com.example.lookalike", comment="not ai.kollabor.kollab")
+    )
+
+    result = run_sh(box, "--yes")
+
+    assert app.exists()
     assert "is not Kollab's" in result.stdout
 
 
