@@ -198,7 +198,7 @@ describe("Settings Providers area (#2330)", () => {
     expect(host.querySelector('[aria-label="Remove Provider"]')?.tagName).toBe("BUTTON");
   });
 
-  it("shows saved provider models with search and disabled visibility controls", async () => {
+  it("shows saved provider models with search and visibility switches", async () => {
     await render();
     await click("Local Models");
     const details = host.querySelector('[aria-label="Local Models Provider Details"]');
@@ -207,10 +207,10 @@ describe("Settings Providers area (#2330)", () => {
     expect(details?.querySelector('[aria-label="Search models"]')).toBeTruthy();
     const modelRows = details?.querySelectorAll('[data-model-row]') ?? [];
     expect(modelRows.length).toBe(3);
-    expect(details?.textContent).toContain("Choosing which models show: Not built yet.");
+    expect(details?.textContent).toContain("Models switched off stay out of the model pickers.");
     expect(details?.querySelectorAll('[role="switch"]')).toHaveLength(3);
-    expect([...details?.querySelectorAll<HTMLElement>('[role="switch"]') ?? []].every((item) => item.getAttribute("aria-checked") === "true" && item.hasAttribute("data-disabled"))).toBe(true);
-    expect([...details?.querySelectorAll<HTMLButtonElement>("button") ?? []].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => item.disabled)).toBe(true);
+    expect([...details?.querySelectorAll<HTMLElement>('[role="switch"]') ?? []].every((item) => item.getAttribute("aria-checked") === "true")).toBe(true);
+    expect([...details?.querySelectorAll<HTMLButtonElement>("button") ?? []].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => !item.disabled)).toBe(true);
     expect(button("Refresh Catalog")).toBeTruthy();
     expect(details?.querySelector('[data-model-catalog]')?.className).toContain("overflow-y-auto");
     expect(details?.querySelector('[data-model-catalog]')?.className).toContain("max-sm:overflow-visible");

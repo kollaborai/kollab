@@ -56,6 +56,11 @@ variable is missing on the engine computer, connection checks and the terminal w
 The approved canvas (v6), one image per board state, in `docs/specs/1667-providers-and-profiles/`.
 Each lane builds to these; "Not built yet" labels mark the non-goals above.
 
+Choosing which catalog models show is built (#2343). Each model in Add Provider's Connect step
+and in a Provider's details has an on and off switch; All On and All Off act on the models the
+search shows. The Provider saves the switched-off names as `hidden_models`, every model picker
+(web and terminal) leaves them out, and the Provider's own default model always shows.
+
 | Image | What it shows |
 |---|---|
 | [providers-page-harness-dark](1667-providers-and-profiles/1667-providers-page-harness-dark.png) | Settings > Providers, a harness selected, Profiles table with job cells |
