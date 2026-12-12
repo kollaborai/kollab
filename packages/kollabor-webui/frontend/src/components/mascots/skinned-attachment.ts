@@ -42,7 +42,8 @@ function skinJointNames(document: SkinDocument, skin: JsonSkin): string[] {
   const joints = skin.joints;
   if (!Array.isArray(joints) || !joints.length || joints.length > 64) throw new Error("Skin has no supported joint list");
   const names = joints.map((index) => document.nodes?.[index]?.name);
-  if (names.some((name) => typeof name !== "string" || !name.trim()) || new Set(names).size !== names.length) {
+  // Any non-empty name, as the engine's catalog accepts.
+  if (names.some((name) => typeof name !== "string" || !name) || new Set(names).size !== names.length) {
     throw new Error("Skin joints must have unique names");
   }
   return names as string[];
@@ -133,7 +134,7 @@ export function disposeSkinnedSkeletons(root: Object3D): void {
 /** Validate a wearable skin against the selected character skin, then bind it to that instance's live bones. */
 export function bindSkinnedAttachment(character: GLTF, clothing: GLTF, skinName: string): void {
   if (clothing.animations.length) throw new Error("Skinned wearable GLB cannot declare animation");
-  if (!skinName.trim()) throw new Error("Selected character skin must have a name");
+  if (!skinName) throw new Error("Selected character skin must have a name");
   const characterDocument = character.parser.json as SkinDocument;
   const clothingDocument = clothing.parser.json as SkinDocument;
   const matchingSkins = (characterDocument.skins ?? []).flatMap((skin, index) => skin.name === skinName ? [index] : []);
