@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight2Filled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi, JobName, Jobs, Loadout, LoadoutUpdate, LoadoutWrite, ModelChoice, Profile } from "@/api";
+import { ProviderMark } from "@/components/icons/ProviderMark";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -12,6 +13,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AddProviderDialog, DEFAULTS } from "./AddProviderDialog";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
+import { AdapterInstall } from "@/components/panels/AdapterInstall";
 
 type JobState = "Use" | "Fallback" | "off";
 type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
@@ -66,7 +68,13 @@ const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
 /** A list missing from an engine answer reads as empty; rendering it undefined blanks the whole app. */
 const listOf = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 
-export function Providers({ api, onAddProvider, onProfilesChanged }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void }) {
+/** The adapter a harness runs. The engine masks saved command arguments, so the mask is never shown (#2698). */
+function harnessCommand(profile: Profile): string {
+  const first = profile.acp_command?.[0] ?? "";
+  return profile.acp_adapter || (first === bullets ? "" : first);
+}
+
+export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [choices, setChoices] = useState<ModelChoice[]>([]);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
@@ -87,12 +95,22 @@ export function Providers({ api, onAddProvider, onProfilesChanged }: { api: Engi
   const [editingName, setEditingName] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [installable, setInstallable] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<Profile | null>(null);
   const [providerInitialStep, setProviderInitialStep] = useState<"provider" | "name" | "connect">("provider");
   const feedbackRef = useRef<HTMLParagraphElement | null>(null);
+  // `/add-provider` opens Settings here with the dialog already open; each request opens it once.
+  const handledAddRequest = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (addProviderRequest === undefined || handledAddRequest.current === addProviderRequest) return;
+    handledAddRequest.current = addProviderRequest;
+    setEditingProvider(null);
+    setProviderInitialStep("provider");
+    setProviderDialogOpen(true);
+  }, [addProviderRequest]);
   const openAddProvider = () => { setEditingProvider(null); setProviderInitialStep("provider"); setProviderDialogOpen(true); onAddProvider?.(); };
 
   useEffect(() => {
@@ -241,12 +259,16 @@ export function Providers({ api, onAddProvider, onProfilesChanged }: { api: Engi
     setNotice("");
     setError("");
     try {
+      setInstallable("");
       const result = await api.testProfile(selected.name);
       if (result.success) {
         setNotice(result.message || "Connection checked.");
         setChoices(listOf((await api.listModelChoices("", true))?.choices));
       }
-      else setError(result.error || result.message || "Connection check failed.");
+      else {
+        setError(result.message || result.error || "Connection check failed.");
+        setInstallable(result.installable ?? "");
+      }
     } catch (reason) {
       setError(messageOf(reason));
     }
@@ -255,13 +277,14 @@ export function Providers({ api, onAddProvider, onProfilesChanged }: { api: Engi
   const providerRows = (items: Profile[]) => items.map((profile) => {
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
-    const subtitle = isHarness(profile) ? profile.acp_command?.[0] ?? profile.acp_adapter ?? "ACP" : kind;
+    const markKey = isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
+    const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
     return (
-      <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setMobileDetailOpen(true); }}
+      <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
-        <span className="flex w-full min-w-0 items-center gap-2"><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
+        <span className="flex w-full min-w-0 items-center gap-2"><ProviderMark id={markKey} /><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
         <span className={`text-muted-foreground truncate text-xs ${isHarness(profile) ? "font-mono" : ""}`}>{subtitle}{count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}</span>
       </button>
     );
@@ -290,6 +313,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged }: { api: Engi
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <p ref={feedbackRef} role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
       {notice ? <p ref={feedbackRef} role="status" className="text-sm">{notice}</p> : null}
+      {installable ? <AdapterInstall api={api} adapter={installable} onInstalled={checkConnection} /> : null}
       <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <div className={`min-w-0 flex-col gap-3 ${mobileDetailOpen ? "hidden md:flex" : "flex"}`}>
           <div className="flex items-center justify-between gap-2">
@@ -319,7 +343,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged }: { api: Engi
             {isHarness(selected) ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] || selected.acp_adapter || selected.provider}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{harnessCommand(selected) || selected.provider}</p></div>
                 <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] === bullets ? bullets : selected.acp_command?.slice(1).join(" ") || "—"}</p></div>
                 </div>
                 <p className="text-xs text-muted-foreground">Command and arguments stay private. Edit to replace the complete command.</p>

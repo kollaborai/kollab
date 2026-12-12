@@ -35,6 +35,8 @@ from acp.schema import (
 from kollabor.version import __version__
 
 from .acp_state import ACPBinding
+from .adapter_cli import installed_cli_env
+from .node_runtime import find_node
 
 _ACP_OWNER_TOKEN_ENV = "KOLLAB_ACP_OWNER_TOKEN"
 
@@ -314,7 +316,7 @@ class ACPProfile:
             with Path(executable).open("rb") as executable_file:
                 first_line = executable_file.readline(4096).decode(errors="ignore")
             if first_line.startswith("#!") and "env node" in first_line:
-                node_path = self._login_shell_node()
+                node_path = self._login_shell_node() or find_node()
                 node_file = Path(node_path)
                 if not node_path or not node_file.is_file() or not os.access(node_file, os.X_OK):
                     raise ACPError(
@@ -346,6 +348,8 @@ class ACPProfile:
         safe_env["PATH"] = os.pathsep.join(path_prefix + ([original_path] if original_path else []))
         if node_path:
             safe_env.setdefault("ACP_NODE", node_path)
+        for key, value in installed_cli_env(executable).items():
+            safe_env.setdefault(key, value)
         return (executable, *self.command[1:]), safe_env, cwd
 
     def _login_shell_node(self) -> str:

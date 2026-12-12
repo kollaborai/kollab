@@ -4,7 +4,7 @@ import type { EngineApi, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { marks } from "@/components/shell/CliBadge";
-import { choiceLabel, matchesChoice, sameChoice } from "@/components/shell/model-choice";
+import { choiceLabel, matchesChoice, sameChoice, withoutBuiltinDuplicates } from "@/components/shell/model-choice";
 import { loadModelChoices, rowsForProfiles, useModelChoices } from "@/components/shell/model-choices";
 import { cliHarness } from "@/utils/cli-harness";
 import { cn } from "@/lib/utils";
@@ -28,10 +28,13 @@ function ChoiceLabel({ parts }: { parts: string[] }) {
   );
 }
 
+const brandOf = (profile: string, provider: string) =>
+  provider === "acp" ? cliHarness({ provider, profile, harness: undefined })?.brand ?? null : null;
+
 /** A profile's mark: the harness logo for Codex, Claude Code and Antigravity, else its first letter. */
 function ProfileMark({ profile, provider, className }: { profile: string; provider: string; className?: string }) {
-  const brand = cliHarness({ provider: provider || "acp", profile, harness: undefined })?.brand;
-  if (brand && provider === "acp") return <img src={marks[brand]} alt="" className={cn("shrink-0", className)} />;
+  const brand = brandOf(profile, provider);
+  if (brand) return <img src={marks[brand]} alt="" className={cn("shrink-0", className)} />;
   return (
     <span aria-hidden="true" className={cn("bg-foreground/10 grid shrink-0 place-items-center rounded font-semibold uppercase", className)}>
       {profile.slice(0, 1)}
@@ -113,15 +116,19 @@ export function ModelPicker({
 
   const choices = useMemo<ModelChoice[]>(
     () =>
-      loaded
-        ? rowsForProfiles(loaded, profiles)
-        : profiles.map((profile) => ({
-            profile: profile.name,
-            provider: profile.provider || "",
-            model: profile.provider === "acp" ? "" : profile.model || "",
-            effort: "",
-          })),
-    [loaded, profiles],
+      withoutBuiltinDuplicates(
+        loaded
+          ? rowsForProfiles(loaded, profiles)
+          : profiles.map((profile) => ({
+              profile: profile.name,
+              provider: profile.provider || "",
+              model: profile.provider === "acp" ? "" : profile.model || "",
+              effort: "",
+            })),
+        profiles,
+        value,
+      ),
+    [loaded, profiles, value],
   );
   // One rail entry per profile, in list order.
   const railProfiles = useMemo(() => {
@@ -156,6 +163,8 @@ export function ModelPicker({
     const currentIndex = shown.findIndex((choice) => sameChoice(choice, value));
     setActive(currentIndex < 0 ? 0 : currentIndex);
     opening.current = false;
+    // The running row, once the list is drawn.
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "center" });
   }, [loaded, open, shown, value]);
 
   const toggle = (next: boolean) => {
@@ -211,6 +220,9 @@ export function ModelPicker({
   };
   const current = profiles.find((profile) => profile.name === value.profile);
   const label = <ChoiceLabel parts={choiceLabel(value, current)} />;
+  const brand = brandOf(value.profile, current?.provider || "");
+  // The chip wears the brand mark its rows do; the caller's glyph stays for providers without one.
+  const mark = brand ? <img src={marks[brand]} alt="" className="size-3.5 shrink-0" /> : null;
 
   const railButton = (key: string, name: string, mark: ReactNode) => (
     <button
@@ -247,7 +259,7 @@ export function ModelPicker({
             aria-description={choiceLabel(value, current).filter(Boolean).join(" · ")}
             className={cn("w-full min-w-0 justify-start font-normal", className, open && "bg-accent text-accent-foreground")}
           >
-            {icon}
+            {mark ?? icon}
             {label}
           </Button>
         ) : (
@@ -260,6 +272,7 @@ export function ModelPicker({
             aria-label="Model"
             className={cn("w-full min-w-0 shrink justify-between font-normal", className)}
           >
+            {mark}
             {label}
             <ArrowDownFilled className="size-4 shrink-0 opacity-50" />
           </Button>
@@ -341,7 +354,7 @@ export function ModelPicker({
                       id={`${listId}-${index}`}
                       role="option"
                       aria-label={name}
-                      aria-selected={index === active}
+                      aria-selected={isCurrent}
                       aria-current={isCurrent || undefined}
                       data-index={index}
                       onMouseEnter={() => setActive(index)}
