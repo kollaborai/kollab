@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 function hasVisibleLoadoutText(text) {
   for (const term of text.matchAll(/loadouts?/gi)) {
     const index = term.index ?? 0;
-    if (/^Loadouts?$/.test(text)
+    if (/^Loadouts?$/i.test(text)
       || /\s/.test(text[index - 1] ?? "")
       || /\s/.test(text[index + term[0].length] ?? "")) return true;
   }
@@ -21,8 +21,11 @@ function htmlText(source) {
   for (const [part] of source.matchAll(token)) {
     if (!part.startsWith("<")) text += part;
   }
-  return text.replace(/&nbsp;|&#(?:x([\da-f]+)|(\d+));/gi, (entity, hex, decimal) => {
-    if (entity.toLowerCase() === "&nbsp;") return " ";
+  return text.replace(/&(?:nbsp|tab|newline);|&#(?:x([\da-f]+)|(\d+));/gi, (entity, hex, decimal) => {
+    const namedEntity = entity.toLowerCase();
+    if (namedEntity === "&nbsp;") return " ";
+    if (namedEntity === "&tab;") return "\t";
+    if (namedEntity === "&newline;") return "\n";
     const codePoint = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
     return Number.isInteger(codePoint) && codePoint <= 0x10ffff
       ? String.fromCodePoint(codePoint)
@@ -63,7 +66,9 @@ export function findBundleHits(directory) {
       const literals = source.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs);
       for (const literal of literals) {
         const text = decodeJavaScriptEscapes(literal[0].slice(1, -1));
-        if (hasVisibleLoadoutText(text)) {
+        const isComparedValue = /^loadouts?$/i.test(text)
+          && /(?:===|!==|==|!=)\s*$/.test(source.slice(0, literal.index));
+        if (hasVisibleLoadoutText(text) && !isComparedValue) {
           const term = /loadouts?/i.exec(text);
           const index = term?.index ?? -1;
           const excerpt = text.length > 200 ? `${text.slice(Math.max(0, index - 80), index + 120)}…` : text;
