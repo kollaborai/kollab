@@ -207,7 +207,7 @@ jobs:
         run: uv sync --all-packages --extra dev
 
       - name: Run Seatbelt sandbox tests under zsh, bash, and sh
-        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
+        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1915_agent_shell_zsh_macos.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
 
   # The network-membership revocation tests run minutes each (one is ~140s on
   # a runner); hashed into shards they made whichever shard drew them the
