@@ -46,6 +46,7 @@ def test_a_starter_is_copied_with_every_id_renamed(tmp_path):
     [
         ("nope", "fine", "no starter named nope"),
         ("puddle", "Bad_Name", "lowercase letters, digits and dashes"),
+        ("puddle", "123", "starts with a letter"),  # clean-room review of 6e563ca78: local.123 cannot install
     ],
 )
 def test_a_bad_starter_or_name_is_refused(tmp_path, starter, name, message):
