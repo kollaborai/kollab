@@ -161,6 +161,11 @@ export function rebaseGemAppearanceDraft(
   return appearance;
 }
 
+/** The editor's draft after a save conflict: the conflict's draft plus any pick made while the save was in flight. */
+export function draftAfterConflict(sent: GemAppearance, now: GemAppearance, conflict: GemAppearance): GemAppearance {
+  return rebaseGemAppearanceDraft(sent, now, conflict);
+}
+
 /** Save once, rebasing disjoint edits; overlapping edits require an explicit second Save. */
 export async function saveGemAppearanceDraft(
   api: Pick<EngineApi, "saveGemAppearance" | "getGemAppearance">,

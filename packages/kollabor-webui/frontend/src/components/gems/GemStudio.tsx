@@ -47,7 +47,7 @@ import {
   type EyeStyle,
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
-import { resolveGemLook, withLook } from "./gem-look";
+import { draftAfterConflict, resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
 type Rgb = [number, number, number];
@@ -226,7 +226,7 @@ function StudioBody({
       });
       if (result.conflict) {
         setBase(result.base);
-        setDraft(result.draft);
+        setDraft((now) => draftAfterConflict(draft, now, result.draft));
         setError({ message: "This look changed in another window. Your picks are kept; Save again to use them." });
       } else {
         onDone();
