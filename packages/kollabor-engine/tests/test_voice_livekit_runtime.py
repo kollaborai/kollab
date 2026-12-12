@@ -321,6 +321,7 @@ async def test_full_voice_turn(rig):
             and "127.0.0.1" in ticket["livekit_url"]
         )
         cfg = json.loads((rig.log.parent / "worker.log.cfg").read_text())
+        assert cfg["livekit_url"] == ticket["livekit_url"]
         assert cfg["room"] == ticket["room_name"] and cfg["engine_token"] == "tok"
 
         stream = await rig.control.subscribe(view["voice_session_id"], None)
