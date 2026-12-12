@@ -1044,3 +1044,55 @@ def test_library_under_a_linked_parent_folder_loads(tmp_path):
     snapshot = mascot_catalog.build_catalog(linked / "mascots")
     assert snapshot.errors == ()
     assert [item["id"] for item in snapshot.items if item.get("source") == "local"] == [_hat()["id"]]
+
+
+# Clean-room review round 16, on f18d820ad: the cache keyed roots by their resolved path and kept two of them.
+def _local_ids(snapshot) -> list[str]:
+    return [item["id"] for item in snapshot.items if item.get("source") == "local"]
+
+
+def test_a_linked_root_never_shares_the_snapshot_of_its_target(tmp_path, monkeypatch):
+    real = tmp_path / "dev" / "mascots"
+    _install(real, "local.hamburger-hat.json", _hat())
+    linked = tmp_path / "mascots"
+    try:
+        linked.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
+    monkeypatch.setattr(mascot_catalog, "_CATALOGS", type(mascot_catalog._CATALOGS)())
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: real)
+    assert _local_ids(mascot_catalog.get_catalog()) == ["local.hamburger-hat"]
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: linked)
+    snapshot = mascot_catalog.get_catalog()
+    assert _local_ids(snapshot) == []
+    assert {"file": "mascots", "code": "unsafe_path", "field": "root"} in snapshot.errors
+
+
+def test_returning_to_a_root_rebuilds_its_snapshot(tmp_path, monkeypatch):
+    first = tmp_path / "first" / "mascots"
+    second = tmp_path / "second" / "mascots"
+    _install(first, "local.hamburger-hat.json", _hat())
+    second.mkdir(parents=True)
+    monkeypatch.setattr(mascot_catalog, "_CATALOGS", type(mascot_catalog._CATALOGS)())
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: first)
+    assert _local_ids(mascot_catalog.get_catalog()) == ["local.hamburger-hat"]
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: second)
+    mascot_catalog.get_catalog()
+    (first / "parts" / "local.hamburger-hat.json").unlink()
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: first)
+    assert _local_ids(mascot_catalog.get_catalog()) == []
+
+
+def test_a_linked_bundled_library_is_not_read(tmp_path, monkeypatch, mascot_root):
+    from kollabor_config import config_utils
+
+    real = tmp_path / "elsewhere"
+    _install(real, "local.hamburger-hat.json", _hat())
+    linked = tmp_path / "bundled-link"
+    try:
+        linked.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
+    monkeypatch.setattr(config_utils, "_get_bundled_dir", lambda name: linked)
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+    assert "local.hamburger-hat" not in [item["id"] for item in snapshot.items]
