@@ -142,12 +142,54 @@ def _prepend_dev_workspace_paths(repo_root: Path = package_dir) -> None:
 _prepend_dev_workspace_paths()
 
 
+def _should_use_dev_runtime() -> bool:
+    """Whether this artifact or launch selects the isolated dev channel."""
+    version = ""
+    if (package_dir / "pyproject.toml").is_file() and (package_dir / "packages").is_dir():
+        version = "source"
+    else:
+        try:
+            from kollabor.version import get_kollabor_version
+
+            version = get_kollabor_version()
+        except Exception:
+            version = ""
+    return version == "source" or ".dev" in version or os.environ.get(
+        "KOLLAB_RUNTIME_CHANNEL", ""
+    ).strip().lower() == "dev"
+
+
+def _prepare_runtime_namespace() -> None:
+    """Select isolated state automatically for source and nightly runtimes."""
+    if _should_use_dev_runtime():
+        os.environ["KOLLAB_RUNTIME_CHANNEL"] = "dev"
+        from kollabor_config.config_utils import prepare_runtime_environment
+
+        prepare_runtime_environment()
+    else:
+        os.environ["KOLLAB_RUNTIME_CHANNEL"] = "stable"
+
+
 def cli_main():
     """Run the interactive app, its headless account-free relay, or `kollab service`."""
+    # The invocation owns its runtime environment. In-process callers retain
+    # their channel, home and credentials on return, SystemExit or failed boot.
+    environment = os.environ.copy()
+    try:
+        return _cli_main()
+    finally:
+        os.environ.clear()
+        os.environ.update(environment)
+
+
+def _cli_main():
     # The model-free relay is an exempt command in halt_runtime.boot_decision.
     # Dispatch it before importing the full app's kill-switch runtime: the
-    # standalone relay artifact intentionally contains no workspace packages.
+    # standalone relay artifact intentionally contains no configuration services.
     if sys.argv[1:2] == ["relay"]:
+        # The relay has no provider sessions to prepare. Select its channel
+        # without importing configuration services or mutating the home.
+        os.environ["KOLLAB_RUNTIME_CHANNEL"] = "dev" if _should_use_dev_runtime() else "stable"
         if sys.argv[2:3] == ["run"]:
             from plugins.hub.relay_runtime import main
 
@@ -164,6 +206,9 @@ def cli_main():
             from plugins.hub.relay_selfhost import main
 
         return main(sys.argv[3:])
+    # Only app commands need Kollab's runtime state; the relay is a standalone
+    # artifact, and importing this module must not change its host process.
+    _prepare_runtime_namespace()
     # Kill switch (spec section 1, "Waiters"): keep argv and the full
     # environment before anything pops KOLLAB_SERVICE or the detached flag,
     # then hold, refuse or wait when this folder is halted.
