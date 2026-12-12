@@ -294,6 +294,7 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -351,6 +352,7 @@ export type ProfileWrite = {
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  api_key_env?: string;
   /** ACP executable and arguments. */
   command?: string[];
   /** ACP environment values; the engine returns names only. */
@@ -386,7 +388,7 @@ export type Loadout = {
   description?: string;
 };
 export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
-export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name"> & { new_name: string }>;
 export type JobName = "default" | "voice" | "utility";
 export type JobAssignment = { use: string; fallback: string };
 export type Jobs = Record<JobName, JobAssignment>;
