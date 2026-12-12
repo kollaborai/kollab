@@ -683,6 +683,9 @@ class ConfigLoader:
                 "name": "Kollab",
                 "version": _package_version,
                 "description": "AI Edition",
+                # What quitting the desktop app does with running agents (#2674):
+                # "ask", "keep" or "stop".
+                "quit_agents": "ask",
             },
             "adversarial_review": {
                 "enabled": False,
