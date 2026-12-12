@@ -117,12 +117,20 @@ function acquireRenderer(): SharedRenderer | null {
       renderer.outputColorSpace = SRGBColorSpace;
       const owner = { renderer, canvas, users: 0, reserved: 0, instances: new Set<Instance>() };
       canvas.addEventListener("webglcontextlost", (event) => {
+        if (shared !== owner) return;
         event.preventDefault();
         canvas.dataset.contextLost = "true";
+        window.dispatchEvent(new Event("mascot-webgl-context-lost"));
       });
       canvas.addEventListener("webglcontextrestored", () => {
+        if (shared !== owner) return;
         delete canvas.dataset.contextLost;
         window.dispatchEvent(new Event("mascot-webgl-context-restored"));
+        if (shared === owner && owner.users === 0) {
+          shared = null;
+          owner.renderer.dispose();
+          owner.renderer.forceContextLoss();
+        }
       });
       shared = owner;
     } catch {
@@ -136,10 +144,10 @@ function acquireRenderer(): SharedRenderer | null {
 function releaseRenderer(owner: SharedRenderer): void {
   if (shared !== owner) return;
   owner.users -= 1;
-  if (owner.users > 0) return;
+  if (owner.users > 0 || owner.canvas.dataset.contextLost === "true") return;
+  shared = null;
   owner.renderer.dispose();
   owner.renderer.forceContextLoss();
-  shared = null;
 }
 
 function disposeObject(root: Object3D): void {
@@ -196,23 +204,35 @@ export async function mountThreeMascot(
   if (character.visual.format !== "gltf") return null;
   const releaseSlot = await liveSlots.acquire(options.priority ?? 0, options.signal);
   if (!releaseSlot) return null;
-  let gltf: GLTF;
-  try {
-    const bytes = await loadAsset(character, "model");
+  let cleanupResources: (() => void) | undefined;
+  const abort = () => { releaseSlot(); cleanupResources?.(); };
+  options.signal?.addEventListener("abort", abort, { once: true });
+  const checkAbort = () => {
     if (options.signal?.aborted) throw new DOMException("Mascot mount was cancelled", "AbortError");
+  };
+  let gltf: GLTF | undefined;
+  try {
+    checkAbort();
+    const bytes = await loadAsset(character, "model");
+    checkAbort();
     if (!(bytes instanceof ArrayBuffer)) throw new TypeError("model loader must return bytes");
     inspectGLB(bytes);
     gltf = await parseGLB(bytes);
+    checkAbort();
     if (gltf.animations.length > 16 || gltf.animations.some((clip) => clip.duration > 20)) throw new Error("GLB animation exceeds renderer limits");
   } catch {
+    if (gltf) disposeObject(gltf.scene);
+    options.signal?.removeEventListener("abort", abort);
     releaseSlot();
     return null;
   }
+  const model = gltf;
   const owner = backend ? null : acquireRenderer();
-  if (!backend && !owner) { disposeObject(gltf.scene); releaseSlot(); return null; }
+  if (!backend && !owner) { disposeObject(gltf.scene); options.signal?.removeEventListener("abort", abort); releaseSlot(); return null; }
   if (owner && owner.instances.size + owner.reserved >= 4) {
     disposeObject(gltf.scene);
     releaseRenderer(owner);
+    options.signal?.removeEventListener("abort", abort);
     releaseSlot();
     return null;
   }
@@ -222,6 +242,7 @@ export async function mountThreeMascot(
     if (owner) owner.reserved -= 1;
     disposeObject(gltf.scene);
     if (owner) releaseRenderer(owner);
+    options.signal?.removeEventListener("abort", abort);
     releaseSlot();
     return null;
   }
@@ -245,6 +266,16 @@ export async function mountThreeMascot(
   const instance: Instance = { canvas, ctx, scene, camera, gltf, mixer, action: null, activity: null, enteredAt: now, lastAt: now, generation: 0, loadedObjects };
   if (owner) owner.reserved -= 1;
   owner?.instances.add(instance);
+  let disposed = false;
+  cleanupResources = () => {
+    if (disposed) return;
+    disposed = true;
+    instance.mixer.stopAllAction();
+    owner?.instances.delete(instance);
+    instance.loadedObjects.forEach(disposeObject);
+    releaseSlot();
+    if (owner) releaseRenderer(owner);
+  };
 
   // Parts either inherit a named rigid anchor or share the selected character skin's live bones.
   await Promise.all(Object.entries(parts ?? {}).map(async ([slot, part]) => {
@@ -253,18 +284,20 @@ export async function mountThreeMascot(
     let attachment: GLTF | null = null;
     try {
       const bytes = await loadAsset(part, "model");
+      checkAbort();
       if (!(bytes instanceof ArrayBuffer)) return;
       inspectGLB(bytes);
       attachment = await parseGLB(bytes);
+      checkAbort();
       const selectedSlot = character.slots?.[part.slot];
       if (part.visual.format === "mesh3d" && selectedSlot?.format === "mesh3d") {
         if (attachment.animations.length) throw new Error("Rigid wearable GLB cannot declare animation");
-        const anchor = gltf.scene.getObjectByName(selectedSlot.anchor);
+        const anchor = model.scene.getObjectByName(selectedSlot.anchor);
         if (!anchor) throw new Error("Rigid wearable anchor is missing");
         anchor.add(attachment.scene);
       } else if (part.visual.format === "skinnedMesh3d" && selectedSlot?.format === "skinnedMesh3d") {
-        bindSkinnedAttachment(gltf, attachment, selectedSlot.skin);
-        gltf.scene.add(attachment.scene);
+        bindSkinnedAttachment(model, attachment, selectedSlot.skin);
+        model.scene.add(attachment.scene);
       } else {
         disposeObject(attachment.scene);
         attachment = null;
@@ -276,6 +309,11 @@ export async function mountThreeMascot(
       // One unavailable wearable never prevents the resolved base character from drawing.
     }
   }));
+  if (options.signal?.aborted) {
+    cleanupResources();
+    options.signal.removeEventListener("abort", abort);
+    return null;
+  }
 
   const setActivity = (next: MascotActivity, at: number) => {
     if (next === instance.activity) return;
@@ -286,10 +324,11 @@ export async function mountThreeMascot(
     const key = resolveActivity(activities, next);
     const spec = key ? activities[key] : undefined;
     if (!spec) return;
-    const clip = gltf.animations.find((candidate) => candidate.name === spec.clip);
+    const clip = model.animations.find((candidate) => candidate.name === spec.clip);
     if (!clip) return;
     const previous = instance.action;
     const action = mixer.clipAction(clip);
+    if (action === previous) return;
     action.reset();
     action.setLoop(spec.loop ? LoopRepeat : LoopOnce, spec.loop ? Infinity : 1);
     action.clampWhenFinished = !spec.loop;
@@ -301,11 +340,10 @@ export async function mountThreeMascot(
   };
   setActivity(activity, now);
 
-  let disposed = false;
   return {
     draw(at, delta) {
       if (disposed || (owner && owner !== shared)) return;
-      if (owner?.canvas.dataset.contextLost === "true") throw new Error("shared WebGL context is lost");
+      if (owner?.canvas.dataset.contextLost === "true") return;
       instance.lastAt = at;
       mixer.update(Math.min(delta, 0.1));
       const width = Math.max(1, Math.round(canvas.clientWidth || canvas.width || 128));
@@ -340,14 +378,8 @@ export async function mountThreeMascot(
     },
     updateActivity: setActivity,
     dispose() {
-      if (disposed) return;
-      disposed = true;
-      instance.generation += 1;
-      instance.mixer.stopAllAction();
-      owner?.instances.delete(instance);
-      instance.loadedObjects.forEach(disposeObject);
-      releaseSlot();
-      if (owner) releaseRenderer(owner);
+      options.signal?.removeEventListener("abort", abort);
+      cleanupResources?.();
     },
   };
 }

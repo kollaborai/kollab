@@ -143,9 +143,9 @@ PUT returns 409 `appearance_conflict`, a new reference that does not resolve ret
 saved reference whose files are gone round-trips unchanged. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
-Three.js renders glTF characters on the gem renderer's WebGL context (one avatar context per page). Activities
+Three.js renders every glTF character on one shared WebGL context, separate from the gem renderer's, so a page holds at most two avatar contexts. Activities
 map through `activity.ts`: exact activity, then `working` for typing, reading, searching, messaging and tasking,
-then `idle`. Loops play until the state changes; one-shots hold their last pose; 150 ms cross-fades in 3D. Live
+then `idle`. An `offline` agent whose character has no offline animation shows its still. Loops play until the state changes; one-shots hold their last pose; 150 ms cross-fades in 3D. Live
 custom animation in Welcome, the composer, the active session and the Appearance preview, at most four live
 instances at 30 fps each; rows, chips and tiles use stills.
 

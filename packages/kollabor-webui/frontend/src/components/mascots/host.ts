@@ -107,6 +107,7 @@ export function mountMascotHost(
   let dead = false;
   let generation = 0;
   let liveAbort: AbortController | null = null;
+  let contextLost = false;
   let activitySince = performance.now();
   const anchors: Record<string, AnchorPose> = {};
   const anchorActivity = { value: null as string | null };
@@ -134,8 +135,8 @@ export function mountMascotHost(
     }
     const visual = input.appearance.character.visual;
     const moving = input.presentation.live && !input.presentation.reducedMotion;
-    // An offline agent without an offline clip stops moving; its still is the idle frame (the row greys it).
-    if (visible && visual.format === "gltf" && !(moving && input.activity === "offline" && !visual.activities.offline)) {
+    // An offline agent without an offline clip shows its poster.
+    if (visible && !contextLost && visual.format === "gltf" && !(input.activity === "offline" && !visual.activities.offline)) {
       // Stills wait behind every moving instance for a slot, draw one frame and give it back.
       // three.js loads only once a model draws, so pages without a character never download it.
       const { mountThreeMascot } = await import("./three-host");
@@ -146,6 +147,12 @@ export function mountMascotHost(
       });
       if (dead || revision !== generation) {
         mounted?.dispose();
+        return;
+      }
+      mounted?.updateActivity(input.activity, activitySince);
+      if (input.activity === "offline" && !visual.activities.offline) {
+        mounted?.dispose();
+        drawPoster(ctx, canvas, poster);
         return;
       }
       if (mounted && moving) {
@@ -180,13 +187,17 @@ export function mountMascotHost(
     priority: input.presentation.priority ?? 0,
     lastFrameAt: 0,
     draw(now: number, delta: number) {
-      if (!visible || !input.presentation.live || input.presentation.reducedMotion) return;
+      if (!visible || !input.presentation.live || input.presentation.reducedMotion
+        || (contextLost && input.appearance.character.visual.format === "gltf")) return;
       try {
         if (renderer) renderer.draw(now, delta);
         else if (input.appearance.character.visual.format === "frames2d") {
           const drewFrame = drawFrames(input, ctx, canvas, activitySince, anchors, anchorActivity);
           if (drewFrame) onAvailabilityChange?.(true);
-          else if (!poster) onAvailabilityChange?.(false);
+          else {
+            drawPoster(ctx, canvas, poster);
+            if (!poster) onAvailabilityChange?.(false);
+          }
         }
       } catch {
         renderer?.dispose();
@@ -199,16 +210,20 @@ export function mountMascotHost(
   };
   const unregister = lease.scheduler.register(view);
   const onContextRestored = () => {
-    if (dead || !visible || !input.presentation.live || input.presentation.reducedMotion) return;
-    view.live = true;
+    contextLost = false;
+    if (dead || input.appearance.character.visual.format !== "gltf") return;
+    renderer?.dispose();
+    renderer = null;
+    stillDrawn = false;
+    view.live = input.presentation.live && !input.presentation.reducedMotion;
+    if (!visible) return;
     void load(++generation);
     lease.scheduler.requestFrame();
   };
   const onContextLost = () => {
-    if (dead) return;
-    generation += 1;
-    renderer?.dispose();
-    renderer = null;
+    if (dead || input.appearance.character.visual.format !== "gltf") return;
+    contextLost = true;
+    if (!renderer) { generation += 1; liveAbort?.abort(); }
     view.live = false;
     drawPoster(ctx, canvas, poster);
   };
@@ -222,6 +237,13 @@ export function mountMascotHost(
     if (visible) {
       lease.scheduler.requestFrame();
       if (!renderer && !stillDrawn) void load(++generation);
+    } else {
+      generation += 1;
+      liveAbort?.abort();
+      renderer?.dispose();
+      renderer = null;
+      stillDrawn = false;
+      drawPoster(ctx, canvas, poster);
     }
   });
   observer?.observe(canvas);
@@ -261,12 +283,15 @@ export function mountMascotHost(
       }
       if (old.activity !== next.activity && next.activity === "offline"
         && next.appearance.character.visual.format === "gltf" && !next.appearance.character.visual.activities.offline) {
+        liveAbort?.abort();
+        generation += 1;
         renderer?.dispose();
         renderer = null;
+        stillDrawn = false;
         drawPoster(ctx, canvas, poster);
       }
       if (old.activity === "offline" && next.activity !== "offline" && !renderer
-        && next.presentation.live && !next.presentation.reducedMotion && visible) void load(++generation);
+        && visible) void load(++generation);
       if (old.appearance.parts !== next.appearance.parts && visible) {
         renderer?.dispose();
         renderer = null;
