@@ -17,11 +17,16 @@ let root: Root;
 
 type Tab = { id: number; generation: number };
 let setTabs: Dispatch<SetStateAction<Tab[]>> | undefined;
+let setActiveId: Dispatch<SetStateAction<number>> | undefined;
 
 function PersistenceProbe({ session }: { session: string }) {
   const view = usePersistentTerminalViewState(`${session}\0device-a\0/repo`);
   setTabs = view.setTabs;
-  return createElement("output", { "data-tabs": view.tabs.map((tab) => tab.id).join(",") });
+  setActiveId = view.setActiveId;
+  return createElement("output", {
+    "data-tabs": view.tabs.map((tab) => tab.id).join(","),
+    "data-active-tab": view.activeId,
+  });
 }
 
 beforeEach(() => {
@@ -35,6 +40,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setTabs = undefined;
+  setActiveId = undefined;
 });
 
 describe("terminal persistence (#2255)", () => {
@@ -49,18 +55,23 @@ describe("terminal persistence (#2255)", () => {
     expect(new Set(identities).size).toBe(4);
   });
 
-  it("restores A after A to B to A while keeping B isolated", () => {
+  it("restores A's tabs and active selection after A to B to A while keeping B isolated", () => {
     act(() => root.render(createElement(PersistenceProbe, { session: "agent-a" })));
-    act(() => setTabs?.([{ id: 7, generation: 0 }]));
-    expect(host.querySelector("output")?.dataset.tabs).toBe("7");
+    act(() => setTabs?.([{ id: 7, generation: 0 }, { id: 8, generation: 0 }]));
+    act(() => setActiveId?.(8));
+    expect(host.querySelector("output")?.dataset.tabs).toBe("7,8");
+    expect(host.querySelector("output")?.dataset.activeTab).toBe("8");
 
     act(() => root.render(createElement(PersistenceProbe, { key: "agent-b", session: "agent-b" })));
     expect(host.querySelector("output")?.dataset.tabs).toBe("1");
     act(() => setTabs?.([{ id: 9, generation: 0 }]));
+    act(() => setActiveId?.(9));
     expect(host.querySelector("output")?.dataset.tabs).toBe("9");
+    expect(host.querySelector("output")?.dataset.activeTab).toBe("9");
 
     act(() => root.render(createElement(PersistenceProbe, { key: "agent-a", session: "agent-a" })));
-    expect(host.querySelector("output")?.dataset.tabs).toBe("7");
+    expect(host.querySelector("output")?.dataset.tabs).toBe("7,8");
+    expect(host.querySelector("output")?.dataset.activeTab).toBe("8");
   });
 
   it("replays saved output when the viewer subscribes before connection setup", () => {
