@@ -187,3 +187,38 @@ def test_relay_watchdog_prints_every_thread_stack_then_interrupts(tmp_path: Path
     text = stacks.read_text()
     assert "still running after" in text
     assert "test_relay_watchdog_prints_every_thread_stack_then_interrupts" in text
+
+
+def test_engine_smoke_state_follows_the_launched_channel(monkeypatch, tmp_path: Path) -> None:
+    import kollabor_cli_main
+    from scripts import engine_smoke
+
+    monkeypatch.setattr(kollabor_cli_main, "_should_use_dev_runtime", lambda: True)
+    assert engine_smoke._state_dir(tmp_path) == tmp_path / ".kollab-dev" / ".kollab"
+    assert engine_smoke._engine_env(str(tmp_path))["KOLLAB_RUNTIME_CHANNEL"] == "dev"
+
+    monkeypatch.setattr(kollabor_cli_main, "_should_use_dev_runtime", lambda: False)
+    assert engine_smoke._state_dir(tmp_path) == tmp_path / ".kollab"
+    assert engine_smoke._engine_env(str(tmp_path))["KOLLAB_RUNTIME_CHANNEL"] == "stable"
+
+
+def test_engine_smoke_counts_dev_channel_daemons_as_its_own(monkeypatch, tmp_path: Path) -> None:
+    from scripts import engine_smoke
+
+    home = str(tmp_path)
+    dev_home = str(tmp_path / ".kollab-dev")
+
+    class Proc:
+        def __init__(self, pid: int, env: dict[str, str]) -> None:
+            self.pid = pid
+            self._env = env
+
+        def environ(self) -> dict[str, str]:
+            return self._env
+
+    processes = [
+        Proc(11, {"HOME": dev_home, "USERPROFILE": dev_home, "KOLLAB_RUNTIME_ORIGINAL_HOME": home}),
+        Proc(12, {"HOME": "elsewhere", "USERPROFILE": "elsewhere"}),
+    ]
+    monkeypatch.setattr(engine_smoke.psutil, "process_iter", lambda: processes)
+    assert engine_smoke._homed_pids(home, set()) == [11]
