@@ -688,6 +688,10 @@ export type SlashCommand = {
   mode?: string;
   /** Daemon panel this command opens (`config`, `llm`, ...), when it has one. */
   panel?: string;
+  /** Where the command works. Older engines send nothing; read that as `both`. */
+  surfaces?: "terminal" | "web" | "both";
+  /** The screen a `web` command opens, as the palette shows it (`Settings › Providers`). */
+  screen?: string;
   enabled?: boolean;
   parameters?: SlashParameter[];
   subcommands?: SlashSubcommand[];

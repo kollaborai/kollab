@@ -67,7 +67,7 @@ const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
 /** A list missing from an engine answer reads as empty; rendering it undefined blanks the whole app. */
 const listOf = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 
-export function Providers({ api, onAddProvider, onProfilesChanged }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void }) {
+export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [choices, setChoices] = useState<ModelChoice[]>([]);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
@@ -95,6 +95,15 @@ export function Providers({ api, onAddProvider, onProfilesChanged }: { api: Engi
   const [editingProvider, setEditingProvider] = useState<Profile | null>(null);
   const [providerInitialStep, setProviderInitialStep] = useState<"provider" | "name" | "connect">("provider");
   const feedbackRef = useRef<HTMLParagraphElement | null>(null);
+  // `/add-provider` opens Settings here with the dialog already open; each request opens it once.
+  const handledAddRequest = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (addProviderRequest === undefined || handledAddRequest.current === addProviderRequest) return;
+    handledAddRequest.current = addProviderRequest;
+    setEditingProvider(null);
+    setProviderInitialStep("provider");
+    setProviderDialogOpen(true);
+  }, [addProviderRequest]);
   const openAddProvider = () => { setEditingProvider(null); setProviderInitialStep("provider"); setProviderDialogOpen(true); onAddProvider?.(); };
 
   useEffect(() => {

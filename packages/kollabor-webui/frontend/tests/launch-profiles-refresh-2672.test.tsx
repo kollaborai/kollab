@@ -113,7 +113,7 @@ describe("Launch sheets read fresh Profiles (#2672)", () => {
   });
 
   it("App reloads Profiles when Providers changes and when a launch sheet opens", () => {
-    expect(panelHost).toMatch(/<Providers api=\{api\} onProfilesChanged=\{onProfilesChanged\} \/>/);
+    expect(panelHost).toMatch(/<Providers api=\{api\}[^>]*onProfilesChanged=\{onProfilesChanged\}/);
     expect(app).toMatch(/<PanelHost[\s\S]*?onProfilesChanged=\{\(\) => void loadProfiles\(\)\}/);
     expect(app).toMatch(/<AgentLibrary[\s\S]*?onLaunchOpen=\{\(\) => void loadProfiles\(\)\}/);
     expect(app).toMatch(/const loadProfiles = useCallback\(async \(\) => \{[\s\S]*?api\.listLoadouts\(\)/);
