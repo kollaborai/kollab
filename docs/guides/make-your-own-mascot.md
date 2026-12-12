@@ -22,7 +22,9 @@ gem hats in the Hat tab, both under Installed.
    one JSON file), `puddle` (a 2D character drawn from shapes), `clay-walker` (a 3D character and its hat, built
    with Node.js and Three.js).
 2. Record the starter: `cd ~/kollab-mascots/<name> && git init -q && git add -A && git commit -qm "Start from the starter"`.
-3. Edit the JSON (and for `clay-walker`, `author.mjs`, then `npm install && npm run build`).
+3. Edit the JSON (and for `clay-walker`, `author.mjs`, then `npm install && npm run build`). For `puddle` and
+   `clay-walker`, redraw the still shown in lists to match: edit `draw-poster.py`, then run
+   `python3 draw-poster.py poster.png`.
 4. Install it: `kollab --mascot install ~/kollab-mascots/<name>`. If something is wrong it names the file and the
    field (`schema` means the file's shape is wrong: compare it with the starter); fix it and run the command again.
 
