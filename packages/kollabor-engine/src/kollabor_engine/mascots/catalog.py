@@ -1073,17 +1073,21 @@ def validate_poster(data: bytes, filename: str) -> str:
     else:
         if len(data) < 4 or data[:2] != b"\xff\xd8":
             _fail("invalid_poster", "poster")
-        width = height = 0
+        width = height = scan = 0
         cursor = 2
-        while cursor + 4 <= len(data):
-            if data[cursor] != 0xFF:
+        # Walk the segments one by one, so a marker's bytes inside metadata are never taken for a marker.
+        while cursor + 4 <= len(data) and data[cursor] == 0xFF:
+            marker = data[cursor + 1]
+            if marker == 0xFF:  # fill byte before a marker
                 cursor += 1
                 continue
-            marker = data[cursor + 1]
+            if marker == 0xDA:
+                scan = cursor
+                break
             cursor += 2
-            if marker in {0xD8, 0xD9} or 0xD0 <= marker <= 0xD7:
+            if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # standalone markers carry no length
                 continue
-            if cursor + 2 > len(data):
+            if marker in {0xD8, 0xD9}:
                 break
             length = int.from_bytes(data[cursor : cursor + 2], "big")
             if length < 2 or cursor + length > len(data):
@@ -1092,13 +1096,11 @@ def validate_poster(data: bytes, filename: str) -> str:
                 if length < 7:
                     break
                 height, width = struct.unpack_from(">HH", data, cursor + 3)
-                break
             cursor += length
-        # Dimensions alone are not a picture: scan data must follow and the end marker must close it
-        # (GLB buffer views may pad with zeros after it).
+        # Dimensions alone are not a picture: a scan with coded bytes must follow and the end marker must close
+        # it (GLB buffer views may pad with zeros after it).
         image = data.rstrip(b"\x00")
-        scan = data.find(b"\xff\xda", cursor)
-        scan_header = int.from_bytes(data[scan + 2 : scan + 4], "big") if scan != -1 else 0
+        scan_header = int.from_bytes(data[scan + 2 : scan + 4], "big") if scan else 0
         if (
             not width
             or not height
