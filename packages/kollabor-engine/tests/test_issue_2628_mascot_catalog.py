@@ -898,3 +898,14 @@ def test_a_skin_skeleton_must_be_a_node():
         mascot_catalog.validate_glb(_glb(document, binary))
     document["skins"][0]["skeleton"] = 1
     mascot_catalog.validate_glb(_glb(document, binary))
+
+
+# Eighth clean-room round, on 5b63e8b7d: this test failed before its fix.
+
+
+def test_a_scan_marker_inside_metadata_is_not_a_scan():
+    start_of_scan = TINY_JPEG.index(b"\xff\xda")
+    fake_scan = b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00" + b"\x12\x34"
+    metadata = b"\xff\xe1" + (len(fake_scan) + 2).to_bytes(2, "big") + fake_scan
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(TINY_JPEG[:start_of_scan] + metadata + b"\xff\xd9", "poster.jpg")
