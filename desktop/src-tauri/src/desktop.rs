@@ -1566,6 +1566,51 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_appdir_still_drops_appimage_entries() {
+        use std::os::unix::ffi::OsStringExt;
+
+        const CHILD_MARKER: &str = "KOLLAB_APPIMAGE_ENV_TEST_CHILD";
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let mut command = Command::new("/usr/bin/env");
+            command.arg("-0");
+            let output = without_appimage_env(command)
+                .output()
+                .expect("read the child environment");
+            assert!(output.status.success());
+            let path = output
+                .stdout
+                .split(|byte| *byte == 0)
+                .find_map(|entry| entry.strip_prefix(b"PATH="))
+                .expect("child PATH is present");
+            assert_eq!(path, b"/usr/bin:\xff");
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("a_non_utf8_appdir_still_drops_appimage_entries")
+            .arg("--nocapture")
+            .env(CHILD_MARKER, "1")
+            .env(
+                "APPDIR",
+                std::ffi::OsString::from_vec(b"/tmp/.mount_kollab\xff".to_vec()),
+            )
+            .env(
+                "PATH",
+                std::ffi::OsString::from_vec(
+                    b"/tmp/.mount_kollab\xff/usr/bin:/usr/bin:\xff".to_vec(),
+                ),
+            )
+            .output()
+            .expect("run the isolated child test");
+        assert!(
+            output.status.success(),
+            "subprocess failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     // #1123: the runtime died after launch and the window kept a dead page until Kollab was reopened.
     #[test]
     fn a_web_ui_that_never_came_up_is_left_to_the_boot_pages() {
