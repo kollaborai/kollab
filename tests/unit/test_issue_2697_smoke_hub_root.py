@@ -27,19 +27,20 @@ def test_upgrade_presence_timeout_diagnostics_show_channel_records_and_socket_ro
     monkeypatch, tmp_path
 ):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
-    presence = tmp_path / "presence"
-    presence.mkdir()
+    home = tmp_path / "home"
+    presence = home / ".kollab-dev" / ".kollab" / "projects" / "project" / "hub" / "presence"
+    presence.mkdir(parents=True)
     (presence / "agent.json").write_text(
         '{"identity":"ruby","socket_path":"C:/Users/test/.kollab-dev/.kollab/hub-sockets/ruby.sock"}',
         encoding="utf-8",
     )
-    stable_root = tmp_path / ".kollab" / "hub-sockets"
-    dev_root = tmp_path / ".kollab-dev" / ".kollab" / "hub-sockets"
+    stable_root = home / ".kollab" / "hub-sockets"
+    dev_root = home / ".kollab-dev" / ".kollab" / "hub-sockets"
     monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
 
     from windows_project_upgrade_smoke import hub_presence_diagnostics
 
-    diagnostic = hub_presence_diagnostics(presence, [stable_root, dev_root])
+    diagnostic = hub_presence_diagnostics(home)
 
     assert "KOLLAB_RUNTIME_CHANNEL=dev" in diagnostic
     assert "ruby.sock" in diagnostic

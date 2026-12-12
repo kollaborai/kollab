@@ -24,10 +24,17 @@ AGENT_ONLINE = re.compile(r"^\s+(?P<name>\S+).*\bpid=(?P<pid>\d+)", re.MULTILINE
 
 
 def smoke_env(**extra: str) -> dict[str, str]:
-    """This environment minus any binary identity, which would make one kollab act as another."""
+    """Build the smoke environment with the checkout's normal runtime channel."""
     build_env = {"KOLLAB_BUILD_BRANCH", "KOLLAB_BUILD_SHA"}
     env = {key: value for key, value in os.environ.items() if key not in {"SCIE", "SCIE_ARGV0", "PEX"} | build_env}
     env["KOLLAB_NO_KEYRING"] = "1"
+    # Match the artifact the smoke launches. In particular, a source checkout
+    # selects the dev config and Hub socket roots when kollab itself starts.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import kollabor_cli_main
+
+    env["KOLLAB_RUNTIME_CHANNEL"] = "dev" if kollabor_cli_main._should_use_dev_runtime() else "stable"
     return {**env, **extra}
 
 

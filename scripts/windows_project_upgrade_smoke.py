@@ -12,6 +12,39 @@ from pathlib import Path, PureWindowsPath
 from windows_halt_smoke import kill_home_processes, smoke_env, start_agent, status_online, wait_until
 
 
+def hub_presence_diagnostics(home: Path) -> str:
+    """Show both runtime channels' presence records and socket folders on timeout."""
+    config_roots = (home / ".kollab", home / ".kollab-dev" / ".kollab")
+    presence_dirs = []
+    socket_roots = []
+    for config_root in config_roots:
+        presence_dirs.extend(
+            [config_root / "hub" / "presence", *config_root.glob("projects/*/hub/presence")]
+        )
+        socket_roots.append(config_root / "hub-sockets")
+
+    rows = []
+    for directory in sorted(set(presence_dirs), key=str):
+        for record in sorted(directory.glob("*.json")) if directory.is_dir() else ():
+            try:
+                data = json.loads(record.read_text(encoding="utf-8"))
+                rows.append(f"  {record}: socket_path={data.get('socket_path')!r}")
+            except (OSError, ValueError) as exc:
+                rows.append(f"  {record}: unreadable ({exc})")
+    if not rows:
+        rows.append("  (no presence records found)")
+
+    folders = []
+    for root in socket_roots:
+        contents = sorted(path.name for path in root.iterdir()) if root.is_dir() else []
+        folders.append(f"  {root}: {contents or '(missing or empty)'}")
+    return (
+        f"KOLLAB_RUNTIME_CHANNEL={os.environ.get('KOLLAB_RUNTIME_CHANNEL', '(unset)')}\n"
+        f"presence records:\n{chr(10).join(rows)}\n"
+        f"hub-sockets folders checked:\n{chr(10).join(folders)}"
+    )
+
+
 class ConversationConfig:
     def __init__(self, directory):
         self._conversations_dir = directory
@@ -106,6 +139,7 @@ def seed_and_read(kollab, home, project, env):
         lambda: LocalAgentDirectory().agents(project),
         120,
         "the upgraded workspace's live Hub presence",
+        why=lambda: hub_presence_diagnostics(home),
     )
     vault = AgentVault("upgrade")
     assert vault.get_recent_stream()[0]["content"] == "saved vault"
