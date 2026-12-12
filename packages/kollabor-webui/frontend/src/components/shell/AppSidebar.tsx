@@ -804,6 +804,7 @@ export function AppSidebar({
                                 color={poolByName.get(agent.name)?.color}
                                 state={up ? agent.state || "idle" : "offline"}
                                 live={up}
+                                animationPriority={up && Boolean(id) && id === activeId ? "active" : "still"}
                                 activity={id && id === activeId ? activeActivity : up ? presenceActivity(agent.current_tool) : null}
                                 season="auto"
                                 follow

@@ -40,7 +40,9 @@ Priority score = 5 x 3 x 2 / (5 + 1) = 5.
    offers (Hat for `headwear`). The gem-only tabs (Shape, Eyes, Hair, Aura, Color) and Random Look hide; the
    preview keeps its height so the editor does not move.
 5. Hat tab for a character: None, then the installed hats that fit its slot. Each installed hat that does not fit
-   is named on its own line: "Hamburger Hat fits the Roster look only."
+   is named on its own line: "Hamburger Hat fits the Roster look only." A saved hat that is no longer installed,
+   or no longer fits, is not shown as None: "<name> isn't installed on this computer, so <character> shows no hat.
+   Pick another one or None." Saving keeps it, so it returns if it is reinstalled.
 6. Hat tab for the gem: the built-in groups as today, then an Installed group with installed gem hats.
 7. Save stores the pick; every place the agent's avatar shows uses it.
 

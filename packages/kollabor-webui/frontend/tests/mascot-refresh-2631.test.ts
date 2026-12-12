@@ -64,7 +64,8 @@ describe("issue 1674 stale mascot assets", () => {
     const api = mockApi();
     const snapshot = await getMascotCatalog(api);
     let finishRefresh!: (value: unknown) => void;
-    api.getMascotCatalog.mockImplementation(() => new Promise((resolve) => { finishRefresh = resolve; }));
+    const refreshed = new Promise((resolve) => { finishRefresh = resolve; });
+    api.getMascotCatalog.mockImplementation(() => refreshed);
     api.getMascotAsset.mockImplementation(async (_id, revision, role) => {
       if (revision === REV_A) throw notFound();
       return new Blob([role]);

@@ -5,7 +5,7 @@ import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
-import { resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
+import { isMascotPartCompatible, mascotName, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
 import { titleCase } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import {
@@ -222,9 +222,19 @@ function StudioBody({
   const characterLabel = typeof character?.label === "string" ? character.label : "";
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
   // A picked character that is not installed: the agent falls back to its roster look, and the Avatar tab says so.
-  const missingCharacter = target.avatar?.kind === "mascot" && !character ? missingName(target.avatar.id) : null;
+  // Compared by id: a roster that names an installed character still draws one when the pick is gone.
+  const missingCharacter = target.avatar?.kind === "mascot" && characterId !== target.avatar.id ? mascotName(target.avatar.id) : null;
   // What it shows now: the user's pick over the roster's; a pick that is not installed shows the roster's.
   const dressGem = isGemAvatar(missingCharacter ? rosterAvatar : (target.avatar ?? rosterAvatar));
+  // The tabs this look has, in the order they show. A pick or a gem switch that removes the open tab opens the first.
+  const tabs = [
+    ...(focus ? ["avatar"] : []),
+    ...(dressGem ? ["shape", "eyes", "hair", "hat", "aura"] : []),
+    ...characterSlots.map((slot) => `slot-${slot}`),
+    ...(character ? [] : ["color"]),
+  ];
+  const [tab, setTab] = useState<string>(focus?.tab ?? (focus && !dressGem ? "avatar" : "eyes"));
+  const shownTab = tabs.includes(tab) ? tab : tabs[0];
   // Without the gem's activity row and Random Look the stage would shrink; it keeps the gem's height.
   const stageRef = useRef<HTMLElement>(null);
   const [stageHeight, setStageHeight] = useState<number>();
@@ -318,7 +328,7 @@ function StudioBody({
                     current?.name === agent.name ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
                   )}
                 >
-                  <GemAvatar gem={agent.name} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={28} />
+                  <Avatar gem={agent.name} avatar={agent.avatar} displayName={agent.display_name} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={28} />
                   <span className="flex min-w-0 flex-col leading-tight">
                     <span className="font-medium">{titleCase(agent.name)}</span>
                     <span className="text-muted-foreground text-[0.6875rem]">
@@ -404,7 +414,8 @@ function StudioBody({
           <aside className="bg-muted/20 flex min-w-0 shrink-0 flex-col lg:min-h-0">
             {(
               <Tabs
-                defaultValue={focus?.tab ?? (focus && !dressGem ? "avatar" : "eyes")}
+                value={shownTab}
+                onValueChange={setTab}
                 className="flex min-w-0 flex-col gap-0 lg:min-h-0 lg:flex-1"
               >
                 <TabsList aria-label="Look" tabIndex={-1} onFocus={revealFocused} className="any-pointer-coarse:min-h-[44px] mx-3 mt-3 h-auto min-h-9 w-auto shrink-0 justify-start overflow-x-auto">
@@ -454,8 +465,20 @@ function StudioBody({
                       return (
                         <TabsContent key={slot} value={`slot-${slot}`} className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                           <div className="flex flex-col gap-3">
+                            {pickedPart?.status === "missing" || pickedPart?.status === "incompatible" ? (
+                              <p role="status" className="flex items-start gap-1.5 text-xs text-pretty">
+                                <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
+                                <span>
+                                  {pickedPart.status === "missing"
+                                    ? `${mascotName(pickedPart.id)} isn't installed on this computer`
+                                    : `${partName(snapshot, pickedPart.id)} no longer fits ${characterLabel}`}
+                                  , so {characterLabel} shows no {(SLOT_TABS[slot] ?? slot).toLowerCase()}. Pick another one or None.
+                                </span>
+                              </p>
+                            ) : null}
                             <div className="flex flex-wrap gap-1.5">
-                              <Chip active={pickedPart?.status !== "selected"} onClick={() => setPart(slot, null)}>
+                              {/* A saved part that is gone or no longer fits is not None: saving keeps it, and it returns if reinstalled. */}
+                              <Chip active={!pickedPart || ["default", "none", "invalid"].includes(pickedPart.status)} onClick={() => setPart(slot, null)}>
                                 None
                               </Chip>
                             </div>
@@ -1070,22 +1093,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Who a part fits: gems for a gem profile, else the installed characters with a slot of its profile. */
+/** Who a part fits, by the same rule that offers it: the gems and every installed character it is compatible with. */
 function fitsLabel(snapshot: MascotCatalogSnapshot, part: Record<string, unknown>): string {
-  if (typeof part.profile === "string" && part.profile.startsWith("gem.")) return "the Roster look";
-  const owners = snapshot.items
-    .map((item) => item.manifest)
-    .filter((item) => item.kind === "character" && isRecord(item.slots)
-      && Object.values(item.slots).some((slot) => isRecord(slot) && slot.profile === part.profile))
-    .map((item) => String(item.label));
-  return owners.length ? owners.join(", ") : "a character that isn't installed";
+  const owners = [
+    ...(isMascotPartCompatible({ id: "kollab.gem" }, part) ? ["the Roster look"] : []),
+    ...snapshot.items
+      .map((item) => item.manifest)
+      .filter((item) => item.kind === "character" && isMascotPartCompatible(item, part))
+      .map((item) => String(item.label)),
+  ];
+  return owners.length ? new Intl.ListFormat("en", { type: "conjunction" }).format(owners) : "a character that isn't installed";
 }
 
-/** A character that is gone has no label left: "local.clay-walker" reads as Clay Walker. */
-function missingName(id: string): string {
-  const name = id.slice(id.indexOf(".") + 1).split(/[-_]+/).filter(Boolean);
-  return name.length ? name.map((word) => word[0].toUpperCase() + word.slice(1)).join(" ") : id;
+/** An installed part's label, else the name mascotName gives a part that is gone. */
+function partName(snapshot: MascotCatalogSnapshot, id: string): string {
+  const label = snapshot.items.find((item) => item.id === id)?.manifest.label;
+  return typeof label === "string" ? label : mascotName(id);
 }
+
 
 /** An installed character's poster in the 44 px slot the other avatar tiles use. */
 function PosterTile({ entry, load }: { entry: Record<string, unknown>; load?: (entry: Record<string, unknown>) => Promise<Blob> }) {
