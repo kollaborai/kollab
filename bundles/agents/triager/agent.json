@@ -27,7 +27,8 @@
   "skills": [
     "oss-maintainers",
     "github-triage",
-    "codebase-analysis"
+    "codebase-analysis",
+    "mascot-creation"
   ],
   "default_skills": [
     "oss-maintainers",

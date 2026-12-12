@@ -16,7 +16,7 @@ def ellipse(cx, cy, rx, ry, color):
             light = max(0.7, min(1.12, 1.04 - 0.2 * (x - cx) / rx - 0.1 * (y - cy) / ry))
             alpha = max(0, min(255, int(255 * min(1, (1 - d) * 24))))
             i = (y * N + x) * 4
-            pixels[i : i + 4] = bytes([int(c * light) for c in color] + [alpha])
+            pixels[i : i + 4] = bytes([min(255, int(c * light)) for c in color] + [alpha])
 
 
 ellipse(256, 350, 150, 40, (27, 100, 95))

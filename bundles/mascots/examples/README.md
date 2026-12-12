@@ -10,6 +10,9 @@ Copyable packages for the mascot library. The contract is `docs/specs/mascot-ext
 
 ## Installing one by hand
 
+`kollab --mascot install <folder>` checks a package folder and installs it; `kollab --mascot new <starter>
+<folder>` copies one of these as a starting point (`docs/guides/make-your-own-mascot.md`). By hand:
+
 Copy each definition into the engine's library and its files into the item's asset folder; the engine lists the
 item at `GET /agents/mascots` on its next read:
 

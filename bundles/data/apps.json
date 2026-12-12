@@ -3023,7 +3023,7 @@
       "name": "Clay Walker",
       "description": "A walking clay character with a clay hat. Stands in for an agent's gem.",
       "publisher": "Kollab",
-      "homepage": "https://github.com/kollaborai/kollab/tree/main/bundles/mascots/examples/clay-walker",
+      "homepage": "https://github.com/kollaborai/kollab/blob/main/docs/guides/make-your-own-mascot.md",
       "official": true,
       "tags": [
         "mascot",
@@ -3041,7 +3041,7 @@
       "name": "Puddle",
       "description": "A teal blob that blinks and bobs. Stands in for an agent's gem.",
       "publisher": "Kollab",
-      "homepage": "https://github.com/kollaborai/kollab/tree/main/bundles/mascots/examples/puddle",
+      "homepage": "https://github.com/kollaborai/kollab/blob/main/docs/guides/make-your-own-mascot.md",
       "official": true,
       "tags": [
         "mascot",
@@ -3059,7 +3059,7 @@
       "name": "Hamburger Hat",
       "description": "A burger-bun hat for gems. Pick it in Agent Settings, under Appearance.",
       "publisher": "Kollab",
-      "homepage": "https://github.com/kollaborai/kollab/tree/main/bundles/mascots/examples/hamburger-hat",
+      "homepage": "https://github.com/kollaborai/kollab/blob/main/docs/guides/make-your-own-mascot.md",
       "official": true,
       "tags": [
         "mascot",

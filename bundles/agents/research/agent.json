@@ -23,7 +23,8 @@
     "codebase-analysis",
     "dependency-audit",
     "performance-profiling",
-    "security-review"
+    "security-review",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }

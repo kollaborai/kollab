@@ -4,7 +4,8 @@
   "skills": [
     "debugging",
     "kollab-development",
-    "kollabor-harness"
+    "kollabor-harness",
+    "mascot-creation"
   ],
   "default_skills": ["kollab-development"],
   "vault_enabled": true

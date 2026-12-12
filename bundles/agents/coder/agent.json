@@ -13,7 +13,8 @@
     "cli-pretty",
     "database-design",
     "security-hardening",
-    "tdd"
+    "tdd",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }

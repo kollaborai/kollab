@@ -34,6 +34,8 @@ package that fails is refused with the file and field named, and nothing is
 copied. Remove takes it out again; an agent that wore it goes back to its roster
 look and Appearance says so. Clay Walker, Puddle and Hamburger Hat are listed
 under **Mascots** (`docs/specs/mascot-extension-system.md`).
+To make your own, ask an agent or see [Make Your Own Mascot](../guides/make-your-own-mascot.md); each
+mascot row links there.
 
 ## terminal
 

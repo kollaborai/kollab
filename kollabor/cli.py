@@ -846,6 +846,18 @@ Telegram bridge setup (run inside interactive mode):
     )
 
     parser.add_argument(
+        "--mascot",
+        nargs="+",
+        default=None,
+        metavar="ARG",
+        help=(
+            "Mascot packages: 'new <starter> <folder>' copies a starter (hamburger-hat, puddle or clay-walker) "
+            "to a new folder named for the mascot's ID; 'install <folder>' checks a package folder and adds it "
+            "to your mascot library, as Apps does"
+        ),
+    )
+
+    parser.add_argument(
         "--font-dir",
         action="store_true",
         help="Print path to bundled Nerd Fonts directory and exit (for use with agg)",
@@ -1170,6 +1182,36 @@ def process_cli_command(
     }
 
 
+def _mascot_cli(argv: list[str]) -> int:
+    """kollab --mascot new <starter> <folder> | install <folder>. Returns the exit code."""
+    from pathlib import Path
+
+    from kollabor.apps.service import MASCOT_STARTERS, install_mascot_package, new_mascot_folder, read_mascot_package
+    from kollabor_config.config_utils import get_config_directory
+
+    try:
+        if argv[0] == "new" and len(argv) == 3:
+            folder = Path(argv[2]).expanduser().resolve()
+            new_id = new_mascot_folder(argv[1], folder)
+            print(f"Copied the {argv[1]} starter to {folder} as {new_id}.")
+            return 0
+        if argv[0] == "install" and len(argv) == 2:
+            package = read_mascot_package(Path(argv[1]).expanduser().resolve())
+            install_mascot_package(package, get_config_directory() / "mascots")
+            ids = ", ".join(manifest["id"] for _, _, manifest in package)
+            print(f"Installed {ids}. Pick it in Agent Settings, under Appearance.")
+            return 0
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"Usage: kollab --mascot new <{'|'.join(MASCOT_STARTERS)}> <folder>\n"
+        "       kollab --mascot install <folder>",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def handle_early_plugin_args(args, plugin_classes: list) -> bool:
     """Let plugins handle args that should exit early.
 
@@ -1355,6 +1397,9 @@ async def async_main() -> None:
         if not result.success:
             sys.exit(1)
         return
+
+    if getattr(args, "mascot", None) is not None:  # test doubles build args without it
+        sys.exit(_mascot_cli(args.mascot))
 
     # Handle --font-dir: print font directory and exit
     if args.font_dir:
