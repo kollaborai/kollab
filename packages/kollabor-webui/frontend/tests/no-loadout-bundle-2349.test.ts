@@ -1,0 +1,31 @@
+import { afterEach, expect, it } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { checkBundle } from "../scripts/no-loadout-bundle-2349.mjs";
+
+const temporaryDirectories: string[] = [];
+afterEach(() => {
+  for (const directory of temporaryDirectories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function bundleDirectory(): string {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "kollab-2349-"));
+  temporaryDirectories.push(directory);
+  return directory;
+}
+
+it("rejects user-visible loadout text in built JavaScript", () => {
+  const directory = bundleDirectory();
+  mkdirSync(path.join(directory, "assets"));
+  writeFileSync(path.join(directory, "assets", "app.js"), 'const label="Saved loadouts";');
+  expect(() => checkBundle(directory)).toThrow(/Saved loadouts/);
+});
+
+it("allows internal names in built JavaScript", () => {
+  const directory = bundleDirectory();
+  writeFileSync(path.join(directory, "app.js"), 'const path="/loadouts"; const type="LoadoutManager";');
+  expect(() => checkBundle(directory)).not.toThrow();
+});
