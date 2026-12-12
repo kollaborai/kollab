@@ -1,8 +1,8 @@
 # Dispute Resolution Specialist role
 
-Issue: #2607  
-Status: Implemented  
-Owner: Agent maintainers  
+Issue: #2607
+Status: Implemented
+Owner: Agent maintainers
 Priority score: 2.4 | Blocks go-live: no
 
 ## Problem
