@@ -12,6 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AddProviderDialog, DEFAULTS } from "./AddProviderDialog";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
+import { AdapterInstall } from "@/components/panels/AdapterInstall";
 
 type JobState = "Use" | "Fallback" | "off";
 type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
@@ -66,6 +67,12 @@ const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
 /** A list missing from an engine answer reads as empty; rendering it undefined blanks the whole app. */
 const listOf = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 
+/** The adapter a harness runs. The engine masks saved command arguments, so the mask is never shown (#2698). */
+function harnessCommand(profile: Profile): string {
+  const first = profile.acp_command?.[0] ?? "";
+  return profile.acp_adapter || (first === bullets ? "" : first);
+}
+
 export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [choices, setChoices] = useState<ModelChoice[]>([]);
@@ -87,6 +94,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const [editingName, setEditingName] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [installable, setInstallable] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
@@ -250,12 +258,16 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     setNotice("");
     setError("");
     try {
+      setInstallable("");
       const result = await api.testProfile(selected.name);
       if (result.success) {
         setNotice(result.message || "Connection checked.");
         setChoices(listOf((await api.listModelChoices("", true))?.choices));
       }
-      else setError(result.error || result.message || "Connection check failed.");
+      else {
+        setError(result.error || result.message || "Connection check failed.");
+        setInstallable(result.installable ?? "");
+      }
     } catch (reason) {
       setError(messageOf(reason));
     }
@@ -264,9 +276,9 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const providerRows = (items: Profile[]) => items.map((profile) => {
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
-    const subtitle = isHarness(profile) ? profile.acp_command?.[0] ?? profile.acp_adapter ?? "ACP" : kind;
+    const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
     return (
-      <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setMobileDetailOpen(true); }}
+      <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
@@ -299,6 +311,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <p ref={feedbackRef} role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
       {notice ? <p ref={feedbackRef} role="status" className="text-sm">{notice}</p> : null}
+      {installable ? <AdapterInstall api={api} adapter={installable} onInstalled={checkConnection} /> : null}
       <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <div className={`min-w-0 flex-col gap-3 ${mobileDetailOpen ? "hidden md:flex" : "flex"}`}>
           <div className="flex items-center justify-between gap-2">
@@ -328,7 +341,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             {isHarness(selected) ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] || selected.acp_adapter || selected.provider}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{harnessCommand(selected) || selected.provider}</p></div>
                 <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] === bullets ? bullets : selected.acp_command?.slice(1).join(" ") || "—"}</p></div>
                 </div>
                 <p className="text-xs text-muted-foreground">Command and arguments stay private. Edit to replace the complete command.</p>

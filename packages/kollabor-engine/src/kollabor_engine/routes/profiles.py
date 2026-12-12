@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import secrets
+import subprocess
 import tempfile
 import time
 from dataclasses import replace
@@ -88,6 +89,80 @@ def _acp_install_command(command: list[str]) -> Optional[str]:
         if configured and configured[0] == executable and install:
             return str(install)
     return None
+
+
+def _acp_installable_adapter(command: list[str]) -> Optional[str]:
+    """Return the built-in adapter key whose command this is, else None."""
+    from kollabor.llm.acp_bridge import ACPProfile
+
+    executable = command[0] if command else ""
+    for key, adapter in ACPProfile.BUILTIN_PROFILES.items():
+        configured = adapter.get("command", ())
+        if configured and configured[0] == executable and adapter.get("install"):
+            return key
+    return None
+
+
+class AcpInstallRequest(BaseModel):
+    """Only a built-in adapter key; the package and version never come from here."""
+
+    adapter: str = ""
+
+
+_ACP_INSTALL_TIMEOUT_SECONDS = 300
+_ACP_PACKAGE_SPEC = re.compile(r"^@?[a-z0-9][a-z0-9._/-]*@\d+\.\d+\.\d+$")
+
+
+def _install_failure(error: str, message: str) -> dict[str, Any]:
+    return {"success": False, "error": error, "message": message, "path": ""}
+
+
+def _run_acp_install(adapter: str) -> dict[str, Any]:
+    from kollabor.llm.acp_bridge import ACPProfile
+    from kollabor.llm.node_runtime import find_node, find_npm
+
+    builtin = ACPProfile.BUILTIN_PROFILES[adapter]
+    package = str(builtin["install"]).split()[-1]
+    if not _ACP_PACKAGE_SPEC.match(package):
+        return _install_failure("install_failed", "This adapter has no installable package.")
+    managed = Path.home() / ".local" / "share" / "kollab" / "acp-adapters" / str(builtin["managed_dir"])
+    adapter_path = managed / "node_modules" / ".bin" / str(builtin["command"][0])
+    node = find_node()
+    npm = find_npm(node) if node else ""
+    if not node or not npm:
+        return {
+            "success": False,
+            "error": "node_missing",
+            "message": "Node.js is needed to install this adapter. Install it from https://nodejs.org and try again.",
+            "path": "",
+        }
+    env = dict(os.environ)
+    env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
+    argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
+    try:
+        managed.mkdir(parents=True, exist_ok=True)
+        completed = subprocess.run(
+            argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return _install_failure("install_timeout", "The install took too long and was stopped. Try again.")
+    except OSError as exc:
+        return _install_failure("install_failed", f"The install could not start: {exc.strerror or exc}")
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+        tail = " ".join(line.strip() for line in detail[-3:])[:400]
+        return _install_failure("install_failed", f"npm could not install the adapter. {tail}".strip())
+    return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
+
+
+@router.post("/acp/install")
+async def install_acp_adapter(body: AcpInstallRequest) -> dict[str, Any]:
+    """Install a built-in ACP adapter into Kollab's managed folder."""
+    from kollabor.llm.acp_bridge import ACPProfile
+
+    if body.adapter not in ACPProfile.BUILTIN_PROFILES:
+        raise HTTPException(status_code=400, detail="Unknown adapter.")
+    return await asyncio.to_thread(_run_acp_install, body.adapter)
 
 
 def _choices_fingerprint_key() -> bytes:
@@ -626,6 +701,9 @@ async def check_provider(body: CreateProfileRequest):
                 install = _acp_install_command(command)
                 if install:
                     result["install_command"] = install
+                    builtin = _acp_installable_adapter(command)
+                    if builtin:
+                        result["installable"] = builtin
             return result
         finally:
             await _close_acp_test_runner(runner)
@@ -1304,12 +1382,17 @@ async def test_profile(name: str):
     except Exception as e:
         if provider == "acp":
             error, message = _acp_test_error(e)
-            return {
+            result = {
                 "success": False,
                 "profile": name,
                 "error": error,
                 "message": message,
             }
+            if error == "adapter_not_found":
+                builtin = _acp_installable_adapter(list(getattr(profile, "command", None) or []))
+                if builtin:
+                    result["installable"] = builtin
+            return result
         logger.warning(
             "Profile test failed for %s (%s)", name, type(e).__name__
         )
