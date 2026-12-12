@@ -60,3 +60,22 @@ def test_run_usage_reports_cached_tokens(tmp_path):
     context = SimpleNamespace(data=tmp_path)
     usage = plugin_agent_runs.get_run(context, "r1")["usage"]
     assert (usage["input"], usage["cached"], usage["output"]) == (1329, 35712, 200)
+
+
+def test_finished_cache_reads_do_not_count_against_daily_cap(tmp_path):
+    import json
+
+    from kollabor_engine.routes.plugins import _reconcile_finished_runs
+
+    run = tmp_path / "run"
+    path = run / "runs.json"
+    run.mkdir()
+    plugin_runs.add_row(path, {"run_id": "r1", "session_id": "s", "status": "running", "created_at": time.time(),
+                               "deadline": time.time() + 30, "max_tokens": 10**6, "input": 0, "output": 0, "pid": 0})
+    plugin_runs.RunGuard(path, "r1").add(37041, 200, cached=35712)
+    plugin_runs.finish_row(path, "r1", "done")
+
+    _reconcile_finished_runs(run)
+    today = time.strftime("%Y-%m-%d", time.localtime())
+    counter = json.loads((run / f"usage-{today}.json").read_text(encoding="utf-8"))
+    assert counter["total"] == 1529
