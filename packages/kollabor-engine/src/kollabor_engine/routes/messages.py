@@ -735,13 +735,13 @@ def _assistant_message_content(command: Dict[str, Any]) -> MessageContent:
     return ""
 
 
-def _save_sent_media(content: MessageContent, session_id: str) -> List[Dict[str, str]]:
-    """Store a sent message's image parts; return their refs in part order.
+def _save_sent_media(content: MessageContent, session_id: str) -> List[MediaSlot]:
+    """Store image parts and return one dense media slot per attempted part.
 
     Empty for a text-only message or when this engine keeps no local
     conversation storage (a remote daemon writes its history elsewhere).
-    A decode failure drops that image with a log line rather than failing
-    the send: the turn itself is unaffected (#1088).
+    A decode failure leaves a failed placeholder at its original position
+    and logs the error; the turn itself is unaffected (#1088, #1148).
     """
     if not isinstance(content, list) or not contains_image_content(content):
         return []
@@ -750,7 +750,7 @@ def _save_sent_media(content: MessageContent, session_id: str) -> List[Dict[str,
     from .. import media_store
 
     conversations_dir = get_project_data_dir() / "conversations"
-    saved: List[Dict[str, str]] = []
+    saved: List[MediaSlot] = []
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "image":
             continue
@@ -768,6 +768,7 @@ def _save_sent_media(content: MessageContent, session_id: str) -> List[Dict[str,
             media_store.record_failed(
                 conversations_dir, session_id, mime or "application/octet-stream"
             )
+            saved.append({"ref": "", "mime": "", "failed": True})
             logger.warning("sent image not stored: %s", error)
             continue
         saved.append({"ref": record.ref, "mime": record.mime})

@@ -131,6 +131,7 @@ export function toThreadMessageLike(row: ChatRow, turns: Readonly<Record<string,
       chatRowLocal: row.seq < 0,
       chatTurnId: row.turn_id,
       chatRowRole: row.role,
+      ...(row.media ? { media: row.media } : {}),
       ...(row.chat_stream_parts_preview ? { chatStreamPartsPreview: row.chat_stream_parts_preview } : {}),
     } },
     // Failed replies carry their explanation in the row text. Marking these

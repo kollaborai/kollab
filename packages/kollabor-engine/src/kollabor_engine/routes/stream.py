@@ -19,8 +19,10 @@ from starlette.background import BackgroundTask
 from kollabor_events.chat_stream import ROLES, ROW_KINDS, event_problems
 from kollabor_rpc import RpcError, RpcHandlerError, RpcMethodNotFound
 
+from .. import media_store
 from ..server import get_session_registry
 from ..session_context import PHONE_STREAM_REVOKED, SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
+from .media import _conversations_dir
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["chat-stream"])
@@ -142,6 +144,7 @@ def _cursor_after(event: dict[str, Any]) -> int:
 
 async def _read_events(
     session_id: str,
+    session: Any,
     *,
     after: int | None,
     conversation_uid: str | None,
@@ -168,7 +171,74 @@ async def _read_events(
         )
     for event in events:
         _materialize_event_images(event, session_id)
+        await _materialize_event_media(event, session, session_id)
     return events
+
+
+async def _materialize_history_media(
+    rows: Any, session: Any, session_id: str
+) -> None:
+    """Add locally stored image slots to rows by their daemon input id."""
+    if not isinstance(rows, list):
+        return
+    user_rows = [
+        row for row in rows
+        if isinstance(row, dict) and row.get("role") == "user"
+    ]
+    if not user_rows:
+        return
+
+    get_history = getattr(session, "get_history_nonblocking", None)
+    if not callable(get_history):
+        return
+    snapshot = await get_history()
+    history = snapshot.get("history") if isinstance(snapshot, dict) else None
+    if not isinstance(history, list):
+        return
+
+    history_rows = [dict(row) for row in history if isinstance(row, dict)]
+    history_image_count = sum(
+        media_store.count_image_tokens(row.get("content"))
+        for row in history_rows
+        if row.get("role") == "user"
+    )
+    conversations_dir = _conversations_dir()
+    skip = max(
+        0,
+        media_store.slot_count(conversations_dir, session_id) - history_image_count,
+    )
+    media_store.attach_media_to_rows(
+        conversations_dir, session_id, history_rows, skip=skip
+    )
+
+    slots_by_request: dict[str, list[dict[str, Any]]] = {}
+    for row in history_rows:
+        if row.get("role") != "user" or not isinstance(row.get("media"), list):
+            continue
+        metadata = row.get("metadata")
+        request_id = metadata.get("request_id") if isinstance(metadata, dict) else None
+        if not isinstance(request_id, str) or not request_id:
+            handoff = metadata.get("queue_handoff") if isinstance(metadata, dict) else None
+            request_id = handoff.get("request_id") if isinstance(handoff, dict) else None
+        if isinstance(request_id, str) and request_id:
+            slots_by_request[request_id] = row["media"]
+
+    for row in user_rows:
+        slots = slots_by_request.get(row.get("id"))
+        if slots is not None:
+            row["media"] = slots
+
+
+async def _materialize_event_media(
+    event: dict[str, Any], session: Any, session_id: str
+) -> None:
+    data = event.get("data")
+    if not isinstance(data, dict):
+        return
+    if event.get("type") in {"snapshot", "replace"}:
+        await _materialize_history_media(data.get("rows"), session, session_id)
+    elif event.get("type") == "row.upsert":
+        await _materialize_history_media([data], session, session_id)
 
 
 def _valid_row(value: Any) -> bool:
@@ -383,6 +453,7 @@ async def older_rows(
     limit: int = Query(default=50, ge=1, le=100),
 ):
     """Return an older page in the daemon's chat stream row shape."""
+    session = _get_session(session_id)
     result = await _call_daemon(
         session_id,
         "state.chat_stream.rows",
@@ -417,6 +488,7 @@ async def older_rows(
             status_code=502, detail="The local daemon returned invalid chat rows."
         )
     _materialize_row_images(rows, session_id)
+    await _materialize_history_media(rows, session, session_id)
     return {"rows": rows, "older": older}
 
 
@@ -803,6 +875,7 @@ async def chat_stream(
     try:
         initial = await _read_events(
             session_id,
+            session,
             after=requested_after,
             conversation_uid=conversation_uid,
             generation=generation,
@@ -853,7 +926,7 @@ async def chat_stream(
                 if getattr(queue, "dropped_count", 0) != drops_seen:
                     drops_seen = getattr(queue, "dropped_count", 0)
                     replay = await _read_events(
-                        session_id, after=last_seq if last_seq >= 0 else None,
+                        session_id, session, after=last_seq if last_seq >= 0 else None,
                         conversation_uid=last_uid, generation=last_generation,
                     )
                     for missed in replay:
@@ -904,12 +977,14 @@ async def chat_stream(
                                 for row in rows
                             ]
                     _materialize_event_images(event, session_id)
+                    await _materialize_event_media(event, session, session_id)
                 seq = event["seq"]
                 event_uid = event["conversation_uid"]
                 event_generation = event["generation"]
                 if event_uid != last_uid or event_generation != last_generation:
                     snapshot = await _read_events(
                         session_id,
+                        session,
                         after=None,
                         conversation_uid=event_uid,
                         generation=event_generation,
@@ -949,6 +1024,7 @@ async def chat_stream(
                 if last_seq >= 0 and seq > last_seq + 1:
                     replay = await _read_events(
                         session_id,
+                        session,
                         after=last_seq,
                         conversation_uid=last_uid,
                         generation=last_generation,
