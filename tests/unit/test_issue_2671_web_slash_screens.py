@@ -175,3 +175,59 @@ def test_hub_org_and_terminal_views_are_not_offered_on_the_web():
     assert {"code", "knocks"} <= set(_web_subcommands(registry, "connect"))
     offered = set(_web_subcommands(registry, "terminal"))
     assert "list" in offered and not offered & {"view", "attach"}
+
+
+def _web_names(registry: SlashCommandRegistry) -> set[str]:
+    bus = MagicMock()
+    bus.get_service.return_value = registry
+    service = LocalStateService.__new__(LocalStateService)
+    service._event_bus = bus
+    return {item["name"] for item in asyncio.run(service.list_commands())}
+
+
+def test_a_command_marked_terminal_only_is_not_offered_on_the_web():
+    from kollabor_events.models import CommandDefinition
+
+    registry = SlashCommandRegistry()
+    for name, terminal_only in (("probe-chat", False), ("probe-view", True)):
+        registry.register_command(
+            CommandDefinition(
+                name=name,
+                description=name,
+                handler=lambda *a, **k: None,
+                plugin_name="test",
+                terminal_only=terminal_only,
+            )
+        )
+    assert {"probe-chat", "probe-view"} & _web_names(registry) == {"probe-chat"}
+
+
+def test_fullscreen_plugins_and_conversation_pickers_are_not_offered_on_the_web():
+    from types import SimpleNamespace
+
+    from kollabor.fullscreen.command_integration import FullScreenCommandIntegrator
+    from plugins.resume_conversation_plugin import ResumeConversationPlugin
+
+    registry = SlashCommandRegistry()
+    found = FullScreenCommandIntegrator(registry, MagicMock()).discover_and_register_plugins(PLUGINS)
+    assert found >= 2, "the fullscreen plugins were not discovered"
+    resume = SimpleNamespace(
+        name="resume_conversation",
+        logger=MagicMock(),
+        handle_resume=lambda *a, **k: None,
+        handle_sessions=lambda *a, **k: None,
+        handle_branch=lambda *a, **k: None,
+    )
+    ResumeConversationPlugin._register_resume_commands(resume, registry)
+    offered = _web_names(registry)
+    assert {"resume", "sessions", "branch", "example"} <= set(registry._commands)
+    assert not offered & {"resume", "sessions", "branch", "example", "space"}
+
+
+def test_mcp_setup_is_not_offered_on_the_web():
+    from kollabor.commands.mcp_command import MCPCommandHandler
+
+    registry = SlashCommandRegistry()
+    MCPCommandHandler(registry, MagicMock()).register_commands()
+    offered = _web_subcommands(registry, "mcp")
+    assert "list" in offered and "setup" not in offered
