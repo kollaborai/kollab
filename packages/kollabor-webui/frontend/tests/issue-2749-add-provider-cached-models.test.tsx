@@ -27,7 +27,12 @@ beforeEach(() => {
   api = {
     checkProvider: vi.fn().mockResolvedValue({ success: true, message: "ACP adapter connected.", models: ["gpt-next", "gpt-fast"] }),
     createProfile: vi.fn().mockResolvedValue({ name: "Runner", provider: "acp" }),
-    listModelChoices: vi.fn().mockResolvedValue({ choices: [], discovery: { Runner: { status: "unavailable", more: false } } }),
+    listModelChoices: vi.fn()
+      .mockResolvedValueOnce({ choices: [], discovery: { Runner: { status: "unavailable", more: false } } })
+      .mockResolvedValue({ choices: [
+        { profile: "Runner", provider: "acp", model: "gpt-next", effort: "" },
+        { profile: "Runner", provider: "acp", model: "gpt-fast", effort: "" },
+      ], discovery: { Runner: { status: "ready", more: false } } }),
     createLoadout: vi.fn().mockResolvedValue({ name: "gpt-next" }),
     putJobs: vi.fn().mockResolvedValue({}),
     updateProfile: vi.fn(), panelAction: vi.fn(),
@@ -58,8 +63,10 @@ describe("Add Provider uses the successful harness check models (#2749)", () => 
     await click("Codex"); await click("Next"); await fill("Name", "Runner"); await click("Next");
     await fill("Command", "runner"); await click("Check Connection");
     await click("Add Provider");
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 300)); });
 
-    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ name: "Runner", provider: "acp" }));
+    expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ name: "Runner", provider: "acp", model: "gpt-next" }));
+    expect(api.listModelChoices).toHaveBeenCalledTimes(2);
     expect(api.createLoadout).toHaveBeenCalledWith({ name: "gpt-next", provider_profile: "Runner", model: "gpt-next" });
     expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "gpt-next" } });
   });
