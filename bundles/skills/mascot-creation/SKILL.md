@@ -8,6 +8,8 @@ description: "Make or change a Kollab mascot: a hat for an agent's gem, a 2D cha
 A mascot package is a folder of JSON manifests plus their files (a poster PNG, GLB models). You copy a starter,
 change it to what the person asked for, check and install it, and tell them where to pick it.
 
+The person's own guide to the same steps is [Make Your Own Mascot](https://github.com/kollaborai/kollab/blob/main/docs/guides/make-your-own-mascot.md).
+
 ## 1. Pick a starter
 
 | Ask | Starter | Needs |
