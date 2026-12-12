@@ -373,3 +373,27 @@ def test_an_id_longer_than_the_catalog_allows_is_refused_by_name(home, capsys):
 
     assert f"{path.name}: invalid_id at id" in capsys.readouterr().err
     assert not (home / ".kollab" / "mascots").exists() or not list((home / ".kollab" / "mascots").rglob("*"))
+
+
+def test_an_old_error_in_the_other_folder_does_not_block_an_install(tmp_path):
+    library = tmp_path / "mascots"
+    (library / "parts").mkdir(parents=True)
+    broken = library / "parts" / "local.blob.json"
+    broken.write_text("{bad json", encoding="utf-8")
+    folder = tmp_path / "blob"
+    new_mascot_folder("puddle", folder, EXAMPLES)
+
+    install_mascot_package(read_mascot_package(folder), library)
+
+    assert (library / "characters" / "local.blob.json").is_file()
+    assert broken.read_text(encoding="utf-8") == "{bad json"
+    assert "local.blob" in [item["id"] for item in build_catalog(library).items]
+
+
+def test_a_manifest_named_like_an_npm_file_is_explained(tmp_path):
+    folder = tmp_path / "beanie"
+    new_mascot_folder("puddle", folder, EXAMPLES)
+    (folder / "local.beanie.json").rename(folder / "package.json")
+
+    with pytest.raises(ValueError, match=r"package\.json and package-lock\.json are npm files"):
+        read_mascot_package(folder) or install_mascot_package([], tmp_path / "mascots")
