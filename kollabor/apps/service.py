@@ -117,7 +117,10 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
     from kollabor_engine.mascots import build_catalog
 
     if not package:
-        raise ValueError("the folder has no character or part manifest")
+        raise ValueError(
+            "the folder has no character or part manifest "
+            "(package.json and package-lock.json are npm files, so name each manifest after its ID)"
+        )
     for _, path, manifest in package:
         item_id = manifest.get("id")
         # The engine catalog's ID rule, checked before an ID becomes a folder name.
@@ -237,10 +240,12 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
             os.replace(source, target)
             placed.append(target)
         snapshot = build_catalog(mascots_dir)
+        # The package's own files passed in staging, so only an error the library did not report before is
+        # one this install caused; a package file that failed here is missing from `loaded` below.
         problems = [
             f"{e['file']}: {e['code']} at {e['field']}"
             for e in snapshot.errors
-            if e["file"] in names or (e["file"], e["code"], e["field"]) not in known
+            if (e["file"], e["code"], e["field"]) not in known
         ]
         loaded = {item["id"] for item in snapshot.items if item.get("source") == "local"}
         if problems or not {manifest["id"] for _, _, manifest in package} | kept <= loaded:
