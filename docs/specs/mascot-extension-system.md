@@ -40,14 +40,16 @@ Priority score = 5 x 3 x 2 / (5 + 1) = 5.
    offers (Hat for `headwear`). The gem-only tabs (Shape, Eyes, Hair, Aura, Color) and Random Look hide; the
    preview keeps its height so the editor does not move.
 5. Hat tab for a character: None, then the installed hats that fit its slot. Each installed hat that does not fit
-   is named on its own line: "Hamburger Hat fits gems only."
+   is named on its own line: "Hamburger Hat fits the Roster look only." A saved hat that is no longer installed,
+   or no longer fits, is not shown as None: "<name> isn't installed on this computer, so <character> shows no hat.
+   Pick another one or None." Saving keeps it, so it returns if it is reinstalled.
 6. Hat tab for the gem: the built-in groups as today, then an Installed group with installed gem hats.
 7. Save stores the pick; every place the agent's avatar shows uses it.
 
 Loading: catalog tiles show their poster; the preview shows the poster until the model is ready. Empty: with
 nothing installed, the Installed row is omitted and Get More stays. Failure: a package that fails validation is
 listed under Installed as "<file> couldn't load: <reason>"; a saved pick that is no longer installed shows
-"<name> isn't installed on this engine, so <agent> shows its roster look. Pick another avatar below, or use Get
+"<name> isn't installed on this computer, so <agent> shows its roster look. Pick another avatar below, or use Get
 More to reinstall it."
 
 Remote budget over PhoneLink: one catalog request (`GET /agents/mascots`, a few KiB of JSON) when Appearance
@@ -70,8 +72,7 @@ missing-pick notice uses `role="status"`; reduced motion always uses stills.
 
 ## What people see
 Labels: "Installed", "Get More", "Or ask <agent> to design one with you.", "None", "<hat> fits <owner> only.",
-"No installed hat fits <owner> yet.", the missing-pick notice above, and the conflict message "Appearance changed
-in another window. Review and save again."
+"No installed hat fits <owner> yet.", and the missing-pick notice above.
 
 Approved picker screens (prototype on sample data, 2026-12-06): `docs/specs/mascot-extension-system/`.
 
@@ -160,8 +161,9 @@ does not decode pixels or draw meshes.
 ### Appearance (#2629)
 `AvatarSpec` gains `{kind: "mascot", id}`. `gems[lookKey]` gains `partsByCharacter` (character ID to slot to item
 ID, or null for None; `kollab.gem` is the built-in gem). `GET/PUT /agents/appearance` carry a `revision`; a stale
-PUT returns 409 `appearance_conflict`, a new reference that does not resolve returns 422 with its field, and a
-saved reference whose files are gone round-trips unchanged. Saves and birth recording share one lock.
+PUT returns 409 `appearance_conflict`, a new reference that does not resolve returns 422 with its field (a character key is a reference even when its slot map is empty), and a
+saved reference whose files are gone round-trips unchanged. A PUT's shape is checked before its revision (a `season` that is not a slug, a `gems` or look that is not an object, and malformed mascot picks are refused, never dropped, since dropping them would erase what is saved): a
+malformed body returns 422 even when its revision is also stale, since a rebase cannot repair it. A stored file that cannot be read refuses every PUT with 409 `appearance_unreadable` naming the file, and the editor says to fix or move it. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
 Three.js renders every glTF character on one shared WebGL context, separate from the gem renderer's, so a page holds at most two avatar contexts. Activities
@@ -189,9 +191,10 @@ reads.
 - If they pick Clay Walker and then the gem again, then the gem's own hat choices come back unchanged.
 - If a saved character is deleted from the library, then the agent shows its roster look and Appearance names
   the missing item; reinstalling the same ID restores it without saving again.
-- If two windows save different slots, then the second reapplies only its slot; if they save the same slot, the
-  second keeps its draft and shows the conflict message.
-- If WebGL is unavailable or reduced motion is on, then every custom avatar uses its still at the same size.
+- If two windows save, then the second saves only the fields it changed on top of what the first saved; if both
+  changed the same field, the later save wins.
+- If reduced motion is on, or the view is not the active one (a sidebar row), then a character holds still on one
+  drawn frame that wears its parts; if WebGL is unavailable, it shows its poster at the same size.
 
 ## Failure modes
 1. Unreadable or invalid manifest: listed in `errors` by basename; the other items still load.
