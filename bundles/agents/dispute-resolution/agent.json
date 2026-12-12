@@ -1,0 +1,29 @@
+{
+  "display_name": "Dispute Resolution Specialist",
+  "description": "Works chargebacks, refunds, deposits and claim denials to a fair outcome",
+  "division": "Legal",
+  "tools": [
+    "file-read",
+    "file-grep",
+    "file-create",
+    "file-edit",
+    "file-append",
+    "web-search",
+    "web-fetch",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": ["dispute-playbook"],
+  "vault_enabled": true
+}

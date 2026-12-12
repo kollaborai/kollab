@@ -12,6 +12,21 @@ from kollabor_ai.system_prompt_builder import SystemPromptBuilder
 _EXPLICIT_COMMUNITY_AGENTS = frozenset(
     {"community", "maintainer", "pr-shepherd", "release-planner", "triager"}
 )
+# Roles that predate the #2604 role standard and use every tool. A role written to
+# that standard lists its own tools instead, so it is not added here.
+_WILDCARD_AGENTS = frozenset(
+    {
+        "coder",
+        "creative-writer",
+        "data-analyst",
+        "default",
+        "kollabor",
+        "koordinator",
+        "native",
+        "tech-dude",
+        "technical-writer",
+    }
+)
 _EXPLICIT_RESEARCH_TOOLS = [
     "terminal",
     "file-read",
@@ -158,7 +173,7 @@ def test_explicit_bundle_scope_hides_external_mcp_tools():
     assert "repo_search" not in names
 
 
-def test_research_profile_is_explicitly_read_only_and_others_are_wildcard_scoped():
+def test_research_profile_is_explicitly_read_only_and_others_are_scoped():
     profiles = sorted(Path("bundles/agents").glob("*/agent.json"))
 
     assert profiles
@@ -170,8 +185,11 @@ def test_research_profile_is_explicitly_read_only_and_others_are_wildcard_scoped
             tools = config["tools"]
             assert tools != ["*"], path
             assert not {"git", "file-edit", "file-delete", "hub-spawn"} & set(tools), path
-        else:
+        elif path.parent.name in _WILDCARD_AGENTS:
             assert config["tools"] == ["*"], path
+        else:
+            tools = config["tools"]
+            assert tools and "*" not in tools, path
 
 
 def test_wildcard_runtime_reaches_prompt_and_native_schema_for_coder():
