@@ -1746,6 +1746,7 @@ class LocalStateService(StateService):
                     "enabled": bool(getattr(command, "enabled", True)),
                     "parameters": parameters,
                     "subcommands": subcommands,
+                    "terminal_only": bool(getattr(command, "terminal_only", False)),
                 }
             )
         from kollabor.panels import command_surface, panel_for_command, screen_label
@@ -1753,7 +1754,7 @@ class LocalStateService(StateService):
         offered: list[dict[str, Any]] = []
         for entry in catalog:
             panel = panel_for_command(entry["name"])
-            surfaces = command_surface(entry["mode"], panel)
+            surfaces = command_surface(entry["mode"], panel, entry.pop("terminal_only"))
             if surfaces == "terminal":
                 # A fullscreen terminal view with no web screen has nothing to
                 # show here; the web palette never offers it (#2671, #2676).
