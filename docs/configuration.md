@@ -42,18 +42,53 @@ Profile names are case-insensitive but typically use uppercase for consistency.
 
 ### Managing Profiles Interactively
 
-Provider connections are created with `/setup`; day-to-day switching happens
-through `/llm` (model loadouts — see [features/loadouts.md](features/loadouts.md)):
+Manage provider connections with `/providers` or add one with `/setup`. Use
+`/profiles` to choose Profiles and set the Default, Voice, and Utility jobs; see
+[Providers and Profiles](features/providers.md):
 
 ```
-/llm                             # Browse and switch loadouts
-/llm <name>                      # Activate a loadout by name
-/llm new                         # Create a loadout (pre-filled form)
+/providers                       # Browse provider connections
+/profiles                        # Browse and choose Profiles
+/setup                           # Add a provider connection
 ```
 
-Profiles are stored in `config.json` under the `kollabor.llm.profiles` key.
+Provider connections are stored in `config.json` under
+`kollabor.llm.profiles`. Job selections are stored under
+`kollabor.llm.jobs`.
 
 ## Config File Locations
+
+### Development runtime namespace
+
+Source checkouts and nightly `.dev` binaries start in the `dev` runtime channel.
+They use `~/.kollab-dev/.kollab/` for global Kollab state and `.kollab-dev/`
+inside each project for project-local state. Stable installs keep using
+`~/.kollab/` and `.kollab/`. A stable binary can opt into the isolated namespace
+for one launch with `KOLLAB_RUNTIME_CHANNEL=dev`.
+
+The model-free relay uses the same selected state root, including in the
+standalone relay artifact. Its default signing state lives under
+`~/.kollab-dev/.kollab/relay/<domain>/` in dev. It does not prepare provider
+sessions. Calls to the CLI from another Python process restore that process's
+environment when the command returns or raises; launched children inherit the
+command's namespace.
+
+Dev relay services use `kollab-relay:dev-<domain>` as their systemd unit name;
+stable services keep `kollab-relay-<domain>`. Generated units preserve the
+selected channel, and uninstall removes only that channel's unit.
+
+The dev runtime also gets a private home directory at `~/.kollab-dev/`, separate
+XDG config, data, cache, and state directories, and a distinct `kollab-dev`
+keyring identity. It does not fall back to stable provider credentials from
+the shell. For example, provide a dev-only key with
+`KOLLAB_DEV_OPENAI_API_KEY=... python main.py`; the dev launcher removes ordinary
+provider credential variables before starting Kollab and child processes.
+Configure provider profiles in the dev config for persistent use.
+
+Provider command line tools that honor `HOME` use sessions in the dev home.
+Tools that use an operating-system account store or ignore `HOME` may still
+share credentials outside Kollab; configure those tools separately before using
+them from a dev runtime.
 
 Kollab uses a layered configuration system. Settings are loaded and merged in this order:
 
@@ -81,7 +116,7 @@ repair it as a JSON object or restore a valid backup, then reload before saving.
 If another process changes a config file after it was loaded, saving is refused;
 reload before retrying so the other writer's changes are preserved. Backups keep
 the original bytes and file mode, and a new backup does not overwrite an older
-one.
+one. Reloading a valid empty object (`{}`) clears that layer's in-memory settings.
 
 ### Project Config
 

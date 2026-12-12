@@ -286,6 +286,11 @@ export type Effort = (typeof EFFORT_LEVELS)[number];
 
 export type Profile = {
   name: string;
+  /** Engine default or auto-detected profile; hidden from the added Providers list. */
+  is_builtin?: boolean;
+  /** True when the engine has credentials configured; never contains the key. */
+  api_key_set?: boolean;
+  api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -293,7 +298,11 @@ export type Profile = {
   description?: string;
   base_url?: string;
   base_url_has_hidden_data?: boolean;
+  /** Safe display form of the ACP executable and arguments returned by the engine. */
+  acp_command?: string[];
   acp_adapter?: string;
+  /** Names of configured ACP environment variables; values remain engine-side. */
+  env_keys?: string[];
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
@@ -332,11 +341,18 @@ export type DefaultLoadout = {
 
 export type ProfileWrite = {
   name: string;
+  /** Saved profile to use for credentials during an edit connection check. */
+  profile_name?: string;
   provider?: string;
   model?: string;
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  api_key_env?: string;
+  /** ACP executable and arguments. */
+  command?: string[];
+  /** ACP environment values; the engine returns names only. */
+  env?: Record<string, string>;
   base_url?: string;
   temperature?: number;
   max_tokens?: number | null;
@@ -352,7 +368,26 @@ export type ProfileWrite = {
 
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
   new_name?: string;
+  /** Remove selected ACP environment variable names without exposing their saved values. */
+  env_remove?: string[];
 };
+
+/** An explicit named model and effort used by one of the app's jobs. */
+export type Loadout = {
+  name: string;
+  provider_profile: string;
+  model: string;
+  effort: string;
+  temperature?: number | null;
+  max_tokens?: number | null;
+  compaction_threshold_k?: number | null;
+  description?: string;
+};
+export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type JobName = "default" | "voice" | "utility";
+export type JobAssignment = { use: string; fallback: string };
+export type Jobs = Record<JobName, JobAssignment>;
 
 /** How an agent is drawn: the 3D gem, or a flat tile (docs/specs/rosters-and-teams.md, Avatars). */
 export type AvatarSpec =
@@ -713,12 +748,12 @@ export const DEFAULT_SLASH_COMMANDS: SlashCommand[] = [
   { name: "context", description: "Show context and prompt details" },
   { name: "skills", description: "List available agent skills" },
   { name: "config", description: "Open system configuration" },
-  { name: "setup", description: "Run first-time setup" },
+  { name: "setup", description: "Open Providers to connect a model" },
   { name: "welcome", description: "Show the welcome guide again" },
   { name: "doctor", description: "Run a readiness check" },
   { name: "login", description: "Sign in to a provider" },
   { name: "connect", description: "Open this device's agent network" },
-  { name: "llm", description: "Choose a model loadout" },
+  { name: "llm", description: "Open Providers to choose a Profile" },
   { name: "save", description: "Save the current conversation" },
   { name: "resume", description: "Resume a saved conversation" },
   { name: "terminal", description: "Manage terminal sessions" },
@@ -1876,6 +1911,35 @@ export class EngineApi {
     }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
   }
 
+  listLoadouts() {
+    return this.json<{ loadouts: Loadout[]; count: number }>("/loadouts");
+  }
+
+  createLoadout(body: LoadoutWrite) {
+    return this.json<Loadout>("/loadouts", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  updateLoadout(name: string, body: LoadoutUpdate) {
+    return this.json<Loadout>(`/loadouts/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  deleteLoadout(name: string) {
+    return this.json<{ deleted: string; cleared: string[] }>(`/loadouts/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
+
+  getJobs() {
+    return this.json<Jobs>("/jobs");
+  }
+
+  putJobs(body: Partial<Record<JobName, Partial<JobAssignment>>>) {
+    return this.json<Jobs>("/jobs", { method: "PUT", body: JSON.stringify(body) });
+  }
+
   createProfile(body: ProfileWrite) {
     return this.json<Profile & { created?: boolean }>("/profiles", {
       method: "POST",
@@ -1907,6 +1971,13 @@ export class EngineApi {
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
   }
 
+  checkProvider(body: ProfileWrite) {
+    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string }>("/profiles/check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
   /** Every gem's live state on this computer, whatever folder it runs in: the sidebar's view. */
   listAgentPool(refresh = false, signal?: AbortSignal) {
     return this.json<AgentPoolResponse>(`/agents?scope=computer${refresh ? "&refresh=true" : ""}`, signal ? { signal } : undefined);
@@ -1936,7 +2007,13 @@ export class EngineApi {
     name: string,
     workspace: string,
     profile?: string,
-    selection?: { members?: string[]; exclude?: string[]; lead?: string; mission?: string },
+    selection?: {
+      members?: string[];
+      memberProfiles?: Record<string, string>;
+      exclude?: string[];
+      lead?: string;
+      mission?: string;
+    },
   ) {
     return this.json<TeamLaunchResult>(`/teams/${encodeURIComponent(name)}/launch`, {
       method: "POST",
@@ -1944,6 +2021,7 @@ export class EngineApi {
         workspace,
         ...(profile ? { profile } : {}),
         ...(selection?.members !== undefined ? { members: selection.members } : {}),
+        ...(selection?.memberProfiles !== undefined ? { member_profiles: selection.memberProfiles } : {}),
         ...(selection?.exclude !== undefined ? { exclude: selection.exclude } : {}),
         ...(selection?.lead ? { lead: selection.lead } : {}),
         ...(selection?.mission !== undefined ? { mission: selection.mission } : {}),

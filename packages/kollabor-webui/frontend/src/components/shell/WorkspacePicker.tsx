@@ -131,7 +131,7 @@ export function WorkspacePicker({
           type="button"
           variant="outline"
           size="sm"
-          className="h-8 w-full min-w-0 justify-start gap-2 px-2.5 text-xs font-normal"
+          className="h-8 w-full min-w-0 justify-start gap-2 px-2.5 text-xs font-normal pointer-coarse:min-h-11"
           title={value || "This engine's folder"}
         >
           <FolderOpenFilled className="text-muted-foreground size-3.5 shrink-0" />

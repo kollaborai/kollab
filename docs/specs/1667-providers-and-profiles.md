@@ -1,6 +1,6 @@
 # Providers and Profiles
 
-Issues: #1667 (design, web UI), #908 (terminal UI). Design: the approved canvas v6
+Issues: #1667 (design, web UI), #908 (terminal UI), #2393 (environment-backed API keys). Design: the approved canvas v6
 (Providers page, Add Provider in three steps, Profiles table with job cells, launch with a
 Profile per member). This spec covers the whole app: data, engine, web UI, terminal UI,
 launch flows and CLI flags.
@@ -42,6 +42,14 @@ column; a cell reads Use, Fallback or a dash, and choosing it steps Use, then Fa
 Add Provider is three steps: Provider, Name, Connect. When a job's Profile hits a usage limit, a
 rate limit or an expired sign-in, Kollab says so and offers that job's fallback; it never
 switches on its own. Launching an agent or a team picks a Profile per member.
+
+For a direct API-key Provider, Connect lets the person paste a key or read it from an environment
+variable. The web dialog derives `KOLLAB_<NAME>_API_KEY` from the Name step, replacing each
+non-alphanumeric character with `_` and uppercasing the result; the terminal wizard offers the
+same choice as a Space-toggle. The key field is disabled while this choice is selected. Editing
+preserves the saved variable name, and turning the choice off requires a pasted key. If the
+variable is missing on the engine computer, connection checks and the terminal wizard say
+`<VARIABLE> is not set on this computer. Set it and restart Kollab, or paste the key instead.`
 
 ## Design images
 
@@ -107,6 +115,33 @@ Engine routes (same auth as `/profiles`):
 - `GET /jobs` -> `{"default": {"use", "fallback"}, "voice": {...}, "utility": {...}}`
 - `PUT /jobs` with any subset; 400 names the field when a Profile does not exist
 
+Web provider management (#2330, #2347) uses the existing `/profiles` routes.
+ACP `command` and `env` are write-only launch inputs. All profile responses
+return `acp_command: ["••••••••"]` when a command is configured, or `[]` otherwise;
+they never serialize any executable, option name, or argument value. The adapter
+label is a fixed known adapter label or "ACP adapter configured". Only environment
+variable names are returned. No argument parser decides which saved input is safe.
+
+An unchanged whole-command marker on update preserves the stored command exactly.
+To change it, supply the complete executable and argument list; partial masked
+edits are refused with 422. Creation requires a real command. Connection checks
+can resolve the marker using `profile_name` only for a saved ACP profile, merging
+saved environment values with explicit overrides without returning either.
+The web editor disables Arguments while the saved command marker is present and
+explains how to replace it. Reading and partially editing saved commands is cut
+from this lane because arbitrary launch syntax cannot identify private values.
+
+Direct-provider checks reuse a resolved saved key only for the same provider kind
+and endpoint. A changed kind or endpoint requires an explicitly supplied key.
+The Profiles table serializes rapid job-cell transitions against the latest state.
+
+A Profile's optional `api_key_env` stores a valid environment variable name. `/profiles` create
+and update accept the name, and Profile responses return the name only. When it is set, the
+named variable is the Profile's only API-key source; resolution does not fall back to a saved
+key, keyring value, or `KOLLAB_API_KEY`. Saving an environment-backed Profile removes any saved
+key, while supplying a pasted key clears `api_key_env`. `POST /profiles/check` reads the named
+variable in the engine process and returns a clear missing-variable error when it is unset.
+
 Migration, once, at config load: when `kollabor.llm.jobs` is missing, build it from
 `kollabor.llm.default_loadout`, `plugins.model_fallback.loadout` and
 `kollabor.voice.responder_model`, write it, and delete those three keys. The file is backed up
@@ -115,11 +150,14 @@ keys are not read again.
 
 ## Configuration
 
-Only `kollabor.llm.jobs` is new. The three old keys above are removed by the migration.
+`kollabor.llm.jobs` and the Profile `api_key_env` field are new. The three old keys above are
+removed by the migration.
 
 ## Security and privacy
 
-API keys stay in the keyring path they use today; `/loadouts` and `/jobs` never return
+Pasted API keys stay in the secure key path they use today. An environment-backed Profile stores
+only the variable name, never its value; Profile responses may return the name but not the value.
+The engine reads the value from its own environment. `/loadouts` and `/jobs` never return
 secrets. Harness environment values show masked, as today.
 
 ## Scenarios
@@ -130,8 +168,11 @@ secrets. Harness environment values show masked, as today.
 3. Default hits a rate limit: the chat shows the notice with the Default fallback's name and a
    switch action; nothing switches until it is chosen.
 4. Delete a Profile used as Voice fallback: the cell clears; Voice keeps its Use.
-5. Launch a team: the lead gets Opus Max, the members Haiku Fast; each member runs its own.
+5. Launch a team in the web UI or terminal: choose one Profile for the lead and another for
+   the members; each session uses that Profile's provider connection, model and effort.
 6. Terminal: `/profiles` lists the same table with job marks; the same picks change both UIs.
+7. Add a direct API-key Provider with an environment-backed key: only the variable name is saved;
+   using that Profile reads the key from the engine environment.
 
 ## Failure modes
 
@@ -142,6 +183,8 @@ secrets. Harness environment values show masked, as today.
   have no quick reply path).
 - A provider removed while Profiles use it: Remove lists those Profiles and asks to remove them
   too, in one confirmation.
+- An environment-backed Profile's variable is unset: Check Connection and the terminal wizard
+  show which variable is missing and let the person set it or paste a key.
 
 ## Decisions
 
@@ -164,8 +207,10 @@ draft PR, its own issue, tests red first.
 
 1. **Core** (`kollabor_ai.jobs`, migration, engine `/loadouts` and `/jobs`, readers of the three
    old keys, fallback plugin per job). Python only. Lands first; everything else needs it.
-2. **Web Providers** (Settings area, Add Provider dialog, Profiles table; Loadouts, Model and
-   Setup areas removed from the menu). Frontend only.
+2. **Web Providers and ACP profile API** (Settings area, Add Provider dialog, Profiles table;
+   Loadouts, Model and Setup areas removed from the menu). The engine `/profiles` routes accept
+   ACP commands and environment values on create/update, and return only a whole-command
+   marker and environment variable names. Stored launch inputs remain private.
 3. **Terminal** (`/providers`, `/profiles`, `/setup` as Add Provider, labels, `/loadout` and
    `/ld` removed). `kollabor/panels`, `kollabor/commands`, `plugins/altview`.
 4. **Launch per member** (team and agent launch, web and terminal, hub).
@@ -179,7 +224,11 @@ inventory, which each regenerates.
 Lane 1: unit tests for `jobs` (get, set, resolve, delete cascade), migration (each old key, a
 missing Profile, an existing jobs block left alone), the four routes, and the fallback plugin
 choosing the failing job's fallback. Lanes 2 and 4: vitest for each table and dialog state,
-screenshots at 1280, 820 and 390 in both themes. Lane 3: a tmux spec per panel.
+screenshots at 1280, 820 and 390 in both themes. Lane 4 also tests that a team's chosen Profile
+activates its provider connection, model and effort in that member's session. Lane 3: a tmux spec
+per panel. Issue #2393: test that an explicitly named environment key round-trips without
+saving its value, that a missing variable reports a clear error without falling back, and that
+web and terminal Add Provider preserve, clear and validate the selection.
 
 ## Measuring success
 

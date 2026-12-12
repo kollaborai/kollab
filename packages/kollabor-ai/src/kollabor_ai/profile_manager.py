@@ -31,6 +31,7 @@ from kollabor_config.config_utils import (
     get_global_config_path_candidates,
     get_local_config_path,
     get_local_config_path_candidates,
+    get_provider_env_value,
 )
 from kollabor_config.file_lock import locked_file
 
@@ -397,7 +398,7 @@ def _keyring_get(key_name: str) -> Optional[str]:
         from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
 
         if keyring_enabled():
-            found = keyring.get_password(APIKeyManager.SERVICE_NAME, key_name)
+            found = keyring.get_password(APIKeyManager.service_name(), key_name)
             if found:
                 return str(found)
     except Exception:
@@ -426,7 +427,7 @@ def _keyring_set(key_name: str, value: str) -> bool:
         from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
 
         if keyring_enabled():
-            keyring.set_password(APIKeyManager.SERVICE_NAME, key_name, value)
+            keyring.set_password(APIKeyManager.service_name(), key_name, value)
             if _vault_call(key_name, delete=True) is None:
                 logger.warning(
                     "The vault holds a copy this process cannot open; "
@@ -449,7 +450,7 @@ def _delete_keyring_entry(key_name: str) -> None:
 
         if keyring_enabled():
             try:
-                keyring.delete_password(APIKeyManager.SERVICE_NAME, key_name)
+                keyring.delete_password(APIKeyManager.service_name(), key_name)
             except keyring.errors.PasswordDeleteError:
                 pass
     except Exception as exc:
@@ -711,6 +712,7 @@ class LLMProfile:
     description: str = ""
     extra_headers: Dict[str, str] = field(default_factory=dict)
     api_key: str = field(default="", repr=False)
+    api_key_env: str = ""
     base_url: str = ""  # For custom providers
     top_p: Optional[float] = None  # Nucleus sampling (0.0-1.0)
     effort: str = ""  # Reasoning effort: low|medium|high|xhigh|max|ultra
@@ -718,6 +720,9 @@ class LLMProfile:
     supports_tools: bool = True  # Enable tool/function calling
     auth_type: str = ""  # "oauth" for OAuth tokens, empty for api_key
     api_key_from_env: bool = False
+    # A profile whose provider or endpoint changed must not reuse its old
+    # profile-scoped credential, even when that value still exists in env.
+    api_key_invalidated: bool = False
     is_provisioned: bool = False
     context_window: Optional[int] = None
     organization: Optional[str] = None
@@ -764,7 +769,11 @@ class LLMProfile:
             Note: "0" is a valid value and will be returned (not treated as falsy).
         """
         env_key = self._get_env_key(field)
-        env_val = os.environ.get(env_key)
+        env_val = (
+            get_provider_env_value(env_key)
+            if field.endswith(("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "REFRESH_TOKEN", "CLIENT_SECRET"))
+            else os.environ.get(env_key)
+        )
         # Check for None (unset) or empty/whitespace-only
         if env_val is None or not env_val.strip():
             return None
@@ -785,7 +794,11 @@ class LLMProfile:
             The env var value if set and non-empty, None otherwise.
         """
         env_key = f"KOLLAB_{field}"
-        env_val = os.environ.get(env_key)
+        env_val = (
+            get_provider_env_value(env_key)
+            if field.endswith(("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "REFRESH_TOKEN", "CLIENT_SECRET"))
+            else os.environ.get(env_key)
+        )
         if env_val is None or not env_val.strip():
             return None
         return env_val
@@ -921,11 +934,17 @@ class LLMProfile:
         5. Keyring lookup by profile name (auto-migration path)
         6. Plaintext from config (backwards compat fallback)
         """
+        # An explicitly selected variable is the sole source of truth.
+        if self.api_key_env:
+            return os.environ.get(self.api_key_env, "").strip()
+
         # 1-2. Environment variables (highest priority)
-        env_val = self._get_env_value("API_KEY")
+        env_val = (
+            None if self.api_key_invalidated else self._get_env_value("API_KEY")
+        )
         if env_val:
             return env_val
-        raw = self.api_key or ""
+        raw = "" if self.api_key_invalidated else (self.api_key or "")
         if self.is_provisioned:
             # A global key may belong to a different provider/account. A named
             # provisioned profile must use its scoped private credential unless
@@ -943,7 +962,7 @@ class LLMProfile:
             if resolved:
                 return resolved
             logger.warning(
-                f"Profile '{self.name}': sentinel found but keyring lookup failed for '{keyring_key}'"
+                f"Profile '{self.name}': sentinel found but keyring lookup failed"
             )
             return ""
 
@@ -1172,6 +1191,11 @@ class LLMProfile:
         if self.extra_headers:
             result["extra_headers"] = self.extra_headers
 
+        if self.api_key_invalidated:
+            result["api_key_invalidated"] = True
+        if self.api_key_env:
+            result["api_key_env"] = self.api_key_env
+
         for field_name in (
             "context_window",
             "organization",
@@ -1251,6 +1275,7 @@ class LLMProfile:
             env={str(key): str(value) for key, value in (data.get("env") or {}).items()} if provider == "acp" else {},
             install_guidance=data.get("install_guidance", "") if provider == "acp" else "",
             api_key=data.get("api_key", ""),
+            api_key_env=data.get("api_key_env", ""),
             model=data.get("model", ""),
             temperature=data.get("temperature", 0.7),
             max_tokens=data.get("max_tokens"),
@@ -1264,6 +1289,7 @@ class LLMProfile:
             supports_tools=data.get("supports_tools", True),
             auth_type=data.get("auth_type", ""),
             api_key_from_env=data.get("api_key_from_env", False),
+            api_key_invalidated=data.get("api_key_invalidated", False),
             is_provisioned=data.get("is_provisioned", False),
             context_window=data.get("context_window"),
             organization=data.get("organization"),
@@ -1916,6 +1942,7 @@ class ProfileManager:
                 existing.api_key = tokens.access_token
                 existing.extra_headers = extra_headers
                 existing.auth_type = "oauth"
+                existing.api_key_invalidated = False
                 # Ensure provider and base_url stay correct for OAuth
                 existing.provider = existing.provider or "openai_responses"
                 existing.base_url = existing.base_url or CODEX_API_BASE_URL
@@ -2411,7 +2438,7 @@ class ProfileManager:
         base_url = os.environ.get(f"{prefix}BASE_URL", "").strip()
         if base_url:
             set_fields["base_url"] = base_url
-        api_key = os.environ.get(f"{prefix}API_KEY", "").strip()
+        api_key = (get_provider_env_value(f"{prefix}API_KEY") or "").strip()
         if api_key:
             set_fields["api_key"] = api_key
         provider_env = os.environ.get(f"{prefix}PROVIDER", "").strip()
@@ -2610,6 +2637,10 @@ class ProfileManager:
                     "timeout": profile.timeout,
                     "description": profile.description,
                 }
+                if profile.api_key_env:
+                    profile_dict["api_key_env"] = profile.api_key_env
+                if profile.api_key_invalidated:
+                    profile_dict["api_key_invalidated"] = True
                 if profile.max_tokens is not None:
                     profile_dict["max_tokens"] = profile.max_tokens
 
@@ -2628,7 +2659,7 @@ class ProfileManager:
                 resolved_key = profile.get_api_key()
                 if getattr(profile, "auth_type", None) == "oauth":
                     pass  # OAuth tokens refreshed from token storage
-                elif profile.api_key_from_env:
+                elif profile.api_key_from_env or profile.api_key_env:
                     pass  # Environment-backed credentials stay in the environment
                 elif auto_info:
                     # Auto-profile from a provider env var -- never persist the key.
@@ -2668,6 +2699,12 @@ class ProfileManager:
                         profile_dict["api_key"] = key_val
                         logger.warning(
                             f"Profile '{profile.name}': keyring and vault unavailable, API key saved in plaintext"
+                        )
+                if profile.api_key_env:
+                    _delete_keyring_entry(secret_name)
+                    if raw_stored.startswith(KEYRING_SENTINEL_PREFIX):
+                        _delete_keyring_entry(
+                            raw_stored[len(KEYRING_SENTINEL_PREFIX) :]
                         )
                 if profile.top_p is not None:
                     profile_dict["top_p"] = profile.top_p
@@ -2936,6 +2973,7 @@ class ProfileManager:
         timeout: int = 0,
         streaming: bool = True,
         save_to_config: bool = False,
+        api_key_env: str = "",
     ) -> Optional[LLMProfile]:
         """
         Create and add a new profile.
@@ -2953,6 +2991,7 @@ class ProfileManager:
             timeout: Request timeout in seconds (0 = provider default)
             streaming: Enable streaming responses (default True)
             save_to_config: Whether to save to config file
+            api_key_env: Name of the environment variable holding the API key
 
         Returns:
             Created LLMProfile if successful, None if name already exists
@@ -2972,6 +3011,7 @@ class ProfileManager:
             max_tokens=max_tokens,
             description=description,
             api_key=api_key or "",
+            api_key_env=api_key_env,
             base_url=base_url,
             supports_tools=supports_tools,
             timeout=timeout,
@@ -3282,11 +3322,14 @@ class ProfileManager:
         supports_tools: Optional[bool] = None,
         description: Optional[str] = None,
         effort: Optional[str] = None,
+        command: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
         save_to_config: bool = False,
         timeout: Optional[int] = None,
         top_p: Optional[float] = None,
         streaming: Optional[bool] = None,
         extra_headers: Optional[Dict[str, str]] = None,
+        api_key_env: Optional[str] = None,
     ) -> bool:
         """
         Update an existing profile.
@@ -3303,6 +3346,8 @@ class ProfileManager:
             supports_tools: Enable tool/function calling
             description: Profile description
             effort: Reasoning effort level ("" clears it)
+            command: ACP executable and argument list
+            env: ACP environment values
             save_to_config: Whether to persist changes to config file
             timeout: Request timeout in seconds (0 = provider default)
             top_p: Nucleus sampling
@@ -3320,6 +3365,16 @@ class ProfileManager:
             return False
 
         profile = self._profiles[original_name]
+        target_provider = provider if provider is not None else profile.provider
+        if command is not None and target_provider.lower() != "acp":
+            raise ValueError("command is only valid for ACP profiles")
+        if command is not None and (
+            not command
+            or any(not isinstance(item, str) or not item.strip() for item in command)
+        ):
+            raise ValueError("ACP command must be a non-empty list of strings")
+        if env is not None and target_provider.lower() != "acp":
+            raise ValueError("env is only valid for ACP profiles")
         if profile.is_provisioned and (
             (new_name is not None and new_name != original_name)
             or (provider is not None and provider != profile.provider)
@@ -3349,6 +3404,32 @@ class ProfileManager:
             if refusal:
                 raise ValueError(refusal)
 
+        provider_changed = (
+            provider is not None and provider.lower() != profile.provider.lower()
+        )
+        base_url_changed = False
+        if base_url is not None:
+            default_base_url = {
+                "anthropic": "https://api.anthropic.com/v1",
+                "openai": "https://api.openai.com/v1",
+                "openrouter": "https://openrouter.ai/api/v1",
+                "gemini": "https://generativelanguage.googleapis.com",
+            }.get(target_provider.lower(), "")
+            current_base_url = (
+                profile.base_url or default_base_url
+            ).strip().rstrip("/")
+            updated_base_url = (base_url or default_base_url).strip().rstrip("/")
+            base_url_changed = current_base_url != updated_base_url
+        destination_changed = provider_changed or base_url_changed
+        if destination_changed:
+            # A credential belongs to the provider and endpoint it was entered
+            # for. Keep profile-scoped env values from becoming valid again
+            # after this edit is saved and the profile is loaded from disk.
+            profile.api_key = ""
+            profile.api_key_invalidated = True
+            if profile.auth_type == "oauth":
+                profile.auth_type = ""
+
         # Update fields if provided
         if base_url is not None:
             profile.base_url = base_url
@@ -3356,6 +3437,13 @@ class ProfileManager:
             profile.model = model
         if api_key is not None:
             profile.api_key = api_key
+            if api_key.strip():
+                profile.api_key_env = ""
+                profile.api_key_invalidated = False
+        if api_key_env is not None:
+            profile.api_key_env = api_key_env
+            if api_key_env:
+                profile.api_key = ""
         if temperature is not None:
             profile.temperature = temperature
         if max_tokens is not None:
@@ -3376,6 +3464,10 @@ class ProfileManager:
             profile.streaming = streaming
         if extra_headers is not None:
             profile.extra_headers = extra_headers
+        if command is not None:
+            profile.command = tuple(command)
+        if env is not None:
+            profile.env = dict(env)
         profile.revision += 1
 
         # Handle rename

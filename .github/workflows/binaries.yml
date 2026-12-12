@@ -220,7 +220,7 @@ jobs:
 
       # The npm package ships the prebuilt CLI; `cargo install` compiled it on every run.
       - name: Check pinned Tauri CLI
-        run: npx --yes @tauri-apps/cli@2.12.0 --version
+        run: npx --yes @tauri-apps/cli@2.13.0 --version
 
       - name: Unpack the CLI into the app runtime and set the release version
         env:
@@ -230,7 +230,7 @@ jobs:
       - name: Build unsigned desktop app
         if: env.APPLE_SIGNING_MODE == 'unsigned'
         working-directory: desktop
-        run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles app
+        run: npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles app
 
       - name: Build the Developer ID signed desktop app
         if: env.APPLE_SIGNING_MODE == 'developer-id' && github.ref == 'refs/heads/main'
@@ -257,7 +257,7 @@ jobs:
           # signs, notarizes, staples and cleans up its keychain state.
           bash scripts/sign-macos.sh build \
             "$GITHUB_WORKSPACE/desktop/src-tauri/target/release/bundle/macos/$APP_NAME.app" -- \
-            npx --yes @tauri-apps/cli@2.12.0 build \
+            npx --yes @tauri-apps/cli@2.13.0 build \
             --config '{"bundle":{"macOS":{"hardenedRuntime":true}}}' \
             --config src-tauri/tauri.release.json \
             --bundles app
@@ -407,14 +407,14 @@ jobs:
           package-manager-cache: false
 
       - name: Check pinned Tauri CLI
-        run: npx --yes @tauri-apps/cli@2.12.0 --version
+        run: npx --yes @tauri-apps/cli@2.13.0 --version
 
       - name: Test Linux runtime ownership
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
       - name: Build Linux AppImage and Debian packages
         working-directory: desktop
-        run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles appimage,deb
+        run: npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles appimage,deb
 
       - name: Check and collect Linux packages
         env:
@@ -518,14 +518,14 @@ jobs:
           package-manager-cache: false
 
       - name: Check pinned Tauri CLI
-        run: npx --yes @tauri-apps/cli@2.12.0 --version
+        run: npx --yes @tauri-apps/cli@2.13.0 --version
 
       - name: Test the Windows shell
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
       - name: Build the Windows installer
         working-directory: desktop
-        run: npx --yes @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles nsis
+        run: npx --yes @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles nsis
 
       - name: Check and collect the Windows installer
         env:
