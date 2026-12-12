@@ -5,7 +5,7 @@ import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
-import { resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
+import { isMascotPartCompatible, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
 import { titleCase } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import {
@@ -222,7 +222,8 @@ function StudioBody({
   const characterLabel = typeof character?.label === "string" ? character.label : "";
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
   // A picked character that is not installed: the agent falls back to its roster look, and the Avatar tab says so.
-  const missingCharacter = target.avatar?.kind === "mascot" && !character ? missingName(target.avatar.id) : null;
+  // Compared by id: a roster that names an installed character still draws one when the pick is gone.
+  const missingCharacter = target.avatar?.kind === "mascot" && characterId !== target.avatar.id ? missingName(target.avatar.id) : null;
   // What it shows now: the user's pick over the roster's; a pick that is not installed shows the roster's.
   const dressGem = isGemAvatar(missingCharacter ? rosterAvatar : (target.avatar ?? rosterAvatar));
   // Without the gem's activity row and Random Look the stage would shrink; it keeps the gem's height.
@@ -314,7 +315,7 @@ function StudioBody({
                     current?.name === agent.name ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
                   )}
                 >
-                  <GemAvatar gem={agent.name} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={28} />
+                  <Avatar gem={agent.name} avatar={agent.avatar} displayName={agent.display_name} caste={agent.caste} color={agent.color} state="idle" live season="auto" size={28} />
                   <span className="flex min-w-0 flex-col leading-tight">
                     <span className="font-medium">{titleCase(agent.name)}</span>
                     <span className="text-muted-foreground text-[0.6875rem]">
@@ -1054,13 +1055,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Who a part fits: gems for a gem profile, else the installed characters with a slot of its profile. */
+/** Who a part fits, by the same rule that offers it: gems, else the installed characters it is compatible with. */
 function fitsLabel(snapshot: MascotCatalogSnapshot, part: Record<string, unknown>): string {
-  if (typeof part.profile === "string" && part.profile.startsWith("gem.")) return "the Roster look";
+  if (isMascotPartCompatible({ id: "kollab.gem" }, part)) return "the Roster look";
   const owners = snapshot.items
     .map((item) => item.manifest)
-    .filter((item) => item.kind === "character" && isRecord(item.slots)
-      && Object.values(item.slots).some((slot) => isRecord(slot) && slot.profile === part.profile))
+    .filter((item) => item.kind === "character" && isMascotPartCompatible(item, part))
     .map((item) => String(item.label));
   return owners.length ? owners.join(", ") : "a character that isn't installed";
 }

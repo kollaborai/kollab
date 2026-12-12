@@ -10,7 +10,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import type { AvatarSpec, EngineApi } from "@/api";
+import { ApiError, type AvatarSpec, type EngineApi } from "@/api";
 import { GemAvatar, type GemAvatarProps } from "@/components/gems/GemAvatar";
 import { GEM_PAD } from "@/components/gems/gem-specs";
 import { useGemAppearance, useGemLook, useLookKey } from "@/components/gems/gem-appearance";
@@ -192,6 +192,7 @@ function CharacterAvatar({
     <CharacterCanvas
       key={`${selection.catalogRevision}:${selection.avatar.id}`}
       api={api}
+      onAssetGone={catalog?.refresh}
       snapshot={snapshot}
       selection={selection}
       size={size}
@@ -234,8 +235,10 @@ function CharacterCanvas({
   activity,
   color,
   className,
+  onAssetGone,
 }: {
   api: EngineApi;
+  onAssetGone?: () => Promise<unknown>;
   snapshot: MascotCatalogSnapshot;
   selection: ResolvedMascotSelection;
   size: number;
@@ -268,6 +271,11 @@ function CharacterCanvas({
   // The host keeps the loader it was mounted with; each projection only allows its own picks, so route to the latest.
   const loadAssetRef = useRef(projected?.loadAsset);
   loadAssetRef.current = projected?.loadAsset;
+  // A 404 means the engine's catalog moved on (a package was replaced): read it once more, and a new revision
+  // mounts this canvas afresh under its new key. Once per mount, so an asset that is really gone cannot loop.
+  const goneRef = useRef(onAssetGone);
+  goneRef.current = onAssetGone;
+  const refreshed = useRef(false);
   useLayoutEffect(() => {
     if (!projected) {
       hostRef.current?.dispose();
@@ -281,7 +289,14 @@ function CharacterCanvas({
     else {
       const loadAsset: MascotAssetLoader = (manifest, role) => {
         const latest = loadAssetRef.current;
-        return latest ? latest(manifest, role) : Promise.reject(new MascotCatalogChangedError());
+        if (!latest) return Promise.reject(new MascotCatalogChangedError());
+        return latest(manifest, role).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 404 && !refreshed.current) {
+            refreshed.current = true;
+            void goneRef.current?.().catch(() => undefined);
+          }
+          throw error;
+        });
       };
       hostRef.current = mountMascotHost(canvas, projected.input, loadAsset, undefined, (available) => setUnavailable(!available));
     }
