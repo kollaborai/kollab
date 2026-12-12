@@ -39,6 +39,7 @@ try {
   const vite = await openVite({
     cacheDir: path.join(cacheRoot, "cache"),
     configLoader: "runner",
+    optimizeDeps: { entries: ["tests/acceptance/add-provider-harnesses-2345.fixture.tsx"], exclude: ["@aliimam/icons"] },
   });
   server = vite.server;
   browser = await launchAcceptanceBrowser();
