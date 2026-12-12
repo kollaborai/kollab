@@ -31,9 +31,10 @@ test("the shared Profile applies to all member cells and changed values are sent
   assert.match(apiSource, /member_profiles/);
 });
 
-test("member folders stay disabled and explain the current folder behavior", () => {
-  assert.match(sheet, /disabled[^\n]*Team Folder|Team Folder[^\n]*disabled/);
-  assert.match(sheet, /Folder per member: Not built yet\. Every member starts in the Folder above\./);
+test("each member can choose a folder", () => {
+  assert.match(sheet, /WorkspacePicker/);
+  assert.match(sheet, /ariaLabel=\{`Folder for \$\{member\.persona\.display_name\}`\}/);
+  assert.doesNotMatch(sheet, /Folder per member: Not built yet/);
 });
 
 test("phone controls use full width and coarse-pointer touch sizing", () => {

@@ -242,7 +242,7 @@ async function main() {
     await page.getByRole("checkbox", { name: "Include Dana" }).waitFor({ state: "visible" });
 
     // Pick a different working folder for Carol while leaving the team on Other demo.
-    const carolFolder = page.locator("#team-launch-member-folder-carol");
+    const carolFolder = page.getByRole("button", { name: "Folder for Carol", exact: true });
     await carolFolder.click();
     await page.getByRole("button", { name: /Learn demo.*Engine Folder/ }).click();
     assert.match(await carolFolder.innerText(), /Learn demo|learn-demo/);
