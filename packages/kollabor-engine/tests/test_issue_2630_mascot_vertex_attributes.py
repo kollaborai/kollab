@@ -70,3 +70,18 @@ def test_a_position_that_is_not_three_floats_is_refused():
         primitive["attributes"]["POSITION"] = primitive["attributes"]["JOINTS_0"]
 
     _refused(flat_positions)
+
+
+def test_normalized_joint_indices_are_refused():
+    def normalized_joints(document):
+        document["accessors"][_skinned_primitive(document)["attributes"]["JOINTS_0"]]["normalized"] = True
+
+    _refused(normalized_joints)
+
+
+def test_normalized_floats_are_refused():
+    def normalized_positions(document):
+        document["accessors"][_skinned_primitive(document)["attributes"]["POSITION"]]["normalized"] = True
+
+    with pytest.raises(mascot_catalog.MascotValidationError):
+        mascot_catalog.validate_glb(_edited(normalized_positions))
