@@ -62,6 +62,13 @@ def main() -> None:
                 f"packaged runtime agent shell smoke failed ({result.returncode}):\n"
                 f"{result.stderr[-4000:]}"
             )
+        expected = {"sandboxed echo hi: passed", "sandboxed git status: passed"}
+        missing = expected.difference(result.stdout.splitlines())
+        if missing:
+            raise SystemExit(
+                "packaged runtime did not execute the agent shell smoke; missing output: "
+                + ", ".join(sorted(missing))
+            )
 
 
 if __name__ == "__main__":
