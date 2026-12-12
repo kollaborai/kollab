@@ -478,6 +478,36 @@ _VERTEX_ATTRIBUTES: dict[str, tuple[set[str], set[int], bool]] = {
 }
 
 
+def _loaded_values(
+    accessor: dict[str, Any],
+    views: list[dict[str, Any]],
+    bin_chunk: bytes,
+    code: str,
+    width: int,
+    sparse_positions: tuple[int, ...],
+) -> array:
+    """An accessor's values as three.js loads them: the view's data (zeros without one), sparse overrides applied.
+
+    code is the struct and array letter of one component (f, B, H or I); width is components per element.
+    """
+    count, size = accessor["count"], struct.calcsize(f"<{code}")
+    values = array(code, [0]) * (count * width)
+    if "bufferView" in accessor:
+        view = views[accessor["bufferView"]]
+        stride = view.get("byteStride", size * width)
+        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        for sample in range(count):
+            element = struct.unpack_from(f"<{width}{code}", bin_chunk, start + sample * stride)
+            values[sample * width : (sample + 1) * width] = array(code, element)
+    if sparse_positions:
+        ref = accessor["sparse"]["values"]
+        start = views[ref["bufferView"]].get("byteOffset", 0) + ref.get("byteOffset", 0)
+        overrides = struct.unpack_from(f"<{len(sparse_positions) * width}{code}", bin_chunk, start)
+        for order, sample in enumerate(sparse_positions):
+            values[sample * width : (sample + 1) * width] = array(code, overrides[order * width : (order + 1) * width])
+    return values
+
+
 def _check_vertex_attributes(
     attributes: dict[str, Any],
     targets: list[dict[str, Any]],
@@ -497,13 +527,24 @@ def _check_vertex_attributes(
                 abs(bound - value) > 1e-4 * max(1.0, abs(value)) for bound, value in zip(declared, actual)
             ):
                 _fail("invalid_accessor", "visual.model")
-    # Morph targets move the same vertices: three-float POSITION, NORMAL or TANGENT offsets, POSITION with bounds.
+    # Morph targets move the same vertices: three-float POSITION, NORMAL or TANGENT offsets (POSITION with bounds),
+    # and TEXCOORD_n or COLOR_n offsets as floats or normalized byte or short integers.
     for target in targets:
         for name, index in target.items():
             accessor = accessors[index]
+            semantic = name.rsplit("_", 1)[0] if name[-1:].isdigit() else name
+            types = {"POSITION": {"VEC3"}, "NORMAL": {"VEC3"}, "TANGENT": {"VEC3"}, "TEXCOORD": {"VEC2"}}.get(
+                semantic, {"VEC3", "VEC4"} if semantic == "COLOR" else set()
+            )
+            component = accessor["componentType"]
             if (
-                name not in {"POSITION", "NORMAL", "TANGENT"}
-                or (accessor["type"], accessor["componentType"], accessor["count"]) != ("VEC3", 5126, count)
+                accessor["type"] not in types
+                or accessor["count"] != count
+                or not (
+                    component == 5126
+                    or (semantic in {"TEXCOORD", "COLOR"} and component in {5120, 5121, 5122, 5123}
+                        and accessor.get("normalized") is True)
+                )
                 or (name == "POSITION" and not {"min", "max"} <= set(accessor))
             ):
                 _fail("invalid_mesh", "visual.model")
@@ -639,7 +680,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     total_accessor_values = 0
     scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
     float_bounds: dict[int, tuple[list[float], list[float]]] = {}  # float accessor -> per-component min, max
-    uint_highest: dict[int, int] = {}  # dense unsigned SCALAR or VEC4 accessor -> its largest value, read from the data
+    uint_highest: dict[int, int] = {}  # unsigned SCALAR or VEC4 accessor -> its largest loaded value
     for accessor_index, accessor in enumerate(accessors):
         if not isinstance(accessor, dict) or set(accessor) - {
             "bufferView",
@@ -732,25 +773,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 for number in bound:
                     _finite(number, "visual.model.accessors", -1e30, 1e30)
         if component_type == 5126:
-            # The values three.js loads: the view's data (zeros without one) with any sparse overrides applied.
             width = type_width[data_type]
-            values = array("f", bytes(4 * count * width))
-            if "bufferView" in accessor:
-                view = views[accessor["bufferView"]]
-                stride = view.get("byteStride", 4 * width)
-                start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-                for sample in range(count):
-                    values[sample * width : (sample + 1) * width] = array(
-                        "f", struct.unpack_from(f"<{width}f", bin_chunk, start + sample * stride)
-                    )
-            if sparse_positions:
-                ref = accessor["sparse"]["values"]
-                start = views[ref["bufferView"]].get("byteOffset", 0) + ref.get("byteOffset", 0)
-                overrides = struct.unpack_from(f"<{len(sparse_positions) * width}f", bin_chunk, start)
-                for order, sample in enumerate(sparse_positions):
-                    values[sample * width : (sample + 1) * width] = array(
-                        "f", overrides[order * width : (order + 1) * width]
-                    )
+            values = _loaded_values(accessor, views, bin_chunk, "f", width, sparse_positions)
             if not all(map(math.isfinite, values)):
                 _fail("invalid_binary_number", "visual.model")
             lows = [min(values[component::width]) for component in range(width)]
@@ -758,17 +782,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             float_bounds[accessor_index] = (lows, highs)
             if data_type == "SCALAR" and "sparse" not in accessor and "bufferView" in accessor:
                 scalar_ranges[accessor_index] = (lows[0], highs[0])
-        if data_type in {"SCALAR", "VEC4"} and component_type in {5121, 5123, 5125} and "sparse" not in accessor:
-            highest, width = 0, type_width[data_type]
-            if "bufferView" in accessor:
-                view = views[accessor["bufferView"]]
-                size = component_bytes[component_type]
-                stride = view.get("byteStride", width * size)
-                start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-                fmt = "<" + {1: "B", 2: "H", 4: "I"}[size] * width
-                for sample in range(count):
-                    highest = max(highest, *struct.unpack_from(fmt, bin_chunk, start + sample * stride))
-            uint_highest[accessor_index] = highest
+        if data_type in {"SCALAR", "VEC4"} and component_type in {5121, 5123, 5125}:
+            code = {5121: "B", 5123: "H", 5125: "I"}[component_type]
+            values = _loaded_values(accessor, views, bin_chunk, code, type_width[data_type], sparse_positions)
+            uint_highest[accessor_index] = max(values)
     for image in gltf.get("images", []):
         if (
             "uri" in image
@@ -848,8 +865,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 index = primitive["indices"]
                 if type(index) is not int or not 0 <= index < len(accessors):
                     _fail("invalid_mesh", "visual.model")
-                # glTF: dense unsigned SCALAR integers naming this primitive's vertices, never the type's
-                # largest value (kept for primitive restart).
+                # glTF: unsigned SCALAR integers (sparse overrides applied) naming this primitive's vertices,
+                # never the type's largest value (kept for primitive restart).
                 indices = accessors[index]
                 if (
                     indices["type"] != "SCALAR"
@@ -1048,7 +1065,6 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             ):
                 _fail("invalid_node", "visual.model")
             # Every primitive bends with the skin: it has bone influences, and its joint indices name the skin's joints.
-            # ponytail: a sparse JOINTS_0 is refused rather than read; read its values if an exporter needs it.
             for primitive in meshes[node["mesh"]]["primitives"]:
                 joints = primitive["attributes"].get("JOINTS_0")
                 if (

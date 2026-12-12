@@ -143,7 +143,7 @@ per embedded texture,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
 URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, vertex attributes
 with the accessor type, component type, normalization and vertex count glTF 2.0 gives them, one set of four bone
-influences (`JOINTS_0` and `WEIGHTS_0`, not sparse) on every primitive of a skinned node with joint indices inside its
+influences (`JOINTS_0` and `WEIGHTS_0`) on every primitive of a skinned node with joint indices inside its
 skin, triangle indices that are unsigned integers naming the primitive's own vertices in whole triangles, accessors
 on their component boundary, declared POSITION bounds that match the vertices (morph target POSITION bounds are
 required), morph targets moving the same vertices with mesh weights for each target, unit node rotations, keyframe
