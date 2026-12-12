@@ -58,6 +58,38 @@ Provider connections are stored in `config.json` under
 
 ## Config File Locations
 
+### Development runtime namespace
+
+Source checkouts and nightly `.dev` binaries start in the `dev` runtime channel.
+They use `~/.kollab-dev/.kollab/` for global Kollab state and `.kollab-dev/`
+inside each project for project-local state. Stable installs keep using
+`~/.kollab/` and `.kollab/`. A stable binary can opt into the isolated namespace
+for one launch with `KOLLAB_RUNTIME_CHANNEL=dev`.
+
+The model-free relay uses the same selected state root, including in the
+standalone relay artifact. Its default signing state lives under
+`~/.kollab-dev/.kollab/relay/<domain>/` in dev. It does not prepare provider
+sessions. Calls to the CLI from another Python process restore that process's
+environment when the command returns or raises; launched children inherit the
+command's namespace.
+
+Dev relay services use `kollab-relay:dev-<domain>` as their systemd unit name;
+stable services keep `kollab-relay-<domain>`. Generated units preserve the
+selected channel, and uninstall removes only that channel's unit.
+
+The dev runtime also gets a private home directory at `~/.kollab-dev/`, separate
+XDG config, data, cache, and state directories, and a distinct `kollab-dev`
+keyring identity. It does not fall back to stable provider credentials from
+the shell. For example, provide a dev-only key with
+`KOLLAB_DEV_OPENAI_API_KEY=... python main.py`; the dev launcher removes ordinary
+provider credential variables before starting Kollab and child processes.
+Configure provider profiles in the dev config for persistent use.
+
+Provider command line tools that honor `HOME` use sessions in the dev home.
+Tools that use an operating-system account store or ignore `HOME` may still
+share credentials outside Kollab; configure those tools separately before using
+them from a dev runtime.
+
 Kollab uses a layered configuration system. Settings are loaded and merged in this order:
 
 1. **Global config** - Base layer, applies to all projects
