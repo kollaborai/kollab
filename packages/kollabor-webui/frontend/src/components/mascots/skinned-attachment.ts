@@ -53,7 +53,8 @@ function skinnedMeshes(gltf: GLTF, skinIndex: number): SkinnedMesh[] {
   const result: SkinnedMesh[] = [];
   gltf.scene.traverse((object) => {
     if (!(object instanceof SkinnedMesh)) return;
-    const nodeIndex = associations.get(object)?.nodes;
+    // A node with several primitives loads as a Group holding the node; each primitive is a child mesh.
+    const nodeIndex = associations.get(object)?.nodes ?? (object.parent ? associations.get(object.parent)?.nodes : undefined);
     if (nodeIndex !== undefined && document.nodes?.[nodeIndex]?.skin === skinIndex) result.push(object);
   });
   return result;
