@@ -1030,12 +1030,15 @@ fn engine_request(method: &str, path: &str) -> Option<String> {
     Some(body.to_string())
 }
 
-/// The ids of the agents this app's engine runs. Empty when the engine cannot be reached.
+/// The ids of agents this app's engine owns. Empty when the engine cannot be reached.
 fn running_agents() -> Vec<String> {
     let Some(body) = engine_request("GET", "/sessions") else { return Vec::new(); };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else { return Vec::new(); };
     value["sessions"].as_array().map(|rows| {
-        rows.iter().filter_map(|row| row["session_id"].as_str().map(str::to_string)).collect()
+        rows.iter()
+            .filter(|row| row["external"].as_bool() == Some(false))
+            .filter_map(|row| row["session_id"].as_str().map(str::to_string))
+            .collect()
     }).unwrap_or_default()
 }
 
