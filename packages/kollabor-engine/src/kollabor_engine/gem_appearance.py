@@ -269,8 +269,8 @@ def _look(value: Any, allow_color: bool) -> Dict[str, Any]:
                 )
                 if item_id is None or valid_item:
                     kept[slot] = item_id
-            if kept:
-                normalized_parts[character] = kept
+            # Kept even when empty: a character key is a reference, checked like any other.
+            normalized_parts[character] = kept
         if normalized_parts:
             look["partsByCharacter"] = normalized_parts
     # Auras are the user's picks only.

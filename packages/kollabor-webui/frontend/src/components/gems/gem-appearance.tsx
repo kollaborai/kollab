@@ -7,14 +7,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isAppearanceConflictError, type EngineApi, type GemAppearance, type GemLook, type LookColor } from "@/api";
+import { type EngineApi, type GemAppearance, type GemLook, type LookColor } from "@/api";
 import { AURAS, COAT_KNOBS, EYE_STYLES, FUR_STYLES, HAIR_COLORS, HAIR_STYLES, HAT_STYLES, SEASONS, SPARKLES, type EyeStyle } from "./gem-face.ts";
 import { GEM_CUTS } from "./gem-specs";
 import {
   BORN_FUR_SHARE,
   BORN_HAIR_SHARE,
   lookKey,
-  rebaseGemAppearanceDraft,
+  saveGemAppearanceDraft,
   resolveGemLook,
   type GemLookVocabulary,
   type ResolvedGemLook,
@@ -73,7 +73,7 @@ type GemAppearanceValue = {
   api: EngineApi | null;
   preview: boolean;
   save: (next: GemAppearance) => Promise<GemAppearance>;
-  saveDraft: (base: GemAppearance, draft: GemAppearance) => Promise<GemAppearance>;
+  saveDraft: (base: GemAppearance, draft: GemAppearance, invalidateRevision: () => void) => ReturnType<typeof saveGemAppearanceDraft>;
 };
 
 const GemAppearanceContext = createContext<GemAppearanceValue | null>(null);
@@ -115,20 +115,10 @@ export function GemAppearanceProvider({
     [api],
   );
   const saveDraft = useCallback(
-    async (base: GemAppearance, draft: GemAppearance) => {
-      if (draft.revision) {
-        try {
-          const saved = await api.saveGemAppearance(draft);
-          setAppearance(saved);
-          return saved;
-        } catch (error) {
-          if (!isAppearanceConflictError(error)) throw error;
-        }
-      }
-      // Saved elsewhere since the editor opened, or it opened before the looks loaded: merge what changed since `base`.
-      const saved = await api.saveGemAppearance(rebaseGemAppearanceDraft(base, draft, await api.getGemAppearance()));
-      setAppearance(saved);
-      return saved;
+    async (base: GemAppearance, draft: GemAppearance, invalidateRevision: () => void) => {
+      const result = await saveGemAppearanceDraft(api, base, draft, invalidateRevision);
+      if (!result.conflict) setAppearance(result.saved);
+      return result;
     },
     [api],
   );
@@ -149,7 +139,7 @@ export function GemAppearancePreview({
     () => ({
       appearance,
       save: parent?.save ?? (async () => appearance),
-      saveDraft: parent?.saveDraft ?? (async () => appearance),
+      saveDraft: parent?.saveDraft ?? (async () => ({ conflict: false as const, saved: appearance })),
       api: parent?.api ?? null,
       preview: true,
     }),
