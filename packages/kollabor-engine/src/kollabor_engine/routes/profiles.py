@@ -157,6 +157,7 @@ def _normalize_effort(value: Optional[str]) -> Optional[str]:
 
 # Validated in the request models so a bad value never reaches persistence.
 EffortField = Annotated[Optional[str], AfterValidator(_normalize_effort)]
+ModelName = Annotated[str, Field(min_length=1, max_length=256)]
 
 
 # Request/Response Models
@@ -211,6 +212,9 @@ class CreateProfileRequest(BaseModel):
     extra_headers: Dict[str, str] = Field(
         default_factory=dict, description="Additional HTTP headers"
     )
+    hidden_models: list[ModelName] = Field(
+        default_factory=list, description="Models switched off: pickers leave them out (#2343)"
+    )
 
 
 class UpdateProfileRequest(BaseModel):
@@ -234,6 +238,7 @@ class UpdateProfileRequest(BaseModel):
     streaming: Optional[bool] = None
     supports_tools: Optional[bool] = None
     extra_headers: Optional[Dict[str, str]] = None
+    hidden_models: Optional[list[ModelName]] = None
 
 
 def _get_profile_manager() -> ProfileManager:
@@ -942,6 +947,7 @@ async def create_profile(body: CreateProfileRequest):
             streaming=body.streaming,
             supports_tools=body.supports_tools,
             extra_headers=body.extra_headers,
+            hidden_models=tuple(body.hidden_models),
         )
 
         effort_provider = profile.get_effort_provider(migrate_plaintext=False)
@@ -1051,6 +1057,8 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         kwargs["streaming"] = body.streaming
     if body.extra_headers is not None:
         kwargs["extra_headers"] = body.extra_headers
+    if body.hidden_models is not None:
+        kwargs["hidden_models"] = body.hidden_models
 
     # Handle rename
     if body.new_name:

@@ -4,13 +4,13 @@ import type { EngineApi, JobName, Jobs, Loadout, LoadoutUpdate, LoadoutWrite, Mo
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AddProviderDialog, DEFAULTS } from "./AddProviderDialog";
+import { ModelVisibilityList } from "./ModelVisibilityList";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
 
 type JobState = "Use" | "Fallback" | "off";
@@ -78,6 +78,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   const jobsRef = useRef(jobs);
   const jobsRevisionRef = useRef(0);
   const jobsWriteQueueRef = useRef(Promise.resolve());
+  const hiddenModelsQueueRef = useRef(Promise.resolve());
   const [selectedName, setSelectedName] = useState("");
   const [modelSearch, setModelSearch] = useState("");
   const [mobileJob, setMobileJob] = useState<JobName>("default");
@@ -130,6 +131,19 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   useEffect(() => { void reload(); }, [reload]);
 
   const selected = profiles.find((profile) => profile.name === selectedName) ?? null;
+  // Each switch saves at once, in order; the list shows the change before the engine answers (#2343).
+  const saveHiddenModels = (name: string, hidden: string[]) => {
+    setProfiles((current) => current.map((item) => item.name === name ? { ...item, hidden_models: hidden } : item));
+    hiddenModelsQueueRef.current = hiddenModelsQueueRef.current.then(async () => {
+      try {
+        await api.updateProfile(name, { hidden_models: hidden });
+        setChoices(listOf((await api.listModelChoices())?.choices));
+      } catch (reason) {
+        setError(messageOf(reason));
+        await reload();
+      }
+    });
+  };
   useEffect(() => { setModelSearch(""); }, [selectedName]);
   const harnesses = useMemo(() => profiles.filter(isHarness), [profiles]);
   const direct = useMemo(() => profiles.filter((profile) => !isHarness(profile)), [profiles]);
@@ -347,16 +361,12 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
               const models = [...new Set([
                 ...choices.filter((choice) => choice.profile === selected.name).map((choice) => choice.model),
                 selected.model ?? "",
+                ...(selected.hidden_models ?? []),
               ].filter(Boolean))];
-              const visibleModels = models.filter((model) => model.toLocaleLowerCase().includes(modelSearch.trim().toLocaleLowerCase()));
               return <div className="space-y-2" aria-label="Models">
                 <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
-                <div className="flex items-center gap-3"><Input aria-label="Search models" className="pointer-coarse:min-h-11" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models" /><div className="flex shrink-0 gap-3"><Button type="button" size="sm" variant="ghost" disabled>All On</Button><Button type="button" size="sm" variant="ghost" disabled>All Off</Button></div></div>
-                {models.length ? <div data-model-catalog className="max-h-64 overflow-y-auto rounded-lg bg-input/30 px-3 max-sm:max-h-none max-sm:overflow-visible">{visibleModels.map((model) => <div key={model} data-model-row className="flex min-h-11 items-center justify-between gap-3 border-b last:border-b-0">
-                  <span className="min-w-0 flex-1 break-words font-mono text-sm">{model}</span><Switch aria-label={`Model visibility unavailable ${model}`} checked disabled onCheckedChange={() => {}} />
-                </div>)}</div> : <p className="text-muted-foreground text-sm">No known models yet.</p>}
-                {models.length > 0 && visibleModels.length === 0 ? <p className="text-muted-foreground text-sm">No models match this search.</p> : null}
-                <p className="text-muted-foreground text-xs">Choosing which models show: Not built yet.</p>
+                <ModelVisibilityList models={models} hidden={selected.hidden_models ?? []} defaultModel={selected.model ?? ""} search={modelSearch} onSearch={setModelSearch} onHiddenChange={(hidden) => saveHiddenModels(selected.name, hidden)} className="bg-input/30" rowClassName="min-h-11" />
+                {models.length ? null : <p className="text-muted-foreground text-sm">No known models yet.</p>}
               </div>;
             })() : null}
             </div>

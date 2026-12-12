@@ -324,12 +324,14 @@ class LoadoutManager:
         model_names.extend(
             str(entry.get("id") or "") for entry in catalog if entry.get("id")
         )
-        if catalog:
-            get_model = getattr(profile, "get_model", None)
-            own_model = (get_model() if callable(get_model) else "") or ""
-            if own_model:
-                model_names.append(own_model)
-        return model_names
+        get_model = getattr(profile, "get_model", None)
+        own_model = (get_model() if callable(get_model) else "") or ""
+        if catalog and own_model:
+            model_names.append(own_model)
+        # A model switched off in Providers stays out of every picker; the
+        # profile's own model always shows (#2343).
+        hidden = set(getattr(profile, "hidden_models", ()) or ())
+        return [name for name in model_names if name not in hidden or name == own_model]
 
     def list_choices(
         self, acp_options: Optional[Dict[str, Dict[str, List[str]]]] = None

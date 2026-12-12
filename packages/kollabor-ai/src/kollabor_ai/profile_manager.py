@@ -711,6 +711,7 @@ class LLMProfile:
     timeout: int = 0
     description: str = ""
     extra_headers: Dict[str, str] = field(default_factory=dict)
+    hidden_models: tuple[str, ...] = ()  # switched off in Providers: pickers leave them out (#2343)
     api_key: str = field(default="", repr=False)
     api_key_env: str = ""
     base_url: str = ""  # For custom providers
@@ -1190,6 +1191,8 @@ class LLMProfile:
 
         if self.extra_headers:
             result["extra_headers"] = self.extra_headers
+        if self.hidden_models:
+            result["hidden_models"] = list(self.hidden_models)
 
         if self.api_key_invalidated:
             result["api_key_invalidated"] = True
@@ -1282,6 +1285,11 @@ class LLMProfile:
             timeout=data.get("timeout", 0),
             description=data.get("description", ""),
             extra_headers=data.get("extra_headers", {}),
+            hidden_models=(
+                tuple(m for m in data["hidden_models"] if isinstance(m, str) and m)
+                if isinstance(data.get("hidden_models"), (list, tuple))
+                else ()
+            ),
             base_url=data.get("base_url", ""),
             top_p=data.get("top_p"),
             effort=data.get("effort", ""),
@@ -2272,6 +2280,7 @@ class ProfileManager:
             "timeout": profile.timeout,
             "description": profile.description,
             "extra_headers": dict(profile.extra_headers),
+            "hidden_models": list(profile.hidden_models),
             "base_url": profile.base_url or None,
             "top_p": profile.top_p,
             "effort": profile.effort or None,
@@ -2716,6 +2725,8 @@ class ProfileManager:
                     profile_dict["supports_tools"] = profile.supports_tools
                 if profile.extra_headers:
                     profile_dict["extra_headers"] = profile.extra_headers
+                if profile.hidden_models:
+                    profile_dict["hidden_models"] = list(profile.hidden_models)
                 for field_name in (
                     "context_window",
                     "organization",
@@ -3330,6 +3341,7 @@ class ProfileManager:
         streaming: Optional[bool] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         api_key_env: Optional[str] = None,
+        hidden_models: Optional[List[str]] = None,
     ) -> bool:
         """
         Update an existing profile.
@@ -3353,6 +3365,7 @@ class ProfileManager:
             top_p: Nucleus sampling
             streaming: Enable streaming responses
             extra_headers: Additional HTTP headers
+            hidden_models: Models switched off; pickers leave them out ([] shows every model)
 
         Returns:
             True if updated successfully, False otherwise
@@ -3464,6 +3477,8 @@ class ProfileManager:
             profile.streaming = streaming
         if extra_headers is not None:
             profile.extra_headers = extra_headers
+        if hidden_models is not None:
+            profile.hidden_models = tuple(hidden_models)
         if command is not None:
             profile.command = tuple(command)
         if env is not None:

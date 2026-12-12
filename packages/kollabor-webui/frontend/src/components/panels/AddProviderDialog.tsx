@@ -13,7 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { ModelVisibilityList } from "./ModelVisibilityList";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
 
 type Step = "provider" | "name" | "connect";
@@ -125,6 +125,7 @@ export function AddProviderDialog({
   const [model, setModel] = useState("");
   const [modelSearch, setModelSearch] = useState("");
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [hiddenModels, setHiddenModels] = useState<string[]>([]);
   const [apiFormat, setApiFormat] = useState<"openai" | "anthropic">("openai");
   const [flowId, setFlowId] = useState("");
   const [oauthContext, setOauthContext] = useState<Record<string, unknown>>({});
@@ -139,6 +140,8 @@ export function AddProviderDialog({
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const choice = CHOICES.find((item) => item.id === choiceId) ?? CHOICES[3];
+  const defaultModel = model.trim() || discoveredModels[0] || "";
+  const keptHidden = hiddenModels.filter((item) => item !== defaultModel);
   const editing = Boolean(profile);
   const duplicate = useMemo(() => profiles.some((item) =>
     item.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase() && item.name !== profile?.name,
@@ -166,6 +169,7 @@ export function AddProviderDialog({
     setModel(profile?.model ?? "");
     setDiscoveredModels([]);
     setModelSearch("");
+    setHiddenModels(profile?.hidden_models ?? []);
     setApiFormat(profile?.provider === "anthropic" ? "anthropic" : "openai");
     setStep(initialStep);
     setFlowId("");
@@ -249,6 +253,7 @@ export function AddProviderDialog({
         name: name.trim(), provider: choice.provider,
         ...(description.trim() ? { description: description.trim() } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") ? { model: model.trim() || discoveredModels[0] || "" } : {}),
+        ...((choice.kind === "key" || choice.kind === "custom") && keptHidden.length ? { hidden_models: keptHidden } : {}),
         ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && apiKey ? { api_key: apiKey } : {}),
@@ -262,6 +267,7 @@ export function AddProviderDialog({
           ...(choice.kind !== "custom" && choice.provider !== profile.provider ? { provider: choice.provider } : {}),
           ...(description.trim() !== (profile.description ?? "") ? { description: description.trim() } : {}),
           ...(model.trim() && model.trim() !== profile.model ? { model: model.trim() } : {}),
+          ...((choice.kind === "key" || choice.kind === "custom") && keptHidden.join("\n") !== (profile.hidden_models ?? []).join("\n") ? { hidden_models: keptHidden } : {}),
           ...(apiKey ? { api_key: apiKey } : {}),
           ...(choice.kind === "key" && (readKeyFromEnv || profile?.api_key_env) ? { api_key_env: readKeyFromEnv ? keyVariable : "" } : {}),
           ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider } : {}),
@@ -413,9 +419,7 @@ export function AddProviderDialog({
             {(choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 ? <div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-model">Model</Label><Input ref={modelInputRef} id="provider-model" aria-label="Model" className="pointer-coarse:min-h-11" value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model name" />{checkedConnection ? <p className="text-muted-foreground text-xs">No models found. Enter a model name to continue.</p> : error ? <p className="text-muted-foreground text-xs">Enter a model name to continue.</p> : null}</div> : null}
           </div>
           {discoveredModels.length ? <div className="space-y-2" aria-label="Discovered Models">
-            <div className="flex items-center gap-3"><Input aria-label="Search models" className="pointer-coarse:min-h-11" value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="Search models" /><div className="flex shrink-0 gap-3"><Button type="button" size="sm" variant="ghost" disabled>All On</Button><Button type="button" size="sm" variant="ghost" disabled>All Off</Button></div></div>
-            <div data-model-catalog className="max-h-64 overflow-y-auto rounded-lg bg-background/60 px-3 max-sm:max-h-none max-sm:overflow-visible">{discoveredModels.filter((item) => item.toLocaleLowerCase().includes(modelSearch.trim().toLocaleLowerCase())).map((item) => <div key={item} data-model-row className="flex min-h-8 items-center justify-between gap-3 border-b last:border-b-0"><span className="min-w-0 flex-1 break-words font-mono text-sm">{item}</span><Switch aria-label={`Model visibility unavailable ${item}`} checked disabled onCheckedChange={() => {}} /></div>)}</div>
-            <p className="text-muted-foreground text-xs">Choosing which models show: Not built yet.</p>
+            <ModelVisibilityList models={discoveredModels} hidden={hiddenModels} defaultModel={defaultModel} search={modelSearch} onSearch={setModelSearch} onHiddenChange={setHiddenModels} className="bg-background/60" rowClassName="min-h-8 pointer-coarse:min-h-11" />
           </div> : null}
         </div> : null}
         {error && step !== "connect" ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
