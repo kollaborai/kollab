@@ -3,9 +3,10 @@
 import asyncio
 import time
 
+from kollabor_engine.plugin_agent_runs import _cost
+
 from kollabor_ai.api_communication_service import APICommunicationService
 from kollabor_config import plugin_runs
-from kollabor_engine.plugin_agent_runs import _cost
 
 
 def test_cache_hits_do_not_count_against_the_run(tmp_path, monkeypatch):
