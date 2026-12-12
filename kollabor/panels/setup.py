@@ -730,7 +730,7 @@ class SetupPanel:
                         "oauth_model",
                         "dropdown",
                         "Model",
-                        value=oauth_models[0] if oauth_models else openai_default_model(),
+                        value="",
                         options=oauth_models,
                     ),
                 ],
