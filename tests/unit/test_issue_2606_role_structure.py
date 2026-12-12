@@ -75,11 +75,12 @@ def check_roles(agents: Path, skills: Path, legacy: set[str]) -> list[str]:
     for role in sorted(agents.iterdir()):
         if not role.is_dir() or role.name.startswith("_") or role.name == "system":
             continue
-        if role.name in legacy:
-            continue
 
+        role_problems = []
         def problem(message):
-            problems.append(f"{role.name}: {message}")
+            role_problems.append(message)
+            if role.name not in legacy:
+                problems.append(f"{role.name}: {message}")
 
         if not (role / "system_prompt.md").is_file():
             problem("system_prompt.md is missing")
@@ -143,6 +144,9 @@ def check_roles(agents: Path, skills: Path, legacy: set[str]) -> list[str]:
             for name in names:
                 if not (skills / name / "SKILL.md").is_file():
                     problem(f"skill does not exist: {name}")
+        if role.name in legacy:
+            if not role_problems:
+                problems.append(f"stale legacy role: {role.name}")
     return problems
 
 
