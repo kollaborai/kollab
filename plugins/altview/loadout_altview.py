@@ -297,7 +297,7 @@ class LoadoutListAltView(AltView):
         char = key_press.char or ""
 
         if self._activating:
-            return False  # transient -- ignore input like SetupAltView's testing/saving
+            return False  # transient -- ignore input while activating
 
         if self.result_activated:
             return True  # confirmation already rendered -- any key exits
@@ -995,7 +995,7 @@ class LoadoutFormAltView(AltView):
             return False
 
         if self._stage == "done":
-            return True  # any key exits, mirroring SetupAltView's STAGE_DONE
+            return True  # any key exits the done screen
 
         if name == "Escape" or char == "\x1b":
             self.result_cancelled = True
