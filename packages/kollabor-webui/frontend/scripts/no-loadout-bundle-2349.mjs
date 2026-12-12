@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
 
 function hasVisibleLoadoutText(text) {
   for (const term of text.matchAll(/loadouts?/gi)) {
@@ -12,25 +13,11 @@ function hasVisibleLoadoutText(text) {
   return false;
 }
 
-// One pass over the markup that keeps only text runs: a comment, a script or style
-// block, or a tag (a stray "<" included) is consumed whole and dropped, so no
-// markup is left half-removed for a later step to miss.
+// Let the HTML parser decode the full named and numeric character-reference sets.
 function htmlText(source) {
-  const token = /<!--[^]*?(?:-->|$)|<(script|style)\b[^>]*>[^]*?(?:<\/\1\s*>|$)|<[^>]*>?|[^<]+/gi;
-  let text = "";
-  for (const [part] of source.matchAll(token)) {
-    if (!part.startsWith("<")) text += part;
-  }
-  return text.replace(/&(?:nbsp|tab|newline);|&#(?:x([\da-f]+)|(\d+));/gi, (entity, hex, decimal) => {
-    const namedEntity = entity.toLowerCase();
-    if (namedEntity === "&nbsp;") return " ";
-    if (namedEntity === "&tab;") return "\t";
-    if (namedEntity === "&newline;") return "\n";
-    const codePoint = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
-    return Number.isInteger(codePoint) && codePoint <= 0x10ffff
-      ? String.fromCodePoint(codePoint)
-      : "\ufffd";
-  });
+  const document = new JSDOM(source).window.document;
+  document.querySelectorAll("script, style, noscript").forEach((element) => element.remove());
+  return document.body?.textContent ?? "";
 }
 
 function decodeJavaScriptEscapes(text) {
