@@ -2,6 +2,15 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+function hasVisibleLoadoutText(text) {
+  const term = /loadouts?/i.exec(text);
+  if (!term) return false;
+  const index = term.index;
+  return /^Loadouts?$/.test(text)
+    || /\s/.test(text[index - 1] ?? "")
+    || /\s/.test(text[index + term[0].length] ?? "");
+}
+
 export function findBundleHits(directory) {
   const hits = [];
   const visit = (current) => {
@@ -14,17 +23,22 @@ export function findBundleHits(directory) {
       if (!/\.(?:html?|css|js)$/i.test(entry.name)) continue;
       if (/^_virtual_kollab-changelog-/i.test(entry.name)) continue;
       const source = readFileSync(file, "utf8");
+      if (/\.html?$/i.test(entry.name)) {
+        const visibleText = source
+          .replace(/<!--[^]*?-->/g, "")
+          .replace(/<(script|style)\b[^>]*>[^]*?<\/\1\s*>/gi, "")
+          .replace(/<[^>]*>/g, "")
+          .replace(/&nbsp;|&#(?:0*32|0*160|x0*20|x0*a0);/gi, " ");
+        if (hasVisibleLoadoutText(visibleText)) {
+          hits.push(`${path.relative(directory, file)}: ${visibleText.trim()}`);
+        }
+      }
       const literals = source.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs);
       for (const literal of literals) {
         const text = literal[0].slice(1, -1);
-        const term = /loadouts?/i.exec(text);
-        const index = term?.index ?? -1;
-        const visible = term !== null && (
-          /^Loadouts?$/.test(text)
-          || /\s/.test(text[index - 1] ?? "")
-          || /\s/.test(text[index + term[0].length] ?? "")
-        );
-        if (visible) {
+        if (hasVisibleLoadoutText(text)) {
+          const term = /loadouts?/i.exec(text);
+          const index = term?.index ?? -1;
           const excerpt = text.length > 200 ? `${text.slice(Math.max(0, index - 80), index + 120)}…` : text;
           hits.push(`${path.relative(directory, file)}: ${excerpt}`);
         }
