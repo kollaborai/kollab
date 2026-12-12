@@ -127,3 +127,51 @@ def test_skills_modal_subcommands_are_not_offered_on_the_web():
     by_name = {entry["name"]: entry for entry in _palette()}
     offered = [sub["name"] for sub in by_name["skills"]["subcommands"]]
     assert offered == ["load", "unload"]
+
+
+@pytest.mark.parametrize(
+    ("command", "hidden"),
+    [
+        ("agent", {"list", "create"}),
+        ("model", {"list", "search"}),
+        ("profiles", {"new"}),
+        ("login", {"openai"}),
+    ],
+)
+def test_modal_subcommands_of_web_commands_are_not_offered_on_the_web(command, hidden):
+    by_name = {entry["name"]: entry for entry in _palette()}
+    offered = {sub["name"] for sub in by_name[command]["subcommands"]}
+    assert not offered & hidden
+    assert offered, f"/{command} lost every subcommand"
+
+
+def test_web_screen_subcommands_stay_offered():
+    by_name = {entry["name"]: entry for entry in _palette()}
+    assert "config" in {sub["name"] for sub in by_name["voice"]["subcommands"]}
+
+
+def test_hub_org_and_terminal_views_are_not_offered_on_the_web():
+    from types import SimpleNamespace
+
+    from plugins.hub.plugin import HubPlugin
+    from plugins.terminal_plugin import TmuxPlugin
+
+    registry = SlashCommandRegistry()
+    hub = SimpleNamespace(
+        name="hub",
+        command_registry=registry,
+        _handle_hub_command=lambda *a, **k: None,
+        _handle_connect_command=lambda *a, **k: None,
+    )
+    HubPlugin._register_commands(hub)
+    terminal = SimpleNamespace(
+        name="terminal",
+        command_registry=registry,
+        logger=MagicMock(),
+        _handle_tmux_command=lambda *a, **k: None,
+    )
+    TmuxPlugin._register_commands(terminal)
+    assert "org" not in _web_subcommands(registry, "hub")
+    assert {"code", "knocks"} <= set(_web_subcommands(registry, "connect"))
+    offered = set(_web_subcommands(registry, "terminal"))
+    assert "list" in offered and not offered & {"view", "attach"}
