@@ -395,14 +395,14 @@ def _launch_digest(profile: LLMProfile) -> str:
 _HARNESS_SIGN_IN: Dict[str, tuple[str, str]] = {}
 
 
-def _remember_sign_in(profile: LLMProfile, result: Dict[str, Any]) -> None:
-    """Keep a harness's sign-in status only when its connection check proved one."""
+def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) -> None:
+    """Keep a harness's sign-in status, by saved name, only when its connection check proved one."""
     if result.get("success"):
-        _HARNESS_SIGN_IN[profile.name] = (_launch_digest(profile), "signed_in")
+        _HARNESS_SIGN_IN[name] = (_launch_digest(profile), "signed_in")
     elif result.get("error") == "authentication_required":
-        _HARNESS_SIGN_IN[profile.name] = (_launch_digest(profile), "not_signed_in")
+        _HARNESS_SIGN_IN[name] = (_launch_digest(profile), "not_signed_in")
     else:
-        _HARNESS_SIGN_IN.pop(profile.name, None)
+        _HARNESS_SIGN_IN.pop(name, None)
 
 
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
@@ -1233,7 +1233,7 @@ async def test_profile(name: str):
     profile = copy.deepcopy(_get_profile_manager().get_profile(name))
     result = await _run_profile_test(name)
     if profile is not None and profile.get_provider() == "acp":
-        _remember_sign_in(profile, result)
+        _remember_sign_in(name, profile, result)
     return result
 
 
