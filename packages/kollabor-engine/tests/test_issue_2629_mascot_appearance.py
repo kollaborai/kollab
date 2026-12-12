@@ -461,3 +461,26 @@ def test_new_character_with_only_empty_slots_is_rejected():
     _validate_new_mascot_references(missing, missing, catalog)
     gem = {"gems": {"lapis": {"partsByCharacter": {"kollab.gem": {"headwear": None}}}}}
     _validate_new_mascot_references(gem, {"gems": {}}, catalog)
+
+
+# Clean-room review round 5, on d0954b7d2: malformed mascot picks were dropped by normalization and saved as 200.
+@pytest.mark.asyncio
+async def test_malformed_mascot_picks_are_refused_not_dropped(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    stale = "0" * 64
+    for revision in (current, stale):
+        not_an_object = await client.put(
+            "/agents/appearance",
+            json={"revision": revision, "gems": {"lapis": {"partsByCharacter": "invalid"}}},
+        )
+        assert not_an_object.status_code == 422
+        assert not_an_object.json()["detail"]["field"] == "gems.lapis.partsByCharacter"
+    bad_key = await client.put(
+        "/agents/appearance",
+        json={
+            "revision": current,
+            "gems": {"bad key": {"partsByCharacter": {"local.missing": {"headwear": "local.missing"}}}},
+        },
+    )
+    assert bad_key.status_code == 422
+    assert bad_key.json()["detail"]["field"] == "gems.bad key"
