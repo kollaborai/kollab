@@ -143,9 +143,22 @@ class ACPProfile:
         data.update(overrides)
         return cls.from_dict(name, data)
 
+    def _builtin_name(self) -> str:
+        """The built-in adapter this profile runs: by its name, else by its command.
+
+        Add Provider suggests names like "Claude Code", so the name alone misses (#2664).
+        """
+        if self.name in self.BUILTIN_PROFILES:
+            return self.name
+        command = self.command[0] if self.command else ""
+        return next(
+            (key for key, value in self.BUILTIN_PROFILES.items() if value["command"][0] == command),
+            "",
+        )
+
     @property
     def install_guidance(self) -> str:
-        install = self.BUILTIN_PROFILES.get(self.name, {}).get("install")
+        install = self.BUILTIN_PROFILES.get(self._builtin_name(), {}).get("install")
         return f"Install the adapter with: {install}" if install else (
             f"Install the ACP adapter for profile '{self.name}' and retry."
         )
@@ -175,7 +188,7 @@ class ACPProfile:
         return bool(path and candidate.is_file() and os.access(candidate, os.X_OK))
 
     def _managed_adapter_path(self) -> str:
-        builtin = self.BUILTIN_PROFILES.get(self.name)
+        builtin = self.BUILTIN_PROFILES.get(self._builtin_name())
         if not builtin or self.command[0] != builtin["command"][0]:
             return ""
         path = str(
@@ -185,7 +198,7 @@ class ACPProfile:
         return path + ".cmd" if _on_windows() else path
 
     def _previous_managed_adapter_paths(self, *, for_binding: bool = False) -> tuple[str, ...]:
-        builtin = self.BUILTIN_PROFILES.get(self.name)
+        builtin = self.BUILTIN_PROFILES.get(self._builtin_name())
         if not builtin or (not for_binding and self.command[0] != builtin["command"][0]):
             return ()
         root = Path.home() / ".local" / "share" / "kollab" / "acp-adapters"
@@ -199,7 +212,7 @@ class ACPProfile:
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
         """Identify an old managed Codex binding whose executable changed."""
-        if (self.name != "codex-cli" or binding.profile != self.name
+        if (self._builtin_name() != "codex-cli" or binding.profile != self.name
                 or binding.workspace != os.path.realpath(cwd)
                 or not binding.command or not command):
             return False
@@ -1109,7 +1122,9 @@ class ACPRunner:
         # appended login guidance) is display-only (#549, #720).
         is_auth = exc.code == -32000 and any(hint in message.lower() for hint in auth_hints)
         if is_auth:
-            message += " " + self.profile.LOGIN_GUIDANCE.get(self.profile.name, "Log in using this harness's CLI.")
+            message += " " + self.profile.LOGIN_GUIDANCE.get(
+                self.profile._builtin_name(), "Log in using this harness's CLI."
+            )
         error_class = (
             "authentication" if is_auth
             else "refusal" if any(hint in message.lower() for hint in refusal_hints)
