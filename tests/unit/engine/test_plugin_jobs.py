@@ -61,8 +61,11 @@ def client(managed_repo, monkeypatch):
         yield client
 
 
-def _ready(client, job_id):
-    for _ in range(500):
+def _ready(client, job_id, timeout=30.0):
+    # A deadline, not a poll count: how fast 500 polls run depends on the host,
+    # and the staging-timeout test needs longer than its 10 s stage timeout.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         response = client.get(f"/plugins/jobs/{job_id}")
         assert response.status_code == 200, response.text
         state = response.json()
