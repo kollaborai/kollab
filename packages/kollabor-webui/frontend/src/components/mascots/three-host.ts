@@ -90,7 +90,7 @@ export function inspectGLB(bytes: ArrayBuffer): GLBJson {
   if (buffers.length !== 1 || buffers[0]?.uri || !Number.isInteger(byteLength) || byteLength > binaryLength || binaryLength - byteLength > 3) {
     throw new Error("GLB must use one embedded binary buffer");
   }
-  if (document.scenes?.length !== 1 || document.scene !== 0 || (document.nodes ?? []).some((node) => node.camera !== undefined)) {
+  if (document.scenes?.length !== 1 || (document.scene ?? 0) !== 0 || (document.nodes ?? []).some((node) => node.camera !== undefined)) {
     throw new Error("GLB must have one camera-free scene");
   }
   if ((document.nodes?.length ?? 0) > 128 || (document.skins ?? []).some((skin) => (skin.joints?.length ?? 0) > 64)
