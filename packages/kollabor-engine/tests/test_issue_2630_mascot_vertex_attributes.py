@@ -116,3 +116,36 @@ def test_joint_indices_past_the_end_of_the_skin_are_refused():
         skin.pop("inverseBindMatrices", None)
 
     _refused(one_joint_skin)
+
+
+def _vertex_count(document: dict, primitive: dict) -> int:
+    return document["accessors"][primitive["attributes"]["POSITION"]]["count"]
+
+
+def test_triangle_indices_that_are_not_unsigned_integers_are_refused():
+    def float_indices(document):
+        primitive = _skinned_primitive(document)
+        primitive["indices"] = primitive["attributes"]["POSITION"]
+
+    _refused(float_indices)
+
+
+def test_triangle_indices_past_the_last_vertex_are_refused():
+    def borrowed_indices(document):
+        primitives = sorted(
+            (p for mesh in document["meshes"] for p in mesh["primitives"]),
+            key=lambda p: _vertex_count(document, p),
+        )
+        smallest = primitives[0]
+        larger = [p for p in primitives if _vertex_count(document, p) > _vertex_count(document, smallest)]
+        # The shortest index list of a larger primitive: it names vertices the smallest one lacks, within the budgets.
+        smallest["indices"] = min(larger, key=lambda p: document["accessors"][p["indices"]]["count"])["indices"]
+
+    _refused(borrowed_indices)
+
+
+def test_a_triangle_list_with_a_partial_triangle_is_refused():
+    def partial_triangle(document):
+        document["accessors"][_skinned_primitive(document)["indices"]]["count"] -= 1
+
+    _refused(partial_triangle)
