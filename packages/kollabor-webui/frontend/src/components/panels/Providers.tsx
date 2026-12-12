@@ -74,6 +74,9 @@ function harnessCommand(profile: Profile): string {
   return profile.acp_adapter || (first === bullets ? "" : first);
 }
 
+// Sign-in state proved by a harness check or the local OAuth login (#2342).
+const SIGN_IN_LABEL: Record<string, string> = { signed_in: "Signed In", not_signed_in: "Not Signed In" };
+
 export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [choices, setChoices] = useState<ModelChoice[]>([]);
@@ -261,6 +264,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     try {
       setInstallable("");
       const result = await api.testProfile(selected.name);
+      // The check can change a harness's sign-in status, so the rows read it again.
+      setProfiles((await api.listProfiles()).profiles.filter((profile) => !profile.is_builtin));
       if (result.success) {
         setNotice(result.message || "Connection checked.");
         setChoices(listOf((await api.listModelChoices("", true))?.choices));
@@ -279,12 +284,13 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     const kind = providerLabel(profile);
     const markKey = isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
     const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
+    const signIn = SIGN_IN_LABEL[profile.sign_in_status ?? ""] ?? "";
     return (
       <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
-        <span className="flex w-full min-w-0 items-center gap-2"><ProviderMark id={markKey} /><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
+        <span className="flex w-full min-w-0 items-center gap-2"><ProviderMark id={markKey} /><span className="truncate text-sm font-semibold">{profile.name}</span>{signIn ? <span className="text-muted-foreground ml-auto shrink-0 text-xs">{signIn}</span> : null}<ArrowRight2Filled aria-hidden="true" className={`${signIn ? "" : "ml-auto "}size-4 shrink-0 text-muted-foreground md:hidden`} /></span>
         <span className={`text-muted-foreground truncate text-xs ${isHarness(profile) ? "font-mono" : ""}`}>{subtitle}{count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}</span>
       </button>
     );
@@ -330,7 +336,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             <div className="flex items-start justify-between gap-3 md:flex-col md:items-stretch">
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-semibold">{selected.name}</h2>
-                <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${selected.description || "Agent app started over ACP. It brings its own tools and sign-in."}` : isCustom(selected) ? `Custom Endpoint · ${selected.description || "Any server that speaks the OpenAI or Anthropic API."}` : `Direct Connection · ${selected.description || "Kollab runs the model on its own engine."}`}</p>
+                <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Agent app started over ACP. It brings its own tools and sign-in."].filter(Boolean).join(" · ")}` : isCustom(selected) ? `Custom Endpoint · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Any server that speaks the OpenAI or Anthropic API."].filter(Boolean).join(" · ")}` : `Direct Connection · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Kollab runs the model on its own engine."].filter(Boolean).join(" · ")}`}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2 md:self-end">
                 <Button type="button" size="sm" variant="secondary" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => { setEditingProvider(selected); setProviderInitialStep("name"); setProviderDialogOpen(true); }}>Edit</Button>
