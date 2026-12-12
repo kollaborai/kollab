@@ -181,6 +181,7 @@ class FullScreenCommandIntegrator:
                 icon=metadata.icon,
                 plugin_name="fullscreen_integrator",
                 cli_hidden=False,  # Allow CLI invocation: kollab --matrix
+                terminal_only=True,
             )
 
             success = self.command_registry.register_command(primary_command)

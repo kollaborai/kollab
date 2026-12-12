@@ -80,9 +80,9 @@ class AgentCommandHandler(BaseCommandHandler):
             aliases=["ag"],
             icon="[AGENT]",
             subcommands=[
-                SubcommandInfo("list", "", "Show agent selection modal"),
+                SubcommandInfo("list", "", "Show agent selection modal", terminal_only=True),
                 SubcommandInfo("set", "<name>", "Switch to specified agent"),
-                SubcommandInfo("create", "", "Open create agent form"),
+                SubcommandInfo("create", "", "Open create agent form", terminal_only=True),
                 SubcommandInfo("clear", "", "Clear active agent"),
             ],
             ui_config=UIConfig(

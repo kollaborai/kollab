@@ -481,7 +481,7 @@ class MCPCommandHandler:
             aliases=["mcps", "servers"],
             subcommands=[
                 SubcommandInfo(
-                    "setup", "", "Open interactive MCP manager"
+                    "setup", "", "Open interactive MCP manager", terminal_only=True
                 ),
                 SubcommandInfo("list", "", "Show MCP status (alias for show)"),
                 SubcommandInfo(
