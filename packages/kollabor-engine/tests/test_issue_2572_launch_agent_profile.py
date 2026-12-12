@@ -167,6 +167,40 @@ async def test_default_selection_flag_overrides_agent_declared_profile(launch_se
 
 
 @pytest.mark.asyncio
+async def test_a_chosen_profile_named_default_beats_the_agent_declared_profile(launch_services, monkeypatch):
+    """The launch sheet sends use_default_profile=False for a saved Profile it picked by name."""
+    _calls, _registry = launch_services
+    from kollabor_engine.routes import loadouts as loadout_routes
+
+    import kollabor_ai
+
+    manager = kollabor_ai.ProfileManager
+    known = manager.get_profile
+    monkeypatch.setattr(
+        manager,
+        "get_profile",
+        lambda self, name: (
+            SimpleNamespace(name=name, provider="openai", model="auto-model")
+            if name == "default"
+            else known(self, name)
+        ),
+    )
+    monkeypatch.setattr(
+        sessions,
+        "_resolve_agent",
+        lambda *_: {"profile": "provider", "system_prompt": ""},
+    )
+    monkeypatch.setattr(loadout_routes, "_get_config", lambda: _JobsConfig("Luna Max"))
+
+    result = await sessions.create_session(
+        sessions.CreateSessionRequest(agent="coder", profile="default", use_default_profile=False),
+        _request(),
+    )
+
+    assert result["profile"] == "default"
+
+
+@pytest.mark.asyncio
 async def test_post_sessions_without_profile_or_default_job_uses_the_active_connection(launch_services, monkeypatch):
     calls, _registry = launch_services
     from kollabor_engine.routes import loadouts as loadout_routes
