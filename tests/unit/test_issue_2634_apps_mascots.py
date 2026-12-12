@@ -381,3 +381,37 @@ def test_a_mascot_with_a_missing_asset_can_be_added_back(env):
     assert result["ok"], result["message"]
     assert [item["id"] for item in build_catalog(library).items if item.get("source") == "local"] == ["local.puddle"]
     assert _row(service, "mascot:puddle")["actions"] == ["remove"]
+
+
+def test_a_package_file_left_behind_unchanged_is_taken_back(env):
+    """Review round 18: with only the hat's manifest taken out, its unchanged model stays, and Add still repairs it."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:clay-walker"))["ok"]
+    (library / "parts" / "local.clay-walker-headwear.json").unlink()
+
+    row = _row(service, "mascot:clay-walker")
+    result = asyncio.run(service.add("mascot:clay-walker"))
+
+    assert (row["state"], row["actions"]) == ("available", ["add"])
+    assert row["note"] == "Some of its files are missing, so Add puts them back"
+    assert result["ok"], result["message"]
+    local = sorted(item["id"] for item in build_catalog(library).items if item.get("source") == "local")
+    assert local == ["local.clay-walker", "local.clay-walker-headwear"]
+    assert _row(service, "mascot:clay-walker")["actions"] == ["remove"]
+
+
+def test_a_changed_file_left_behind_is_the_users_own_and_stays(env):
+    """Review round 18: a changed file where a taken-out manifest's model goes is the person's; no repair is offered."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:clay-walker"))["ok"]
+    (library / "parts" / "local.clay-walker-headwear.json").unlink()
+    model = library / "assets" / "local.clay-walker-headwear" / "headwear.glb"
+    model.write_bytes(b"mine")
+
+    row = _row(service, "mascot:clay-walker")
+    result = asyncio.run(service.add("mascot:clay-walker"))
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+    assert not result["ok"]
+    assert model.read_bytes() == b"mine"
