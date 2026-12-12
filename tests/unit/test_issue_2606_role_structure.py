@@ -141,9 +141,24 @@ def check_roles(agents: Path, skills: Path, legacy: set[str]) -> list[str]:
         ):
             problem("skills must be a list of skill names")
         else:
-            for name in names:
+            if names != ["*"]:
+                for name in names:
+                    if not (skills / name / "SKILL.md").is_file():
+                        problem(f"skill does not exist: {name}")
+        default_names = data.get("default_skills", [])
+        if not isinstance(default_names, list) or not all(
+            isinstance(name, str)
+            and name not in ("", ".", "..", "*")
+            and "/" not in name
+            and "\\" not in name
+            and "\0" not in name
+            for name in default_names
+        ):
+            problem("default_skills must be a list of skill names")
+        else:
+            for name in default_names:
                 if not (skills / name / "SKILL.md").is_file():
-                    problem(f"skill does not exist: {name}")
+                    problem(f"default skill does not exist: {name}")
         if role.name in legacy:
             if not role_problems:
                 problems.append(f"stale legacy role: {role.name}")
@@ -281,7 +296,7 @@ def test_default_skills_must_exist_in_the_skill_library(role_tree):
 
     problems = check_roles(agents, skills, set())
 
-    assert "fixture: default skill does not exist: missing-skill" in problems
+    assert "example: default skill does not exist: missing-skill" in problems
 
 
 def test_all_skills_selector_is_valid(role_tree):
