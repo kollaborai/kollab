@@ -1968,6 +1968,7 @@ export class EngineApi {
       error?: string;
       latency_ms?: number;
       warning?: string;
+      installable?: string;
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
   }
 

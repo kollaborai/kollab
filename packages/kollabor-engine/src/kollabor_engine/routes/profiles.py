@@ -1382,12 +1382,17 @@ async def test_profile(name: str):
     except Exception as e:
         if provider == "acp":
             error, message = _acp_test_error(e)
-            return {
+            result = {
                 "success": False,
                 "profile": name,
                 "error": error,
                 "message": message,
             }
+            if error == "adapter_not_found":
+                builtin = _acp_installable_adapter(list(getattr(profile, "command", None) or []))
+                if builtin:
+                    result["installable"] = builtin
+            return result
         logger.warning(
             "Profile test failed for %s (%s)", name, type(e).__name__
         )
