@@ -141,7 +141,7 @@ Neither writes to config — they apply to this run only.
 
 ```bash
 # Profile plus an explicit model and reasoning effort
-kollab --llm openai --model gpt-5.6-luna --effort max
+kollab --llm openai --model gpt-6-luna --effort max
 
 # A saved loadout, with one field overridden
 kollab --llm fable-slim --effort ultra

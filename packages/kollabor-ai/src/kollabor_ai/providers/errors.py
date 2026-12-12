@@ -748,6 +748,7 @@ def map_http_status_error(
     authentication_safe_message: Optional[str] = None,
     not_found_safe_message: Optional[str] = None,
     detail: str = "",
+    error_code: Optional[str] = None,
     response_body: Any = None,
 ) -> ProviderError:
     """Map an HTTP status while preserving response headers for retry policy.
@@ -778,7 +779,11 @@ def map_http_status_error(
             error_message,
             provider,
             retry_after=retry_after,
-            error_code=provider_error_code or "rate_limit_error",
+            error_code=(
+                safe_provider_error_code(error_code)
+                or provider_error_code
+                or "rate_limit_error"
+            ),
             original_error=error,
         )
 
@@ -906,6 +911,7 @@ def map_httpx_error(
             authentication_safe_message=authentication_safe_message,
             not_found_safe_message=not_found_safe_message,
             detail=_response_detail(response),
+            error_code=_response_error_code(response),
             response_body=response_body,
         )
 
@@ -944,6 +950,21 @@ def _response_detail(response: Any) -> str:
             if isinstance(value, str) and value:
                 return value[:500]
     return str(body)[:500] if body else ""
+
+
+def _response_error_code(response: Any) -> Optional[str]:
+    """Read the structured provider code without relying on rendered text."""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 -- non-JSON response
+        return None
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return None
+    code = error.get("code")
+    return code if isinstance(code, str) else None
 
 
 def map_openai_error(error: Exception, provider: str = "openai") -> ProviderError:
@@ -991,10 +1012,13 @@ def map_openai_error(error: Exception, provider: str = "openai") -> ProviderErro
 
     if OpenAIRateLimitError is not None and isinstance(error, OpenAIRateLimitError):
         # Extract retry-after from response headers if available
+        response = getattr(error, "response", None)
         retry_after = None
-        if hasattr(error, "response") and error.response is not None:
-            headers = getattr(error.response, "headers", {})
+        error_code = None
+        if response is not None:
+            headers = getattr(response, "headers", {})
             retry_after = parse_retry_after_headers(headers)
+            error_code = _response_error_code(response)
         response_body = getattr(error, "body", None)
         if response_body is None and getattr(error, "response", None) is not None:
             try:
@@ -1006,8 +1030,11 @@ def map_openai_error(error: Exception, provider: str = "openai") -> ProviderErro
             error_message,
             provider,
             retry_after=retry_after,
-            error_code=provider_error_code_from_body(response_body)
-            or "rate_limit_error",
+            error_code=(
+                safe_provider_error_code(error_code)
+                or provider_error_code_from_body(response_body)
+                or "rate_limit_error"
+            ),
             original_error=error,
         )
 
@@ -1053,6 +1080,9 @@ def map_openai_error(error: Exception, provider: str = "openai") -> ProviderErro
                 provider,
                 status_code,
                 headers,
+                error_code=(
+                    _response_error_code(response) if response is not None else None
+                ),
                 response_body=response_body,
             )
 
