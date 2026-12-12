@@ -146,7 +146,8 @@ with the accessor type, component type, normalization and vertex count glTF 2.0 
 influences (`JOINTS_0` and `WEIGHTS_0`) on every primitive of a skinned node with joint indices inside its
 skin, triangle indices that are unsigned integers naming the primitive's own vertices in whole triangles, accessors
 on their component boundary, declared POSITION bounds that match the vertices (morph target POSITION bounds are
-required), morph targets moving the same vertices with mesh weights for each target, unit node rotations, keyframe
+required), morph targets (POSITION, NORMAL and COLOR_0, the ones three.js loads) moving the same vertices with mesh
+weights for each target, unit node rotations, keyframe
 values shaped for their path and counted per keyframe (per target for weights), one channel per node property,
 non-empty anchor names, dense (not sparse) inverse bind matrices, nodes forming
 trees (one parent each, scene roots listed once), sparse accessors whose views hold their counts and whose indices

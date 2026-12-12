@@ -527,23 +527,20 @@ def _check_vertex_attributes(
                 abs(bound - value) > 1e-4 * max(1.0, abs(value)) for bound, value in zip(declared, actual)
             ):
                 _fail("invalid_accessor", "visual.model")
-    # Morph targets move the same vertices: three-float POSITION, NORMAL or TANGENT offsets (POSITION with bounds),
-    # and TEXCOORD_n or COLOR_n offsets as floats or normalized byte or short integers.
+    # Morph targets move the same vertices, in the attributes three.js loads: three-float POSITION and NORMAL
+    # offsets (POSITION with bounds) and COLOR_0 offsets as floats or normalized byte or short integers. glTF also
+    # allows TANGENT, TEXCOORD_n and other COLOR_n targets, but three.js leaves them out, so they are refused.
+    target_types = {"POSITION": {"VEC3"}, "NORMAL": {"VEC3"}, "COLOR_0": {"VEC3", "VEC4"}}
     for target in targets:
         for name, index in target.items():
             accessor = accessors[index]
-            semantic = name.rsplit("_", 1)[0] if name[-1:].isdigit() else name
-            types = {"POSITION": {"VEC3"}, "NORMAL": {"VEC3"}, "TANGENT": {"VEC3"}, "TEXCOORD": {"VEC2"}}.get(
-                semantic, {"VEC3", "VEC4"} if semantic == "COLOR" else set()
-            )
             component = accessor["componentType"]
             if (
-                accessor["type"] not in types
+                accessor["type"] not in target_types.get(name, ())
                 or accessor["count"] != count
                 or not (
                     component == 5126
-                    or (semantic in {"TEXCOORD", "COLOR"} and component in {5120, 5121, 5122, 5123}
-                        and accessor.get("normalized") is True)
+                    or (name == "COLOR_0" and component in {5120, 5121, 5122, 5123} and accessor.get("normalized"))
                 )
                 or (name == "POSITION" and not {"min", "max"} <= set(accessor))
             ):
@@ -728,8 +725,6 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 > views[view_index]["byteLength"]
             ):
                 _fail("invalid_accessor", "visual.model")
-        elif "sparse" not in accessor:
-            _fail("invalid_accessor", "visual.model")
         sparse_positions: tuple[int, ...] = ()  # the elements a sparse accessor overrides, in rising order
         if "sparse" in accessor:
             sparse = accessor["sparse"]
@@ -780,7 +775,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             lows = [min(values[component::width]) for component in range(width)]
             highs = [max(values[component::width]) for component in range(width)]
             float_bounds[accessor_index] = (lows, highs)
-            if data_type == "SCALAR" and "sparse" not in accessor and "bufferView" in accessor:
+            if data_type == "SCALAR" and "sparse" not in accessor:
                 scalar_ranges[accessor_index] = (lows[0], highs[0])
         if data_type in {"SCALAR", "VEC4"} and component_type in {5121, 5123, 5125}:
             code = {5121: "B", 5123: "H", 5125: "I"}[component_type]
