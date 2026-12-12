@@ -43,7 +43,9 @@ Priority score = 5 x 3 x 2 / (5 + 1) = 5.
    is named on its own line: "Hamburger Hat fits the Roster look only." A saved hat that is no longer installed,
    or no longer fits, is not shown as None: "<name> isn't installed on this computer, so <character> shows no hat.
    Pick another one or None." Saving keeps it, so it returns if it is reinstalled.
-6. Hat tab for the gem: the built-in groups as today, then an Installed group with installed gem hats.
+6. Hat tab for the gem: the built-in groups as today, then an Installed group with installed gem hats. A saved
+   installed hat that is gone or no longer fits is named the same way: "<name> isn't installed on this computer,
+   so <agent> wears the hat picked below. Pick another one." The chips mark the built-in hat the gem wears instead.
 7. Save stores the pick; every place the agent's avatar shows uses it.
 
 Loading: catalog tiles show their poster; the preview shows the poster until the model is ready. Empty: with
