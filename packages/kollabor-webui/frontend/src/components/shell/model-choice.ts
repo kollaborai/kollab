@@ -122,29 +122,16 @@ export async function applyModelChoice(
 export const sameChoice = (a: Partial<ModelChoice>, b: Partial<ModelChoice>) =>
   a.profile === b.profile && (a.model || "") === (b.model || "") && (a.effort || "") === (b.effort || "");
 
-const commandOf = (profile: Profile) => profile.acp_command?.[0]?.split(/[\\/]/).pop()?.toLowerCase() || "";
-
-/** Two profiles run the same thing: the same command, else (no command to compare) the same native provider. */
-function sameRunner(a: Profile, b: Profile): boolean {
-  const [one, two] = [commandOf(a), commandOf(b)];
-  if (one && two) return one === two;
-  return !one && !two && Boolean(a.provider) && a.provider !== "acp" && a.provider === b.provider;
-}
-
 /**
- * Settings > Providers lists only the providers the user added, so the picker does too: a built-in profile's
- * rows are left out when an added profile runs the same command or provider. The row the session runs on
- * stays, so an existing session still shows its model.
+ * The picker lists added profiles rather than engine built-ins. Keep the active built-in profile visible so
+ * the session can still switch models on the profile it already runs.
  */
-export function withoutBuiltinDuplicates(
+export function withoutUnaddedBuiltins(
   rows: ModelChoice[],
   profiles: readonly Profile[],
   running: Pick<ModelChoice, "profile" | "model" | "effort">,
 ): ModelChoice[] {
-  const added = profiles.filter((profile) => !profile.is_builtin);
-  const hidden = new Set(
-    profiles.filter((profile) => profile.is_builtin && added.some((other) => sameRunner(profile, other))).map((profile) => profile.name),
-  );
+  const hidden = new Set(profiles.filter((profile) => profile.is_builtin).map((profile) => profile.name));
   if (!hidden.size) return rows;
-  return rows.filter((choice) => !hidden.has(choice.profile) || sameChoice(choice, running));
+  return rows.filter((choice) => !hidden.has(choice.profile) || choice.profile === running.profile);
 }
