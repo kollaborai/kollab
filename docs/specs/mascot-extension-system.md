@@ -77,6 +77,7 @@ Labels: "Installed", "Get More", "Or ask <agent> to design one with you.", "None
 "No installed hat fits <owner> yet.", and the missing-pick notice above.
 
 Approved picker screens (prototype on sample data, 2026-12-06): `docs/specs/mascot-extension-system/`.
+Installed-app proof on 0.31.0 (wheels built from main, real Chrome; recorded on #1674): `docs/specs/mascot-extension-system/installed-proof/`.
 
 | Screen | 1280 px | 390 px |
 |---|---|---|
@@ -143,7 +144,9 @@ through opened handles that never wait on a pipe, with size checks on the bytes 
 clip. PNG posters and textures are read chunk by chunk with checksums through IEND, and their image data must
 inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster, 1024x1024
 per embedded texture,
-64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
+64 MiB of assets per catalog. GLB: only `KHR_materials_unlit` is allowed as a glTF extension; Three.js exports
+`KHR_materials_emissive_strength` when `emissiveIntensity` is not 1. Named nodes must have unique names; naming
+two meshes `Eye` will fail. One internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
 URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, vertex attributes
 with the accessor type, component type, normalization and vertex count glTF 2.0 gives them, one set of four bone
 influences (`JOINTS_0` and `WEIGHTS_0`) on every primitive of a skinned node with joint indices inside its
