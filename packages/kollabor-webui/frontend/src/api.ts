@@ -1972,13 +1972,22 @@ export class EngineApi {
       error?: string;
       latency_ms?: number;
       warning?: string;
+      installable?: string;
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
   }
 
   checkProvider(body: ProfileWrite) {
-    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string }>("/profiles/check", {
+    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string; installable?: string }>("/profiles/check", {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  /** Install one of Kollab's own ACP adapters; the engine picks the package, never this call. */
+  installAcpAdapter(adapter: string) {
+    return this.json<{ success: boolean; message: string; path?: string; error?: string }>("/profiles/acp/install", {
+      method: "POST",
+      body: JSON.stringify({ adapter }),
     });
   }
 
