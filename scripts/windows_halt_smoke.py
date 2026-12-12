@@ -38,6 +38,16 @@ def smoke_env(**extra: str) -> dict[str, str]:
     return {**env, **extra}
 
 
+def kollab_state_dir(home: Path, runtime_channel: str | None = None) -> Path:
+    """Return this home's canonical global state root for a launched Kollab channel."""
+    from kollabor_paths import APP_CONFIG_DIR_NAME, DEV_CONFIG_DIR_NAME
+
+    channel = runtime_channel or "stable"
+    if channel.strip().lower() == "dev":
+        return home / DEV_CONFIG_DIR_NAME / APP_CONFIG_DIR_NAME
+    return home / APP_CONFIG_DIR_NAME
+
+
 def enable_child_diagnostics(home: Path, env: dict[str, str]) -> Path:
     """Capture only the throwaway detached child's early stderr, even before logging starts."""
     hook = home / "smoke-python"
@@ -221,10 +231,11 @@ def main() -> int:
     home = Path(tempfile.mkdtemp(prefix="kollab-halt-smoke-"))
     project = home / "project"
     project.mkdir()
-    (home / ".kollab").mkdir()
-    (home / ".kollab" / "config.json").write_text(json.dumps({"application": {"setup_completed": True}}))
     log = home / "detached.log"
     env = smoke_env(HOME=str(home), USERPROFILE=str(home))
+    state_dir = kollab_state_dir(home, env["KOLLAB_RUNTIME_CHANNEL"])
+    state_dir.mkdir(parents=True)
+    (state_dir / "config.json").write_text(json.dumps({"application": {"setup_completed": True}}))
     child_stderr = enable_child_diagnostics(home, env)
     # This process runs the halt itself, so it needs the same home before any kollab import.
     os.environ.clear()
