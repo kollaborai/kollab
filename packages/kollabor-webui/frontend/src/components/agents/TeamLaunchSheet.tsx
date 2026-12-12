@@ -126,7 +126,7 @@ export function TeamLaunchSheet({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 px-5 pr-12 pt-2 pointer-coarse:pr-12 pointer-coarse:pt-1.5">
+      <div className="flex shrink-0 items-center gap-2 px-5 pr-12 pt-2 pointer-coarse:pt-1.5">
         <Button type="button" variant="ghost" size="sm" onClick={onBack} className="pointer-coarse:min-h-11">
           <ArrowCircleLeftFilled className="size-4" />
           Teams
