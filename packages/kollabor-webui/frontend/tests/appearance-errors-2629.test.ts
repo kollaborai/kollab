@@ -21,7 +21,18 @@ test("a character or hat that is no longer installed says to pick another", () =
 
 test("an invalid look says how to start over, without engine terms", () => {
   const text = appearanceErrorText(refused(400, "Bad Request", { code: "invalid_appearance", field: "revision is required" }));
-  assert.equal(text, "This look could not be saved. Close Appearance, open it again, then redo your picks and Save.");
+  assert.equal(text, "This look could not be saved. Reload this page, then redo your picks and Save.");
+});
+
+test("a damaged looks file names the file to fix or move", () => {
+  const text = appearanceErrorText(
+    refused(409, "Conflict", { code: "appearance_unreadable", field: "~/.kollab/hub/appearance.json" }),
+  );
+  assert.equal(
+    text,
+    "Kollab can't read the file that keeps saved looks, so it won't save over it. "
+      + "Fix or move ~/.kollab/hub/appearance.json, then Save again.",
+  );
 });
 
 test("other failures keep their own message", () => {
