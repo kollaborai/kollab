@@ -144,8 +144,11 @@ per embedded texture,
 URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, vertex attributes
 with the accessor type, component type, normalization and vertex count glTF 2.0 gives them, one set of four bone
 influences (`JOINTS_0` and `WEIGHTS_0`, not sparse) on every primitive of a skinned node with joint indices inside its
-skin, triangle indices that are unsigned integers naming the primitive's own vertices in whole triangles, non-empty
-anchor names, dense (not sparse) inverse bind matrices, nodes forming
+skin, triangle indices that are unsigned integers naming the primitive's own vertices in whole triangles, accessors
+on their component boundary, declared POSITION bounds that match the vertices (morph target POSITION bounds are
+required), morph targets moving the same vertices with mesh weights for each target, unit node rotations, keyframe
+values shaped for their path and counted per keyframe (per target for weights), one channel per node property,
+non-empty anchor names, dense (not sparse) inverse bind matrices, nodes forming
 trees (one parent each, scene roots listed once), sparse accessors whose views hold their counts and whose indices
 rise inside the accessor, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
 node that draws a mesh), nodes, joints, clips and keyframes (times read from the binary data, not the declared
