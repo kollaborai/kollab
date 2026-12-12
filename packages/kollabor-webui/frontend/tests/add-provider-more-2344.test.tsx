@@ -117,6 +117,10 @@ describe("Add Provider: more API providers (#2344)", () => {
     await renderDialog();
     expect(host.textContent).not.toContain("Together...Not built yet");
     await fill("More API providers", "gro");
+    const results = [...host.querySelectorAll("button")].filter((button) => button.textContent?.includes("api."));
+    expect(results).toHaveLength(1);
+    expect(results[0].textContent).toContain("Groq");
+    expect(results[0].textContent).toContain("api.groq.com");
     await click("Groq");
     await click("Next");
     expect(inputValue("Name")).toBe("Groq");
