@@ -627,14 +627,32 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 or not 1 <= sparse["count"] <= count
             ):
                 _fail("invalid_accessor", "visual.model")
+            index_bytes = {5121: 1, 5123: 2, 5125: 4}
+            sizes = {
+                "indices": index_bytes.get(sparse["indices"].get("componentType"), 0)
+                if isinstance(sparse["indices"], dict)
+                else 0,
+                "values": component_bytes[component_type] * type_width[data_type],
+            }
             for key in ("indices", "values"):
                 ref = sparse[key]
+                offset = ref.get("byteOffset", 0) if isinstance(ref, dict) else -1
                 if (
                     not isinstance(ref, dict)
                     or type(ref.get("bufferView")) is not int
                     or not 0 <= ref["bufferView"] < len(views)
+                    or not sizes[key]
+                    or type(offset) is not int
+                    or offset < 0
+                    or offset + sparse["count"] * sizes[key] > views[ref["bufferView"]]["byteLength"]
                 ):
                     _fail("invalid_accessor", "visual.model")
+            indices = sparse["indices"]
+            start = views[indices["bufferView"]].get("byteOffset", 0) + indices.get("byteOffset", 0)
+            fmt = "<" + {1: "B", 2: "H", 4: "I"}[sizes["indices"]] * sparse["count"]
+            positions = struct.unpack_from(fmt, bin_chunk, start)
+            if any(b <= a for a, b in zip(positions, positions[1:])) or positions[-1] >= count:
+                _fail("invalid_accessor", "visual.model")  # strictly increasing, inside the accessor
         if "min" in accessor or "max" in accessor:
             for bound in (accessor.get("min", []), accessor.get("max", [])):
                 if not isinstance(bound, list) or len(bound) != type_width[data_type]:
@@ -953,21 +971,38 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     }
 
 
-def _png_data_inflates(stream: bytes, width: int, height: int) -> bool:
-    """The image data is one whole zlib stream no larger than the largest image of this size could need."""
-    limit = 2 * height * (1 + width * 8) + 1024  # 16-bit RGBA, with room for interlacing: a decompression bomb guard
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+_ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+
+
+def _png_raw_size(width: int, height: int, depth: int, color: int, interlace: int) -> int:
+    """Bytes of filtered scanlines the header promises; 0 for a header no decoder accepts."""
+    if color not in _PNG_CHANNELS or depth not in (1, 2, 4, 8, 16) or interlace not in (0, 1):
+        return 0
+    bits = depth * _PNG_CHANNELS[color]
+
+    def rows(w: int, h: int) -> int:
+        return h * (1 + (w * bits + 7) // 8) if w and h else 0
+
+    if not interlace:
+        return rows(width, height)
+    return sum(rows((width - x + dx - 1) // dx, (height - y + dy - 1) // dy) for x, y, dx, dy in _ADAM7)
+
+
+def _png_data_inflates(stream: bytes, expected: int) -> bool:
+    """The image data is one whole zlib stream holding exactly the scanlines the header promises."""
     inflater = zlib.decompressobj()
     total = 0
     try:
         piece = inflater.decompress(stream, 65536)
         while piece:
             total += len(piece)
-            if total > limit:
+            if total > expected:  # also the decompression bomb guard
                 return False
             piece = inflater.decompress(inflater.unconsumed_tail, 65536)
     except zlib.error:
         return False
-    return total > 0 and inflater.eof
+    return expected > 0 and total == expected and inflater.eof
 
 
 def _check_png_chunks(data: bytes) -> None:
@@ -987,8 +1022,8 @@ def _check_png_chunks(data: bytes) -> None:
         if kind == b"IDAT":
             image_data += data[cursor + 8 : end - 4]
         if kind == b"IEND":
-            width, height = struct.unpack_from(">II", data, 16)
-            if not _png_data_inflates(bytes(image_data), width, height):
+            width, height, depth, color, _, _, interlace = struct.unpack_from(">IIBBBBB", data, 16)
+            if not _png_data_inflates(bytes(image_data), _png_raw_size(width, height, depth, color, interlace)):
                 _fail("invalid_poster", "poster")
             return
         cursor = end
@@ -1033,11 +1068,15 @@ def validate_poster(data: bytes, filename: str) -> str:
             cursor += length
         # Dimensions alone are not a picture: scan data must follow and the end marker must close it
         # (GLB buffer views may pad with zeros after it).
+        image = data.rstrip(b"\x00")
+        scan = data.find(b"\xff\xda", cursor)
+        scan_header = int.from_bytes(data[scan + 2 : scan + 4], "big") if scan != -1 else 0
         if (
             not width
             or not height
-            or data.find(b"\xff\xda", cursor) == -1
-            or not data.rstrip(b"\x00").endswith(b"\xff\xd9")
+            or scan_header < 8  # length, component count and at least one component selector
+            or scan + 2 + scan_header >= len(image) - 2  # no entropy-coded bytes before the end marker
+            or not image.endswith(b"\xff\xd9")
         ):
             _fail("invalid_poster", "poster")
         mime = "image/jpeg"

@@ -136,12 +136,14 @@ The examples in `bundles/mascots/examples/` are the reference packages and pass 
 Regular files only, no symlinks or reparse points along the path (the library folder itself included), read
 through opened handles that never wait on a pipe, with size checks on the bytes used. Every glTF activity names a
 clip. PNG posters and textures are read chunk by chunk with checksums through IEND, and their image data must
-inflate within the size the picture needs; JPEGs need scan data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
+inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
-URIs, every mesh attribute naming an accessor, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
+URIs, every mesh attribute naming an accessor, sparse accessors whose views hold their counts and whose indices
+rise inside the accessor, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
 node that draws a mesh), nodes, joints, clips and keyframes (times read from the binary data, not the declared
 bounds). Strings that cannot be written as UTF-8 make the file invalid. One invalid entry never hides the valid ones,
-and every scanned entry that fails keeps its diagnostic.
+and every scanned entry that fails keeps its diagnostic. The engine checks structure, references and budgets; it
+does not decode pixels or draw meshes.
 
 ### Appearance (#2629)
 `AvatarSpec` gains `{kind: "mascot", id}`. `gems[lookKey]` gains `partsByCharacter` (character ID to slot to item
