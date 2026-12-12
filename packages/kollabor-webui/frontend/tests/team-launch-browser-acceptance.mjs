@@ -269,7 +269,7 @@ async function main() {
         if (width !== 390) {
           // Member cells follow the column headers: Agent Type, Profile, then Folder, and the Profile fits.
           const left = async (locator) => (await locator.boundingBox()).x;
-          const carolFolder = page.getByRole("combobox", { name: "Folder for Carol", exact: true });
+          const carolFolder = page.getByRole("button", { name: "Folder for Carol", exact: true });
           assert.ok(await left(carolProfile) < await left(carolFolder), `Carol's Profile comes before her Folder at ${width}px`);
           assert.equal(
             await carolProfile.locator("span").first().evaluate((node) => node.scrollWidth <= node.clientWidth),
@@ -314,6 +314,7 @@ async function main() {
       lead: "alice",
       mission,
       member_profiles: { carol: "Luna Fast" },
+      member_folders: {},
     });
     await page.getByRole("status").waitFor({ state: "visible" });
     assert.deepEqual(pageErrors, [], "browser reported runtime errors");

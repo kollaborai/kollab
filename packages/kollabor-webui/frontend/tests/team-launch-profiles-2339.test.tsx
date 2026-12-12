@@ -31,15 +31,16 @@ test("the shared Profile applies to all member cells and changed values are sent
   assert.match(apiSource, /member_profiles/);
 });
 
-test("member folders stay disabled and explain the current folder behavior", () => {
-  assert.match(sheet, /disabled[^\n]*Team Folder|Team Folder[^\n]*disabled/);
-  assert.match(sheet, /Folder per member: Not built yet\. Every member starts in the Folder above\./);
+test("each member can choose a folder", () => {
+  assert.match(sheet, /WorkspacePicker/);
+  assert.match(sheet, /ariaLabel=\{`Folder for \$\{member\.persona\.display_name\}`\}/);
+  assert.doesNotMatch(sheet, /Folder per member: Not built yet/);
 });
 
 test("phone controls use full width and coarse-pointer touch sizing", () => {
   assert.match(sheet, /sm:hidden/);
   assert.match(sheet, /pointer-coarse:[^"`]*min-h-11|pointer-coarse:min-h-11/);
-  assert.match(sheet, /hidden[^"`]*sm:[^"`]*table-cell|hidden[^"`]*sm:block/);
+  assert.match(sheet, /hidden[^"`]*sm:grid/);
 });
 
 test("launchTeam serializes per-member selections using the engine field name", async () => {

@@ -76,6 +76,8 @@ Each lane builds to these; "Not built yet" labels mark the non-goals above.
 | [phone-provider-custom](1667-providers-and-profiles/1667-phone-provider-custom.png) | Phone width: a custom endpoint's details |
 | [phone-provider-harness](1667-providers-and-profiles/1667-phone-provider-harness.png) | Phone width: a harness's details |
 
+The team launch sheet's folder per member control is built (#2346). Members can start in a different folder while remaining on the team's Hub, so their sessions still connect to the team.
+
 ## Surfaces
 
 | Surface | Today | After |

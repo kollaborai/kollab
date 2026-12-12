@@ -12,6 +12,7 @@ from kollabor_ai.loadout_manager import LoadoutManager
 
 from ..folders import agents_in_folder
 from ..hub_bridge import HubBridge
+from ..workspace_folder import folder_or_400
 from .loadouts import _get_config
 from .rosters import folder_of, load, persona_dict
 from .sessions import CreateSessionRequest, apply_profile_mirror, create_session
@@ -28,6 +29,8 @@ class LaunchTeamRequest(BaseModel):
     profile: Optional[str] = None
     # A member-specific selection; an empty value explicitly requests its saved Profile.
     member_profiles: Optional[Dict[str, str]] = None
+    # A member-specific working directory; empty means the team's workspace.
+    member_folders: Optional[Dict[str, str]] = None
     members: Optional[List[str]] = None
     exclude: Optional[List[str]] = None
     lead: Optional[str] = None
@@ -103,6 +106,21 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
                 status_code=400, detail=f"member '{member_name}' is not selected"
             )
 
+    member_folders: Dict[str, str] = {}
+    for member_name, raw_folder in (body.member_folders or {}).items():
+        if not raw_folder:
+            member_folders[member_name] = folder
+            continue
+        try:
+            member_folders[member_name] = await asyncio.to_thread(folder_or_400, raw_folder)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    for member_name in member_folders:
+        if member_name not in members_by_name:
+            raise HTTPException(
+                status_code=400, detail=f"member '{member_name}' is not selected"
+            )
+
     # Validate each effective Profile before starting anyone, using the same
     # folder-scoped lookup as POST /sessions.
     selected_profiles: Dict[str, Optional[str]] = {}
@@ -156,13 +174,20 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
             continue
         ref = f"{persona.roster}/{persona.name}" if persona.roster else persona.name
         try:
+            member_folder = member_folders.get(persona.name) or folder
+            hub_project_root = None
+            if member_folder != folder:
+                from plugins.hub.project_scope import resolve_project_root
+
+                hub_project_root = str(await asyncio.to_thread(resolve_project_root, folder))
             session = await create_session(
                 CreateSessionRequest(
                     profile=selected_profiles[persona.name],
                     agent=member.agent or None,
                     identity=ref,
                     launch_brief=team_member_prompt(team, member),
-                    workspace=folder,
+                    workspace=member_folder,
+                    hub_project_root=hub_project_root,
                 ),
                 request,
             )
