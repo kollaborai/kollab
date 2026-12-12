@@ -253,7 +253,6 @@ export function SessionPanel({
   session,
   profiles,
   pool,
-  usage,
   status,
   statusError = false,
   refreshSignal,
@@ -481,7 +480,6 @@ export function SessionPanel({
     try {
       const updated = await applyModelChoice(api, session, choice);
       onSessionUpdated(updated);
-      onStatus(`Model: ${[updated.model || choice.profile, updated.effort].filter(Boolean).join(" · ")}`);
     } catch (error) {
       // What runs now: shown, and the notice of a failed New Session pick follows it.
       if (error instanceof PickError && error.session) onSessionUpdated(error.session);
@@ -557,10 +555,8 @@ export function SessionPanel({
         </div>
         {action}
       </div>
-      <CliBadge harness={cliHarness(session)} className="text-muted-foreground" />
       {session.acp_waiting && <p className="text-amber-600">Waiting for Approval</p>}
       {status && <p className={statusError ? "text-destructive break-words" : "text-muted-foreground break-words"}>{status}</p>}
-      {usage && <p className="text-muted-foreground break-words tabular-nums" title="Current harness context usage">{usage}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">
         {views.map(([id, label, Icon]) => (
           <MenuHoverCard key={id} card={viewCard(id, label, Icon)} shortcut={VIEW_SHORTCUTS[id]}>
