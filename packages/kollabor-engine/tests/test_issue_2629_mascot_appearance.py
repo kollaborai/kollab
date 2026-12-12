@@ -484,3 +484,13 @@ async def test_malformed_mascot_picks_are_refused_not_dropped(client, mascot_roo
     )
     assert bad_key.status_code == 422
     assert bad_key.json()["detail"]["field"] == "gems.bad key"
+
+
+@pytest.mark.asyncio
+async def test_clearing_every_pick_of_a_look_is_not_malformed(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    cleared = await client.put(
+        "/agents/appearance",
+        json={"revision": current, "gems": {"lapis": {"partsByCharacter": {}}}},
+    )
+    assert cleared.status_code == 200
