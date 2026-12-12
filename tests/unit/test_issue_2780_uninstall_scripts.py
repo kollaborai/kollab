@@ -32,7 +32,13 @@ STUB = r"""#!/bin/bash
 name="$(basename "$0")"
 echo "$name $*" >> "$STUB_LOG"
 case "$name $*" in
-    "uv tool list") printf 'kollab v0.31.0\n- kollab\n' ;;
+    "uv tool list")
+        printf 'kollab v0.31.0\n- kollab\n'
+        # A long listing after the match: a reader that quits early (grep -q) breaks the pipe.
+        # Written by this process, like uv itself, so it dies of SIGPIPE.
+        if [[ -n "${STUB_UV_FILLER:-}" ]]; then
+            for ((i = 0; i < 50000; i++)); do echo "- filler $i"; done
+        fi ;;
     "pipx list --short") echo "kollab 0.31.0" ;;
     "brew list --formula kollab") exit 1 ;;
     "python3 -m pip show kollab"|"python -m pip show kollab")
@@ -189,6 +195,27 @@ def test_an_editable_source_checkout_is_left_alone(box: Sandbox) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "source checkout at /src/kollab" in result.stdout
     assert "pip uninstall" not in box.calls()
+
+
+@pytest.mark.xfail(strict=True, reason="#2780: grep -q under pipefail")
+def test_a_long_tool_listing_still_finds_kollab(box: Sandbox) -> None:
+    # Review run on a loaded host missed the uv install: grep -q quit early, uv
+    # died of SIGPIPE and pipefail turned that into "not installed".
+    result = run_sh(box, "--dry-run", env={"STUB_UV_FILLER": "1"})
+
+    assert "uv tool install of kollab" in result.stdout
+
+
+@pytest.mark.skipif(not DARWIN, reason="launchd is macOS")
+@pytest.mark.xfail(strict=True, reason="#2780: the data glob matches service plists")
+def test_a_service_plist_is_a_service_not_data(box: Sandbox) -> None:
+    box.make("Library/LaunchAgents/ai.kollabor.kollab-proj-1a2b3c4d.plist")
+
+    out = run_sh(box, "--dry-run").stdout
+
+    assert "kollab service ai.kollabor.kollab-proj-1a2b3c4d" in out
+    assert "LaunchAgents/ai.kollabor.kollab-proj-1a2b3c4d.plist (--purge" not in out
+    assert f"kept {box.home}/Library/Caches/ai.kollabor.kollab (--purge" in out
 
 
 def test_a_pip_console_script_is_not_taken_for_the_binary(box: Sandbox) -> None:
