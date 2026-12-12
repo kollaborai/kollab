@@ -2,7 +2,8 @@
   "description": "Native function calling agent - uses API tool calls instead of XML tags",
   "tools": ["*"],
   "skills": [
-    "scan-project"
+    "scan-project",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }

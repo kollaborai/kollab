@@ -731,6 +731,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const openedRef = useRef(false);
   const refreshSignalRef = useRef(0);
 
+  // Appearance's Get More opens Apps, where installed characters come from (#2631). Apps belongs to a chat, so
+  // only an open chat answers: the event is cancelled when Apps can open, and `detail.check` only asks.
+  useEffect(() => {
+    if (!activeSession) return;
+    const openApps = (event: Event) => {
+      event.preventDefault();
+      if ((event as CustomEvent<{ check?: boolean }>).detail?.check) return;
+      setSettingsOpen(false);
+      setAppsOpen(true);
+    };
+    window.addEventListener("kollab:open-apps", openApps);
+    return () => window.removeEventListener("kollab:open-apps", openApps);
+  }, [activeSession]);
+
   useEffect(() => {
     setContextCompactionStatus(null);
   }, [activeId]);
@@ -1961,6 +1975,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     color={nextGem.color}
                     state={busy ? "working" : "idle"}
                     live
+                    animationPriority="active"
                     season="auto"
                     follow
                     size={112}
