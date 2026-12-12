@@ -454,8 +454,9 @@ their plugin token.
 
 - `POST /plugins/{id}/agents` answers at once with `{run_id, session_id}`. The run's result is read with
   `GET .../agents/{run_id}`: `{status: "running" | "done" | "timeout" | "capped" | "failed" | "cancelled",
-  final_text, transcript, error, usage: {input, output, cost, model}, session_id, started}`; `model` is the one that answered
-  last, and `cost` is USD from the usage ledger's price list, or `null` for a model with no price. `DELETE .../agents/{run_id}` cancels.
+  final_text, transcript, error, usage: {input, cached, output, cost, model}, session_id, started}`; `input` is uncached prompt
+  tokens, `cached` the prompt tokens served from the provider cache, `model` the one that answered last, and `cost` is USD
+  from the usage ledger's price list with cache reads at the cache discount, or `null` for a model with no price. `DELETE .../agents/{run_id}` cancels.
 - `folder` goes through `folder_or_400`. `approval` is `ask` when absent, which confirms every tool call and ignores
   approvals saved for the project; `trust_all` needs
   `agents:unattended`. Each name in `secrets` needs `secret:<NAME>`, and secrets are refused for a run
@@ -493,7 +494,8 @@ The engine keeps one counter per plugin per day in `run/usage-<date>.json` (loca
 far `run/usage.jsonl` has been read. It adds each finished agent run once (by run id) and each complete
 line a plugin appends to `run/usage.jsonl` (`{ts, model, input, output, labels}`) to the day of that
 line's own `ts`; appending works with or without an
-engine. Once the day's total reaches `max_tokens_per_day` (default 2,000,000) a new agent run is refused; the
+engine. An agent run counts uncached prompt tokens plus output: prompt tokens the provider served from
+its cache count toward neither the run's `max_tokens` nor the daily total (#2637). Once the day's total reaches `max_tokens_per_day` (default 2,000,000) a new agent run is refused; the
 count resets at 00:00 local time. Tokens a plugin spends without appending them are not
 counted; pr-chain appends one line per command stage from the transcript it already reads, and its loop
 reads `GET /plugins/pr-chain/usage` before each stage, sums today's `usage.jsonl` lines itself when no
