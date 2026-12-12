@@ -10,8 +10,10 @@ import io
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import urllib.error
@@ -40,12 +42,267 @@ SKILL_MAX_BYTES = 5 * 1024 * 1024
 OUTPUT_TAIL_CHARS = 2000
 APP_MARKER = ".kollab-app.json"
 MCP_MARKER = "added_by"  # servers.<id>.added_by == "apps": Apps wrote it, so Apps may remove it
-KIND_BADGE = {"mcp": "MCP", "cli": "CLI", "skill": "Skill"}
+KIND_BADGE = {"mcp": "MCP", "cli": "CLI", "skill": "Skill", "mascot": "Mascot"}
 KIND_TITLES = (("mcp", "MCP Servers"), ("cli", "CLI Tools"), ("skill", "Skills"))
 
 
 def _result(ok: bool, message: str, mcp_changed: bool = False, skills_changed: bool = False) -> dict[str, Any]:
     return {"ok": ok, "message": message, "mcp_changed": mcp_changed, "skills_changed": skills_changed}
+
+
+_MASCOT_SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")  # the catalog's ID part rule
+
+
+def _bundled_mascot_examples() -> Path | None:
+    """bundles/mascots/examples/, in the repo tree or the installed wheel."""
+    from kollabor_config import config_utils
+
+    bundled = config_utils._get_bundled_dir("mascots")
+    return bundled / "examples" if bundled is not None else None
+
+
+def _mascot_assets(manifest: dict[str, Any]) -> list[str]:
+    """The asset files a manifest names: its poster and its model, the two the engine validator reads."""
+    visual = manifest.get("visual")
+    names = [manifest.get("poster"), visual.get("model") if isinstance(visual, dict) else None]
+    return [name for name in names if isinstance(name, str)]
+
+
+MASCOT_STARTERS = ("hamburger-hat", "puddle", "clay-walker")
+
+
+def read_mascot_package(folder: Path) -> list[tuple[str, Path, dict[str, Any]]]:
+    """(library folder, manifest path, manifest) for each character and part manifest in a package folder."""
+    package = []
+    for path in sorted(folder.glob("*.json")):
+        if path.name in ("package.json", "package-lock.json"):
+            continue  # npm metadata, not a mascot manifest
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError(f"{path.name}: invalid_json: {exc}") from exc
+        if not isinstance(manifest, dict) or manifest.get("kind") not in ("character", "part"):
+            raise ValueError(f"{path.name}: invalid_kind at kind")
+        package.append(("characters" if manifest["kind"] == "character" else "parts", path, manifest))
+    return package
+
+
+def _mascot_ids_elsewhere(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> dict[str, str]:
+    """IDs that library manifests other than this package's own files already use, each with its file."""
+    own = {(folder, path.name) for folder, path, _ in package}
+    taken: dict[str, str] = {}
+    for folder in ("characters", "parts"):
+        directory = mascots_dir / folder
+        if not directory.is_dir():
+            continue
+        for path in directory.glob("*.json"):
+            if (folder, path.name) in own:
+                continue
+            try:
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(manifest, dict) and isinstance(manifest.get("id"), str):
+                taken.setdefault(manifest["id"], f"{folder}/{path.name}")
+    return taken
+
+
+def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> None:
+    """Validate a staged copy with the engine's validator, then move assets into place and manifests last.
+
+    Raises ValueError (naming each file, code and field) or OSError; on either, nothing new stays in the library.
+    Installing a package again replaces its own files, so an author can rebuild and reinstall; other files in its
+    asset folders stay.
+    """
+    from kollabor_engine.mascots import build_catalog
+
+    if not package:
+        raise ValueError(
+            "the folder has no character or part manifest "
+            "(package.json and package-lock.json are npm files, so name each manifest after its ID)"
+        )
+    for _, path, manifest in package:
+        item_id = manifest.get("id")
+        # The engine catalog's ID rule, checked before an ID becomes a folder name.
+        if (
+            not isinstance(item_id, str)
+            or len(item_id) > 64
+            or not re.fullmatch(r"[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+", item_id)
+        ):
+            raise ValueError(f"{path.name}: invalid_id at id")
+        visual = manifest.get("visual")
+        assets = [("poster", manifest.get("poster"))] if "poster" in manifest else []
+        if isinstance(visual, dict) and "model" in visual:
+            assets.append(("visual.model", visual["model"]))
+        for field, name in assets:
+            if (
+                not isinstance(name, str)
+                or not name
+                or ".." in name
+                or "/" in name
+                or "\\" in name
+                or (path.parent / name).is_symlink()
+                or not (path.parent / name).is_file()
+            ):
+                raise ValueError(f"{path.name}: invalid_asset at {field}")
+    directories = [mascots_dir]
+    directories.extend(mascots_dir / folder for folder in {folder for folder, _, _ in package})
+    asset_ids = {manifest["id"] for _, _, manifest in package if _mascot_assets(manifest)}
+    if asset_ids:
+        directories.append(mascots_dir / "assets")
+        directories.extend(mascots_dir / "assets" / item_id for item_id in asset_ids)
+    for directory in directories:
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise ValueError(f"{directory}: not a safe directory")
+    taken = _mascot_ids_elsewhere(package, mascots_dir)
+    clash = sorted({manifest["id"] for _, _, manifest in package} & taken.keys())
+    if clash:
+        clashes = [f"{taken[item_id]}: duplicate_id at id ({item_id} is already in your library)" for item_id in clash]
+        raise ValueError("; ".join(clashes))
+    # Only the package's own regular files are replaced: a folder or link in their place, or a same-named
+    # manifest that holds another item, is the person's and stays.
+    targets = [mascots_dir / folder / path.name for folder, path, _ in package]
+    targets += [mascots_dir / "assets" / m["id"] / name for _, _, m in package for name in _mascot_assets(m)]
+    for target in targets:
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError(f"{target.relative_to(mascots_dir).as_posix()}: not a safe file")
+    for folder, path, manifest in package:
+        existing = mascots_dir / folder / path.name
+        if existing.exists():
+            try:
+                other = json.loads(existing.read_text(encoding="utf-8")).get("id")
+            except (OSError, ValueError, AttributeError):
+                other = None
+            if other != manifest["id"]:
+                raise ValueError(f"{folder}/{path.name}: other_item at id (it is not {manifest['id']}, so it stays)")
+    # An asset file is the package's own only when the installed manifest names it (a reinstall).
+    for folder, path, manifest in package:
+        try:
+            installed = json.loads((mascots_dir / folder / path.name).read_text(encoding="utf-8"))
+            owned = set(_mascot_assets(installed)) if isinstance(installed, dict) else set()
+        except (OSError, ValueError):
+            owned = set()
+        for name in _mascot_assets(manifest):
+            asset = mascots_dir / "assets" / manifest["id"] / name
+            if asset.exists() and name not in owned:
+                rel = asset.relative_to(mascots_dir).as_posix()
+                raise ValueError(f"{rel}: other_file (it is not from this package, so it stays)")
+    root_exists = mascots_dir.exists()
+    # What the library already reports, so the install is refused only for problems it causes.
+    before = build_catalog(mascots_dir) if root_exists else None
+    known = {(e["file"], e["code"], e["field"]) for e in before.errors} if before else set()
+    kept = {item["id"] for item in before.items if item.get("source") == "local"} if before else set()
+    mascots_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        staging = Path(tempfile.mkdtemp(dir=mascots_dir, prefix=".apps-"))
+    except BaseException:
+        if not root_exists:
+            mascots_dir.rmdir()
+        raise
+    placed: list[Path] = []
+    backups: list[tuple[Path, Path]] = []
+    created_dirs: list[Path] = []
+    keep_staging = False
+    try:
+        for folder, path, manifest in package:
+            (staging / folder).mkdir(exist_ok=True)
+            shutil.copyfile(path, staging / folder / path.name)
+            for asset in _mascot_assets(manifest):
+                (staging / "assets" / manifest["id"]).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path.parent / asset, staging / "assets" / manifest["id"] / asset)
+        snapshot = build_catalog(staging)
+        names = {path.name for _, path, _ in package}
+        problems = [f"{e['file']}: {e['code']} at {e['field']}" for e in snapshot.errors if e["file"] in names]
+        loaded = {item["id"] for item in snapshot.items if item.get("source") == "local"}
+        if problems or loaded != {manifest["id"] for _, _, manifest in package}:
+            raise ValueError("; ".join(problems) or "the package did not load")
+        moves = []
+        for _, _, manifest in package:  # assets first, file by file, so the folder's other files stay
+            staged = staging / "assets" / manifest["id"]
+            if staged.is_dir():
+                target = mascots_dir / "assets" / manifest["id"]
+                moves.extend((asset, target / asset.name) for asset in sorted(staged.iterdir()))
+        for folder, path, _ in sorted(package, key=lambda entry: entry[0] != "parts"):  # manifests last
+            moves.append((staging / folder / path.name, mascots_dir / folder / path.name))
+        for index, (source, target) in enumerate(moves):
+            missing = []
+            parent = target.parent
+            while not parent.exists():
+                missing.append(parent)
+                parent = parent.parent
+            for directory in reversed(missing):
+                directory.mkdir()
+                created_dirs.append(directory)
+            if target.exists() or target.is_symlink():
+                backup = staging / f"backup-{index}"
+                os.replace(target, backup)
+                backups.append((backup, target))
+            os.replace(source, target)
+            placed.append(target)
+        snapshot = build_catalog(mascots_dir)
+        # The package's own files passed in staging, so only an error the library did not report before is
+        # one this install caused; a package file that failed here is missing from `loaded` below.
+        problems = [
+            f"{e['file']}: {e['code']} at {e['field']}"
+            for e in snapshot.errors
+            if (e["file"], e["code"], e["field"]) not in known
+        ]
+        loaded = {item["id"] for item in snapshot.items if item.get("source") == "local"}
+        if problems or not {manifest["id"] for _, _, manifest in package} | kept <= loaded:
+            raise ValueError("; ".join(problems) or "the package did not load")
+    except BaseException:
+        try:
+            for target in reversed(placed):
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                else:
+                    target.unlink(missing_ok=True)
+            for backup, target in reversed(backups):
+                os.replace(backup, target)
+            for directory in reversed(created_dirs):
+                directory.rmdir()
+        except BaseException:
+            keep_staging = True  # preserve backups if the filesystem also rejects restoration
+            raise
+        raise
+    finally:
+        if not keep_staging:
+            shutil.rmtree(staging, ignore_errors=True)
+            if not root_exists:
+                try:
+                    mascots_dir.rmdir()
+                except OSError:
+                    pass
+
+
+def new_mascot_folder(starter: str, folder: Path, examples: Path | None = None) -> str:
+    """Copy a bundled starter to a new folder, renamed so every ID becomes local.<folder name>[-suffix]."""
+    if starter not in MASCOT_STARTERS:
+        raise ValueError(f"no starter named {starter}; pick {', '.join(MASCOT_STARTERS)}")
+    slug = folder.name
+    if not _MASCOT_SLUG_RE.fullmatch(slug):
+        raise ValueError(
+            "the folder name becomes the ID: it starts with a letter and has lowercase letters, digits and dashes,"
+            " at most 40"
+        )
+    if folder.exists() and any(folder.iterdir()):
+        raise ValueError(f"{folder} is not empty")
+    source = (examples or _bundled_mascot_examples() or Path("/nonexistent")) / starter
+    if not source.is_dir():
+        raise ValueError("this copy of Kollab has no starter files")
+    old, new = f"local.{starter}", f"local.{slug}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for path in sorted(source.iterdir()):
+        if not path.is_file():
+            continue
+        target = folder / path.name.replace(old, new)
+        if path.suffix in (".json", ".mjs", ".py", ".md"):
+            target.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+        else:
+            shutil.copyfile(path, target)
+    if shutil.which("git"):  # a repository, so every change the author or an agent makes can be undone
+        subprocess.run(["git", "init", "-q"], cwd=folder, capture_output=True, check=False, timeout=30)
+    return new
 
 
 def _input_value(inp: dict[str, Any], values: dict[str, str]) -> str:
@@ -206,6 +463,7 @@ class AppsService:
         run: Callable[[list[str]], Awaitable[tuple[int, str]]] | None = None,
         fetch: Callable[[str], Awaitable[bytes | BinaryIO]] | None = None,
         registry_get: Callable[[str], dict[str, Any]] | None = None,
+        mascot_examples: Path | None = None,
     ) -> None:
         self.catalog = catalog if catalog is not None else load_catalog()
         self.mcp_manager = mcp_manager or MCPManager()
@@ -216,6 +474,8 @@ class AppsService:
         self.fetch = fetch or _fetch
         self.registry_get = registry_get or registry.http_get
         self.skills_dir = self.home / ".kollab" / "skills"
+        self.mascots_dir = self.home / ".kollab" / "mascots"
+        self.mascot_examples = mascot_examples if mascot_examples is not None else _bundled_mascot_examples()
 
     # --- rows and sections -------------------------------------------------
 
@@ -257,6 +517,7 @@ class AppsService:
         groups += [
             ("your-skills", "Your Skills", "skill", "Local"),
             ("built-in", "Built-in Skills", "skill", "Built-in"),
+            ("mascot", "Mascots", "mascot", None),  # after every skill section, so it does not split them
         ]
         for section_id, title, kind, badge in groups:
             group = sorted(
@@ -371,6 +632,8 @@ class AppsService:
             return self._add_mcp(app, values or {})
         if app["kind"] == "cli":
             return await self._add_cli(app)
+        if app["kind"] == "mascot":
+            return await asyncio.to_thread(self._add_mascot, app)
         installed = []
         for tool in self._tools_first(app)[0]:
             result = await self._add_cli(tool)
@@ -390,6 +653,12 @@ class AppsService:
         if row["kind"] == "skill" and "remove" in row["actions"]:
             shutil.rmtree(self.skills_dir / app_id)
             return _result(True, f"Removed {row['label']}.", skills_changed=True)
+        if row["kind"] == "mascot" and "remove" in row["actions"]:
+            try:
+                await asyncio.to_thread(self._remove_mascot, self._catalog_app(row) or {})
+            except (OSError, ValueError) as exc:
+                return _result(False, f"Could not remove {row['label']}: {exc}")
+            return _result(True, f"Removed {row['label']}.")
         if row["kind"] == "mcp" and row["state"] != "available":
             raise ValueError(f"{row['label']} was set up outside Apps, so Apps leaves it alone")
         raise ValueError(f"{row['label']} can't be removed from Apps")
@@ -445,6 +714,8 @@ class AppsService:
             state, note, preview, actions = self._mcp_state(app, configured, runtime)
         elif kind == "cli":
             state, note, preview, actions = self._cli_state(app)
+        elif kind == "mascot":
+            state, note, preview, actions = self._mascot_state(app)
         else:
             state, note, preview, actions = self._skill_state(app, library)
         return {
@@ -530,6 +801,85 @@ class AppsService:
             return "available", "", preview, ["add"]
         marker = self.skills_dir / app["id"] / APP_MARKER
         return "added", "", "", ["remove"] if marker.exists() else []
+
+    # --- mascots -------------------------------------------------------------
+
+    def _mascot_package(self, app: dict[str, Any]) -> list[tuple[str, Path, dict[str, Any]]]:
+        """(library folder, example manifest, manifest) for each character and part in the app's example folder."""
+        if self.mascot_examples is None:
+            return []
+        return read_mascot_package(self.mascot_examples / app["mascot"]["example"])
+
+    def _mascot_state(self, app: dict[str, Any]) -> tuple[str, str, str, list[str]]:
+        """Added when every manifest is in the library as Apps wrote it; Apps removes only what it wrote."""
+        try:
+            package = self._mascot_package(app)
+        except (OSError, ValueError):
+            package = []
+        if not package:
+            return "unavailable", "This copy of Kollab has no files for it", "", []
+        same = []
+        for folder, path, _ in package:
+            installed = self.mascots_dir / folder / path.name
+            try:
+                same.append(installed.read_bytes() == path.read_bytes())
+            except FileNotFoundError:
+                same.append(None)
+            except OSError:
+                same.append(False)
+        if all(same):
+            return "added", "", "", ["remove"]
+        if False in same:
+            return "added", "Your own copy is installed, so Apps leaves it alone", "", []
+        return "available", "", "", ["add"]
+
+    def _add_mascot(self, app: dict[str, Any]) -> dict[str, Any]:
+        try:
+            package = self._mascot_package(app)
+            if not package:
+                raise ValueError("this copy of Kollab has no files for it")
+            install_mascot_package(package, self.mascots_dir)
+        except (OSError, ValueError) as exc:
+            return _result(False, f"Could not add {app['name']}: {exc}")
+        return _result(True, f"Added {app['name']}. Pick it in Agent Settings, under Appearance.")
+
+    def _remove_mascot(self, app: dict[str, Any]) -> None:
+        """Take out only the files Apps wrote, manifests first; if any of them cannot move, all of them go back.
+
+        Each file moves into a holding folder inside the library before anything is deleted, so a refused step
+        leaves the package installed. Other files in an asset folder stay, and the folder goes only when empty.
+        """
+        package = self._mascot_package(app)
+        directories = [self.mascots_dir, self.mascots_dir / "assets"]
+        directories += [self.mascots_dir / folder for folder in {folder for folder, _, _ in package}]
+        directories += [self.mascots_dir / "assets" / manifest["id"] for _, _, manifest in package]
+        for directory in directories:
+            if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                raise ValueError(f"{directory}: not a safe directory")
+        files = [self.mascots_dir / folder / path.name for folder, path, _ in package]
+        for _, _, manifest in package:
+            files.extend(self.mascots_dir / "assets" / manifest["id"] / name for name in _mascot_assets(manifest))
+        for path in files:
+            if path.exists() and not path.is_file() and not path.is_symlink():
+                raise ValueError(f"{path}: not a safe file")
+        holding = Path(tempfile.mkdtemp(dir=self.mascots_dir, prefix=".apps-"))
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for index, path in enumerate(files):
+                if path.exists() or path.is_symlink():
+                    os.replace(path, holding / str(index))
+                    moved.append((holding / str(index), path))
+        except BaseException:
+            for held, path in reversed(moved):
+                os.replace(held, path)  # if this fails too, the files stay in the holding folder
+            shutil.rmtree(holding, ignore_errors=True)
+            raise
+        shutil.rmtree(holding, ignore_errors=True)
+        for _, _, manifest in package:
+            try:
+                (self.mascots_dir / "assets" / manifest["id"]).rmdir()
+            except OSError:
+                pass  # missing, or holds the person's own files
 
     def _on_path(self, exe: str) -> bool:
         return bool(self.which(exe))

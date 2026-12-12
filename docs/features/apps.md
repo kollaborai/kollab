@@ -1,6 +1,6 @@
 # Apps
 
-One place to give your agents more tools: MCP servers, CLI tools and skills.
+One place to give your agents more tools: MCP servers, CLI tools and skills, plus mascots for how they look.
 
 - **Web UI**: the **Apps** button in the sidebar (above Settings). Session Controls → **MCP Servers** shows each configured server and its connection status; long names truncate before the status on phone screens.
 - **Terminal**: `/mcp`. The manager screen lists the catalog's MCP servers (`a` adds one); `/mcp browse` lists every kind as text.
@@ -12,6 +12,7 @@ One place to give your agents more tools: MCP servers, CLI tools and skills.
 | MCP server | saves the server and connects it to the current session | `~/.kollab/mcp/mcp_settings.json` |
 | CLI tool | installs it with a package manager you already have (brew, npm, uv or pipx) | your PATH |
 | Skill | downloads it from its GitHub repo into the skill library | `~/.kollab/skills/<name>/` |
+| Mascot | checks a character or hat that ships with Kollab and copies it into the mascot library | `~/.kollab/mascots/` |
 
 Everything you add is available to every agent on this computer, and the
 session you added it from uses it right away (no restart).
@@ -27,6 +28,15 @@ command to run in your own terminal after it installs.
 A skill that drives a CLI tool installs the tool first: Add on the OfficeCLI
 Word, Excel or PowerPoint skill installs OfficeCLI, then the skill.
 
+A mascot shows up in Agent Settings → Appearance as soon as Add finishes (no
+restart). Add checks every file with the engine's mascot validator first; a
+package that fails is refused with the file and field named, and nothing is
+copied. Remove takes it out again; an agent that wore it goes back to its roster
+look and Appearance says so. Clay Walker, Puddle and Hamburger Hat are listed
+under **Mascots** (`docs/specs/mascot-extension-system.md`).
+To make your own, ask an agent or see [Make Your Own Mascot](../guides/make-your-own-mascot.md); each
+mascot row links there.
+
 ## terminal
 
 ```text
@@ -35,7 +45,7 @@ Word, Excel or PowerPoint skill installs OfficeCLI, then the skill.
 /mcp add <id>              add (e.g. /mcp add context7, /mcp add cli:gh)
 /mcp add registry:<name>   show what an MCP Registry server runs, and its code
 /mcp add registry:<name> <code>   add exactly that
-/mcp remove <id>           remove an MCP server or a skill added from Apps
+/mcp remove <id>           remove an MCP server, skill or mascot added from Apps
 ```
 
 Ids are `<kind>:<id>` (`mcp:github`, `cli:gh`, `skill:pdf`); the bare id works
@@ -71,7 +81,7 @@ nothing is saved until you run it again with the code.
 
 ## states
 
-- **Added**: installed (MCP: saved and on; CLI: on your PATH; skill: in the library)
+- **Added**: installed (MCP: saved and on; CLI: on your PATH; skill or mascot: in the library)
 - **Turn On**: an MCP server that is saved but off
 - **Add**: available
 - **Add (disabled)**: something it needs is missing, e.g. `npx` for a Node server
@@ -79,8 +89,9 @@ nothing is saved until you run it again with the code.
 Skills that ship with Kollab are listed under **Built-in Skills** and are
 always there. Skills you wrote yourself (in `~/.kollab/skills` or a project's
 `.kollab/skills`) are listed under **Your Skills**. Apps never deletes either;
-Remove only deletes a skill folder that Apps downloaded, or an MCP server Apps
-added (a server you set up by hand under the same name keeps its config).
+Remove only deletes a skill folder that Apps downloaded, an MCP server Apps
+added (a server you set up by hand under the same name keeps its config), or a
+mascot whose files are still the ones Apps copied (a copy you changed stays).
 **N installed** counts everything added except the built-in skills.
 
 ## adding your own entries

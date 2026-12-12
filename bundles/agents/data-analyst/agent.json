@@ -6,7 +6,8 @@
     "exploratory-data-analysis",
     "pandas-data-manipulation",
     "sql-query-optimization",
-    "statistical-analysis"
+    "statistical-analysis",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }

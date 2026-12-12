@@ -32,7 +32,8 @@
     "github-triage",
     "pr-shepherding",
     "release-planning",
-    "community-care"
+    "community-care",
+    "mascot-creation"
   ],
   "default_skills": [
     "oss-maintainers",
