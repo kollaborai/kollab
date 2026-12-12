@@ -25,9 +25,9 @@ Goal: one model for the whole app.
 - **Jobs**: Default, Voice and Utility. Each job has one Profile in use and an optional fallback
   Profile. One Profile can do several jobs.
 
-Non-goals: provider sign-in status, choosing which catalog models show, the "more providers"
-search, OpenCode and Antigravity tiles, and a folder per team member. Each is drawn as "not
-built yet" on the canvas and gets its own issue.
+Non-goals: provider sign-in status, choosing which catalog models show, OpenCode and Antigravity
+tiles, and a folder per team member. Each is drawn as "not built yet" on the canvas and gets its
+own issue.
 
 ## Value and priority
 
@@ -42,6 +42,14 @@ column; a cell reads Use, Fallback or a dash, and choosing it steps Use, then Fa
 Add Provider is three steps: Provider, Name, Connect. When a job's Profile hits a usage limit, a
 rate limit or an expired sign-in, Kollab says so and offers that job's fallback; it never
 switches on its own. Launching an agent or a team picks a Profile per member.
+
+In the web Add Provider step 1, **More API providers** searches OpenAI-format hosted APIs by
+provider name and displays each match's API host. The initial list is Cerebras, DeepInfra,
+DeepSeek, Fireworks AI, Groq, Hugging Face, Mistral, Moonshot (Kimi), Nebius Token Factory,
+Perplexity, Together AI, xAI, and Z.ai. Selecting a match chooses Custom Endpoint in OpenAI
+format and fills its provider name and documented base URL. The Connect step labels the key
+**API Key** without marking it optional. Any OpenAI-format API not listed can be configured
+through Custom Endpoint.
 
 For a direct API-key Provider, Connect lets the person paste a key or read it from an environment
 variable. The web dialog derives `KOLLAB_<NAME>_API_KEY` from the Name step, replacing each
