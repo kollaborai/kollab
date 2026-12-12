@@ -270,3 +270,25 @@ def test_header_token_measurement_uses_the_project_counter(role_tree):
     _, _, role = role_tree
     text = (role / "sections" / "00-header.md").read_text(encoding="utf-8")
     assert 1000 <= count_tokens(text) <= 3000
+
+
+def test_default_skills_must_exist_in_the_skill_library(role_tree):
+    agents, skills, role = role_tree
+    metadata = role / "agent.json"
+    data = json.loads(metadata.read_text(encoding="utf-8"))
+    data["default_skills"] = ["missing-skill"]
+    metadata.write_text(json.dumps(data), encoding="utf-8")
+
+    problems = check_roles(agents, skills, set())
+
+    assert "fixture: default skill does not exist: missing-skill" in problems
+
+
+def test_all_skills_selector_is_valid(role_tree):
+    agents, skills, role = role_tree
+    metadata = role / "agent.json"
+    data = json.loads(metadata.read_text(encoding="utf-8"))
+    data["skills"] = ["*"]
+    metadata.write_text(json.dumps(data), encoding="utf-8")
+
+    assert check_roles(agents, skills, set()) == []
