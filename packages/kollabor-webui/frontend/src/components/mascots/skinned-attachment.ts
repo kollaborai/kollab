@@ -53,8 +53,11 @@ function skinnedMeshes(gltf: GLTF, skinIndex: number): SkinnedMesh[] {
   const result: SkinnedMesh[] = [];
   gltf.scene.traverse((object) => {
     if (!(object instanceof SkinnedMesh)) return;
-    // A node with several primitives loads as a Group holding the node; each primitive is a child mesh.
-    const nodeIndex = associations.get(object)?.nodes ?? (object.parent ? associations.get(object.parent)?.nodes : undefined);
+    // The mesh's node is its nearest object the loader tagged with a node index: the mesh itself, or, when the
+    // mesh has several primitives or its node is a joint, the Group or Bone the loader wraps it in.
+    let owner: Object3D | null = object;
+    let nodeIndex = associations.get(owner)?.nodes;
+    while (nodeIndex === undefined && (owner = owner.parent)) nodeIndex = associations.get(owner)?.nodes;
     if (nodeIndex !== undefined && document.nodes?.[nodeIndex]?.skin === skinIndex) result.push(object);
   });
   return result;
