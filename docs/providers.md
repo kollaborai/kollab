@@ -324,6 +324,10 @@ KOLLAB_OLLAMA_MODEL=llama3.3
 - Tool calling support (if endpoint supports it)
 - API key optional for local endpoints
 
+If an Ollama endpoint returns an empty stream, Kollab reports the issue and
+suggests increasing `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx` setting so
+the prompt fits the configured context.
+
 ## Provider Comparison
 
 | Provider | Auth | Streaming | Tools | OAuth |
