@@ -701,6 +701,16 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             type(texture["sampler"]) is not int or not 0 <= texture["sampler"] < len(samplers)
         ):
             _fail("invalid_texture", "visual.model")
+    materials = gltf.get("materials", [])
+    if not isinstance(materials, list) or len(materials) > 64 or not all(isinstance(m, dict) for m in materials):
+        _fail("invalid_material", "visual.model")
+    for reference in _texture_references(materials):
+        if (
+            not isinstance(reference, dict)
+            or type(reference.get("index")) is not int
+            or not 0 <= reference["index"] < len(gltf.get("textures", []))
+        ):
+            _fail("invalid_material", "visual.model")
     meshes = gltf.get("meshes", [])
     if not isinstance(meshes, list) or len(meshes) > 128:
         _fail("invalid_mesh", "visual.model")
@@ -716,6 +726,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 _fail("invalid_mesh", "visual.model")
             attributes = primitive.get("attributes")
             if not isinstance(attributes, dict) or "POSITION" not in attributes:
+                _fail("invalid_mesh", "visual.model")
+            if "material" in primitive and (
+                type(primitive["material"]) is not int or not 0 <= primitive["material"] < len(materials)
+            ):
                 _fail("invalid_mesh", "visual.model")
             targets = primitive.get("targets", [])
             if not isinstance(targets, list) or not all(isinstance(target, dict) for target in targets):
@@ -751,6 +765,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         if not isinstance(joints, list) or not 1 <= len(joints) <= 64 or len(set(joints)) != len(joints):
             _fail("invalid_skin", "visual.model")
         if any(type(joint) is not int or not 0 <= joint < len(nodes) for joint in joints):
+            _fail("invalid_skin", "visual.model")
+        if "skeleton" in skin and (type(skin["skeleton"]) is not int or not 0 <= skin["skeleton"] < len(nodes)):
             _fail("invalid_skin", "visual.model")
         skin_name = skin.get("name")
         if not isinstance(skin_name, str) or not skin_name or skin_name in skin_names:
@@ -973,6 +989,18 @@ def validate_glb(data: bytes) -> dict[str, Any]:
 
 _PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 _ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+
+
+def _texture_references(value: Any) -> Any:
+    """Every texture reference in materials, extensions included: glTF names them *Texture."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str) and key.endswith("Texture"):
+                yield item
+            yield from _texture_references(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texture_references(item)
 
 
 def _png_raw_size(width: int, height: int, depth: int, color: int, interlace: int) -> int:

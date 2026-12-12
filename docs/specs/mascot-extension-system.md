@@ -138,7 +138,7 @@ through opened handles that never wait on a pipe, with size checks on the bytes 
 clip. PNG posters and textures are read chunk by chunk with checksums through IEND, and their image data must
 inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
-URIs, every mesh attribute naming an accessor, sparse accessors whose views hold their counts and whose indices
+URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, sparse accessors whose views hold their counts and whose indices
 rise inside the accessor, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
 node that draws a mesh), nodes, joints, clips and keyframes (times read from the binary data, not the declared
 bounds). Strings that cannot be written as UTF-8 make the file invalid. One invalid entry never hides the valid ones,
