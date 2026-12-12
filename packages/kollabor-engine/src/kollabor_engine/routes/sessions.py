@@ -201,8 +201,9 @@ class CreateSessionRequest(BaseModel):
     # None (or the placeholder "default") names no profile: the persona's or the
     # agent's applies, else the active profile, which New Session also starts on.
     profile: Optional[str] = None
-    # The Launch sheet's explicit Default choice also overrides an agent Profile.
-    use_default_profile: bool = False
+    # The Launch sheet's explicit Default choice also overrides an agent Profile;
+    # its explicit False makes ``profile`` a choice, even a Profile named "default".
+    use_default_profile: Optional[bool] = None
     agent: Optional[str] = None
     identity: Optional[str] = None
     system_prompt: Optional[str] = None
@@ -365,8 +366,10 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # built-in auto-detect profile's own name.
     effective_profile = None if body.use_default_profile else body.profile
     agent_profile = agent_data.get("profile") if agent_data else None
+    chose_profile = body.use_default_profile is False and bool(body.profile)
     if (
         not body.use_default_profile
+        and not chose_profile
         and agent_profile not in (None, "", "default")
         and body.profile in (None, "default")
     ):
