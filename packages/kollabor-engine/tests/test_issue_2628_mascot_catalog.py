@@ -968,3 +968,40 @@ def test_moving_an_item_between_libraries_changes_the_catalog_revision(tmp_path,
     assert [item["source"] for item in as_local.items] == ["local"]
     assert [item["source"] for item in as_bundled.items] == ["bundled"]
     assert as_local.revision != as_bundled.revision
+
+
+# Twelfth clean-room round, on d5dc9b6e9: each test below failed before its fix.
+
+
+def _gray_png(width: int, height: int) -> bytes:
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    rows = zlib.compress((b"\x00" + bytes(width)) * height)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", rows) + chunk(b"IEND", b"")
+
+
+def _textured_glb(texture: bytes) -> bytes:
+    document, binary = _triangle_document()
+    padded = texture + bytes(-len(texture) % 4)
+    document["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(texture)})
+    document["buffers"][0]["byteLength"] = len(binary) + len(padded)
+    document["images"] = [{"bufferView": 1, "mimeType": "image/png"}]
+    document["textures"] = [{"source": 0}]
+    return _glb(document, binary + padded)
+
+
+def test_a_texture_may_be_larger_than_a_poster():
+    mascot_catalog.validate_glb(_textured_glb(_gray_png(1024, 2)))
+
+
+def test_an_oversized_texture_is_named_as_a_texture():
+    with pytest.raises(mascot_catalog.MascotValidationError, match="^texture_dimensions:visual.model$"):
+        mascot_catalog.validate_glb(_textured_glb(_gray_png(1025, 1)))
+
+
+def test_a_broken_texture_is_named_as_a_texture():
+    broken = _gray_png(2, 2)[:-12]
+    with pytest.raises(mascot_catalog.MascotValidationError, match="^invalid_texture:visual.model$"):
+        mascot_catalog.validate_glb(_textured_glb(broken))
