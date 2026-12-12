@@ -1472,9 +1472,12 @@ mod tests {
     use std::net::TcpListener;
 
     fn appimage_env(vars: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
-        let vars = vars
-            .iter()
-            .map(|(name, value)| (std::ffi::OsString::from(*name), std::ffi::OsString::from(*value)));
+        let vars = vars.iter().map(|(name, value)| {
+            (
+                std::ffi::OsString::from(*name),
+                std::ffi::OsString::from(*value),
+            )
+        });
         let mut changes: Vec<_> = appimage_env_changes("/tmp/.mount_kollabX", vars)
             .into_iter()
             .map(|(name, value)| {
