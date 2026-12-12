@@ -113,6 +113,45 @@ function parseCatalog(value: unknown): MascotCatalogSnapshot {
   return { revision: value.catalogRevision, items, errors: errors.slice(0, 256) };
 }
 
+const LABELS_KEY = "kollab.mascot-labels.v1";
+
+function readLabels(): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(LABELS_KEY) ?? "{}");
+    if (!record(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  } catch {
+    return {};
+  }
+}
+
+/** Keeps each item's label in this browser, so a notice about one that is gone later names it as the person saw it. */
+function rememberLabels(snapshot: MascotCatalogSnapshot): void {
+  const labels = readLabels();
+  let changed = false;
+  for (const item of snapshot.items) {
+    const label = item.manifest.label;
+    if (typeof label === "string" && labels[item.id] !== label) {
+      labels[item.id] = label;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    localStorage.setItem(LABELS_KEY, JSON.stringify(labels));
+  } catch {
+    // Storage is off or full: notices fall back to a name made from the id.
+  }
+}
+
+/** A gone item's name: the label this browser last saw, else one made from its id ("local.clay-walker" reads as Clay Walker). */
+export function mascotName(id: string): string {
+  const label = readLabels()[id];
+  if (label) return label;
+  const name = id.slice(id.indexOf(".") + 1).split(/[-_]+/).filter(Boolean);
+  return name.length ? name.map((word) => word[0].toUpperCase() + word.slice(1)).join(" ") : id;
+}
+
 /**
  * One cached request per EngineApi instance. A plain read joins the request in flight. A refresh asks again after
  * it, because that read may have started before the change the refresh follows (an Apps add, a CLI install);
@@ -135,6 +174,7 @@ export function getMascotCatalog(api: EngineApi, refresh = false): Promise<Masco
   request = read.then(parseCatalog).then(
     (snapshot) => {
       if (cache.catalogRequest === request) cache.catalogRequest = null;
+      rememberLabels(snapshot);
       // Reads run one after another (a refresh waits for the read in flight), so this one is the newest. The
       // same revision is the same catalog: keep the object, so loads holding it stay current.
       if (cache.snapshot?.revision === snapshot.revision) return cache.snapshot;

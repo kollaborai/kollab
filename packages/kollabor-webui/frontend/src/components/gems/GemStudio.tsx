@@ -5,7 +5,7 @@ import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
-import { isMascotPartCompatible, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
+import { isMascotPartCompatible, mascotName, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
 import { titleCase } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import {
@@ -223,7 +223,7 @@ function StudioBody({
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
   // A picked character that is not installed: the agent falls back to its roster look, and the Avatar tab says so.
   // Compared by id: a roster that names an installed character still draws one when the pick is gone.
-  const missingCharacter = target.avatar?.kind === "mascot" && characterId !== target.avatar.id ? missingName(target.avatar.id) : null;
+  const missingCharacter = target.avatar?.kind === "mascot" && characterId !== target.avatar.id ? mascotName(target.avatar.id) : null;
   // What it shows now: the user's pick over the roster's; a pick that is not installed shows the roster's.
   const dressGem = isGemAvatar(missingCharacter ? rosterAvatar : (target.avatar ?? rosterAvatar));
   // The tabs this look has, in the order they show. A pick or a gem switch that removes the open tab opens the first.
@@ -466,7 +466,7 @@ function StudioBody({
                                 <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
                                 <span>
                                   {pickedPart.status === "missing"
-                                    ? `${missingName(pickedPart.id)} isn't installed on this computer`
+                                    ? `${mascotName(pickedPart.id)} isn't installed on this computer`
                                     : `${partName(snapshot, pickedPart.id)} no longer fits ${characterLabel}`}
                                   , so {characterLabel} shows no {(SLOT_TABS[slot] ?? slot).toLowerCase()}. Pick another one or None.
                                 </span>
@@ -1089,17 +1089,12 @@ function fitsLabel(snapshot: MascotCatalogSnapshot, part: Record<string, unknown
   return owners.length ? new Intl.ListFormat("en", { type: "conjunction" }).format(owners) : "a character that isn't installed";
 }
 
-/** An installed part's label, else a name made from its id. */
+/** An installed part's label, else the name mascotName gives a part that is gone. */
 function partName(snapshot: MascotCatalogSnapshot, id: string): string {
   const label = snapshot.items.find((item) => item.id === id)?.manifest.label;
-  return typeof label === "string" ? label : missingName(id);
+  return typeof label === "string" ? label : mascotName(id);
 }
 
-/** A character that is gone has no label left: "local.clay-walker" reads as Clay Walker. */
-function missingName(id: string): string {
-  const name = id.slice(id.indexOf(".") + 1).split(/[-_]+/).filter(Boolean);
-  return name.length ? name.map((word) => word[0].toUpperCase() + word.slice(1)).join(" ") : id;
-}
 
 /** An installed character's poster in the 44 px slot the other avatar tiles use. */
 function PosterTile({ entry, load }: { entry: Record<string, unknown>; load?: (entry: Record<string, unknown>) => Promise<Blob> }) {
