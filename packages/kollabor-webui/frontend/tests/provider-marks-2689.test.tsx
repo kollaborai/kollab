@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EngineApi } from "../src/api";
+import { ModelPicker } from "../src/components/shell/ModelPicker";
 import { ProviderMark, marks } from "../src/components/icons/ProviderMark";
 import { ProviderMark as SetupMark } from "../src/components/shell/CliBadge";
 
@@ -19,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  document.body.innerHTML = "";
 });
 
 const draw = async (node: ReactNode) => {
@@ -47,6 +50,19 @@ describe("brand marks for ChatGPT, OpenAI API, OpenRouter, Azure OpenAI and Open
     expect((await draw(<ProviderMark id="opencode" />))?.className).toContain("dark:invert");
     expect((await draw(<ProviderMark id="azure_openai" />))?.className).not.toContain("dark:invert");
     expect((await draw(<ProviderMark id="codex" />))?.className).not.toContain("dark:invert");
+  });
+
+  it("shows the OpenAI mark for the ChatGPT Profile in the model picker's rail and chip", async () => {
+    window.matchMedia = (() => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    Element.prototype.scrollIntoView = () => {};
+    const choice = { profile: "openai-oauth", provider: "openai_responses", model: "gpt-6-luna", effort: "" };
+    const api = { listModelChoices: vi.fn(async () => ({ choices: [choice] })) } as unknown as EngineApi;
+    await act(async () => {
+      root.render(<ModelPicker api={api} profiles={[{ name: "openai-oauth", provider: "openai_responses" }]} value={choice} onPick={() => {}} />);
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Model"]')!.click());
+    expect(host.querySelector('button[aria-label="Model"] img')?.getAttribute("src")).toBe(markFor("openai"));
+    expect(document.body.querySelector('nav button[aria-label="openai-oauth"] img')?.getAttribute("src")).toBe(markFor("openai"));
   });
 
   it("uses the same marks for provider choices in Setup, and none for a local server", async () => {
