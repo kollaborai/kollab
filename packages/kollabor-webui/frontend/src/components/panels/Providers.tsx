@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight2Filled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi, JobName, Jobs, Loadout, LoadoutUpdate, LoadoutWrite, ModelChoice, Profile } from "@/api";
+import { ProviderMark } from "@/components/icons/ProviderMark";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -276,13 +277,14 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const providerRows = (items: Profile[]) => items.map((profile) => {
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
+    const markKey = isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
     const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
     return (
       <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
-        <span className="flex w-full min-w-0 items-center gap-2"><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
+        <span className="flex w-full min-w-0 items-center gap-2"><ProviderMark id={markKey} /><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
         <span className={`text-muted-foreground truncate text-xs ${isHarness(profile) ? "font-mono" : ""}`}>{subtitle}{count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}</span>
       </button>
     );
