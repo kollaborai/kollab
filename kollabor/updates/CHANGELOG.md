@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-12
+
+### Added
+- Every page and view a web plugin adds now gets a slash command that opens it, named from its id. A command the plugin declares itself with the same name wins, and a built-in command keeps its name (#2677).
+- The web command list now says where each command works (`surfaces`) and which screen it opens (`screen`). The command palette shows the screen name beside each command that opens one and never lists commands that only work in the terminal (#2676).
+- Quitting the Kollab app can now keep your agents running: choose it in Settings under When Kollab Quits, or answer when Kollab asks (#2674).
+- Launch one agent from the Agents library with a chosen Profile and folder (#2572).
+- Providers can read API keys from a named environment variable (#2393).
+- `tests/docker/network_e2e/run.sh` runs a pre-release check in Docker: three machines join a network by code, message each other on a real OpenRouter model, and knock across networks (#2142).
+- Development and nightly runtimes keep configuration, sessions, caches, service identities, and provider credentials in an isolated namespace (#1447).
+
+### Removed
+- Removed the old guided provider setup wizard. No command opened it any more: `/setup` and first run use the Add Provider dialog. It was also the one place that showed part of an API key on screen (#2627, #2623).
+
+### Fixed
+- Prevent voice admission listeners from accumulating across engine tests (#2717).
+- The desktop app's AppImage environment tests run only on Linux and macOS, so the Windows release build no longer fails on them (#2714).
+- Harness connection checks report sign-in requirements, and New Profile explains why a harness has no models (#2712).
+- A failed Check Connection in Settings > Providers shows the sign-in message instead of a raw error code such as `authentication_required` (#2711).
+- Claude Code and Codex sessions now run the `claude` or `codex` you already have installed, when it is at least as new as the copy the adapter bundles; with none installed they keep the bundled copy.
+- Settings > Providers names each harness's adapter instead of showing a masked placeholder (#2698).
+- OpenAI and ChatGPT setups now default to gpt-6-luna, a model the ChatGPT catalog offers, instead of the deprecated gpt-5.6-luna (#2675).
+- Launch sheets offer the Profiles added or changed in Settings > Providers, not only No Profile (#2672).
+- The web chat commands `/add-provider` and `/agent` now open the Add Provider dialog and the Agents screen instead of saying they need the terminal. Every other command with a web screen (`/providers`, `/profiles`, `/mcp`, `/updates` and more) opens it too, and terminal-only views no longer appear in the web command palette.
+- The model picker now marks the model a chat runs on, scrolls to it and shows the harness brand mark on its chip, lists each provider once instead of repeating the built-in Claude Code and Codex models, and the session sidebar no longer repeats the harness, model and token lines.
+- Add Provider and the Providers list now show the brand mark beside Claude Code, Codex, Anthropic API and Gemini API (#2668).
+- Adding Claude Code or Codex no longer asks you to run an npm command: Kollab shows an Install button that installs its own adapter, and it finds Node.js even when the app is opened from the Dock. The command stays under Show Command (#2667).
+- A Claude Code or Codex harness added with its suggested name ("Claude Code", "Codex") now starts and lists its models. Kollab finds its own adapter by the harness command instead of requiring the names claude-code or codex-cli (#2664).
+- A Profile's name can be changed from Edit Profile in Settings > Providers, and its Default, Voice and Utility picks follow the new name (#2663).
+- Adding ChatGPT now saves the newest model your ChatGPT plan offers, instead of the outdated gpt-5.6-luna. A model you pick yourself is kept (#2662).
+- Settings > Providers keeps showing ChatGPT after Kollab restarts. A ChatGPT sign-in rebuilt from stored tokens is no longer treated as a built-in profile, so the Providers list no longer comes up empty (#2656).
+- Add Provider now adds ChatGPT: after you sign in, Add Provider saves the sign-in instead of failing with "Model is required", Check Connection no longer appears for ChatGPT, and the button reads Signed In once the sign-in succeeds (#2651).
+- An agent running on an ACP harness such as Codex or Claude Code starts again after an in-place restart or an update, instead of exiting with "--model/--effort are not supported for ACP profile" (#2650).
+- Plugin agent runs no longer count prompt tokens served from the provider cache against their token limit or the plugin's daily cap (#2637).
+- The Linux desktop AppImage starts kollab instead of always showing the install page: kollab and the browser no longer inherit the AppImage's Python and library paths (#2567).
+- OpenAI-compatible quota errors now identify the usage limit and suggest choosing another Profile (#2510).
+- Engine artifact, media, plugin, prompt, and MCP config routes keep the event loop responsive during local file access (#2462).
+- Keep dev relay signing and network state in the selected namespace, and restore the caller's environment after CLI commands (#1447).
+
+### Security
+- Upgrade the Linux desktop's Tauri GTK/WebKit dependencies so its runtime graph uses patched GLib 0.22 (#2601).
+
 ## [0.30.0] - 2026-12-11
 
 ### Added
