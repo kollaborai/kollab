@@ -26,7 +26,11 @@ from .config_utils import (
     get_system_prompt_content,
     get_system_prompt_path,
 )
-from .manager import ConfigManager
+from .manager import (
+    ConfigManager,
+    ConfigurationVersionError,
+    _parse_config_version,
+)
 
 # Configuration version tracking
 CONFIG_VERSION = 2  # Current version
@@ -312,6 +316,10 @@ def _read_config_file(
         return {}, "malformed", snapshot
     if not isinstance(config, dict):
         return {}, "malformed", snapshot
+    try:
+        _parse_config_version(config.get(VERSION_KEY, 1))
+    except ConfigurationVersionError:
+        return {}, "malformed", snapshot
     return config, "valid", snapshot
 
 
@@ -435,7 +443,7 @@ class ConfigLoader:
         Returns:
             Configuration version (defaults to 1 if not present)
         """
-        return int(config.get(VERSION_KEY, 1))
+        return _parse_config_version(config.get(VERSION_KEY, 1))
 
     def set_config_version(self, config: Dict[str, Any], version: int) -> None:
         """
