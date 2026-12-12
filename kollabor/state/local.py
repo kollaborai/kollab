@@ -1748,17 +1748,20 @@ class LocalStateService(StateService):
                     "subcommands": subcommands,
                 }
             )
-        from kollabor.panels import panel_for_command
+        from kollabor.panels import command_surface, panel_for_command, screen_label
 
         offered: list[dict[str, Any]] = []
         for entry in catalog:
             panel = panel_for_command(entry["name"])
+            surfaces = command_surface(entry["mode"], panel)
+            if surfaces == "terminal":
+                # A fullscreen terminal view with no web screen has nothing to
+                # show here; the web palette never offers it (#2671, #2676).
+                continue
             if panel:
                 entry["panel"] = panel
-            elif entry["mode"] == "altview":
-                # A fullscreen terminal view with no web screen has nothing to
-                # show here; it never answers "needs the terminal UI" (#2671).
-                continue
+                entry["screen"] = screen_label(panel)
+            entry["surfaces"] = surfaces
             offered.append(entry)
         return offered
 

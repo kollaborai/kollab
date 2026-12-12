@@ -294,6 +294,20 @@ def make_field(
     return field
 
 
+def command_surface(mode: str, panel: Optional[str]) -> str:
+    """Where a slash command works: ``web`` (opens a screen), ``both`` (runs in
+    chat) or ``terminal`` (a fullscreen view with no web screen)."""
+    if panel:
+        return "web"
+    return "terminal" if mode == "altview" else "both"
+
+
+def screen_label(panel: Optional[str]) -> str:
+    """The screen a panel opens, as the palette shows it: ``Settings › Providers``."""
+    where = PANEL_LOCATIONS.get(panel or "", "")
+    return where.split(" (")[0].replace(" → ", " › ")
+
+
 def panel_for_command(command: str) -> Optional[str]:
     """The panel a slash command opens, or None. Accepts ``"/config"``."""
     name = command.lstrip("/").strip().lower()
