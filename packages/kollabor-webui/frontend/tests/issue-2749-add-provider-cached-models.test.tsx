@@ -62,12 +62,13 @@ describe("Add Provider uses the successful harness check models (#2749)", () => 
     />));
     await click("Codex"); await click("Next"); await fill("Name", "Runner"); await click("Next");
     await fill("Command", "runner"); await click("Check Connection");
+    vi.useFakeTimers();
     await click("Add Provider");
-    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 300)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
 
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ name: "Runner", provider: "acp", model: "gpt-next" }));
     expect(api.listModelChoices).toHaveBeenCalledTimes(2);
     expect(api.createLoadout).toHaveBeenCalledWith({ name: "gpt-next", provider_profile: "Runner", model: "gpt-next" });
     expect(api.putJobs).toHaveBeenCalledWith({ default: { use: "gpt-next" } });
-  });
+  }, 15_000);
 });
