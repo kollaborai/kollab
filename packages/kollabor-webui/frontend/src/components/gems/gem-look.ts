@@ -219,7 +219,7 @@ export function lookKey(name: string, where: string | null | undefined, home: st
   return name && where && where !== home ? `${name}@${where}` : name;
 }
 
-function fnv(text: string): number {
+export function fnv(text: string): number {
   let hash = 2166136261;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);

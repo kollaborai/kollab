@@ -1,6 +1,7 @@
 import type { EngineApi } from "@/api";
 import { GEM_PAD, type GemProps } from "./gem-engine";
 import { seasonFor } from "./gem-face";
+import { fnv } from "./gem-look";
 
 // Activity, size and live state do not define a look. A change to them must not
 // overwrite the portrait or cause uploads every time an agent changes state.
@@ -10,7 +11,10 @@ export function headshotSignature(p: GemProps): string {
   // "auto" draws the season of the day, so a new season is a new look (no pumpkin in December).
   const dressed = !season || season === "auto" ? seasonFor() : season;
   // An installed hat counts by its shapes too: a reinstalled package with new shapes is a new look.
-  const hatPart = p.hatPart ? [p.hatPart.id, p.hatPart.visual] : undefined;
+  // A digest, not the shapes: the engine refuses keys over 4096 bytes. ponytail: 32-bit FNV plus length;
+  // a collision only keeps an old portrait until the next look change.
+  const shapes = p.hatPart ? JSON.stringify(p.hatPart.visual) : "";
+  const hatPart = p.hatPart ? [p.hatPart.id, `${fnv(shapes).toString(36)}.${shapes.length}`] : undefined;
   return JSON.stringify({ gem, caste, color, face, hat, hatPart, season: dressed, cut, hair, hairColor,
     fur, furColor, hairKnobs, furKnobs, auras, sparkles, auraColor });
 }
