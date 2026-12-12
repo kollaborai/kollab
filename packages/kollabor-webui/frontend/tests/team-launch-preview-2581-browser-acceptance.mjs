@@ -87,6 +87,7 @@ async function main() {
   const server = await preview({
     root: frontendRoot,
     configFile: path.join(frontendRoot, "vite.config.ts"),
+    configLoader: "native",
     preview: { host: "127.0.0.1", port: 0, strictPort: false },
   });
   let browser;
@@ -117,17 +118,34 @@ async function main() {
     });
     await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     try {
-      await page.getByTestId("new-session-options").waitFor({ state: "visible", timeout: 10000 });
+      await page.getByRole("button", { name: "Agents", exact: true }).dispatchEvent("click");
+      await page.getByRole("heading", { name: "Agents", exact: true }).waitFor({ state: "visible", timeout: 10000 });
+      await page.getByRole("tab", { name: /Teams/ }).dispatchEvent("click");
+      await page.locator('section[aria-label="Preview Team"]').waitFor({ state: "visible", timeout: 10000 });
     } catch (error) {
       console.error(`Page text: ${await page.locator("body").innerText()}`);
       console.error(`Mocked requests: ${requests.join(", ")}`);
       throw error;
     }
-    await page.getByTestId("new-session-options").click();
-    await page.getByRole("button", { name: "Launch a Team", exact: true }).click();
-    await page.locator('section[aria-label="Preview Team"]').waitFor({ state: "visible" });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('section[aria-label="Preview Team"]').getByRole("button", { name: "Configure & Launch", exact: true }).click();
+    const teamSection = page.locator('section[aria-label="Preview Team"]');
+    const aliceRow = teamSection.locator("li").filter({ hasText: "Alice" });
+    const aliceButton = aliceRow.getByRole("button");
+    await aliceButton.waitFor({ state: "visible" });
+    assert.equal((await aliceButton.innerText()).match(/Lead/g)?.length, 1, "lead role should appear once on Alice's roster row");
+    await page.evaluate(() => {
+      document.documentElement.classList.remove("dark");
+      document.body.classList.remove("dark");
+      document.documentElement.style.colorScheme = "light";
+    });
+    const proofOutput = process.env.KOLLAB_PROOF_OUTPUT_DIR || "/tmp/kollab-issue-2581";
+    mkdirSync(proofOutput, { recursive: true });
+    await page.screenshot({ path: path.join(proofOutput, "teams-list-390-light.png"), fullPage: true });
+    if (process.env.KOLLAB_TEAMS_LIST_ONLY === "1") {
+      console.log("Team roster lead row passed at 390px; saved teams-list-390-light.png.");
+      return;
+    }
+    await teamSection.getByRole("button", { name: "Configure & Launch", exact: true }).click();
     await page.getByRole("heading", { name: "Launch Preview Team", exact: true }).waitFor({ state: "visible" });
 
     const tree = page.locator('section[aria-labelledby="team-launch-preview-heading"]');
@@ -153,8 +171,6 @@ async function main() {
       document.body.classList.remove("dark");
       document.documentElement.style.colorScheme = "light";
     });
-    const proofOutput = process.env.KOLLAB_PROOF_OUTPUT_DIR || "/tmp/kollab-issue-2581";
-    mkdirSync(proofOutput, { recursive: true });
     await page.screenshot({ path: path.join(proofOutput, "team-launch-error-390-light.png"), fullPage: true });
     console.log("Team launch reporting-tree phone preview passed at 390px.");
   } finally {
