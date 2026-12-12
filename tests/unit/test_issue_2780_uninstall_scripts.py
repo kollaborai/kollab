@@ -45,6 +45,7 @@ case "$name $*" in
             for ((i = 0; i < 50000; i++)); do echo "- filler $i"; done
         fi ;;
     "pipx list --short") echo "kollab 0.31.0" ;;
+    "systemctl disable --now "*) [[ -n "${STUB_SYSTEMCTL_FAIL_DISABLE:-}" ]] && exit 23 ;;
     "brew list --formula kollab") exit 1 ;;
     "python3 -m pip show kollab"|"python -m pip show kollab")
         [[ -n "${STUB_EDITABLE:-}" ]] || exit 1
@@ -363,6 +364,20 @@ def test_linux_service_package_and_appimage_are_removed(box: Sandbox) -> None:
     assert "systemctl disable --now kollab-proj-1a2b3c4d.service" in box.calls()
     assert "dpkg -r kollab" in box.calls()
     assert not image.exists()
+
+
+@pytest.mark.skipif(DARWIN, reason="systemd is Linux")
+def test_systemd_stop_failure_is_reported(box: Sandbox) -> None:
+    unit = box.system / "etc/systemd/system/kollab-proj.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Unit]\n", encoding="utf-8")
+
+    result = run_sh(box, "--yes", env={"STUB_SYSTEMCTL_FAIL_DISABLE": "1"})
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Failed:" in result.stdout
+    assert "kollab service kollab-proj.service" in result.stdout
+    assert not unit.exists()
 
 
 # --- uninstall.ps1 ---------------------------------------------------------
