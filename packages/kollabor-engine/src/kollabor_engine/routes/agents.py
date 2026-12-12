@@ -679,9 +679,9 @@ async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]
         _validate_mascot_reference_shape(body, clean)
     except AppearanceInvalid as exc:
         raise HTTPException(status_code=422, detail={"code": "invalid_mascot_reference", "field": str(exc)}) from exc
-    from ..mascots import get_catalog
+    from ..mascots import refresh_catalog
 
-    catalog = await asyncio.to_thread(get_catalog)
+    catalog = await asyncio.to_thread(refresh_catalog)
     try:
         stored = await asyncio.to_thread(
             save_appearance,

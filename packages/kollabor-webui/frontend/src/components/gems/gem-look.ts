@@ -1,4 +1,4 @@
-import type { AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
+import { isAppearanceConflictError, type AvatarSpec, type EngineApi, type GemAppearance, type GemLook, type LookColor } from "../../api.ts";
 
 /**
  * The ids a saved look may use (gem-face.ts's eye, hat and season styles), and
@@ -159,6 +159,39 @@ export function rebaseGemAppearanceDraft(
   }
   if (appearance.gems && !Object.keys(appearance.gems).length) delete appearance.gems;
   return appearance;
+}
+
+/** Save once, rebasing disjoint edits; overlapping edits require an explicit second Save. */
+export async function saveGemAppearanceDraft(
+  api: Pick<EngineApi, "saveGemAppearance" | "getGemAppearance">,
+  base: GemAppearance,
+  draft: GemAppearance,
+  invalidateRevision: () => void = () => {},
+): Promise<{ conflict: false; saved: GemAppearance } | { conflict: true; base: GemAppearance; draft: GemAppearance }> {
+  if (draft.revision) {
+    try {
+      return { conflict: false, saved: await api.saveGemAppearance(draft) };
+    } catch (error) {
+      if (!isAppearanceConflictError(error)) throw error;
+      invalidateRevision();
+    }
+  }
+  const current = await api.getGemAppearance();
+  const rebased = rebaseGemAppearanceDraft(base, draft, current);
+  const overlaps = appearancePaths(base, draft).some((path) =>
+    !sameJsonValue(valueAt(base, path), valueAt(draft, path)) &&
+    !sameJsonValue(valueAt(base, path), valueAt(current, path)) &&
+    !sameJsonValue(valueAt(draft, path), valueAt(current, path)),
+  );
+  if (overlaps) return { conflict: true, base: current, draft: rebased };
+  try {
+    return { conflict: false, saved: await api.saveGemAppearance(rebased) };
+  } catch (error) {
+    if (!isAppearanceConflictError(error)) throw error;
+    invalidateRevision();
+    const latest = await api.getGemAppearance();
+    return { conflict: true, base: latest, draft: rebaseGemAppearanceDraft(current, rebased, latest) };
+  }
 }
 
 /**

@@ -177,7 +177,7 @@ function StudioBody({
   // It opens as what the agent is then: one that exits while it is open leaves the pool.
   const [pinned] = useState(pooled);
   // What the editor opened on: a save that meets a newer copy merges only what changed since then.
-  const [base] = useState<GemAppearance>(() => studio?.appearance ?? {});
+  const [base, setBase] = useState<GemAppearance>(() => studio?.appearance ?? {});
   const [draft, setDraft] = useState<GemAppearance>(base);
   const [selected, setSelected] = useState(focus?.gem ?? "");
   const [activity, setActivity] = useState<Activity>("idle");
@@ -221,8 +221,16 @@ function StudioBody({
     setSaving(true);
     setError(null);
     try {
-      await studio.saveDraft(base, draft);
-      onDone();
+      const result = await studio.saveDraft(base, draft, () => {
+        setDraft((previous) => ({ ...previous, revision: undefined }));
+      });
+      if (result.conflict) {
+        setBase(result.base);
+        setDraft(result.draft);
+        setError({ message: "This look changed in another window. Your picks are kept; Save again to use them." });
+      } else {
+        onDone();
+      }
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : String(err) });
     } finally {
