@@ -11,6 +11,18 @@ function hasVisibleLoadoutText(text) {
     || /\s/.test(text[index + term[0].length] ?? "");
 }
 
+// One pass over the markup that keeps only text runs: a comment, a script or style
+// block, or a tag (a stray "<" included) is consumed whole and dropped, so no
+// markup is left half-removed for a later step to miss.
+function htmlText(source) {
+  const token = /<!--[^]*?(?:-->|$)|<(script|style)\b[^>]*>[^]*?(?:<\/\1\s*>|$)|<[^>]*>?|[^<]+/gi;
+  let text = "";
+  for (const [part] of source.matchAll(token)) {
+    if (!part.startsWith("<")) text += part;
+  }
+  return text.replace(/&nbsp;|&#(?:0*32|0*160|x0*20|x0*a0);/gi, " ");
+}
+
 export function findBundleHits(directory) {
   const hits = [];
   const visit = (current) => {
@@ -24,11 +36,7 @@ export function findBundleHits(directory) {
       if (/^_virtual_kollab-changelog-/i.test(entry.name)) continue;
       const source = readFileSync(file, "utf8");
       if (/\.html?$/i.test(entry.name)) {
-        const visibleText = source
-          .replace(/<!--[^]*?-->/g, "")
-          .replace(/<(script|style)\b[^>]*>[^]*?<\/\1\s*>/gi, "")
-          .replace(/<[^>]*>/g, "")
-          .replace(/&nbsp;|&#(?:0*32|0*160|x0*20|x0*a0);/gi, " ");
+        const visibleText = htmlText(source);
         if (hasVisibleLoadoutText(visibleText)) {
           hits.push(`${path.relative(directory, file)}: ${visibleText.trim()}`);
         }
