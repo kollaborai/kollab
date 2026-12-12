@@ -113,7 +113,7 @@ function acquireRenderer(): SharedRenderer | null {
     try {
       const canvas = document.createElement("canvas");
       const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "low-power" });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(1); // draws pass sizes already in device pixels
       renderer.setClearColor(0x000000, 0);
       renderer.outputColorSpace = SRGBColorSpace;
       const owner = { renderer, canvas, users: 0, reserved: 0, instances: new Set<Instance>() };
@@ -348,8 +348,7 @@ export async function mountThreeMascot(
     action.clampWhenFinished = !spec.loop;
     action.enabled = true;
     action.play();
-    if (previous && next !== "offline") action.crossFadeFrom(previous, 0.15, false);
-    else previous?.stop();
+    if (previous) action.crossFadeFrom(previous, 0.15, false);
     instance.action = action;
   };
   setActivity(activity, now);
