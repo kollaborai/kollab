@@ -75,3 +75,49 @@ def test_skills_opens_apps_where_the_web_ui_lists_skills(typed):
     assert "needs the terminal UI" not in _needs_terminal_reply(typed)
     by_name = {entry["name"]: entry for entry in _palette()}
     assert by_name["skills"]["panel"] == "apps"
+
+
+def _web_subcommands(registry: SlashCommandRegistry, name: str) -> list[str]:
+    bus = MagicMock()
+    bus.get_service.return_value = registry
+    service = LocalStateService.__new__(LocalStateService)
+    service._event_bus = bus
+    entry = next(item for item in asyncio.run(service.list_commands()) if item["name"] == name)
+    return [sub["name"] for sub in entry["subcommands"]]
+
+
+def test_a_subcommand_that_opens_a_terminal_view_is_not_offered_on_the_web():
+    from kollabor_events.models import CommandDefinition, SubcommandInfo
+
+    registry = SlashCommandRegistry()
+    registry.register_command(
+        CommandDefinition(
+            name="probe",
+            description="probe",
+            handler=lambda *a, **k: None,
+            plugin_name="test",
+            subcommands=[
+                SubcommandInfo("chat", "", "runs in chat"),
+                SubcommandInfo("view", "", "a fullscreen terminal view", terminal_only=True),
+            ],
+        )
+    )
+    assert _web_subcommands(registry, "probe") == ["chat"]
+
+
+def test_hub_feed_and_console_are_not_offered_on_the_web():
+    from types import SimpleNamespace
+
+    from plugins.hub.plugin import HubPlugin
+
+    registry = SlashCommandRegistry()
+    stub = SimpleNamespace(
+        name="hub",
+        command_registry=registry,
+        _handle_hub_command=lambda *a, **k: None,
+        _handle_connect_command=lambda *a, **k: None,
+    )
+    HubPlugin._register_commands(stub)
+    offered = _web_subcommands(registry, "hub")
+    assert "status" in offered
+    assert "feed" not in offered and "console" not in offered
