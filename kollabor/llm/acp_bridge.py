@@ -144,15 +144,19 @@ class ACPProfile:
         return cls.from_dict(name, data)
 
     def _builtin_name(self) -> str:
-        """The built-in adapter this profile runs: by its name, else by its command.
+        return self.builtin_key(self.name, self.command)
+
+    @classmethod
+    def builtin_key(cls, name: str, command: list[str] | None = None) -> str:
+        """The built-in adapter a profile runs: by its name, else by its command.
 
         Add Provider suggests names like "Claude Code", so the name alone misses (#2664).
         """
-        if self.name in self.BUILTIN_PROFILES:
-            return self.name
-        command = self.command[0] if self.command else ""
+        if name in cls.BUILTIN_PROFILES:
+            return name
+        command = command[0] if command else ""
         return next(
-            (key for key, value in self.BUILTIN_PROFILES.items() if value["command"][0] == command),
+            (key for key, value in cls.BUILTIN_PROFILES.items() if value["command"][0] == command),
             "",
         )
 
@@ -1123,7 +1127,8 @@ class ACPRunner:
         is_auth = exc.code == -32000 and any(hint in message.lower() for hint in auth_hints)
         if is_auth:
             message += " " + self.profile.LOGIN_GUIDANCE.get(
-                self.profile._builtin_name(), "Log in using this harness's CLI."
+                ACPProfile.builtin_key(self.profile.name, getattr(self.profile, "command", None)),
+                "Log in using this harness's CLI.",
             )
         error_class = (
             "authentication" if is_auth
