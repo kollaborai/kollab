@@ -231,10 +231,14 @@ class TmuxPlugin:
             icon="[>_]",
             subcommands=[
                 SubcommandInfo("new", "<name> <cmd>", "Create session running command"),
-                SubcommandInfo("view", "[name]", "Live view session (default)"),
+                SubcommandInfo(
+                    "view", "[name]", "Live view session (default)", terminal_only=True
+                ),
                 SubcommandInfo("list", "", "List all sessions"),
                 SubcommandInfo("kill", "<name>", "Kill a session"),
-                SubcommandInfo("attach", "<name>", "View session (alias for view)"),
+                SubcommandInfo(
+                    "attach", "<name>", "View session (alias for view)", terminal_only=True
+                ),
             ],
         )
         self.command_registry.register_command(terminal_cmd)

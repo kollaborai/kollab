@@ -13784,6 +13784,7 @@ class HubPlugin(BasePlugin):
                     "org",
                     "[team] [mission]",
                     "Choose a team, roster, lead, and mission to launch",
+                    terminal_only=True,
                 ),
                 SubcommandInfo("orgs", "", "List available teams"),
                 SubcommandInfo(
