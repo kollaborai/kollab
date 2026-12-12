@@ -81,7 +81,7 @@ class LoadoutCommandHandler(BaseCommandHandler):
             icon="[PROF]",
             subcommands=[
                 SubcommandInfo("", "", "Open the Profiles picker"),
-                SubcommandInfo("new", "", "Create a Profile"),
+                SubcommandInfo("new", "", "Create a Profile", terminal_only=True),
                 SubcommandInfo("default <name>", "", "Set the Default job Profile"),
                 SubcommandInfo("voice <name>", "", "Set the Voice job Profile"),
                 SubcommandInfo(

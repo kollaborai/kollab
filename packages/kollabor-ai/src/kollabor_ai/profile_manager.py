@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from kollabor_ai.model_registry import declares_vision
+from kollabor_ai.model_registry import declares_vision, openai_default_model
 from kollabor_config.atomic_write import write_text_atomic
 from kollabor_config.config_utils import (
     get_existing_global_config_path,
@@ -31,6 +31,7 @@ from kollabor_config.config_utils import (
     get_global_config_path_candidates,
     get_local_config_path,
     get_local_config_path_candidates,
+    get_provider_env_value,
 )
 from kollabor_config.file_lock import locked_file
 
@@ -397,7 +398,7 @@ def _keyring_get(key_name: str) -> Optional[str]:
         from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
 
         if keyring_enabled():
-            found = keyring.get_password(APIKeyManager.SERVICE_NAME, key_name)
+            found = keyring.get_password(APIKeyManager.service_name(), key_name)
             if found:
                 return str(found)
     except Exception:
@@ -426,7 +427,7 @@ def _keyring_set(key_name: str, value: str) -> bool:
         from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
 
         if keyring_enabled():
-            keyring.set_password(APIKeyManager.SERVICE_NAME, key_name, value)
+            keyring.set_password(APIKeyManager.service_name(), key_name, value)
             if _vault_call(key_name, delete=True) is None:
                 logger.warning(
                     "The vault holds a copy this process cannot open; "
@@ -449,7 +450,7 @@ def _delete_keyring_entry(key_name: str) -> None:
 
         if keyring_enabled():
             try:
-                keyring.delete_password(APIKeyManager.SERVICE_NAME, key_name)
+                keyring.delete_password(APIKeyManager.service_name(), key_name)
             except keyring.errors.PasswordDeleteError:
                 pass
     except Exception as exc:
@@ -768,7 +769,11 @@ class LLMProfile:
             Note: "0" is a valid value and will be returned (not treated as falsy).
         """
         env_key = self._get_env_key(field)
-        env_val = os.environ.get(env_key)
+        env_val = (
+            get_provider_env_value(env_key)
+            if field.endswith(("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "REFRESH_TOKEN", "CLIENT_SECRET"))
+            else os.environ.get(env_key)
+        )
         # Check for None (unset) or empty/whitespace-only
         if env_val is None or not env_val.strip():
             return None
@@ -789,7 +794,11 @@ class LLMProfile:
             The env var value if set and non-empty, None otherwise.
         """
         env_key = f"KOLLAB_{field}"
-        env_val = os.environ.get(env_key)
+        env_val = (
+            get_provider_env_value(env_key)
+            if field.endswith(("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "REFRESH_TOKEN", "CLIENT_SECRET"))
+            else os.environ.get(env_key)
+        )
         if env_val is None or not env_val.strip():
             return None
         return env_val
@@ -1324,7 +1333,7 @@ class ProfileManager:
             "env_var": "OPENAI_API_KEY",
             "model_env": "OPENAI_MODEL",
             "provider": "openai",
-            "model": "gpt-5.6-luna",
+            "model": openai_default_model(),
             "profile_name": "openai-auto",
             "description": "Auto-detected from OPENAI_API_KEY",
         },
@@ -1947,7 +1956,7 @@ class ProfileManager:
                     provider="openai_responses",
                     # Must be a slug the codex backend actually serves (see
                     # query_codex_model_details); bare "gpt-5.6" is not one.
-                    model="gpt-5.6-luna",
+                    model=openai_default_model(),
                     api_key=tokens.access_token,
                     base_url=CODEX_API_BASE_URL,
                     extra_headers=extra_headers,
@@ -2429,7 +2438,7 @@ class ProfileManager:
         base_url = os.environ.get(f"{prefix}BASE_URL", "").strip()
         if base_url:
             set_fields["base_url"] = base_url
-        api_key = os.environ.get(f"{prefix}API_KEY", "").strip()
+        api_key = (get_provider_env_value(f"{prefix}API_KEY") or "").strip()
         if api_key:
             set_fields["api_key"] = api_key
         provider_env = os.environ.get(f"{prefix}PROVIDER", "").strip()
