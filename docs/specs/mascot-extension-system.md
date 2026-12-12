@@ -77,6 +77,7 @@ Labels: "Installed", "Get More", "Or ask <agent> to design one with you.", "None
 "No installed hat fits <owner> yet.", and the missing-pick notice above.
 
 Approved picker screens (prototype on sample data, 2026-12-06): `docs/specs/mascot-extension-system/`.
+Installed-app proof on 0.31.0 (wheels built from main, real Chrome; recorded on #1674): `docs/specs/mascot-extension-system/installed-proof/`.
 
 | Screen | 1280 px | 390 px |
 |---|---|---|
