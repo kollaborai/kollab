@@ -411,7 +411,6 @@ PS1_PROCESSES = [
 
 
 @needs_pwsh
-@pytest.mark.xfail(strict=True, reason="#2780: the Python match is not anchored yet")
 def test_ps1_processes_match_on_the_program_not_a_mention(tmp_path: Path) -> None:
     # Test-KollabProcess, lifted out of uninstall.ps1 by its AST, against Windows
     # command lines: a python whose arguments only mention kollab is not Kollab.

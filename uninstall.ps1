@@ -42,8 +42,11 @@ function Test-Command([string]$Name) {
 # console script or one of its modules.
 function Test-KollabProcess([string]$Name, [string]$CommandLine) {
     if ($Name -match '^kollab') { return $true }
-    ($Name -match '^python') -and
-        ($CommandLine -match '(\s-m kollabor_|\s-c from kollabor_|[\\/]kollab(\.exe)?"?(\s|$))')
+    if ($Name -notmatch '^python') { return $false }
+    # The interpreter (quoted or not), its flags, then kollab's script or module.
+    $CommandLine -match ('^\s*("[^"]*"|\S+)(\s+-[A-Za-z]+)*\s+(' +
+        '("[^"]*[\\/]kollab(\.exe)?"|[^"\s]*[\\/]kollab(\.exe)?)(\s|$)|' +
+        '-m\s+kollabor_|-c\s+"?from kollabor_)')
 }
 
 function Invoke-KollabUninstall {
