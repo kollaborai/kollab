@@ -56,6 +56,15 @@ import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 type Rgb = [number, number, number];
 
 const STAGE_ACTIVITIES: Activity[] = ["idle", "thinking", "typing", "speaking", "dance", "error", "dreaming"];
+function characterStageActivities(character: Record<string, unknown>) {
+  const visual = character.visual;
+  if (!isRecord(visual) || !isRecord(visual.activities)) return [];
+  const activities = visual.activities;
+  return (["idle", "thinking", "working", "speaking", "dance", "error", "dreaming", "waiting", "booting", "offline"] as const)
+    .filter((option) => activities[option] !== undefined)
+    .map((option) => ({ value: option === "working" ? "typing" as const : option, label: titleCase(option) }));
+}
+
 const HAT_GROUPS = [...new Set(HAT_STYLES.map((hat) => hat.group))];
 const SCROLL_TAB = "any-pointer-coarse:min-h-[44px] any-pointer-coarse:min-w-[44px] h-auto flex-none self-stretch px-1.5 focus-visible:ring-inset";
 
@@ -219,6 +228,13 @@ function StudioBody({
   const snapshot = catalog?.snapshot ?? null;
   const selection = snapshot && key ? resolveMascotSelection({ snapshot, appearance: draft, lookKey: key, rosterAvatar }) : null;
   const character = selection?.hostData?.character ?? null;
+  const stageActivities = character
+    ? characterStageActivities(character)
+    : STAGE_ACTIVITIES.map((option) => ({ value: option, label: titleCase(option) }));
+  const previewActivity = character && !stageActivities.some((option) => option.value === activity) ? "idle" : activity;
+  useEffect(() => {
+    if (previewActivity !== activity) setActivity(previewActivity);
+  }, [activity, previewActivity]);
   const characterId = typeof character?.id === "string" ? character.id : null;
   const characterLabel = typeof character?.label === "string" ? character.label : "";
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
@@ -236,7 +252,7 @@ function StudioBody({
   ];
   const [tab, setTab] = useState<string>(focus?.tab ?? (focus && !dressGem ? "avatar" : "eyes"));
   const shownTab = tabs.includes(tab) ? tab : tabs[0];
-  // Without the gem's activity row and Random Look the stage would shrink; it keeps the gem's height.
+  // Characters can have fewer controls than gems; keep the gem's stage height.
   const stageRef = useRef<HTMLElement>(null);
   const [stageHeight, setStageHeight] = useState<number>();
   const setPart = (slot: string, id: string | null) => {
@@ -361,7 +377,7 @@ function StudioBody({
                 color={current.color}
                 state="idle"
                 live
-                activity={activity}
+                activity={previewActivity}
                 season="auto"
                 follow
                 animationPriority="active"
@@ -375,44 +391,44 @@ function StudioBody({
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{character ? characterLabel : titleCase(current?.caste || "")}</p>
             </div>
-            {!dressGem ? null : (
-              <>
-                <RadioGroup.Root
-                  aria-label="Preview activity"
-                  value={activity}
-                  onValueChange={(value) => setActivity(value as Activity)}
-                  onFocus={revealFocused}
-                  orientation="horizontal"
-                  tabIndex={-1}
-                  className="any-pointer-coarse:min-h-[44px] inline-flex min-h-9 w-full min-w-0 max-w-max items-center justify-start gap-1 overflow-x-auto text-muted-foreground"
-                >
-                  {STAGE_ACTIVITIES.map((option) => (
-                    <RadioGroup.Item
-                      key={option}
-                      value={option}
-                      onFocus={() => setActivity(option)}
-                      className={cn(
-                        SCROLL_TAB,
-                        "inline-flex items-center justify-center border-b-2 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-                        activity === option ? "border-highlight text-foreground" : "border-transparent hover:text-foreground/80",
-                      )}
-                    >
-                      {titleCase(option)}
-                    </RadioGroup.Item>
-                  ))}
-                </RadioGroup.Root>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => pickHat({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() }, null)}
-                  disabled={!current}
-                >
-                  <ShuffleFilled className="size-4" />
-                  Random Look
-                </Button>
-              </>
-            )}
+            {stageActivities.length > 1 && (dressGem || character) ? (
+              <RadioGroup.Root
+                aria-label="Preview activity"
+                value={previewActivity}
+                onValueChange={(value) => setActivity(value as Activity)}
+                onFocus={revealFocused}
+                orientation="horizontal"
+                tabIndex={-1}
+                className="any-pointer-coarse:min-h-[44px] inline-flex min-h-9 w-full min-w-0 max-w-max items-center justify-start gap-1 overflow-x-auto text-muted-foreground"
+              >
+                {stageActivities.map(({ value: option, label }) => (
+                  <RadioGroup.Item
+                    key={option}
+                    value={option}
+                    onFocus={() => setActivity(option)}
+                    className={cn(
+                      SCROLL_TAB,
+                      "inline-flex items-center justify-center border-b-2 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+                      previewActivity === option ? "border-highlight text-foreground" : "border-transparent hover:text-foreground/80",
+                    )}
+                  >
+                    {label}
+                  </RadioGroup.Item>
+                ))}
+              </RadioGroup.Root>
+            ) : null}
+            {dressGem ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => pickHat({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() }, null)}
+                disabled={!current}
+              >
+                <ShuffleFilled className="size-4" />
+                Random Look
+              </Button>
+            ) : null}
           </section>
 
           <aside className="bg-muted/20 flex min-w-0 shrink-0 flex-col lg:min-h-0">
