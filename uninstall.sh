@@ -179,11 +179,13 @@ find_package_managers() {
 }
 
 find_desktop_app() {
-    local app pkg image
+    local app pkg image id
     if [[ "$OS" == Darwin ]]; then
         for app in "$ROOT/Applications/Kollab.app" "$HOME/Applications/Kollab.app"; do
             [[ -d "$app" ]] || continue
-            if grep -aq 'ai\.kollabor\.kollab' "$app/Contents/Info.plist" 2>/dev/null; then
+            # The bundle id itself, not the string anywhere in the file.
+            id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)"
+            if [[ "$id" == ai.kollabor.kollab ]]; then
                 add "desktop app $app" rm -rf "$app"
             else
                 note "$app is not Kollab's (no ai.kollabor.kollab bundle id): left alone"

@@ -302,7 +302,6 @@ def test_macos_service_and_app_are_removed(box: Sandbox) -> None:
 
 
 @pytest.mark.skipif(not DARWIN, reason="Kollab.app is macOS")
-@pytest.mark.xfail(strict=True, reason="#2780: the bundle id is grepped, not read")
 def test_a_lookalike_app_naming_the_id_elsewhere_is_left_alone(box: Sandbox) -> None:
     # Review finding: the id anywhere in Info.plist was enough to delete the app.
     app = box.system / "Applications/Kollab.app"
