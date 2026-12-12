@@ -9,6 +9,7 @@ as every other engine route covers these reads.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -67,48 +68,54 @@ async def get_media(ref: str, session_id: str | None = None) -> Response:
             media_store._safe_component(session_id)
         except media_store.MediaError:
             raise HTTPException(status_code=400, detail="Bad session id") from None
-        from ..server import get_session_registry
-
-        matches = []
-        for directory, key in session_scopes(
-            session_id, get_session_registry().get(session_id)
-        ):
-            try:
-                payload, mime = media_store.open_media(
-                    directory, ref, session_id=key
-                )
-                matches.append((payload, mime))
-            except FileNotFoundError:
-                continue
-        if not matches:
-            raise HTTPException(status_code=404, detail="Unknown media ref")
-        payload, mime = matches[0]
+        payload, mime = await asyncio.to_thread(_open_session_media, ref, session_id)
     else:
         if not media_store.REF_RE.fullmatch(ref or ""):
             raise HTTPException(status_code=404, detail="Unknown media ref")
-        matches = []
-        for directory in _media_dirs():
-            for path in (directory / "media").glob(f"*/{ref}.*"):
-                try:
-                    payload, mime = media_store.open_media(
-                        directory, ref, session_id=path.parent.name
-                    )
-                except FileNotFoundError:
-                    continue
-                matches.append((payload, mime))
-        if not matches:
-            raise HTTPException(status_code=404, detail="Unknown media ref")
-        if len(set(matches)) > 1:
-            raise HTTPException(
-                status_code=409,
-                detail="Ambiguous media ref; provide a session id",
-            )
-        payload, mime = matches[0]
+        payload, mime = await asyncio.to_thread(_open_unscoped_media, ref)
     return Response(
         content=payload,
         media_type=mime,
         headers={"Cache-Control": "immutable, max-age=31536000"},
     )
+
+
+def _open_session_media(ref: str, session_id: str) -> tuple[bytes, str]:
+    from ..server import get_session_registry
+
+    matches = []
+    for directory, key in session_scopes(
+        session_id, get_session_registry().get(session_id)
+    ):
+        try:
+            payload, mime = media_store.open_media(directory, ref, session_id=key)
+            matches.append((payload, mime))
+        except FileNotFoundError:
+            continue
+    if not matches:
+        raise HTTPException(status_code=404, detail="Unknown media ref")
+    return matches[0]
+
+
+def _open_unscoped_media(ref: str) -> tuple[bytes, str]:
+    matches = []
+    for directory in _media_dirs():
+        for path in (directory / "media").glob(f"*/{ref}.*"):
+            try:
+                payload, mime = media_store.open_media(
+                    directory, ref, session_id=path.parent.name
+                )
+            except FileNotFoundError:
+                continue
+            matches.append((payload, mime))
+    if not matches:
+        raise HTTPException(status_code=404, detail="Unknown media ref")
+    if len(set(matches)) > 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Ambiguous media ref; provide a session id",
+        )
+    return matches[0]
 
 
 def _without_upload_mirrors(entries: list[dict]) -> list[dict]:
@@ -152,15 +159,22 @@ async def list_media(session_id: str = Query(...)) -> dict:
         media_store._safe_component(session_id)
     except media_store.MediaError:
         raise HTTPException(status_code=400, detail="Bad session id") from None
-    from ..server import get_session_registry
-
-    media: dict[str, dict] = {}
-    for directory, key in session_scopes(session_id, get_session_registry().get(session_id)):
-        for entry in media_store.list_for(directory, key):
-            media.setdefault(entry["ref"], entry)
+    media = await asyncio.to_thread(_list_session_media, session_id)
     return {
         "session_id": session_id,
         "media": _without_upload_mirrors(
             sorted(media.values(), key=lambda entry: entry.get("ts", 0))
         ),
     }
+
+
+def _list_session_media(session_id: str) -> dict[str, dict]:
+    from ..server import get_session_registry
+
+    media: dict[str, dict] = {}
+    for directory, key in session_scopes(
+        session_id, get_session_registry().get(session_id)
+    ):
+        for entry in media_store.list_for(directory, key):
+            media.setdefault(entry["ref"], entry)
+    return media
