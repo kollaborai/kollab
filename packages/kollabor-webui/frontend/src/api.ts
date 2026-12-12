@@ -73,6 +73,8 @@ export type GemLook = {
   cut?: string;
   color?: number[];
   avatar?: AvatarSpec;
+  /** Per-character extension picks; null explicitly means no item in that slot. */
+  partsByCharacter?: Record<string, Record<string, string | null>>;
   /** Hair and fur styles (gem-face.ts HAIR_STYLES, FUR_STYLES) or "none", and their colors. */
   hair?: string;
   hairColor?: LookColor;
@@ -89,6 +91,8 @@ export type GemLook = {
 
 /** The Gem Studio's saved looks (engine: ~/.kollab/hub/appearance.json). */
 export type GemAppearance = {
+  /** Engine-issued optimistic concurrency token for editable appearance fields. */
+  revision?: string;
   /** "auto" follows the calendar (Halloween in October, Christmas in December). */
   season?: string;
   /** The random eyes and hat each pool gem got the first time it came alive in `home`; the engine rolls them. */
@@ -290,6 +294,7 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
   choices_fingerprint?: string;
@@ -316,6 +321,8 @@ export type Profile = {
     completed_at: string;
   } | null;
   unavailable_models?: string[];
+  /** Models switched off in Providers; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 /** One provider profile x model x effort a session can run on (`GET /profiles/choices`). */
@@ -347,6 +354,7 @@ export type ProfileWrite = {
   /** Copy an eligible stored profile by name; hidden fields remain server-side. */
   copy_from?: string;
   api_key?: string;
+  api_key_env?: string;
   /** ACP executable and arguments. */
   command?: string[];
   /** ACP environment values; the engine returns names only. */
@@ -362,6 +370,8 @@ export type ProfileWrite = {
   streaming?: boolean;
   supports_tools?: boolean;
   extra_headers?: Record<string, string>;
+  /** Models switched off; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
@@ -382,7 +392,7 @@ export type Loadout = {
   description?: string;
 };
 export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
-export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name"> & { new_name: string }>;
 export type JobName = "default" | "voice" | "utility";
 export type JobAssignment = { use: string; fallback: string };
 export type Jobs = Record<JobName, JobAssignment>;
@@ -391,6 +401,7 @@ export type Jobs = Record<JobName, JobAssignment>;
 export type AvatarSpec =
   | { kind: "gem" }
   | { kind: "initials" }
+  | { kind: "mascot"; id: string }
   | { kind: "emoji"; value: string }
   /** `url` is a path the engine serves (it needs the bearer token) or an https address. */
   | { kind: "image"; url: string };
@@ -686,6 +697,10 @@ export type SlashCommand = {
   mode?: string;
   /** Daemon panel this command opens (`config`, `llm`, ...), when it has one. */
   panel?: string;
+  /** Where the command works. Older engines send nothing; read that as `both`. */
+  surfaces?: "terminal" | "web" | "both";
+  /** The screen a `web` command opens, as the palette shows it (`Settings › Providers`). */
+  screen?: string;
   enabled?: boolean;
   parameters?: SlashParameter[];
   subcommands?: SlashSubcommand[];
@@ -995,7 +1010,7 @@ export type PanelPicker = PanelBase & {
 export type AppRowState = "available" | "added" | "off" | "unavailable";
 
 export type AppRow = PanelRow & {
-  kind: "mcp" | "cli" | "skill";
+  kind: "mcp" | "cli" | "skill" | "mascot";
   state: AppRowState;
   publisher?: string | null;
   homepage?: string | null;
@@ -1091,6 +1106,49 @@ export class ApiError extends Error {
     this.status = status;
     this.body = body;
   }
+}
+
+/** The appearance route's stable stale-revision response. */
+export function isAppearanceConflictError(error: unknown): error is ApiError {
+  if (!(error instanceof ApiError) || error.status !== 409 || !error.body || typeof error.body !== "object") return false;
+  const body = error.body as { code?: unknown; detail?: unknown };
+  const detail = typeof body.detail === "string"
+    ? body.detail
+    : body.detail && typeof body.detail === "object"
+      ? (body.detail as { code?: unknown }).code
+      : undefined;
+  return body.code === "appearance_conflict" || detail === "appearance_conflict";
+}
+
+/** A refused appearance save as a sentence for the Save row: what happened and what to do. */
+export function appearanceErrorText(error: unknown): string {
+  const detail = error instanceof ApiError && error.body && typeof error.body === "object"
+    ? (error.body as { detail?: unknown }).detail
+    : undefined;
+  if (detail && typeof detail === "object") {
+    const { code, field } = detail as { code?: unknown; field?: unknown };
+    if (code === "appearance_too_large") {
+      return "This look has too many picks to save. Remove some characters or hats, then Save again.";
+    }
+    if (code === "invalid_mascot_reference") {
+      return "A character or hat in this look is no longer installed. Pick another one, then Save again.";
+    }
+    if (code === "appearance_unreadable") {
+      const file = typeof field === "string" && field ? field : "appearance.json in Kollab's hub folder";
+      return `Kollab can't read the file that keeps saved looks, so it won't save over it. Fix or move ${file}, then Save again.`;
+    }
+    if (code === "invalid_appearance") {
+      // The engine's reason (a bad revision or data) means nothing here; a reload fetches the saved look again.
+      return "This look could not be saved. Reload this page, then redo your picks and Save.";
+    }
+  }
+  return errorText(error);
+}
+
+/** Build the only allowed mascot asset paths; manifests never supply a URL or filesystem path. */
+export function mascotAssetPath(id: string, revision: string, role: "model" | "poster"): string {
+  if (!id || !revision || (role !== "model" && role !== "poster")) throw new Error("Invalid mascot asset reference");
+  return `/agents/mascots/${encodeURIComponent(id)}/${encodeURIComponent(revision)}/${role}`;
 }
 
 /** The engine's 409 for an agent that cannot restart itself: it started before Restart Agent existed (#968). */
@@ -1975,13 +2033,22 @@ export class EngineApi {
       error?: string;
       latency_ms?: number;
       warning?: string;
+      installable?: string;
     }>(`/profiles/${encodeURIComponent(name)}/test`, { method: "POST" });
   }
 
   checkProvider(body: ProfileWrite) {
-    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string }>("/profiles/check", {
+    return this.json<{ success: boolean; message: string; models: string[]; error?: string; install_command?: string; installable?: string }>("/profiles/check", {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  /** Install one of Kollab's own ACP adapters; the engine picks the package, never this call. */
+  installAcpAdapter(adapter: string) {
+    return this.json<{ success: boolean; message: string; path?: string; error?: string }>("/profiles/acp/install", {
+      method: "POST",
+      body: JSON.stringify({ adapter }),
     });
   }
 
@@ -2038,6 +2105,14 @@ export class EngineApi {
 
   getGemAppearance() {
     return this.json<GemAppearance>("/agents/appearance");
+  }
+
+  getMascotCatalog<T>() {
+    return this.json<T>("/agents/mascots");
+  }
+
+  async getMascotAsset(id: string, revision: string, role: "model" | "poster") {
+    return (await this.request(mascotAssetPath(id, revision, role))).blob();
   }
 
   async getGemHeadshot(key: string) {

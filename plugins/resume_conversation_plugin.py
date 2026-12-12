@@ -126,6 +126,8 @@ class ResumeConversationPlugin:
                 plugin_name=self.name,
                 category=CommandCategory.CONVERSATION,
                 mode=CommandMode.STATUS_TAKEOVER,
+                # A picker with no web screen (#2671).
+                terminal_only=True,
                 aliases=["restore", "continue"],
                 icon="[⏯]",
                 ui_config=UIConfig(
@@ -143,6 +145,8 @@ class ResumeConversationPlugin:
                 plugin_name=self.name,
                 category=CommandCategory.CONVERSATION,
                 mode=CommandMode.STATUS_TAKEOVER,
+                # A picker with no web screen (#2671).
+                terminal_only=True,
                 aliases=["history", "fork", "forks"],
                 icon="[≡]",
                 ui_config=UIConfig(
@@ -160,6 +164,8 @@ class ResumeConversationPlugin:
                 plugin_name=self.name,
                 category=CommandCategory.CONVERSATION,
                 mode=CommandMode.STATUS_TAKEOVER,
+                # A picker with no web screen (#2671).
+                terminal_only=True,
                 aliases=[],
                 icon="[⑂]",
                 ui_config=UIConfig(
