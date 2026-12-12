@@ -225,6 +225,8 @@ class TestListCommands(unittest.IsolatedAsyncioTestCase):
                         }
                     ],
                     "panel": "apps",
+                    "screen": "Apps",
+                    "surfaces": "web",
                 }
             ],
         )
