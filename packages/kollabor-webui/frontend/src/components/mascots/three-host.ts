@@ -17,7 +17,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { resolveActivity } from "./activity";
 import { isCompatiblePart } from "./compatibility";
-import { bindSkinnedAttachment, disposeSkinnedSkeletons, nodeByFileName } from "./skinned-attachment";
+import { bindSkinnedAttachment, disposeSkinnedSkeletons, nodeByFileName, plainUnboundSkins } from "./skinned-attachment";
 import { LiveSlotBudget } from "./live-slot-budget";
 import type {
   AnimationClipSpec,
@@ -175,7 +175,10 @@ function disposeObject(root: Object3D): void {
 }
 
 function parseGLB(bytes: ArrayBuffer): Promise<GLTF> {
-  return new Promise((resolve, reject) => new GLTFLoader().parse(bytes, "", resolve, reject));
+  return new Promise<GLTF>((resolve, reject) => new GLTFLoader().parse(bytes, "", resolve, reject)).then((gltf) => {
+    plainUnboundSkins(gltf);
+    return gltf;
+  });
 }
 
 export type ThreeMascotInstance = {

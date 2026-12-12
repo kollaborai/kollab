@@ -1,4 +1,5 @@
 import {
+  Mesh,
   SkinnedMesh,
   type BufferAttribute,
   type Object3D,
@@ -101,6 +102,26 @@ function skinIndexAttribute(mesh: SkinnedMesh): BufferAttribute {
 }
 
 /** Dispose each skeleton owned by a scene tree once, including shared clothing skeletons. */
+/**
+ * A mesh with skin weights that a node without a skin also uses loads as a SkinnedMesh with no skeleton, which
+ * three.js can neither draw nor dispose. Swap each for a plain mesh drawing the same shape at rest.
+ */
+export function plainUnboundSkins(gltf: GLTF): void {
+  const associations = gltf.parser?.associations as Map<Object3D, Association> | undefined;
+  const unbound: SkinnedMesh[] = [];
+  gltf.scene.traverse((object) => {
+    if (object instanceof SkinnedMesh && !object.skeleton) unbound.push(object);
+  });
+  for (const mesh of unbound) {
+    const plain = new Mesh(mesh.geometry, mesh.material).copy(mesh, false);
+    for (const child of [...mesh.children]) plain.add(child);
+    mesh.parent?.add(plain);
+    mesh.removeFromParent();
+    const association = associations?.get(mesh);
+    if (association) associations!.set(plain, association);
+  }
+}
+
 export function disposeSkinnedSkeletons(root: Object3D): void {
   const skeletons = new Set<Skeleton>();
   root.traverse((object) => {
