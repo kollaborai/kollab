@@ -659,6 +659,49 @@ class LoadoutManager:
             return False
         return bool(self.config.save_key(self.CONFIG_KEY, raw))
 
+    def rename(self, old: str, new: str) -> bool:
+        """Move an explicit loadout to a new name and repoint every job that named it, in one save.
+
+        Fails on an empty new name, a missing old name, or a new name that already has an
+        explicit loadout. Renaming to the same name succeeds without saving anything.
+        """
+        new = (new or "").strip()
+        if not new:
+            logger.error("Loadout name cannot be empty")
+            return False
+
+        raw = self._raw_explicit_dict()
+        if old not in raw:
+            logger.error(f"Loadout not found (or not explicit): {old}")
+            return False
+        if new == old:
+            return True
+        if new in raw:
+            logger.error(f"Loadout already exists: {new}")
+            return False
+
+        if self.config is None:
+            logger.error("No config available to persist loadout")
+            return False
+
+        raw[new] = raw.pop(old)
+        from kollabor_ai.jobs import JOBS, get_jobs
+
+        changes: Dict[str, Any] = {self.CONFIG_KEY: raw}
+        jobs = get_jobs(self.config)
+        for job in JOBS:
+            for field in ("use", "fallback"):
+                if getattr(jobs[job], field) == old:
+                    changes[f"kollabor.llm.jobs.{job}.{field}"] = new
+
+        save_keys = getattr(self.config, "save_keys", None)
+        if callable(save_keys):
+            return bool(save_keys(changes))
+        if len(changes) > 1:
+            logger.error("Cannot atomically repoint jobs while renaming Profile %s", old)
+            return False
+        return bool(self.config.save_key(self.CONFIG_KEY, raw))
+
     # ------------------------------------------------------------------
     # Activation
     # ------------------------------------------------------------------

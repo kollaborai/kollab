@@ -152,7 +152,7 @@ def test_ids_wrapper_and_error_paths(fake_session):
         (["codex-auto-review", "gpt-5.3-codex-spark"], "gpt-5.3-codex-spark"),
         # ...unless it is all there is (better than a bogus fallback)
         (["codex-auto-review"], "codex-auto-review"),
-        ([], "gpt-5.6-luna"),
+        ([], "gpt-6-luna"),
     ],
 )
 def test_pick_best_model(models, expected):

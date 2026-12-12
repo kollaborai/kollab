@@ -40,4 +40,4 @@ def test_provider_defaults_are_preselectable():
 def test_openai_setup_defaults_to_luna():
     choice = next(provider for provider in PROVIDERS if provider.key == "openai")
 
-    assert choice.default_model == "gpt-5.6-luna"
+    assert choice.default_model == "gpt-6-luna"
