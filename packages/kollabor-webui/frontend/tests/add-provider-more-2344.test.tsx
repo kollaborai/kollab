@@ -147,6 +147,18 @@ describe("Add Provider: more API providers (#2344)", () => {
     await click("Next");
     expect(inputValue("Base URL")).toBe("");
   });
+
+  it("drops the picked provider and its address when the search is edited", async () => {
+    await renderDialog();
+    await fill("More API providers", "deep");
+    await click("DeepSeek");
+    await fill("More API providers", "gro");
+    await click("Next");
+    expect(inputValue("Name")).not.toBe("DeepSeek");
+    await click("Next");
+    expect(inputValue("Base URL")).toBe("");
+  });
+
   it("brings the matches into view as you type", async () => {
     await renderDialog();
     vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
