@@ -1,8 +1,9 @@
 """App-created voice revoke listeners must not leak between engine tests."""
 
 import pytest
-from kollabor_agent.voice_admission import VOICE_ADMISSION_CAPABILITIES
 from kollabor_engine.server import create_app
+
+from kollabor_agent.voice_admission import VOICE_ADMISSION_CAPABILITIES
 
 
 @pytest.fixture(scope="module")
