@@ -393,6 +393,8 @@ def _launch_digest(profile: LLMProfile) -> str:
 # launch it ran, so a changed command or environment drops it (#2342).
 # ponytail: in memory, so rows show no status after an engine restart until the next check.
 _HARNESS_SIGN_IN: Dict[str, tuple[str, str]] = {}
+# A late result must not replace one from a newer overlapping check.
+_HARNESS_SIGN_IN_PENDING: Dict[str, object] = {}
 
 
 def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) -> None:
@@ -1231,10 +1233,24 @@ async def test_profile(name: str):
     # Keep the checked launch inputs. A profile can be edited while the check
     # awaits the adapter, and its result must not certify that newer config.
     profile = copy.deepcopy(_get_profile_manager().get_profile(name))
-    result = await _run_profile_test(name)
+    check_token = None
     if profile is not None and profile.get_provider() == "acp":
-        _remember_sign_in(name, profile, result)
-    return result
+        check_token = object()
+        _HARNESS_SIGN_IN_PENDING[name] = check_token
+    try:
+        result = await _run_profile_test(name)
+        if (
+            check_token is not None
+            and _HARNESS_SIGN_IN_PENDING.get(name) is check_token
+        ):
+            _remember_sign_in(name, profile, result)
+        return result
+    finally:
+        if (
+            check_token is not None
+            and _HARNESS_SIGN_IN_PENDING.get(name) is check_token
+        ):
+            _HARNESS_SIGN_IN_PENDING.pop(name, None)
 
 
 async def _run_profile_test(name: str) -> Dict[str, Any]:
