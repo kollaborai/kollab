@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kollabor.llm import acp_bridge
+from kollabor.llm import acp_bridge, adapter_cli
 from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPRunner
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor.llm.acp_state import ACPBinding, ACPBindingStore
@@ -30,6 +30,7 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setattr(acp_bridge.Path, "home", lambda: home)
     monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setattr(ACPProfile, "_login_shell_path", lambda self: "")
+    monkeypatch.setattr(adapter_cli, "_login_shell_which", lambda name: "")
     monkeypatch.setattr(acp_bridge.shutil, "which", lambda command: None)
     return home, tmp_path / "config"
 

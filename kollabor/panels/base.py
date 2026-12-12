@@ -296,12 +296,12 @@ def make_field(
     return field
 
 
-def command_surface(mode: str, panel: Optional[str]) -> str:
+def command_surface(mode: str, panel: Optional[str], terminal_only: bool = False) -> str:
     """Where a slash command works: ``web`` (opens a screen), ``both`` (runs in
-    chat) or ``terminal`` (a fullscreen view with no web screen)."""
+    chat) or ``terminal`` (a fullscreen view or picker with no web screen)."""
     if panel:
         return "web"
-    return "terminal" if mode == "altview" else "both"
+    return "terminal" if terminal_only or mode == "altview" else "both"
 
 
 def screen_label(panel: Optional[str]) -> str:
