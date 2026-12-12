@@ -419,11 +419,9 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         from kollabor_ai.oauth.token_storage import stored_login_mark
 
         login_name = None if profile.name == "openai-oauth" else profile.name
-        result["sign_in_status"] = (
-            "signed_in"
-            if stored_login_mark("openai", login_name)
-            else "not_signed_in"
-        )
+        login_mark = stored_login_mark("openai", login_name)
+        if login_mark is not None:
+            result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     for key in (
