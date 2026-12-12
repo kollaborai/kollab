@@ -261,16 +261,17 @@ def test_processes_match_on_the_program_not_a_mention(
     # The first draft matched any command line mentioning kollab: an agent whose
     # prompt named kollabor_cli_main, and the shell running the uninstaller.
     (box.bin / "pgrep").unlink()  # the real pgrep; --dry-run lists, never stops
-    # A symlink: macOS kills a copied system binary (its signature no longer
-    # matches), and argv[0] is all the match looks at.
+    # A symlink to python, the way a venv links it: macOS kills a copied system
+    # binary, and Ubuntu 26.04's multi-call sleep refuses another name. argv[0]
+    # is all the match looks at.
     binary = tmp_path / "prog/kollab"
     binary.parent.mkdir()
-    binary.symlink_to("/bin/sleep")
+    binary.symlink_to(sys.executable)
     script = tmp_path / "venv/bin/kollab"
     script.parent.mkdir(parents=True)
     script.write_text("import time\ntime.sleep(300)\n", encoding="utf-8")
     commands = {
-        "binary": [str(binary), "300"],
+        "binary": [str(binary), "-c", "import time; time.sleep(300)"],
         "console script": [sys.executable, str(script)],
         "shell mention": [
             "/bin/sh",
@@ -295,11 +296,13 @@ def test_processes_match_on_the_program_not_a_mention(
     }
     try:
         out = run_sh(box, "--dry-run").stdout
+        dead = [kind for kind, proc in procs.items() if proc.poll() is not None]
     finally:
         for proc in procs.values():
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
 
+    assert not dead, f"decoys exited before the scan: {dead}"
     for kind in ("binary", "console script"):
         assert f"stop process {procs[kind].pid}:" in out, kind
     for kind in ("shell mention", "python mention"):
