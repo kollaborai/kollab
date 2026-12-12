@@ -1,0 +1,520 @@
+"""Issue #2628: the engine's installed mascot library catalog and asset routes."""
+
+import base64
+import json
+import struct
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from kollabor_engine import (
+    mascots,  # type: ignore[import-not-found]
+)
+from kollabor_engine.mascots import catalog as mascot_catalog  # type: ignore[import-not-found]
+from kollabor_engine.server import create_app  # type: ignore[import-not-found]
+
+
+@pytest_asyncio.fixture
+async def client():
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://test"
+    ) as ac:
+        yield ac
+
+
+def _minimal_glb() -> bytes:
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, 1]}],
+        "nodes": [{"name": "Body"}, {"name": "Headwear"}],
+        "buffers": [{"byteLength": 16}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 4},
+            {"buffer": 0, "byteOffset": 4, "byteLength": 12},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 1, "type": "SCALAR", "min": [0], "max": [0]},
+            {"bufferView": 1, "componentType": 5126, "count": 1, "type": "VEC3"},
+        ],
+        "animations": [
+            {
+                "name": "Stroll",
+                "samplers": [{"input": 0, "output": 1}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+            }
+        ],
+    }
+    chunk = json.dumps(document, separators=(",", ":")).encode()
+    chunk += b" " * (-len(chunk) % 4)
+    binary = struct.pack("<ffff", 0, 0, 0, 0)
+    total = 12 + 8 + len(chunk) + 8 + len(binary)
+    return (
+        struct.pack("<4sII", b"glTF", 2, total)
+        + struct.pack("<I4s", len(chunk), b"JSON")
+        + chunk
+        + struct.pack("<I4s", len(binary), b"BIN\x00")
+        + binary
+    )
+
+
+def _skinned_glb(skin_name: str, head_y: float = 1.0) -> bytes:
+    identity = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    head_bind = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -head_y, 0, 1)
+    binary = b"".join(
+        [
+            struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0),
+            bytes([0, 1, 0, 0] * 3),
+            struct.pack("<12f", 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
+            bytes([0, 1, 2, 0]),
+            struct.pack("<32f", *(identity + head_bind)),
+        ]
+    )
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, 1]}],
+        "nodes": [
+            {"name": "Clothing", "mesh": 0, "skin": 0},
+            {"name": "Root", "children": [2]},
+            {"name": "Head", "translation": [0, head_y, 0]},
+        ],
+        "meshes": [
+            {
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2},
+                        "indices": 3,
+                    }
+                ]
+            }
+        ],
+        "skins": [{"name": skin_name, "joints": [1, 2], "inverseBindMatrices": 4}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 12},
+            {"buffer": 0, "byteOffset": 48, "byteLength": 48},
+            {"buffer": 0, "byteOffset": 96, "byteLength": 4},
+            {"buffer": 0, "byteOffset": 100, "byteLength": 128},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4"},
+            {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+            {"bufferView": 3, "componentType": 5121, "count": 3, "type": "SCALAR"},
+            {"bufferView": 4, "componentType": 5126, "count": 2, "type": "MAT4"},
+        ],
+    }
+    chunk = json.dumps(document, separators=(",", ":")).encode()
+    chunk += b" " * (-len(chunk) % 4)
+    binary += b"\x00" * (-len(binary) % 4)
+    total = 12 + 8 + len(chunk) + 8 + len(binary)
+    return (
+        struct.pack("<4sII", b"glTF", 2, total)
+        + struct.pack("<I4s", len(chunk), b"JSON")
+        + chunk
+        + struct.pack("<I4s", len(binary), b"BIN\x00")
+        + binary
+    )
+
+
+def _tiny_png() -> bytes:
+    return base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cG5sAAAAASUVORK5CYII="
+    )
+
+
+def _hat() -> dict:
+    return {
+        "schemaVersion": 1,
+        "kind": "part",
+        "id": "local.hamburger-hat",
+        "label": "Hamburger Hat",
+        "slot": "headwear",
+        "profile": "gem.crown.v1",
+        "visual": {
+            "format": "overlay2d",
+            "fit": {"band": 0.2, "fit": 0.55, "rise": 0.28, "coat": "perch"},
+            "poses": {
+                "default": [
+                    {"shape": "ellipse", "cx": 0, "cy": -0.035, "rx": 0.2, "ry": 0.035, "fill": "#D28A4B"},
+                    {
+                        "shape": "roundedRect",
+                        "x": -0.2,
+                        "y": -0.1,
+                        "width": 0.4,
+                        "height": 0.05,
+                        "radius": 0.02,
+                        "fill": "#663723",
+                    },
+                    {"shape": "polygon", "points": [[-0.2, -0.1], [0.2, -0.1], [0.12, -0.14]], "fill": "#F7C747"},
+                ]
+            },
+        },
+    }
+
+
+def _install(root: Path, name: str, manifest: dict, assets: dict[str, bytes] | None = None) -> None:
+    folder = "parts" if manifest["kind"] == "part" else "characters"
+    target = root / folder / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(manifest), encoding="utf-8")
+    if assets:
+        asset_dir = root / "assets" / manifest["id"]
+        asset_dir.mkdir(parents=True, exist_ok=True)
+        for asset, content in assets.items():
+            (asset_dir / asset).write_bytes(content)
+
+
+@pytest.fixture
+def mascot_root(tmp_path, monkeypatch):
+    root = tmp_path / "mascots"
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: root)
+    key = mascot_catalog._cache_key(root)
+    with mascot_catalog._CATALOG_LOCK:
+        mascot_catalog._CATALOGS.pop(key, None)
+    return root
+
+
+@pytest.mark.asyncio
+async def test_catalog_exposes_manifest_and_only_revision_bound_assets(mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    poster = _tiny_png()
+    character = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.clay-walker",
+        "label": "Clay Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 1, 0], "size": [2, 2, 1]},
+            "activities": {"idle": {"clip": "Stroll", "loop": True}},
+        },
+        "slots": {"headwear": {"profile": "clay.head.v1", "format": "mesh3d", "anchor": "Headwear"}},
+    }
+    _install(mascot_root, "local.clay-walker.json", character, {"poster.png": poster, "body.glb": _minimal_glb()})
+
+    catalog = mascot_catalog.get_catalog()
+    assert catalog.errors == ()
+    assert [item["id"] for item in catalog.items] == ["local.clay-walker", "local.hamburger-hat"]
+    clay = catalog.items[0]
+    assert clay["source"] == "local"
+    assert clay["assets"] == {
+        "model": f"/agents/mascots/local.clay-walker/{clay['revision']}/model",
+        "poster": f"/agents/mascots/local.clay-walker/{clay['revision']}/poster",
+    }
+    assert mascot_catalog.read_asset("local.clay-walker", clay["revision"], "model")[0] == _minimal_glb()
+    with pytest.raises(KeyError):
+        mascot_catalog.read_asset("local.clay-walker", "0" * 64, "model")
+
+
+def test_catalog_rejects_unknown_keys_duplicate_json_and_traversal(mascot_root, tmp_path):
+    _install(mascot_root, "local.hamburger-hat.json", {**_hat(), "executable": "ignored"})
+    _install(
+        mascot_root,
+        "local.bad.json",
+        {
+            "schemaVersion": 1,
+            "kind": "character",
+            "id": "local.bad",
+            "label": "Bad",
+            "poster": "../outside.png",
+            "visual": {
+                "format": "gltf",
+                "model": "body.glb",
+                "frame": {"center": [0, 0, 0], "size": [1, 1, 1]},
+                "activities": {"idle": {"loop": True}},
+            },
+        },
+    )
+    (mascot_root / "parts" / "local.duplicate.json").write_text(
+        '{"schemaVersion":1,"schemaVersion":1}', encoding="utf-8"
+    )
+
+    catalog = mascot_catalog.get_catalog()
+    assert catalog.items == ()
+    assert {error["code"] for error in catalog.errors} >= {"unknown_key", "invalid_asset_name", "duplicate_key"}
+    assert all(not Path(error["file"]).is_absolute() for error in catalog.errors)
+
+
+def test_catalog_refresh_drops_deleted_packages_and_old_asset_revisions(mascot_root):
+    character = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.clay-walker",
+        "label": "Clay Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 1, 0], "size": [2, 2, 1]},
+            "activities": {"idle": {"clip": "Stroll", "loop": True}},
+        },
+    }
+    original = _minimal_glb()
+    updated = original.replace(b"Body", b"Bodx")
+    _install(mascot_root, "local.clay-walker.json", character, {"poster.png": _tiny_png(), "body.glb": original})
+    first = mascot_catalog.refresh_catalog()
+    old_item = first.items[0]
+    assert mascot_catalog.read_asset(old_item["id"], old_item["revision"], "model")[0] == original
+
+    (mascot_root / "assets/local.clay-walker/body.glb").write_bytes(updated)
+    assert mascot_catalog.get_catalog() is first
+    assert mascot_catalog.read_asset(old_item["id"], old_item["revision"], "model")[0] == original
+    second = mascot_catalog.refresh_catalog()
+    new_item = second.items[0]
+    assert new_item["revision"] != old_item["revision"]
+    assert mascot_catalog.read_asset(new_item["id"], new_item["revision"], "model")[0] == updated
+    with pytest.raises(KeyError):
+        mascot_catalog.read_asset(old_item["id"], old_item["revision"], "model")
+
+    (mascot_root / "characters/local.clay-walker.json").unlink()
+    third = mascot_catalog.refresh_catalog()
+    assert third.items == ()
+    with pytest.raises(KeyError):
+        mascot_catalog.read_asset(new_item["id"], new_item["revision"], "model")
+
+
+def test_mixed_asset_burst_uses_published_snapshot(mascot_root, monkeypatch):
+    character = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.clay-walker",
+        "label": "Clay Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 1, 0], "size": [2, 2, 1]},
+            "activities": {"idle": {"clip": "Stroll", "loop": True}},
+        },
+    }
+    poster, model = _tiny_png(), _minimal_glb()
+    _install(mascot_root, "local.clay-walker.json", character, {"poster.png": poster, "body.glb": model})
+    item = mascot_catalog.refresh_catalog().items[0]
+    monkeypatch.setattr(mascot_catalog, "build_catalog", lambda: pytest.fail("asset read rescanned disk"))
+    roles = ["model", "poster"] * 48
+    expected = {"model": model, "poster": poster}
+    started = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        values = list(pool.map(
+            lambda role: mascot_catalog.read_asset(item["id"], item["revision"], role)[0], roles
+        ))
+    elapsed = time.perf_counter() - started
+    assert values == [expected[role] for role in roles]
+    assert elapsed < 5.0, f"96 cached mixed asset reads took {elapsed:.3f}s"
+
+
+def test_bundled_catalog_uses_bundle_layout_and_keeps_local_namespace(mascot_root, tmp_path, monkeypatch):
+    from kollabor_config import config_utils
+
+    bundled = tmp_path / "bundles" / "mascots"
+    monkeypatch.setattr(config_utils, "_get_bundled_dir", lambda name: bundled if name == "mascots" else None)
+    _install(mascot_root, "kollab.future.json", {**_hat(), "id": "kollab.future"})
+    _install(bundled, "kollab.future.json", {**_hat(), "id": "kollab.future"})
+    catalog = mascot_catalog.refresh_catalog()
+    assert len(catalog.items) == 1
+    assert catalog.items[0]["id"] == "kollab.future"
+    assert catalog.items[0]["source"] == "bundled"
+    assert any(error["code"] == "invalid_id" for error in catalog.errors)
+
+
+def test_asset_symlink_is_denied(mascot_root, tmp_path):
+    character = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.clay-walker",
+        "label": "Clay Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 0, 0], "size": [1, 1, 1]},
+            "activities": {"idle": {"loop": True}},
+        },
+    }
+    _install(mascot_root, "local.clay-walker.json", character)
+    asset_dir = mascot_root / "assets" / "local.clay-walker"
+    asset_dir.mkdir(parents=True)
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"private")
+    try:
+        (asset_dir / "poster.png").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
+    (asset_dir / "body.glb").write_bytes(_minimal_glb())
+
+    catalog = mascot_catalog.get_catalog()
+    assert catalog.items == ()
+    assert catalog.errors[0]["code"] in {"unsafe_path", "unreadable_file"}
+
+
+def test_poster_dimensions_are_bounded_before_decode():
+    assert mascot_catalog.validate_poster(_tiny_png(), "poster.png") == "image/png"
+    huge = bytearray(_tiny_png())
+    struct.pack_into(">II", huge, 16, 513, 1)
+    with pytest.raises(mascot_catalog.MascotValidationError, match="poster_dimensions"):
+        mascot_catalog.validate_poster(bytes(huge), "poster.png")
+
+
+def test_skinned_part_requires_matching_joint_rest_and_bind_data():
+    signature = {
+        "joints": frozenset({"Root", "Head"}),
+        "rest": {
+            "Root": ((0, 0, 0), (0, 0, 0, 1), (1, 1, 1)),
+            "Head": ((0, 1, 0), (0, 0, 0, 1), (1, 1, 1)),
+        },
+        "inverseBind": {"Root": (1, 0, 0), "Head": (0, 1, 0)},
+    }
+    part_contract = {"skins": {"ClothingRig": signature}}
+    character_contract = {"skins": {"ClayRig": signature}}
+    assert mascot_catalog.compatible_skin(part_contract, character_contract, "ClayRig")
+    changed = {**signature, "inverseBind": {"Root": (1, 0, 0), "Head": (0, 2, 0)}}
+    assert not mascot_catalog.compatible_skin(
+        {"skins": {"ClothingRig": changed}}, character_contract, "ClayRig"
+    )
+
+
+def test_skinned_glb_fixture_matches_by_joint_name_and_bind_pose():
+    character = mascot_catalog.validate_glb(_skinned_glb("ClayRig"))
+    clothing = mascot_catalog.validate_glb(_skinned_glb("ClothingRig"))
+    incompatible = mascot_catalog.validate_glb(_skinned_glb("OtherRig", head_y=2))
+    assert mascot_catalog.compatible_skin(clothing, character, "ClayRig")
+    assert not mascot_catalog.compatible_skin(incompatible, character, "ClayRig")
+
+
+def test_skinned_character_slot_validates_named_skin_without_rigid_anchor(monkeypatch):
+    body_glb = _skinned_glb("WalkerSkin")
+    poster = _tiny_png()
+    manifest = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.synthetic-walker",
+        "label": "Synthetic Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 0.5, 0], "size": [1, 1, 1]},
+            "activities": {"idle": {"clip": "Stroll", "loop": True}},
+        },
+        "slots": {
+            "clothing": {
+                "profile": "walker.body.v1",
+                "format": "skinnedMesh3d",
+                "skin": "WalkerSkin",
+            }
+        },
+    }
+    model_info = {
+        "nodes": {"Clothing", "Root", "Head"},
+        "clips": {"Stroll"},
+        "skins": {"WalkerSkin": {}},
+        "usedSkins": {"WalkerSkin"},
+    }
+    monkeypatch.setattr(mascot_catalog, "validate_glb", lambda _data: model_info)
+
+    def asset_read(_item_id, filename, _limit):
+        return {"poster.png": poster, "body.glb": body_glb}[filename]
+
+    _, assets, checked_model = mascot_catalog._validate_manifest(
+        manifest, "characters/local.synthetic-walker.json", asset_read
+    )
+
+    assert set(assets) == {"poster", "model"}
+    assert checked_model["usedSkins"] == {"WalkerSkin"}
+
+
+@pytest.mark.asyncio
+async def test_mascot_routes_return_catalog_and_nosniff_asset(client, mascot_root):
+    character = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.clay-walker",
+        "label": "Clay Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 1, 0], "size": [2, 2, 1]},
+            "activities": {"idle": {"clip": "Stroll", "loop": True}},
+        },
+    }
+    _install(mascot_root, "local.clay-walker.json", character, {"poster.png": _tiny_png(), "body.glb": _minimal_glb()})
+    listed = await client.get("/agents/mascots")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["id"] == "local.clay-walker"
+    assert listed.json()["catalogRevision"]
+    model_url = listed.json()["items"][0]["assets"]["model"]
+    served = await client.get(model_url)
+    assert served.status_code == 200
+    assert served.headers["content-type"] == "model/gltf-binary"
+    assert served.headers["x-content-type-options"] == "nosniff"
+    missing = await client.get("/agents/mascots/local.clay-walker/" + "0" * 64 + "/model")
+    assert missing.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_catalog_scan_runs_off_the_async_event_loop(client, mascot_root, monkeypatch):
+    loop_thread = threading.get_ident()
+    worker_threads = []
+    original = mascot_catalog.refresh_catalog
+
+    def refresh():
+        worker_threads.append(threading.get_ident())
+        return original()
+
+    monkeypatch.setattr(mascots, "refresh_catalog", refresh)
+    response = await client.get("/agents/mascots")
+    assert response.status_code == 200
+    assert worker_threads and worker_threads[0] != loop_thread
+
+
+@pytest.mark.asyncio
+async def test_mascot_catalog_route_requires_engine_auth(client, monkeypatch):
+    monkeypatch.delenv("KOLLAB_ENGINE_BYPASS_AUTH", raising=False)
+    response = await client.get("/agents/mascots")
+    assert response.status_code == 401
+
+
+EXAMPLES = Path(__file__).resolve().parents[3] / "bundles" / "mascots" / "examples"
+
+
+def test_reference_examples_load_without_diagnostics(mascot_root):
+    """Every shipped example installs with the documented layout and validates cleanly."""
+    for manifest_path in sorted(EXAMPLES.glob("*/local.*.json")):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        visual = manifest["visual"]
+        names = [manifest.get("poster"), visual.get("model")]
+        assets = {name: (manifest_path.parent / name).read_bytes() for name in names if name}
+        _install(mascot_root, manifest_path.name, manifest, assets)
+
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+
+    assert snapshot.errors == ()
+    assert [item["id"] for item in snapshot.items] == [
+        "local.clay-walker",
+        "local.clay-walker-headwear",
+        "local.hamburger-hat",
+        "local.puddle",
+    ]
+    clay = next(item for item in snapshot.items if item["id"] == "local.clay-walker")
+    assert set(clay["assets"]) == {"model", "poster"}
+
+
+def test_missing_asset_is_reported_as_missing_not_unsafe(mascot_root):
+    """A manifest whose poster file is absent names the real problem for the person fixing it."""
+    character = json.loads((EXAMPLES / "puddle" / "local.puddle.json").read_text(encoding="utf-8"))
+    _install(mascot_root, "local.puddle.json", character)
+
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+
+    assert snapshot.items == ()
+    assert [(error["file"], error["code"]) for error in snapshot.errors] == [("local.puddle.json", "missing_asset")]

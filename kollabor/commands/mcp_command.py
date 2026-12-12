@@ -967,10 +967,10 @@ class MCPCommandHandler:
 /mcp reload        - Reload MCP config and reconnect servers
 /mcp tools         - Show available MCP tools
 /mcp tools <x>     - Show tools from specific server
-/mcp browse        - Browse MCP servers, CLI tools and skills to add
+/mcp browse        - Browse MCP servers, CLI tools, skills and mascots to add
 /mcp search <x>    - Find apps, and servers in the MCP Registry
 /mcp add <id>      - Add an app, e.g. mcp:context7 or cli:gh
-/mcp remove <id>   - Remove an MCP server or a skill added here
+/mcp remove <id>   - Remove an MCP server, skill or mascot added here
 
 Examples:
   /mcp                    - Open the MCP manager

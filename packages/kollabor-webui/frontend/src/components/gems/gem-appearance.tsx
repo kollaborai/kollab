@@ -7,13 +7,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { EngineApi, GemAppearance, GemLook, LookColor } from "@/api";
-import { AURAS, COAT_KNOBS, EYE_STYLES, FUR_STYLES, HAIR_COLORS, HAIR_STYLES, HAT_STYLES, SEASONS, SPARKLES, type EyeStyle } from "./gem-face";
+import { isAppearanceConflictError, type EngineApi, type GemAppearance, type GemLook, type LookColor } from "@/api";
+import { AURAS, COAT_KNOBS, EYE_STYLES, FUR_STYLES, HAIR_COLORS, HAIR_STYLES, HAT_STYLES, SEASONS, SPARKLES, type EyeStyle } from "./gem-face.ts";
 import { GEM_CUTS } from "./gem-specs";
 import {
   BORN_FUR_SHARE,
   BORN_HAIR_SHARE,
   lookKey,
+  rebaseGemAppearanceDraft,
   resolveGemLook,
   type GemLookVocabulary,
   type ResolvedGemLook,
@@ -72,6 +73,7 @@ type GemAppearanceValue = {
   api: EngineApi | null;
   preview: boolean;
   save: (next: GemAppearance) => Promise<GemAppearance>;
+  saveDraft: (base: GemAppearance, draft: GemAppearance) => Promise<GemAppearance>;
 };
 
 const GemAppearanceContext = createContext<GemAppearanceValue | null>(null);
@@ -112,7 +114,25 @@ export function GemAppearanceProvider({
     },
     [api],
   );
-  const value = useMemo(() => ({ appearance, save, api, preview: false }), [appearance, save, api]);
+  const saveDraft = useCallback(
+    async (base: GemAppearance, draft: GemAppearance) => {
+      if (draft.revision) {
+        try {
+          const saved = await api.saveGemAppearance(draft);
+          setAppearance(saved);
+          return saved;
+        } catch (error) {
+          if (!isAppearanceConflictError(error)) throw error;
+        }
+      }
+      // Saved elsewhere since the editor opened, or it opened before the looks loaded: merge what changed since `base`.
+      const saved = await api.saveGemAppearance(rebaseGemAppearanceDraft(base, draft, await api.getGemAppearance()));
+      setAppearance(saved);
+      return saved;
+    },
+    [api],
+  );
+  const value = useMemo(() => ({ appearance, save, saveDraft, api, preview: false }), [appearance, save, saveDraft, api]);
   return <GemAppearanceContext.Provider value={value}>{children}</GemAppearanceContext.Provider>;
 }
 
@@ -126,8 +146,14 @@ export function GemAppearancePreview({
 }) {
   const parent = useContext(GemAppearanceContext);
   const value = useMemo(
-    () => ({ appearance, save: parent?.save ?? (async () => appearance), api: parent?.api ?? null, preview: true }),
-    [appearance, parent?.save, parent?.api],
+    () => ({
+      appearance,
+      save: parent?.save ?? (async () => appearance),
+      saveDraft: parent?.saveDraft ?? (async () => appearance),
+      api: parent?.api ?? null,
+      preview: true,
+    }),
+    [appearance, parent?.save, parent?.saveDraft, parent?.api],
   );
   return <GemAppearanceContext.Provider value={value}>{children}</GemAppearanceContext.Provider>;
 }

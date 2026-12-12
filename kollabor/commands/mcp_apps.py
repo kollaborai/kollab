@@ -15,13 +15,13 @@ from kollabor_events.models import CommandResult, SubcommandInfo
 
 VERBS = ("browse", "search", "add", "remove")
 SUBCOMMANDS = [
-    SubcommandInfo("browse", "", "Browse MCP servers, CLI tools and skills to add"),
+    SubcommandInfo("browse", "", "Browse MCP servers, CLI tools, skills and mascots to add"),
     SubcommandInfo("search", "<words>", "Find apps, and servers in the MCP Registry"),
     SubcommandInfo("add", "<id>", "Add an app, e.g. mcp:context7, or show a registry server"),
-    SubcommandInfo("remove", "<id>", "Remove an MCP server or a marketplace skill"),
+    SubcommandInfo("remove", "<id>", "Remove an MCP server, skill or mascot added from Apps"),
 ]
 USAGE = "usage: /mcp [browse | search <words> | add <id> | remove <id>]"
-KIND_IDS = {"mcp", "cli", "skill"}
+KIND_IDS = {"mcp", "cli", "skill", "mascot"}
 LIBRARY_IDS = {"your-skills", "built-in"}  # skills already in the library: counted, not listed
 LIST_ROWS = 4  # rows per kind in /mcp browse, so the list fits a terminal; search shows every match
 # A search prints after this long at most. A slower registry search keeps going and fills the

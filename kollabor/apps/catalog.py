@@ -15,7 +15,7 @@ from kollabor_config.config_utils import resolve_global_path
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("mcp", "cli", "skill")
+KINDS = ("mcp", "cli", "skill", "mascot")
 CLI_MANAGERS = ("brew", "npm", "uv", "pipx")
 BUILTIN_TOKENS = ("workspace", "home")
 DESCRIPTION_MAX = 90
@@ -29,7 +29,7 @@ _HEX_RE = re.compile(r"[0-9A-Fa-f]{6}")
 _SVG_PATH_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9 ,.+\-eE]+")
 _REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
-_ROW_RE = re.compile(r"(mcp|cli|skill):[a-z0-9][a-z0-9-]{0,47}")
+_ROW_RE = re.compile(r"(mcp|cli|skill|mascot):[a-z0-9][a-z0-9-]{0,47}")
 
 
 def _bundled_file() -> Path | None:
@@ -173,7 +173,14 @@ def _skill_problems(skill: dict[str, Any]) -> list[str]:
     return problems
 
 
-_KIND_CHECKS = {"mcp": _mcp_problems, "cli": _cli_problems, "skill": _skill_problems}
+def _mascot_problems(mascot: dict[str, Any]) -> list[str]:
+    """A mascot app names one example folder under bundles/mascots/examples/."""
+    if not (isinstance(mascot.get("example"), str) and _ID_RE.fullmatch(mascot["example"])):
+        return ["mascot.example must be a bundled example folder name"]
+    return []
+
+
+_KIND_CHECKS = {"mcp": _mcp_problems, "cli": _cli_problems, "skill": _skill_problems, "mascot": _mascot_problems}
 
 
 def _app_problems(app: dict[str, Any]) -> list[str]:
@@ -182,7 +189,7 @@ def _app_problems(app: dict[str, Any]) -> list[str]:
     if not (isinstance(app_id, str) and _ID_RE.fullmatch(app_id)):
         problems.append("id must match [a-z0-9][a-z0-9-]{0,47}")
     if kind not in KINDS:
-        problems.append("kind must be mcp, cli or skill")
+        problems.append("kind must be mcp, cli, skill or mascot")
     for key in ("name", "publisher"):
         if not _nonempty_str(app.get(key)):
             problems.append(f"{key} must be a non-empty string")

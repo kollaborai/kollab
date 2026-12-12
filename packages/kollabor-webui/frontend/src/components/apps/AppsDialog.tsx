@@ -10,6 +10,7 @@ import type {
   PanelActionResult,
   PanelForm,
 } from "@/api";
+import { useMascotCatalog } from "@/components/agents/mascot-catalog";
 import { serializeDraft, type Draft } from "@/components/panels/FieldRenderer";
 import { FormPanel } from "@/components/panels/FormPanel";
 import { Button } from "@/components/ui/button";
@@ -85,6 +86,7 @@ export function AppsDialog({
   /** An action changed something other views show (MCP servers, skills). */
   onChanged?: () => void;
 }) {
+  const mascots = useMascotCatalog();
   const [picker, setPicker] = useState<AppsPicker | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -259,6 +261,8 @@ export function AppsDialog({
     try {
       const result = await api.panelAction(sessionId, "apps", action, { id: row.id });
       if (mine === epoch.current) showResult(result);
+      // Appearance lists an added mascot, and drops a removed one, without a restart.
+      if (result.ok && row.kind === "mascot") void mascots?.refresh().catch(() => undefined);
     } catch (error) {
       if (mine === epoch.current) setNotice({ ok: false, text: errorText(error) });
     } finally {

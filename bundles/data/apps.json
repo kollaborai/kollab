@@ -3016,6 +3016,59 @@
         ]
       },
       "icon": null
+    },
+    {
+      "id": "clay-walker",
+      "kind": "mascot",
+      "name": "Clay Walker",
+      "description": "A walking clay character with a clay hat. Stands in for an agent's gem.",
+      "publisher": "Kollab",
+      "homepage": "https://github.com/kollaborai/kollab/tree/main/bundles/mascots/examples/clay-walker",
+      "official": true,
+      "tags": [
+        "mascot",
+        "character",
+        "3d"
+      ],
+      "requires": [],
+      "mascot": {
+        "example": "clay-walker"
+      }
+    },
+    {
+      "id": "puddle",
+      "kind": "mascot",
+      "name": "Puddle",
+      "description": "A teal blob that blinks and bobs. Stands in for an agent's gem.",
+      "publisher": "Kollab",
+      "homepage": "https://github.com/kollaborai/kollab/tree/main/bundles/mascots/examples/puddle",
+      "official": true,
+      "tags": [
+        "mascot",
+        "character",
+        "2d"
+      ],
+      "requires": [],
+      "mascot": {
+        "example": "puddle"
+      }
+    },
+    {
+      "id": "hamburger-hat",
+      "kind": "mascot",
+      "name": "Hamburger Hat",
+      "description": "A burger-bun hat for gems. Pick it in Agent Settings, under Appearance.",
+      "publisher": "Kollab",
+      "homepage": "https://github.com/kollaborai/kollab/tree/main/bundles/mascots/examples/hamburger-hat",
+      "official": true,
+      "tags": [
+        "mascot",
+        "hat"
+      ],
+      "requires": [],
+      "mascot": {
+        "example": "hamburger-hat"
+      }
     }
   ]
 }
