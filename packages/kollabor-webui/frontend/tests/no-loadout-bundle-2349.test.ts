@@ -37,3 +37,9 @@ it("allows a lowercase API value but rejects a bare Loadout label", () => {
   writeFileSync(path.join(directory, "label.js"), "const title=\"Loadout\";");
   expect(() => checkBundle(directory)).toThrow(/label\.js: Loadout/);
 });
+
+it("finds visible copy after an internal name in the same bundle literal", () => {
+  const directory = bundleDirectory();
+  writeFileSync(path.join(directory, "app.js"), 'const label="loadout_key Saved loadout";');
+  expect(() => checkBundle(directory)).toThrow(/Saved loadout/);
+});
