@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-12
+
+### Added
+- ChatGPT, OpenAI API, OpenRouter, Azure OpenAI and OpenCode show their brand marks in Add Provider, the Providers list and Setup's provider choices. The one-color marks turn white in the dark theme (#2689).
+- Agents can make mascots: the bundled `mascot-creation` skill copies a starter (a gem hat, a 2D character or a 3D character with its hat), edits it to your brief and installs it. `kollab --mascot new <starter> <folder>` and `kollab --mascot install <folder>` do the same by hand, with the checks Apps uses. Guide: `docs/guides/make-your-own-mascot.md` (#2635).
+- Apps lists the bundled mascots (Clay Walker, Puddle, Hamburger Hat) under Mascots. Add checks the package with the engine's mascot validator and copies it into `~/.kollab/mascots/`, and Agent Settings → Appearance lists it without a restart; Remove takes it out again (#2634).
+- Agent Settings → Appearance → Hat lists installed gem hats (profile `gem.crown.v1`, such as the Hamburger Hat example) under Installed, and the gem wears the picked one on hair, fur and every cut in place of its built-in, born or seasonal hat (#2632).
+- Agent Settings → Appearance lists the characters installed in `~/.kollab/mascots/` under Avatar, with a tab per slot a character offers (Hat for headwear), and the agent shows as the picked character wherever its avatar does (#2631).
+- Add structure and real-model behavior evaluation gates for bundled roles (#2606).
+
+### Fixed
+- The model picker shows the Codex and Claude Code marks for Profiles added in Settings > Providers, in its left rail, under each model and on the Model button, instead of a letter (#2766).
+- Document the GLB extension and node naming rules for mascot creation (#2762).
+- Flat avatars now use the same agent color in rows, the composer, and Appearance settings (#2761).
+- New Session in the web UI starts on the Profile marked Default in Settings > Providers, including a Profile on Claude Code or Codex and one set after the page loaded (#2743).
+- The gem routine integrity test now has enough time to complete (#2728).
+- Windows smoke checks now read Hub presence from the launched checkout's runtime channel (#2697).
+- Saving agent looks no longer undoes looks another window saved after this one opened; only the fields you changed are saved over them (#2629).
+- Agent shell CI and desktop release checks now exercise OS sandbox behavior on Linux and macOS (#1920).
+
 ## [0.31.0] - 2026-12-12
 
 ### Added
