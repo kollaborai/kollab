@@ -136,7 +136,9 @@ import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/u
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
 import {
+  buildRelease,
   decideWhatsNew,
+  recordWhatsNewSeen,
   readWhatsNewSeenRaw,
   type DialogRelease,
 } from "@/whats-new/whats-new-model";
@@ -613,6 +615,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [whatsNewDialogOpen, setWhatsNewDialogOpen] = useState(false);
   const [whatsNewRelease, setWhatsNewRelease] = useState<DialogRelease | null>(null);
   const [welcomeGuideNotice, setWelcomeGuideNotice] = useState(false);
+  const handleSetupGuideOpenChange = useCallback((open: boolean) => {
+    setSetupGuideOpen(open);
+    if (open || !firstRun) return;
+    void loadCanonicalWhatsNew().then((result) => {
+      const release = buildRelease(result);
+      if (release) recordWhatsNewSeen(release.version);
+    });
+  }, [firstRun]);
   const openWelcomeGuide = useCallback(() => {
     setWelcomeGuideNotice(false);
     setSetupGuideOpen(true);
@@ -1753,7 +1763,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         <SetupGuide
           api={api}
           open={setupGuideOpen}
-          onOpenChange={setSetupGuideOpen}
+          onOpenChange={handleSetupGuideOpenChange}
           onDismiss={() => setWelcomeGuideNotice(true)}
           onOpenSettings={(tab) => openSettings({ tab })}
           onStartSession={() => void createSession()}

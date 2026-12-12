@@ -277,5 +277,7 @@ What's New is a separate `/whats-new` page, opened with the newspaper icon in th
 sidebar footer. It reads `kollabor/updates/CHANGELOG.md` from the canonical source
 when the Web UI bundle is built. It shows the full Unreleased notes and newest
 release section; it does not keep a separate copy of release notes.
+On a fresh browser, closing the welcome guide marks the bundled release as seen;
+What's New opens on a later load only after a newer release is available.
 If notes are empty or cannot load, the page offers the full changelog and a
 retry. Unknown topic IDs show a recovery link to the lesson list.
