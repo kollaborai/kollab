@@ -19,9 +19,9 @@ test("a character or hat that is no longer installed says to pick another", () =
   assert.equal(text, "A character or hat in this look is no longer installed. Pick another one, then Save again.");
 });
 
-test("an invalid look names what the engine refused", () => {
+test("an invalid look says how to start over, without engine terms", () => {
   const text = appearanceErrorText(refused(400, "Bad Request", { code: "invalid_appearance", field: "revision is required" }));
-  assert.equal(text, "This look could not be saved: revision is required.");
+  assert.equal(text, "This look could not be saved. Close Appearance, open it again, then redo your picks and Save.");
 });
 
 test("other failures keep their own message", () => {
