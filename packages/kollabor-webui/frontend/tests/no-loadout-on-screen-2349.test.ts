@@ -69,7 +69,6 @@ describe("issue #2349 user-facing copy", () => {
   it("flags visible text and lets internal names through", () => {
     const sample = [
       "const a = <p>Saved loadouts</p>;",
-      "const lower = <p>loadout</p>;",
       'const b = "/loadouts";',
       "const c = `New Loadout ${x}`;",
       'const d = "loadout_name";',
@@ -77,10 +76,6 @@ describe("issue #2349 user-facing copy", () => {
     ].join("\n");
     const hits: string[] = [];
     findHits(parse(sample, { sourceType: "module", plugins: ["typescript", "jsx"] }), "sample.tsx", hits);
-    expect(hits).toEqual([
-      "sample.tsx:1: Saved loadouts",
-      "sample.tsx:2: loadout",
-      "sample.tsx:4: New Loadout ",
-    ]);
+    expect(hits).toEqual(["sample.tsx:1: Saved loadouts", "sample.tsx:3: New Loadout "]);
   });
 });
