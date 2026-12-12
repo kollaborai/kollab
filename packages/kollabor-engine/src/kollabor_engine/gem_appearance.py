@@ -356,6 +356,10 @@ class AppearanceInvalid(ValueError):
     """The submitted document cannot be stored without losing user data."""
 
 
+class AppearanceTooLarge(AppearanceInvalid):
+    """The submitted appearance exceeds a document or selection bound."""
+
+
 def appearance_revision(doc: Any) -> str:
     clean = normalize(doc)
     editable = {"season": clean["season"], "gems": clean["gems"]}
@@ -406,7 +410,7 @@ def save_appearance(
     except (TypeError, ValueError) as exc:
         raise AppearanceInvalid("appearance must be JSON data") from exc
     if len(encoded) > MAX_APPEARANCE_BYTES:
-        raise AppearanceInvalid("appearance document is too large")
+        raise AppearanceTooLarge("appearance document is too large")
     validate_appearance_bounds(doc)
     if not isinstance(expected_revision, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_revision):
         raise AppearanceInvalid("revision is required")

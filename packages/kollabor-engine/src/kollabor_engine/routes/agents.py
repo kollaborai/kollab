@@ -20,6 +20,7 @@ from ..gem_appearance import _SLUG as _SEASON
 from ..gem_appearance import (
     AppearanceConflict,
     AppearanceInvalid,
+    AppearanceTooLarge,
     appearance_revision,
     load_appearance,
     record_births,
@@ -719,6 +720,8 @@ async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]
         raise HTTPException(status_code=409, detail={"code": "appearance_conflict"}) from exc
     except MascotReferenceInvalid as exc:
         raise HTTPException(status_code=422, detail={"code": "invalid_mascot_reference", "field": str(exc)}) from exc
+    except AppearanceTooLarge as exc:
+        raise HTTPException(status_code=422, detail={"code": "appearance_too_large", "field": str(exc)}) from exc
     except AppearanceInvalid as exc:
         raise HTTPException(status_code=400, detail={"code": "invalid_appearance", "field": str(exc)}) from exc
     except OSError as exc:
