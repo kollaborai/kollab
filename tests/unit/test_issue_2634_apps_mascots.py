@@ -365,3 +365,19 @@ def test_a_changed_asset_stays_when_another_package_file_was_taken_out(env):
     assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
     assert not result["ok"]
     assert (library / "assets" / "local.clay-walker" / "poster.png").read_bytes() == poster
+
+
+def test_a_mascot_with_a_missing_asset_can_be_added_back(env):
+    """Review round 16: with its poster gone the engine hides Puddle, so Apps offers Add, which puts it back."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    (library / "assets" / "local.puddle" / "poster.png").unlink()
+
+    row = _row(service, "mascot:puddle")
+    result = asyncio.run(service.add("mascot:puddle"))
+
+    assert (row["state"], row["actions"]) == ("available", ["add"])
+    assert row["note"] == "Some of its files are missing, so Add puts them back"
+    assert result["ok"], result["message"]
+    assert [item["id"] for item in build_catalog(library).items if item.get("source") == "local"] == ["local.puddle"]
+    assert _row(service, "mascot:puddle")["actions"] == ["remove"]

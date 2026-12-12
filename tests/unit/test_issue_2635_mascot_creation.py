@@ -407,3 +407,12 @@ def test_a_long_manifest_name_still_reports_its_file_code_and_field(tmp_path):
     shutil.copyfile(EXAMPLES / "hamburger-hat" / "local.hamburger-hat.json", folder / name)
     with pytest.raises(ValueError, match=rf"{name[:128]}: filename_mismatch at id"):
         install_mascot_package(read_mascot_package(folder), tmp_path / "library")
+
+
+def test_broken_json_reports_its_file_code_and_field(tmp_path):
+    """Review round 16: bad JSON is reported like the engine's diagnostics, with the manifest field."""
+    folder = tmp_path / "broken"
+    folder.mkdir()
+    (folder / "broken.json").write_text("{broken", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"^broken\.json: invalid_json at manifest \("):
+        read_mascot_package(folder)
