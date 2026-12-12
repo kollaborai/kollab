@@ -21,6 +21,7 @@ const api = {
 };
 
 const row = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+const detailSubtitle = (name: string) => [...host.querySelectorAll("h2")].find((heading) => heading.textContent === name)?.parentElement?.querySelector("p")?.textContent ?? "";
 const render = async () => {
   await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
   await act(async () => {});
@@ -36,6 +37,7 @@ beforeEach(() => {
     { name: "Claude Code", provider: "acp", acp_command: ["••••••••"], sign_in_status: "signed_in" },
     { name: "Codex", provider: "acp", acp_command: ["••••••••"], sign_in_status: "not_signed_in" },
     { name: "Gemini", provider: "acp", acp_command: ["••••••••"] },
+    { name: "ChatGPT", provider: "openai_responses", sign_in_status: "signed_in", model: "gpt" },
     { name: "Anthropic API", provider: "anthropic", model: "claude-sonnet-5-5" },
   ];
 });
@@ -52,6 +54,7 @@ describe("harness sign-in status on Providers rows (#2342)", () => {
     expect(row("Codex").textContent).toContain("Not Signed In");
     expect(row("Gemini").textContent).not.toMatch(/Signed In/);
     expect(row("Anthropic API").textContent).not.toMatch(/Signed In/);
+    expect(row("ChatGPT").textContent).toContain("Signed In");
   });
 
   it("shows the selected harness's status in its detail too", async () => {
@@ -59,6 +62,8 @@ describe("harness sign-in status on Providers rows (#2342)", () => {
     expect(host.textContent).toContain("Harness · Signed In · Agent app started over ACP");
     await act(async () => row("Gemini").click());
     expect(host.textContent).toContain("Harness · Agent app started over ACP");
+    await act(async () => row("ChatGPT").click());
+    expect(detailSubtitle("ChatGPT")).toContain("Signed In");
   });
 
   it("reloads the list after Check Connection so the row shows the new status", async () => {
