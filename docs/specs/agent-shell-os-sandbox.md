@@ -107,6 +107,15 @@ not execute the requested command.
 
 - Add user-visible ShellExecutor tests that verify secret reads and outside
   writes fail while run-folder writes work.
+- Run the confinement tests explicitly under bash, zsh, and sh. A test fails if
+  the platform sandbox cannot start; Linux CI installs bubblewrap and probes
+  its user namespace before running the tests.
+- Run the same tests on a required macOS CI job using Seatbelt. On macOS, test
+  the promised write restriction and credential-store denial without assuming
+  Seatbelt hides ordinary host files.
+- Before desktop artifacts can be published, run `echo hi` and `git status`
+  through the staged packaged runtime with the OS sandbox enabled on Linux and
+  both macOS architectures.
 - Verify network denial and the fail-closed error path using the OS launcher.
 - Verify Linux and macOS launch policies, the network setting, and terminal
   session list state.

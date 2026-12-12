@@ -99,6 +99,8 @@ jobs:
           shard_count = int(sys.argv[2])
           for path in sys.stdin.buffer:
               path = path.rstrip(b"\n")
+              if path == b"tests/unit/test_issue_1037_agent_shell_os_sandbox.py":
+                  continue
               if path in SLOW_FILES:
                   continue
               digest = hashlib.sha256(b"kollab-ci-tests:" + path).digest()
@@ -154,6 +156,58 @@ jobs:
             -m "not quarantine" \
             --deselect=tests/unit/test_hub_email_bridge.py::test_disconnect_ends_a_poll_blocked_in_idle \
             --deselect=tests/unit/test_relay_build_allowlist.py::test_packaged_relay_imports_and_help_from_allowlist_alone || [ "$?" -eq 5 ]
+
+  # agent_shell_sandbox: keep Linux and macOS jobs separate inside ci/tests.
+  agent_shell_sandbox_linux:
+    name: ci/agent-shell-sandbox-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install sandbox and shell dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap zsh
+          bwrap --unshare-user --ro-bind / / true
+
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install workspace
+        run: uv sync --all-packages --extra dev
+
+      - name: Run sandbox tests under bash, zsh, and sh
+        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
+
+  agent_shell_sandbox_macos:
+    name: ci/agent-shell-sandbox-macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install workspace
+        run: uv sync --all-packages --extra dev
+
+      - name: Run Seatbelt sandbox tests under zsh, bash, and sh
+        run: uv run python -m pytest tests/unit/test_issue_1037_agent_shell_os_sandbox.py tests/unit/test_issue_1915_agent_shell_zsh_macos.py tests/unit/test_issue_1920_platform_sandbox_gates.py -q -m "not quarantine" || [ "$?" -eq 5 ]
 
   # The network-membership revocation tests run minutes each (one is ~140s on
   # a runner); hashed into shards they made whichever shard drew them the
@@ -437,6 +491,12 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install sandbox and shell dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap zsh
+          bwrap --unshare-user --ro-bind / / true
+
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -529,7 +589,15 @@ jobs:
     # is free-form: this resolves as the check "ci/tests", which is the exact
     # name the required rule expects.
     name: ci/tests
-    needs: [tests, heavy_tests, supporting_tests, support_voice_tests, support_webui_tests, repeat_changed_tests]
+    needs:
+      - tests
+      - heavy_tests
+      - supporting_tests
+      - support_voice_tests
+      - support_webui_tests
+      - repeat_changed_tests
+      - agent_shell_sandbox_linux
+      - agent_shell_sandbox_macos
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -545,6 +613,8 @@ jobs:
           RUN_WEBUI: ${{ needs.supporting_tests.outputs.webui }}
           SUPPORT_WEBUI_RESULT: ${{ needs.support_webui_tests.result }}
           REPEAT_RESULT: ${{ needs.repeat_changed_tests.result }}
+          SANDBOX_LINUX_RESULT: ${{ needs.agent_shell_sandbox_linux.result }}
+          SANDBOX_MACOS_RESULT: ${{ needs.agent_shell_sandbox_macos.result }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           # A support lane passes when it succeeded, or when the change skipped it.
@@ -560,11 +630,11 @@ jobs:
           case "$REPEAT_RESULT:$EVENT_NAME" in
             success:pull_request|skipped:*) repeat_ok=yes ;;
           esac
-          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ]; then
+          if [ "$CHANGES_RESULT" = success ] && [ "$UNIT_RESULT" = success ] && [ "$HEAVY_RESULT" = success ] && [ "$SUPPORT_PYTHON_RESULT" = success ] && [ "$voice_ok" = yes ] && [ "$webui_ok" = yes ] && [ "$repeat_ok" = yes ] && [ "$SANDBOX_LINUX_RESULT" = success ] && [ "$SANDBOX_MACOS_RESULT" = success ]; then
             echo "ci/tests: all required test jobs succeeded"
             exit 0
           fi
-          echo "ci/tests: changes and support python '$CHANGES_RESULT'; unit shards '$UNIT_RESULT'; heavy '$HEAVY_RESULT'; support voice '$SUPPORT_VOICE_RESULT'; support webui '$SUPPORT_WEBUI_RESULT'; repeat '$REPEAT_RESULT'"
+          echo "ci/tests: changes '$CHANGES_RESULT'; unit shards '$UNIT_RESULT'; heavy '$HEAVY_RESULT'; support python '$SUPPORT_PYTHON_RESULT'; support voice '$SUPPORT_VOICE_RESULT'; support webui '$SUPPORT_WEBUI_RESULT'; repeat '$REPEAT_RESULT'; agent shell sandbox Linux '$SANDBOX_LINUX_RESULT'; macOS '$SANDBOX_MACOS_RESULT'"
           exit 1
 
   standards-check:
