@@ -15,6 +15,7 @@ from kollabor_agent.agent_types import AgentTypeStore
 from kollabor_config.file_lock import locked_file
 
 from ..folders import agents_in_folder, hub_folder
+from ..gem_appearance import _KEY as _LOOK_KEY
 from ..gem_appearance import (
     AppearanceConflict,
     AppearanceInvalid,
@@ -647,13 +648,21 @@ def _validate_mascot_reference_shape(body: Dict[str, Any], clean: Dict[str, Any]
         if not isinstance(raw_look, dict):
             continue
         avatar = raw_look.get("avatar")
-        if isinstance(avatar, dict) and avatar.get("kind") == "mascot":
+        mascot_avatar = isinstance(avatar, dict) and avatar.get("kind") == "mascot"
+        if "partsByCharacter" in raw_look and not isinstance(raw_look["partsByCharacter"], dict):
+            raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter")
+        # Normalization drops a look under an invalid key; mascot picks in it are refused instead of lost.
+        if (mascot_avatar or "partsByCharacter" in raw_look) and not (
+            isinstance(look_key, str) and _LOOK_KEY.fullmatch(look_key)
+        ):
+            raise AppearanceInvalid(f"gems.{look_key}")
+        if mascot_avatar:
             normalized = clean_gems.get(look_key, {}).get("avatar")
             if normalized is None or normalized.get("kind") != "mascot":
                 raise AppearanceInvalid(f"gems.{look_key}.avatar.id")
-        raw_parts = raw_look.get("partsByCharacter")
-        if not isinstance(raw_parts, dict):
+        if "partsByCharacter" not in raw_look:
             continue
+        raw_parts = raw_look["partsByCharacter"]
         for character_id, raw_slots in raw_parts.items():
             if not isinstance(character_id, str) or len(character_id) > 64 or not _MASCOT_ID.fullmatch(character_id):
                 raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter")
