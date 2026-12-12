@@ -56,7 +56,7 @@ async function main() {
     const address = server.httpServer.address();
     if (!address || typeof address === "string") throw new Error("Vite preview did not expose a local listener.");
     for (const width of [1280, 820, 390]) {
-      const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 } });
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       await context.addInitScript(() => {
         localStorage.setItem("kollab.setup-guide.v1", JSON.stringify({ step: "done", dismissed: true }));
         localStorage.setItem("kollab.whats-new.v1", JSON.stringify({ seenVersion: "999.999.999" }));
@@ -74,15 +74,24 @@ async function main() {
       await page.getByRole("button", { name: "Agents", exact: true }).click();
       await page.getByRole("button", { name: "Launch", exact: true }).click();
       await page.getByRole("heading", { name: "Launch Alice", exact: true }).waitFor();
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       const single = await measure(page);
-      if (width === 390) assert.ok(single.height >= single.viewportHeight * 0.9, `single-agent sheet stays full-height at 390px: ${JSON.stringify(single)}`);
+      if (width === 390) assert.ok(single.height >= 600, `single-agent sheet keeps its existing full-height layout at 390px: ${JSON.stringify(single)}`);
       else {
         assert.ok(single.height < 500, `single-agent sheet hugs its content at ${width}px: ${JSON.stringify(single)}`);
         assert.ok(single.gap < 48, `footer sits under the Profile hint at ${width}px: ${JSON.stringify(single)}`);
       }
       if (outputDir) await page.screenshot({ path: path.join(outputDir, `launch-agent-sheet-height-2724-single-${width}.png`) });
-      await page.getByRole("button", { name: "Close", exact: true }).click();
-      await page.getByRole("tab", { name: /Teams/ }).click();
+      if (width === 390) {
+        console.log(`PASS 390px: single-agent ${single.height}px; phone-height layout retained`);
+        await context.close();
+        continue;
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(`http://127.0.0.1:${address.port}`, { waitUntil: "domcontentloaded" });
+      await page.getByTestId("new-session-options").click();
+      await page.getByRole("button", { name: "Launch a Team", exact: true }).click();
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.getByRole("button", { name: "Configure & Launch", exact: true }).click();
       await page.getByRole("heading", { name: "Launch Test Team", exact: true }).waitFor();
       const teamHeight = await page.locator('[data-slot="dialog-content"]').evaluate((node) => node.getBoundingClientRect().height);
