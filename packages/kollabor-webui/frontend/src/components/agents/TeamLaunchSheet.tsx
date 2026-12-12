@@ -314,7 +314,7 @@ export function TeamLaunchSheet({
                       value={memberFolders[name] ?? folder}
                       displayValue={
                         memberFolders[name] && memberFolders[name] !== folder
-                          ? memberFolders[name].split("/").filter(Boolean).pop() || memberFolders[name]
+                          ? memberFolders[name].split(/[\\/]/).filter(Boolean).pop() || memberFolders[name]
                           : "Team Folder"
                       }
                       displayValueMono={Boolean(memberFolders[name] && memberFolders[name] !== folder)}
