@@ -466,15 +466,13 @@ PS1_PROCESSES = [
 ]
 
 
-@needs_pwsh
-def test_ps1_processes_match_on_the_program_not_a_mention(tmp_path: Path) -> None:
-    # Test-KollabProcess, lifted out of uninstall.ps1 by its AST, against Windows
-    # command lines: a python whose arguments only mention kollab is not Kollab.
+def _ps1_process_mismatches(table: list, tmp_path: Path) -> str:
+    """Test-KollabProcess, lifted out of uninstall.ps1 by its AST, run on each row."""
     rows = "\n".join(
         ",@('{}', '{}', ${})".format(
             name, line.replace("'", "''"), "true" if want else "false"
         )
-        for name, line, want in PS1_PROCESSES
+        for name, line, want in table
     )
     probe = tmp_path / "probe.ps1"
     probe.write_text(
@@ -500,9 +498,32 @@ foreach ($r in $rows) {{
         timeout=60,
         check=False,
     )
-
     assert result.returncode == 0, result.stderr
-    assert "MISMATCH" not in result.stdout, result.stdout
+    return result.stdout
+
+
+@needs_pwsh
+def test_ps1_processes_match_on_the_program_not_a_mention(tmp_path: Path) -> None:
+    # A python whose arguments only mention kollab is not Kollab.
+    out = _ps1_process_mismatches(PS1_PROCESSES, tmp_path)
+
+    assert "MISMATCH" not in out, out
+
+
+@needs_pwsh
+@pytest.mark.xfail(strict=True, reason="#2780: the name match is a prefix")
+def test_ps1_lookalike_program_names_are_not_kollab(tmp_path: Path) -> None:
+    # Review finding: '^kollab' force-stopped any program whose name starts so.
+    lookalikes = [
+        ("kollaboration.exe", r"C:\Tools\kollaboration.exe", False),
+        ("kollab-helper.exe", r"C:\Tools\kollab-helper.exe --watch", False),
+        ("kollabor.exe", r"C:\Tools\kollabor.exe", False),
+        ("KOLLAB.EXE", r"C:\Users\a\.local\bin\KOLLAB.EXE", True),
+    ]
+
+    out = _ps1_process_mismatches(lookalikes, tmp_path)
+
+    assert "MISMATCH" not in out, out
 
 
 @needs_pwsh
