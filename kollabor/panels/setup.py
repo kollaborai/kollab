@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from typing import Any, List, Optional
 from urllib.parse import urlparse
 
+from kollabor_ai.model_registry import openai_default_model
+
 from ..state.interface import ProfileActivationError
 from .base import PanelError, error_result, make_field, ok_result, unknown_action
 from .llm import short_error
@@ -60,7 +62,7 @@ PROVIDERS: List[ProviderChoice] = [
         default_base_url="https://api.openai.com/v1",
         key_hint="sk-... / sk-proj-...",
         key_url="https://platform.openai.com/api-keys",
-        default_model="gpt-5.6-luna",
+        default_model=openai_default_model(),
     ),
     ProviderChoice(
         key="openai-chatgpt",
@@ -68,7 +70,7 @@ PROVIDERS: List[ProviderChoice] = [
         provider="openai_responses",
         blurb="Use your ChatGPT subscription via OAuth — no API key needed.",
         default_base_url="https://chatgpt.com/backend-api/codex",
-        default_model="gpt-5.6-luna",
+        default_model=openai_default_model(),
         needs_key=False,
         oauth=True,
     ),
@@ -728,7 +730,7 @@ class SetupPanel:
                         "oauth_model",
                         "dropdown",
                         "Model",
-                        value=oauth_models[0] if oauth_models else "gpt-5.6-luna",
+                        value="",
                         options=oauth_models,
                     ),
                 ],
@@ -810,6 +812,14 @@ class SetupPanel:
 
             tokens = flow["tokens"]
             await OAuthTokenStorage().store_tokens("openai", tokens)
+            values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
+            if not str(values.get("oauth_model") or values.get("model") or "").strip():
+                # Nothing chosen: use the newest model this account serves, as
+                # `kollab --login openai` does, not a hardcoded slug (#2662).
+                from kollabor_ai.oauth import openai_oauth
+
+                available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
+                model = openai_oauth.pick_best_model(available, fallback=model)
             name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
             if hasattr(ctx, "set_active_profile"):
                 await ctx.set_active_profile(name, persist=True, reload_profile=True)
