@@ -9,6 +9,10 @@ ALLOWLIST = {
 }
 
 
+def test_standalone_lowercase_loadout_is_user_visible() -> None:
+    assert _is_user_visible_text("loadout")
+
+
 def _is_user_visible_text(text: str) -> bool:
     return "loadout" in text.lower() and (
         any(character.isspace() for character in text) or text in {"Loadout", "Loadouts"}
