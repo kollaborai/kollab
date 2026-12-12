@@ -43,6 +43,7 @@ WORKER_SHORTAGE_PREFIX = "WORKER_SHORTAGE"  # "WORKER_SHORTAGE <reason>": out of
 # The worker waits up to 1200 s for its models (a first-run download), then joins.
 WORKER_READY_TIMEOUT_S = 1260.0
 SERVER_READY_TIMEOUT_S = 15.0
+SERVER_START_ATTEMPTS = 5
 WORKER_TOKEN_TTL_S = 3600
 STALE_SERVICE_EXIT_S = (
     10.0  # an older Kollab's voice service gets this long after SIGTERM
@@ -55,6 +56,7 @@ _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 USER_PREFIX = (
     "user-"  # the browser's identity in a room (sign); the worker's is "worker-"
 )
+PHONE_PREFIX = "phone-"
 LIVEKIT_MISSING = (
     "Voice is unavailable because this engine is missing its voice server. "
     "The page cannot start a voice room."
@@ -313,12 +315,9 @@ class LiveKitRuntime:
         self._server_binary = server_binary
         self._worker_argv = list(worker_argv) if worker_argv else None
         self._worker_env = worker_env or {}
-        self.port = _free_port()
-        # LiveKit's TCP mux ignores --bind and listens on every interface. All
-        # media clients here run on this host, including the PhoneLink bridge.
-        # A filtered UDP mux keeps the actual media socket on loopback as well.
-        self.rtc_udp_port = _free_port(socket.SOCK_DGRAM)
-        self.livekit_url = f"ws://127.0.0.1:{self.port}"
+        self.port = 0
+        self.rtc_udp_port = 0
+        self.livekit_url = "ws://127.0.0.1:0"
         self._api_key = "kv" + secrets.token_hex(8)
         self._api_secret = secrets.token_urlsafe(32)
         self._server: asyncio.subprocess.Process | None = None
@@ -367,61 +366,97 @@ class LiveKitRuntime:
             binary = self._binary()
             if binary is None:
                 raise RuntimeHostError("runtime_unavailable", 503, LIVEKIT_MISSING)
-            env = dict(os.environ)
-            env["LIVEKIT_KEYS"] = f"{self._api_key}: {self._api_secret}"
-            rtc_config = json.dumps(
-                {
-                    "rtc": {
-                        "tcp_port": 0,
-                        "allow_tcp_fallback": False,
-                        "udp_port": str(self.rtc_udp_port),
-                        "node_ip": "127.0.0.1",
-                        "use_external_ip": False,
-                        "enable_loopback_candidate": True,
-                        "ips": {"includes": ["127.0.0.1/32"]},
+            last_error = "livekit-server did not become ready."
+            for _attempt in range(SERVER_START_ATTEMPTS):
+                # Choose ports at startup and refresh both on a failed bind. The
+                # TCP port can be taken after _free_port releases its probe socket.
+                self.port = _free_port()
+                self.rtc_udp_port = _free_port(socket.SOCK_DGRAM)
+                self.livekit_url = f"ws://127.0.0.1:{self.port}"
+                env = dict(os.environ)
+                env["LIVEKIT_KEYS"] = f"{self._api_key}: {self._api_secret}"
+                rtc_config = json.dumps(
+                    {
+                        "rtc": {
+                            "tcp_port": 0,
+                            "allow_tcp_fallback": False,
+                            "udp_port": str(self.rtc_udp_port),
+                            "node_ip": "127.0.0.1",
+                            "use_external_ip": False,
+                            "enable_loopback_candidate": True,
+                            "ips": {"includes": ["127.0.0.1/32"]},
+                        }
                     }
-                }
-            )
-            with self._log("livekit-server.log") as log:
-                self._server = await asyncio.create_subprocess_exec(
-                    "/bin/sh",
-                    "-c",
-                    _SUPERVISE,
-                    "sh",
-                    str(os.getpid()),
-                    binary,
-                    "--bind",
-                    "127.0.0.1",
-                    "--port",
-                    str(self.port),
-                    "--config-body",
-                    rtc_config,
-                    env=env,
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=asyncio.subprocess.STDOUT,
-                    start_new_session=True,
                 )
-            deadline = time.monotonic() + SERVER_READY_TIMEOUT_S
-            while time.monotonic() < deadline:
-                if self._server.returncode is not None:
-                    raise RuntimeHostError(
-                        "runtime_unavailable", 503, "livekit-server exited at startup."
+                with self._log("livekit-server.log") as log:
+                    self._server = await asyncio.create_subprocess_exec(
+                        "/bin/sh",
+                        "-c",
+                        _SUPERVISE,
+                        "sh",
+                        str(os.getpid()),
+                        binary,
+                        "--bind",
+                        "127.0.0.1",
+                        "--port",
+                        str(self.port),
+                        "--config-body",
+                        rtc_config,
+                        env=env,
+                        stdin=asyncio.subprocess.DEVNULL,
+                        stdout=log,
+                        stderr=asyncio.subprocess.STDOUT,
+                        start_new_session=True,
                     )
-                try:
-                    _, writer = await asyncio.open_connection("127.0.0.1", self.port)
-                    writer.close()
-                    return
-                except OSError:
+                deadline = time.monotonic() + SERVER_READY_TIMEOUT_S
+                while time.monotonic() < deadline:
+                    if self._server.returncode is not None:
+                        last_error = "livekit-server exited at startup."
+                        break
+                    if await self._server_healthy():
+                        return
                     await asyncio.sleep(0.1)
-            await self._kill_group(self._server)
-            self._server = None
+                await self._kill_group(self._server)
+                self._server = None
             raise RuntimeHostError(
                 "runtime_unavailable",
                 503,
-                "livekit-server did not become ready.",
+                last_error,
                 retryable=True,
             )
+
+    async def _server_healthy(self) -> bool:
+        """Require the owned process and LiveKit's Twirp API to answer."""
+        process = self._server
+        if process is None or process.returncode is not None:
+            return False
+        token = mint_livekit_jwt(
+            self._api_key,
+            self._api_secret,
+            identity="engine-health",
+            video={"roomList": True},
+            expires_at_s=int(time.time()) + 60,
+        )
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/twirp/livekit.RoomService/ListRooms",
+            b'{"limit":1}',
+            {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+
+        def ask() -> bool:
+            try:
+                with _NO_PROXY.open(request, timeout=1) as response:
+                    payload = json.loads(response.read())
+                    return response.status == 200 and isinstance(
+                        payload, dict
+                    ) and isinstance(
+                        payload.get("rooms"), list
+                    )
+            except (OSError, ValueError, urllib.error.URLError):
+                return False
+
+        return await asyncio.to_thread(ask)
 
     async def ensure_runtime(self, progress: Callable[[str], None]) -> None:
         """Start the shared voice service the worker speaks through.
@@ -574,17 +609,22 @@ class LiveKitRuntime:
             "engine_token": self._engine_token(),
         }
         env = self._child_env(cmd_env)
-        env["KOLLAB_VOICE_WORKER_CONFIG"] = json.dumps(config)
+        env.pop("KOLLAB_VOICE_WORKER_CONFIG", None)
         with self._log("livekit-worker.log") as log:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
                 env=env,
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=log,
                 start_new_session=True,
             )
         try:
+            assert process.stdin is not None
+            process.stdin.write(json.dumps(config).encode())
+            await process.stdin.drain()
+            process.stdin.close()
+            await process.stdin.wait_closed()
             await asyncio.wait_for(self._read_ready(process), WORKER_READY_TIMEOUT_S)
         except BaseException:
             await self._kill_group(process)
@@ -743,7 +783,8 @@ class LiveKitRuntime:
             except OSError, ValueError:
                 return None
             return any(
-                str(p.get("identity", "")).startswith(USER_PREFIX) for p in participants
+                str(p.get("identity", "")).startswith((USER_PREFIX, PHONE_PREFIX))
+                for p in participants
             )
 
         return await asyncio.to_thread(ask)

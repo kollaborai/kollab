@@ -215,6 +215,7 @@ export class VoiceRoomController {
             abort.signal,
             (e) => {
               if (epoch !== this.epoch) return;
+              attempt = 0;
               this.set(reduceVoiceEvent(this.state, e));
               // The engine ended the session (its worker stopped): leave the room and free the mic.
               const ended = ["error", "resource_shortage", "stopped"].includes(this.state.state);
