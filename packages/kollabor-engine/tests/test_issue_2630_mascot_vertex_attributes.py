@@ -365,15 +365,24 @@ def test_a_skin_may_carry_more_inverse_bind_matrices_than_joints():
     mascot_catalog.validate_glb(_edited(extra_matrix))
 
 
-def test_color_and_texture_coordinate_morph_targets_are_accepted():
-    # glTF 2.0 morph targets may move COLOR_n and TEXCOORD_n as well; three.js loads COLOR_0 morphs.
+def test_color_morph_targets_are_accepted():
+    # three.js loads POSITION, NORMAL and COLOR_0 morph targets.
     def colored_targets(document):
-        _mesh, primitive = _morphed(document)
-        for target in primitive["targets"]:
+        for target in _morphed(document)[1]["targets"]:
             target["COLOR_0"] = target["POSITION"]
-            target["TEXCOORD_0"] = primitive["attributes"]["TEXCOORD_0"]
 
     mascot_catalog.validate_glb(_edited(colored_targets))
+
+
+@pytest.mark.parametrize("name", ["TEXCOORD_0", "TANGENT", "COLOR_1"])
+def test_morph_targets_the_web_host_ignores_are_refused(name):
+    # glTF allows these, but three.js leaves them out, so the mascot would not move as its author made it.
+    def ignored_target(document):
+        _mesh, primitive = _morphed(document)
+        for target in primitive["targets"]:
+            target[name] = primitive["attributes"]["TEXCOORD_0"] if name == "TEXCOORD_0" else target["POSITION"]
+
+    _refused(ignored_target)
 
 
 def test_sparse_triangle_indices_are_read_with_their_overrides():
@@ -419,3 +428,14 @@ def test_sparse_joint_indices_are_read_with_their_overrides():
         _override_first_index(document, accessor, joints, length=size)
 
     mascot_catalog.validate_glb(_edited(same_joints))
+
+
+def test_an_accessor_without_a_buffer_view_loads_as_zeros():
+    # glTF: an accessor with neither bufferView nor sparse holds zeros, as three.js loads it.
+    def zero_target(document):
+        target = document["accessors"][_morphed(document)[1]["targets"][0]["POSITION"]]
+        del target["bufferView"]
+        target.pop("byteOffset", None)
+        target["min"], target["max"] = [0, 0, 0], [0, 0, 0]
+
+    mascot_catalog.validate_glb(_edited(zero_target))
