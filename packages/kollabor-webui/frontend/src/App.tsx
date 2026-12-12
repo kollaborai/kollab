@@ -663,6 +663,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     action: PanelIntent;
     nonce: number;
   } | null>(null);
+  const [settingsJump, setSettingsJump] = useState(0);
   const intentNonceRef = useRef(0);
   // The Type a new session runs, shown in New Session. Until the user picks
   // one it is the agent's own bundle: the hub moves an unpinned gem onto it
@@ -1500,6 +1501,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const openSettings = useCallback((request?: PanelOpenRequest) => {
+    if (request && "screen" in request) {
+      // A slash command whose screen is not a Settings tab (#2671).
+      if (request.screen === "agents") {
+        setAgentLibraryInitialTab("rosters");
+        setAgentsOpen(true);
+      } else if (request.screen === "apps") {
+        setAppsOpen(true);
+      } else {
+        navigateToWhatsNew();
+      }
+      return;
+    }
     if (request?.tab === "session") {
       setAgentSettingsFor(activeId || null);
       setAgentSettingsTarget(activeSession ?? null);
@@ -1516,6 +1529,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         ? { action: request.intent, nonce: ++intentNonceRef.current }
         : null,
     );
+    setSettingsJump(request?.tab ? ++intentNonceRef.current : 0);
     setSettingsOpen(true);
   }, [activeId, activeSession]);
 
@@ -1764,6 +1778,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             tab={settingsTab}
             onTabChange={setSettingsTab}
             intent={settingsIntent}
+            settingsJump={settingsJump}
             onChanged={() => {
               void loadSessions();
               void loadProfiles();
