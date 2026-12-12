@@ -20,8 +20,10 @@ def test_current_project_root_runs_git_once_per_context(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", resolve)
     try:
-        assert hub_bridge._current_project_root() == Path("/tmp/project")
-        assert hub_bridge._current_project_root() == Path("/tmp/project")
+        # The resolver resolves links, and macOS links /tmp to /private/tmp.
+        expected = Path("/tmp/project").resolve()
+        assert hub_bridge._current_project_root() == expected
+        assert hub_bridge._current_project_root() == expected
     finally:
         if resolver is not None:
             resolver.cache_clear()

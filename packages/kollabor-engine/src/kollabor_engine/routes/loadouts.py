@@ -165,11 +165,12 @@ async def update_loadout(name: str, body: Any = Body(...)) -> dict[str, Any]:
     _config, profile_manager, manager = _services()
     if name not in manager._explicit_loadouts():
         raise HTTPException(status_code=404, detail=f"Profile {name!r} not found")
-    unknown = set(data) - set(_LOADOUT_FIELDS)
+    unknown = set(data) - set(_LOADOUT_FIELDS) - {"new_name"}
     if unknown:
         field = sorted(unknown)[0]
         raise _field_error(field, "Unknown field")
     fields = dict(data)
+    new_name = fields.pop("new_name", None)
     if "provider_profile" in fields:
         fields["provider_profile"] = _validate_provider_profile(
             profile_manager, "provider_profile", fields["provider_profile"]
@@ -182,6 +183,17 @@ async def update_loadout(name: str, body: Any = Body(...)) -> dict[str, Any]:
         if field in fields and fields[field] is not None and not isinstance(fields[field], str):
             raise _field_error(field, "Must be text")
     _validate_numbers(fields)
+    target = name
+    if new_name is not None:
+        if not isinstance(new_name, str) or not new_name.strip():
+            raise _field_error("new_name", "Name cannot be empty")
+        target = new_name.strip()
+    if target != name:
+        if target in manager._raw_explicit_dict():
+            raise HTTPException(status_code=409, detail={"new_name": f"Profile {target!r} already exists"})
+        if not manager.rename(name, target):
+            raise HTTPException(status_code=500, detail="Could not rename Profile")
+        name = target
     if not manager.update(name, **fields):
         raise HTTPException(status_code=500, detail="Could not save Profile")
     updated = manager.get(name)

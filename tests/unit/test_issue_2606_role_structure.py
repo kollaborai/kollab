@@ -75,11 +75,12 @@ def check_roles(agents: Path, skills: Path, legacy: set[str]) -> list[str]:
     for role in sorted(agents.iterdir()):
         if not role.is_dir() or role.name.startswith("_") or role.name == "system":
             continue
-        if role.name in legacy:
-            continue
 
+        role_problems = []
         def problem(message):
-            problems.append(f"{role.name}: {message}")
+            role_problems.append(message)
+            if role.name not in legacy:
+                problems.append(f"{role.name}: {message}")
 
         if not (role / "system_prompt.md").is_file():
             problem("system_prompt.md is missing")
@@ -140,9 +141,27 @@ def check_roles(agents: Path, skills: Path, legacy: set[str]) -> list[str]:
         ):
             problem("skills must be a list of skill names")
         else:
-            for name in names:
+            if names != ["*"]:
+                for name in names:
+                    if not (skills / name / "SKILL.md").is_file():
+                        problem(f"skill does not exist: {name}")
+        default_names = data.get("default_skills", [])
+        if not isinstance(default_names, list) or not all(
+            isinstance(name, str)
+            and name not in ("", ".", "..", "*")
+            and "/" not in name
+            and "\\" not in name
+            and "\0" not in name
+            for name in default_names
+        ):
+            problem("default_skills must be a list of skill names")
+        else:
+            for name in default_names:
                 if not (skills / name / "SKILL.md").is_file():
-                    problem(f"skill does not exist: {name}")
+                    problem(f"default skill does not exist: {name}")
+        if role.name in legacy:
+            if not role_problems:
+                problems.append(f"stale legacy role: {role.name}")
     return problems
 
 
@@ -257,7 +276,34 @@ def test_legacy_entry_must_still_be_a_role(role_tree):
     assert any("stale legacy role: example" in p for p in check_roles(agents, skills, {"example"}))
 
 
+def test_legacy_entry_must_not_be_compliant(role_tree):
+    agents, skills, _ = role_tree
+    assert any("stale legacy role: example" in p for p in check_roles(agents, skills, {"example"}))
+
+
 def test_header_token_measurement_uses_the_project_counter(role_tree):
     _, _, role = role_tree
     text = (role / "sections" / "00-header.md").read_text(encoding="utf-8")
     assert 1000 <= count_tokens(text) <= 3000
+
+
+def test_default_skills_must_exist_in_the_skill_library(role_tree):
+    agents, skills, role = role_tree
+    metadata = role / "agent.json"
+    data = json.loads(metadata.read_text(encoding="utf-8"))
+    data["default_skills"] = ["missing-skill"]
+    metadata.write_text(json.dumps(data), encoding="utf-8")
+
+    problems = check_roles(agents, skills, set())
+
+    assert "example: default skill does not exist: missing-skill" in problems
+
+
+def test_all_skills_selector_is_valid(role_tree):
+    agents, skills, role = role_tree
+    metadata = role / "agent.json"
+    data = json.loads(metadata.read_text(encoding="utf-8"))
+    data["skills"] = ["*"]
+    metadata.write_text(json.dumps(data), encoding="utf-8")
+
+    assert check_roles(agents, skills, set()) == []
