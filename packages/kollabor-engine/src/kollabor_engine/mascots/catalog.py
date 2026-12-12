@@ -1117,10 +1117,27 @@ def validate_poster(
         # it (GLB buffer views may pad with zeros after it).
         scan_header = int.from_bytes(data[scan + 2 : scan + 4], "big") if scan else 0
         coded = scan + 2 + scan_header
-        # Coded data stuffs every 0xFF it holds, so the first end marker after the scan header is the real one.
-        end = data.find(b"\xff\xd9", coded) if scan_header >= 8 else -1  # 8: length, count and one selector
         # A scan opens with coded data, never a marker (restart markers come only after coded blocks).
         opens_coded = coded < len(data) and (data[coded] != 0xFF or data[coded + 1 : coded + 2] == b"\x00")
+        # Coded data stuffs every 0xFF it holds, so the next marker after it is real; segments after a scan (more
+        # scans, tables, metadata) are skipped by length, so an end marker's bytes inside them are never the end.
+        end = -1
+        cursor = coded
+        while scan_header >= 8 and opens_coded:  # 8: length, count and one selector
+            cursor = data.find(b"\xff", cursor)
+            if cursor < 0 or cursor + 1 >= len(data):
+                break
+            marker = data[cursor + 1]
+            if marker in {0x00, 0xFF} or 0xD0 <= marker <= 0xD7:  # stuffed byte, fill byte, restart marker
+                cursor += 1
+                continue
+            if marker == 0xD9:
+                end = cursor
+                break
+            length = int.from_bytes(data[cursor + 2 : cursor + 4], "big")
+            if length < 2 or cursor + 2 + length > len(data):
+                break
+            cursor += 2 + length
         if not width or not height or end <= coded or not opens_coded or data[end + 2 :].strip(b"\x00"):
             _fail("invalid_poster", "poster")
         mime = "image/jpeg"
@@ -1449,6 +1466,7 @@ def read_asset(item_id: str, revision: str, role: str) -> tuple[bytes, str]:
     with _CATALOG_LOCK:
         catalog = _CATALOGS.get(_cache_key(_root()))
         if catalog is None:
+            _CATALOGS.clear()  # the root changed: a return to the old one must rebuild, never serve its old snapshot
             raise KeyError((item_id, revision, role))
         try:
             return catalog.assets[(item_id, revision, role)]
