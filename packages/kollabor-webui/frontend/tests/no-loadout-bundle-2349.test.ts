@@ -29,3 +29,11 @@ it("allows internal names in built JavaScript", () => {
   writeFileSync(path.join(directory, "app.js"), 'const path="/loadouts"; const type="LoadoutManager";');
   expect(() => checkBundle(directory)).not.toThrow();
 });
+
+it("allows a lowercase API value but rejects a bare Loadout label", () => {
+  const directory = bundleDirectory();
+  writeFileSync(path.join(directory, "app.js"), "const shared=scope===\"loadout\";const s=source===\"loadouts\";");
+  expect(() => checkBundle(directory)).not.toThrow();
+  writeFileSync(path.join(directory, "label.js"), "const title=\"Loadout\";");
+  expect(() => checkBundle(directory)).toThrow(/label\.js: Loadout/);
+});
