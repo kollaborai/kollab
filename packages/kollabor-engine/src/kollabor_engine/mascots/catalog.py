@@ -15,6 +15,7 @@ import re
 import stat
 import struct
 import threading
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,8 @@ MAX_ENTRIES = 256
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_GLB_BYTES = 8 * 1024 * 1024
 MAX_POSTER_BYTES = 512 * 1024
+# Up to four live characters with four textures each stay near 64 MiB of decoded texture memory.
+MAX_TEXTURE_SIDE = 1024
 MAX_CATALOG_ASSET_BYTES = 64 * 1024 * 1024
 MAX_JSON_DEPTH = 48
 _ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
@@ -50,7 +53,7 @@ _SLOTS = {"face", "eyes", "hair", "fur", "headwear", "eyewear", "clothing", "han
 _FORMATS = {"overlay2d", "coat", "mesh3d", "skinnedMesh3d", "gltf", "frames2d"}
 _PROFILES = {"gem.crown.v1", "gem.face.v1", "gem.coat.v1"}
 _SAFE_ASSET = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
-_MAX_CACHED_ROOTS = 2
+_MAX_CACHED_ROOTS = 1  # a different root (another HOME or channel) always rebuilds
 _CATALOGS: OrderedDict[str, MascotCatalog] = OrderedDict()
 _CATALOG_LOCK = threading.RLock()
 
@@ -90,10 +93,16 @@ def _parse_json(data: bytes, field: str) -> Any:
         value = json.loads(text, object_pairs_hook=_object, parse_constant=lambda _: _fail("invalid_number", field))
     except MascotValidationError:
         raise
-    except UnicodeDecodeError, json.JSONDecodeError:
+    except UnicodeDecodeError, ValueError:
+        # ValueError covers JSONDecodeError and the integer digit limit (a 5,000-digit number).
         _fail("invalid_json", field)
     if _depth(value) > MAX_JSON_DEPTH:
         _fail("too_deep", field)
+    try:
+        # A lone surrogate ("\\ud800") parses, but no UTF-8 response can carry it.
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        _fail("invalid_json", field)
     return value
 
 
@@ -200,13 +209,11 @@ def _validate_activity_map(value: Any, field: str) -> dict[str, Any]:
             _fail("invalid_activity", f"{field}.{activity}")
         if not isinstance(row, dict):
             _fail("invalid_activity", f"{field}.{activity}")
-        _keys(row, {"clip", "loop", "frames"}, f"{field}.{activity}", {"loop"})
+        _keys(row, {"clip", "loop"}, f"{field}.{activity}", {"loop"})
         if not isinstance(row["loop"], bool):
             _fail("invalid_activity", f"{field}.{activity}.loop")
         if "clip" in row and (not isinstance(row["clip"], str) or not row["clip"] or len(row["clip"]) > 128):
             _fail("invalid_activity", f"{field}.{activity}.clip")
-        if "frames" in row and (type(row["frames"]) is not int or not 1 <= row["frames"] <= 60):
-            _fail("invalid_activity", f"{field}.{activity}.frames")
         out[activity] = row
     return out
 
@@ -410,7 +417,9 @@ def _validate_manifest(
             _keys(spec, {"profile", "format", "anchor", "layer", "skin"}, f"slots.{slot}", {"profile", "format"})
             if not isinstance(spec["profile"], str) or not re.fullmatch(r"[a-z][a-z0-9.-]{1,63}", spec["profile"]):
                 _fail("invalid_profile", f"slots.{slot}.profile")
-            if spec["format"] not in {"overlay2d", "mesh3d", "skinnedMesh3d"}:
+            # A glTF character draws only 3D parts and a frames2d character only flat ones.
+            drawn = {"gltf": {"mesh3d", "skinnedMesh3d"}, "frames2d": {"overlay2d"}}.get(raw["visual"]["format"], set())
+            if spec["format"] not in drawn:
                 _fail("invalid_slot_format", f"slots.{slot}.format")
             if spec["format"] == "overlay2d":
                 anchor = spec.get("anchor")
@@ -440,7 +449,7 @@ def _validate_manifest(
         if visual["format"] == "gltf":
             for activity, row in visual["activities"].items():
                 clip = row.get("clip")
-                if activity == "idle" and not clip:
+                if not clip:
                     _fail("missing_clip", f"visual.activities.{activity}.clip")
                 if clip and clip not in model_info["clips"]:
                     _fail("missing_clip", f"visual.activities.{activity}.clip")
@@ -448,9 +457,6 @@ def _validate_manifest(
             if spec["format"] == "mesh3d":
                 if not isinstance(spec.get("anchor"), str) or spec["anchor"] not in model_info["nodes"]:
                     _fail("invalid_anchor", f"slots.{slot}.anchor")
-            elif spec["format"] == "overlay2d" and visual["format"] == "gltf" \
-                and spec["anchor"] not in model_info["nodes"]:
-                _fail("invalid_anchor", f"slots.{slot}.anchor")
             if spec["format"] == "skinnedMesh3d" and spec["skin"] not in model_info["usedSkins"]:
                 _fail("invalid_skin", f"slots.{slot}.skin")
     return raw, file_assets, model_info
@@ -565,7 +571,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     component_bytes = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
     type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
     total_accessor_values = 0
-    for accessor in accessors:
+    scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
+    for accessor_index, accessor in enumerate(accessors):
         if not isinstance(accessor, dict) or set(accessor) - {
             "bufferView",
             "byteOffset",
@@ -619,14 +626,32 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 or not 1 <= sparse["count"] <= count
             ):
                 _fail("invalid_accessor", "visual.model")
+            index_bytes = {5121: 1, 5123: 2, 5125: 4}
+            sizes = {
+                "indices": index_bytes.get(sparse["indices"].get("componentType"), 0)
+                if isinstance(sparse["indices"], dict)
+                else 0,
+                "values": component_bytes[component_type] * type_width[data_type],
+            }
             for key in ("indices", "values"):
                 ref = sparse[key]
+                offset = ref.get("byteOffset", 0) if isinstance(ref, dict) else -1
                 if (
                     not isinstance(ref, dict)
                     or type(ref.get("bufferView")) is not int
                     or not 0 <= ref["bufferView"] < len(views)
+                    or not sizes[key]
+                    or type(offset) is not int
+                    or offset < 0
+                    or offset + sparse["count"] * sizes[key] > views[ref["bufferView"]]["byteLength"]
                 ):
                     _fail("invalid_accessor", "visual.model")
+            indices = sparse["indices"]
+            start = views[indices["bufferView"]].get("byteOffset", 0) + indices.get("byteOffset", 0)
+            fmt = "<" + {1: "B", 2: "H", 4: "I"}[sizes["indices"]] * sparse["count"]
+            positions = struct.unpack_from(fmt, bin_chunk, start)
+            if any(b <= a for a, b in zip(positions, positions[1:])) or positions[-1] >= count:
+                _fail("invalid_accessor", "visual.model")  # strictly increasing, inside the accessor
         if "min" in accessor or "max" in accessor:
             for bound in (accessor.get("min", []), accessor.get("max", [])):
                 if not isinstance(bound, list) or len(bound) != type_width[data_type]:
@@ -637,11 +662,15 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             view = views[accessor["bufferView"]]
             stride = view.get("byteStride", 4 * type_width[data_type])
             start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+            low, high = math.inf, -math.inf
             for sample in range(count):
                 for component in range(type_width[data_type]):
                     value = struct.unpack_from("<f", bin_chunk, start + sample * stride + component * 4)[0]
                     if not math.isfinite(value):
                         _fail("invalid_binary_number", "visual.model")
+                    low, high = min(low, value), max(high, value)
+            if data_type == "SCALAR" and "sparse" not in accessor:
+                scalar_ranges[accessor_index] = (low, high)
     for image in gltf.get("images", []):
         if (
             "uri" in image
@@ -656,7 +685,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         start = image_view.get("byteOffset", 0)
         image_bytes = bin_chunk[start : start + image_view["byteLength"]]
         image_name = "embedded.png" if image["mimeType"] == "image/png" else "embedded.jpg"
-        validate_poster(image_bytes, image_name)
+        try:  # the poster checks, with a texture's own size cap and names
+            validate_poster(image_bytes, image_name, max_side=MAX_TEXTURE_SIDE, max_bytes=None)  # GLB cap applies
+        except MascotValidationError as exc:
+            _fail("texture_dimensions" if exc.code == "poster_dimensions" else "invalid_texture", "visual.model")
     if len(gltf.get("textures", [])) > 4 or len(gltf.get("images", [])) > 4:
         _fail("too_many_textures", "visual.model")
     images, samplers = gltf.get("images", []), gltf.get("samplers", [])
@@ -671,13 +703,24 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             type(texture["sampler"]) is not int or not 0 <= texture["sampler"] < len(samplers)
         ):
             _fail("invalid_texture", "visual.model")
+    materials = gltf.get("materials", [])
+    if not isinstance(materials, list) or len(materials) > 64 or not all(isinstance(m, dict) for m in materials):
+        _fail("invalid_material", "visual.model")
+    for reference in _texture_references(materials):
+        if (
+            not isinstance(reference, dict)
+            or type(reference.get("index")) is not int
+            or not 0 <= reference["index"] < len(gltf.get("textures", []))
+        ):
+            _fail("invalid_material", "visual.model")
     meshes = gltf.get("meshes", [])
     if not isinstance(meshes, list) or len(meshes) > 128:
         _fail("invalid_mesh", "visual.model")
-    triangle_count = 0
+    mesh_triangles: list[int] = []
     for mesh in meshes:
         if not isinstance(mesh, dict) or not isinstance(mesh.get("primitives"), list):
             _fail("invalid_mesh", "visual.model")
+        mesh_triangles.append(0)
         for primitive in mesh["primitives"]:
             if not isinstance(primitive, dict) or set(primitive) - {
                 "attributes", "indices", "material", "mode", "targets", "extensions", "extras"
@@ -686,6 +729,16 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             attributes = primitive.get("attributes")
             if not isinstance(attributes, dict) or "POSITION" not in attributes:
                 _fail("invalid_mesh", "visual.model")
+            if "material" in primitive and (
+                type(primitive["material"]) is not int or not 0 <= primitive["material"] < len(materials)
+            ):
+                _fail("invalid_mesh", "visual.model")
+            targets = primitive.get("targets", [])
+            if not isinstance(targets, list) or not all(isinstance(target, dict) for target in targets):
+                _fail("invalid_mesh", "visual.model")
+            for reference in [*attributes.values(), *(value for target in targets for value in target.values())]:
+                if type(reference) is not int or not 0 <= reference < len(accessors):
+                    _fail("invalid_mesh", "visual.model")
             position = attributes["POSITION"]
             if type(position) is not int or not 0 <= position < len(accessors):
                 _fail("invalid_mesh", "visual.model")
@@ -700,9 +753,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             if mode not in {4, 5, 6}:
                 _fail("invalid_primitive_mode", "visual.model")
             triangles = max(0, element_count - (2 if mode in {5, 6} else 0))
-            triangle_count += triangles // (1 if mode in {5, 6} else 3)
-    if triangle_count > 50_000:
-        _fail("too_many_triangles", "visual.model")
+            mesh_triangles[-1] += triangles // (1 if mode in {5, 6} else 3)
     skins = gltf.get("skins", [])
     if not isinstance(skins, list) or len(skins) > 16:
         _fail("invalid_skin", "visual.model")
@@ -716,6 +767,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         if not isinstance(joints, list) or not 1 <= len(joints) <= 64 or len(set(joints)) != len(joints):
             _fail("invalid_skin", "visual.model")
         if any(type(joint) is not int or not 0 <= joint < len(nodes) for joint in joints):
+            _fail("invalid_skin", "visual.model")
+        if "skeleton" in skin and (type(skin["skeleton"]) is not int or not 0 <= skin["skeleton"] < len(nodes)):
             _fail("invalid_skin", "visual.model")
         skin_name = skin.get("name")
         if not isinstance(skin_name, str) or not skin_name or skin_name in skin_names:
@@ -749,6 +802,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         bind_matrices: dict[str, tuple[float, ...]] = {}
         if "inverseBindMatrices" in skin:
             accessor = accessors[skin["inverseBindMatrices"]]
+            if "sparse" in accessor or "bufferView" not in accessor:  # bind poses are compared from dense data
+                _fail("invalid_skin", "visual.model")
             view = views[accessor["bufferView"]]
             byte_start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
             stride = view.get("byteStride", 64)
@@ -813,13 +868,18 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             time_accessor = accessors[input_index]
             if not isinstance(time_accessor.get("min"), list) or not isinstance(time_accessor.get("max"), list):
                 _fail("invalid_animation", "visual.model")
-            if time_accessor["min"][0] < 0 or time_accessor["max"][0] > 20:
+            if input_index not in scalar_ranges:  # keyframe times live in the binary chunk, not sparse
+                _fail("invalid_animation", "visual.model")
+            first, last = scalar_ranges[input_index]
+            if min(first, time_accessor["min"][0]) < 0 or max(last, time_accessor["max"][0]) > 20:
                 _fail("animation_too_long", "visual.model")
-            animation_samples += accessors[output_index]["count"]
+            # Times and values both cost: a sampler with many times and one value still counts every time.
+            animation_samples += max(accessors[input_index]["count"], accessors[output_index]["count"])
     if animation_samples > 20_000:
         _fail("too_many_animation_samples", "visual.model")
     names: set[str] = set()
     skinned_nodes = 0
+    parented: set[int] = set()
     for node in nodes:
         if not isinstance(node, dict) or set(node) - {
             "name",
@@ -868,9 +928,16 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             if not isinstance(name, str) or name in names:
                 _fail("duplicate_node_name", "visual.model")
             names.add(name)
-        for child in node.get("children", []):
-            if type(child) is not int or child < 0 or child >= len(nodes):
+        children = node.get("children", [])
+        if not isinstance(children, list):
+            _fail("invalid_node", "visual.model")
+        for child in children:  # nodes form trees: one parent each
+            if type(child) is not int or child < 0 or child >= len(nodes) or child in parented:
                 _fail("invalid_node", "visual.model")
+            parented.add(child)
+    # Every node that names a mesh draws it again, so the budget counts drawn copies.
+    if sum(mesh_triangles[node["mesh"]] for node in nodes if "mesh" in node) > 50_000:
+        _fail("too_many_triangles", "visual.model")
     edges = [node.get("children", []) for node in nodes]
     visiting: set[int] = set()
     visited: set[int] = set()
@@ -889,8 +956,12 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     for index in range(len(nodes)):
         visit(index)
     root_nodes = scenes[0].get("nodes", [])
-    if not isinstance(root_nodes, list) or any(type(n) is not int or not 0 <= n < len(nodes) for n in root_nodes):
-        _fail("invalid_scene", "visual.model")
+    if (
+        not isinstance(root_nodes, list)
+        or any(type(n) is not int or not 0 <= n < len(nodes) or n in parented for n in root_nodes)
+        or len(set(root_nodes)) != len(root_nodes)
+    ):
+        _fail("invalid_scene", "visual.model")  # scene roots are listed once and have no parent
     reachable: set[int] = set()
 
     def mark(index: int) -> None:
@@ -929,29 +1000,109 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     }
 
 
-def validate_poster(data: bytes, filename: str) -> str:
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+_ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+
+
+def _texture_references(value: Any) -> Any:
+    """Every texture reference in materials, extensions included: glTF names them *Texture."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str) and key.endswith("Texture"):
+                yield item
+            yield from _texture_references(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texture_references(item)
+
+
+def _png_raw_size(width: int, height: int, depth: int, color: int, interlace: int) -> int:
+    """Bytes of filtered scanlines the header promises; 0 for a header no decoder accepts."""
+    if color not in _PNG_CHANNELS or depth not in (1, 2, 4, 8, 16) or interlace not in (0, 1):
+        return 0
+    bits = depth * _PNG_CHANNELS[color]
+
+    def rows(w: int, h: int) -> int:
+        return h * (1 + (w * bits + 7) // 8) if w and h else 0
+
+    if not interlace:
+        return rows(width, height)
+    return sum(rows((width - x + dx - 1) // dx, (height - y + dy - 1) // dy) for x, y, dx, dy in _ADAM7)
+
+
+def _png_data_inflates(stream: bytes, expected: int) -> bool:
+    """The image data is one whole zlib stream holding exactly the scanlines the header promises."""
+    inflater = zlib.decompressobj()
+    total = 0
+    try:
+        piece = inflater.decompress(stream, 65536)
+        while piece:
+            total += len(piece)
+            if total > expected:  # also the decompression bomb guard
+                return False
+            piece = inflater.decompress(inflater.unconsumed_tail, 65536)
+    except zlib.error:
+        return False
+    return expected > 0 and total == expected and inflater.eof
+
+
+def _check_png_chunks(data: bytes) -> None:
+    """Every chunk is whole with a matching CRC, image data is present, and IEND is reached.
+
+    Bytes after IEND are allowed: GLB buffer views pad embedded textures to four bytes.
+    """
+    cursor = 8
+    image_data = bytearray()
+    while cursor + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, cursor)
+        end = cursor + 12 + length
+        if end > len(data):
+            _fail("invalid_poster", "poster")
+        if zlib.crc32(data[cursor + 4 : end - 4]) != struct.unpack_from(">I", data, end - 4)[0]:
+            _fail("invalid_poster", "poster")
+        if kind == b"IDAT":
+            image_data += data[cursor + 8 : end - 4]
+        if kind == b"IEND":
+            width, height, depth, color, _, _, interlace = struct.unpack_from(">IIBBBBB", data, 16)
+            if not _png_data_inflates(bytes(image_data), _png_raw_size(width, height, depth, color, interlace)):
+                _fail("invalid_poster", "poster")
+            return
+        cursor = end
+    _fail("invalid_poster", "poster")
+
+
+def validate_poster(
+    data: bytes, filename: str, max_side: int = 512, max_bytes: int | None = MAX_POSTER_BYTES
+) -> str:
     """Check poster signature and dimensions before a client allocates a bitmap."""
-    if len(data) > MAX_POSTER_BYTES:
+    if max_bytes is not None and len(data) > max_bytes:
         _fail("file_too_large", "poster")
     if filename.lower().endswith(".png"):
         if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
             _fail("invalid_poster", "poster")
         width, height = struct.unpack_from(">II", data, 16)
+        if not (1 <= width <= max_side and 1 <= height <= max_side):
+            _fail("poster_dimensions", "poster")
+        _check_png_chunks(data)
         mime = "image/png"
     else:
         if len(data) < 4 or data[:2] != b"\xff\xd8":
             _fail("invalid_poster", "poster")
-        width = height = 0
+        width = height = scan = 0
         cursor = 2
-        while cursor + 4 <= len(data):
-            if data[cursor] != 0xFF:
+        # Walk the segments one by one, so a marker's bytes inside metadata are never taken for a marker.
+        while cursor + 4 <= len(data) and data[cursor] == 0xFF:
+            marker = data[cursor + 1]
+            if marker == 0xFF:  # fill byte before a marker
                 cursor += 1
                 continue
-            marker = data[cursor + 1]
+            if marker == 0xDA:
+                scan = cursor
+                break
             cursor += 2
-            if marker in {0xD8, 0xD9} or 0xD0 <= marker <= 0xD7:
+            if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # standalone markers carry no length
                 continue
-            if cursor + 2 > len(data):
+            if marker in {0xD8, 0xD9}:
                 break
             length = int.from_bytes(data[cursor : cursor + 2], "big")
             if length < 2 or cursor + length > len(data):
@@ -960,12 +1111,36 @@ def validate_poster(data: bytes, filename: str) -> str:
                 if length < 7:
                     break
                 height, width = struct.unpack_from(">HH", data, cursor + 3)
-                break
             cursor += length
-        if not width or not height:
+        # Dimensions alone are not a picture: a scan with coded bytes must follow and the end marker must close
+        # it (GLB buffer views may pad with zeros after it).
+        scan_header = int.from_bytes(data[scan + 2 : scan + 4], "big") if scan else 0
+        coded = scan + 2 + scan_header
+        # A scan opens with coded data, never a marker (restart markers come only after coded blocks).
+        opens_coded = coded < len(data) and (data[coded] != 0xFF or data[coded + 1 : coded + 2] == b"\x00")
+        # Coded data stuffs every 0xFF it holds, so the next marker after it is real; segments after a scan (more
+        # scans, tables, metadata) are skipped by length, so an end marker's bytes inside them are never the end.
+        end = -1
+        cursor = coded
+        while scan_header >= 8 and opens_coded:  # 8: length, count and one selector
+            cursor = data.find(b"\xff", cursor)
+            if cursor < 0 or cursor + 1 >= len(data):
+                break
+            marker = data[cursor + 1]
+            if marker in {0x00, 0xFF} or 0xD0 <= marker <= 0xD7:  # stuffed byte, fill byte, restart marker
+                cursor += 1
+                continue
+            if marker == 0xD9:
+                end = cursor
+                break
+            length = int.from_bytes(data[cursor + 2 : cursor + 4], "big")
+            if length < 2 or cursor + 2 + length > len(data):
+                break
+            cursor += 2 + length
+        if not width or not height or end <= coded or not opens_coded or data[end + 2 :].strip(b"\x00"):
             _fail("invalid_poster", "poster")
         mime = "image/jpeg"
-    if not (1 <= width <= 512 and 1 <= height <= 512):
+    if not (1 <= width <= max_side and 1 <= height <= max_side):
         _fail("poster_dimensions", "poster")
     return mime
 
@@ -1035,7 +1210,8 @@ def _safe_read(path: Path, root: Path, limit: int) -> bytes:
             if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
                 _fail("unsafe_path", "asset")
         try:
-            fd = os.open(rel.parts[-1], flags | nofollow, dir_fd=current_fd)
+            # O_NONBLOCK: a FIFO named like a manifest opens at once and fails the regular-file check below.
+            fd = os.open(rel.parts[-1], flags | nofollow | getattr(os, "O_NONBLOCK", 0), dir_fd=current_fd)
         except FileNotFoundError:
             _fail("missing_asset", "asset")
         try:
@@ -1072,19 +1248,13 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
     errors: list[dict[str, str]] = []
     candidates: list[tuple[str, Path, str, Path]] = []
     try:
-        if _is_reparse(root.lstat()) or not root.is_dir():
-            return MascotCatalog(
-                hashlib.sha256(b"").hexdigest(), (), ({"file": "mascots", "code": "unsafe_path", "field": "root"},), {}
-            )
+        root_info = root.lstat()
+        if stat.S_ISLNK(root_info.st_mode) or _is_reparse(root_info) or not stat.S_ISDIR(root_info.st_mode):
+            return _snapshot([], [{"file": "mascots", "code": "unsafe_path", "field": "root"}], [], {}, {})
     except FileNotFoundError:
         pass
     except OSError:
-        return MascotCatalog(
-            hashlib.sha256(b"").hexdigest(),
-            (),
-            ({"file": "mascots", "code": "unreadable_directory", "field": "root"},),
-            {},
-        )
+        return _snapshot([], [{"file": "mascots", "code": "unreadable_directory", "field": "root"}], [], {}, {})
     for dirname, directory, source, containment_root in _catalog_directories(root):
         try:
             _safe_read_marker_dir(directory, containment_root)
@@ -1094,7 +1264,10 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
         if not directory.exists():
             continue
         try:
-            names = sorted(os.listdir(directory))
+            names = sorted(_list_marker_dir(directory, containment_root))
+        except MascotValidationError as exc:
+            errors.append({"file": dirname, "code": exc.code, "field": exc.field})
+            continue
         except OSError:
             errors.append({"file": dirname, "code": "unreadable_directory", "field": dirname})
             continue
@@ -1148,7 +1321,8 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
             items.append(item)
             for role, payload in item_assets.items():
                 assets[(item_id, item_revision, role)] = payload
-            revision_parts.append(item_id.encode() + b"\x00" + item_revision.encode())
+            # The whole published item counts, its source included, so moving it between libraries is a change.
+            revision_parts.append(json.dumps(item, sort_keys=True).encode())
         except MascotValidationError as exc:
             # Diagnostics contain only the safe basename/ID, never an absolute path.
             safe_name = filename[:128]
@@ -1166,8 +1340,24 @@ def build_catalog(root: Path | None = None) -> MascotCatalog:
         ):
             errors.append({"file": filename[:128], "code": "invalid_manifest", "field": "schema"})
     items.sort(key=lambda item: item["id"])
-    revision = hashlib.sha256(b"\n".join(revision_parts)).hexdigest()
-    return MascotCatalog(revision, tuple(items), tuple(errors[:MAX_ENTRIES]), assets, contracts)
+    return _snapshot(items, errors, revision_parts, assets, contracts)
+
+
+def _snapshot(
+    items: list[dict[str, Any]],
+    errors: list[dict[str, str]],
+    revision_parts: list[bytes],
+    assets: dict[tuple[str, str, str], tuple[bytes, str]],
+    contracts: dict[str, dict[str, Any]],
+) -> MascotCatalog:
+    """Publish a catalog whose diagnostics always encode and always count toward its revision."""
+    # A file name or a quoted key can hold a lone surrogate; "?" stands in so the response encodes.
+    clean = tuple(
+        {key: value.encode("utf-8", "replace").decode("utf-8") for key, value in error.items()}
+        for error in errors  # bounded: one per candidate (at most MAX_ENTRIES), one per folder, one cap notice
+    )
+    parts = [*revision_parts, *(json.dumps(error, sort_keys=True).encode() for error in clean)]
+    return MascotCatalog(hashlib.sha256(b"\n".join(parts)).hexdigest(), tuple(items), clean, assets, contracts)
 
 
 def _safe_read_marker_dir(directory: Path, root: Path) -> None:
@@ -1175,8 +1365,32 @@ def _safe_read_marker_dir(directory: Path, root: Path) -> None:
         info = directory.lstat()
     except FileNotFoundError:
         return
+    except OSError:
+        _fail("unreadable_directory", "directory")
     if not stat.S_ISDIR(info.st_mode) or _is_reparse(info) or root not in directory.parents:
         _fail("unsafe_path", "directory")
+
+
+def _list_marker_dir(directory: Path, root: Path) -> list[str]:
+    """List a catalog folder through descriptors that refuse links, so a swap after the check lists nothing."""
+    if os.listdir not in os.supports_fd or os.open not in os.supports_dir_fd:
+        return os.listdir(directory)  # ponytail: Windows lists by path; its reparse check above is the guard
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(root, flags)
+    try:
+        for component in directory.relative_to(root).parts:
+            try:
+                next_fd = os.open(component, flags, dir_fd=fd)
+            except OSError:
+                _fail("unsafe_path", "directory")
+            os.close(fd)
+            fd = next_fd
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+            _fail("unsafe_path", "directory")
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
 
 
 def _catalog_directories(root: Path) -> list[tuple[str, Path, str, Path]]:
@@ -1189,15 +1403,18 @@ def _catalog_directories(root: Path) -> list[tuple[str, Path, str, Path]]:
         bundled = config_utils._get_bundled_dir("mascots")
     except (ImportError, AttributeError):
         bundled = None
+    # Bundled roots are scanned at the path given, never through a link at the root itself; real paths only dedupe.
+    seen: set[str] = set()
     if bundled is not None:
-        bundled_roots.append(Path(bundled).resolve())
+        bundled_roots.append(Path(bundled))
+        seen.add(os.path.realpath(bundled))
     try:
         from importlib.resources import files
 
         resource = files("kollabor_engine").joinpath("mascots", "bundled")
         if resource.is_dir():
-            resource_root = Path(str(resource)).resolve()
-            if resource_root not in bundled_roots:
+            resource_root = Path(str(resource))
+            if os.path.realpath(resource_root) not in seen:
                 bundled_roots.append(resource_root)
     except (ImportError, ModuleNotFoundError, TypeError, OSError):
         pass
@@ -1210,7 +1427,8 @@ def _catalog_directories(root: Path) -> list[tuple[str, Path, str, Path]]:
 
 
 def _cache_key(root: Path) -> str:
-    return str(root.expanduser().resolve(strict=False))
+    # Not resolved: a root that is a link must not share the snapshot of the folder it points to.
+    return os.path.abspath(root.expanduser())
 
 
 def refresh_catalog() -> MascotCatalog:
@@ -1242,11 +1460,12 @@ def get_catalog() -> MascotCatalog:
 
 
 def read_asset(item_id: str, revision: str, role: str) -> tuple[bytes, str]:
-    if not _ID.fullmatch(item_id) or not re.fullmatch(r"[a-f0-9]{64}", revision) or role not in {"model", "poster"}:
-        raise KeyError((item_id, revision, role))
     with _CATALOG_LOCK:
         catalog = _CATALOGS.get(_cache_key(_root()))
         if catalog is None:
+            _CATALOGS.clear()  # the root changed: a return to the old one must rebuild, never serve its old snapshot
+        valid = _ID.fullmatch(item_id) and re.fullmatch(r"[a-f0-9]{64}", revision) and role in {"model", "poster"}
+        if catalog is None or not valid:
             raise KeyError((item_id, revision, role))
         try:
             return catalog.assets[(item_id, revision, role)]
