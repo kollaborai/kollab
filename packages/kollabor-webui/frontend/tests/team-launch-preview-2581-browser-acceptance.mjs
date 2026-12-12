@@ -87,6 +87,7 @@ async function main() {
   const server = await preview({
     root: frontendRoot,
     configFile: path.join(frontendRoot, "vite.config.ts"),
+    configLoader: "native",
     preview: { host: "127.0.0.1", port: 0, strictPort: false },
   });
   let browser;
