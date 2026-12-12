@@ -257,6 +257,11 @@ def test_legacy_entry_must_still_be_a_role(role_tree):
     assert any("stale legacy role: example" in p for p in check_roles(agents, skills, {"example"}))
 
 
+def test_legacy_entry_must_not_be_compliant(role_tree):
+    agents, skills, _ = role_tree
+    assert any("stale legacy role: example" in p for p in check_roles(agents, skills, {"example"}))
+
+
 def test_header_token_measurement_uses_the_project_counter(role_tree):
     _, _, role = role_tree
     text = (role / "sections" / "00-header.md").read_text(encoding="utf-8")
