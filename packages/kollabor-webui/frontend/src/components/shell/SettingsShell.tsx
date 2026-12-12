@@ -7,19 +7,21 @@ import { cn } from "@/lib/utils";
 
 export type SettingsArea<T extends string> = { id: T; label: string; icon?: ElementType<{ className?: string }> };
 
-export function SettingsShell<T extends string>({ areas, selected, onSelect, title, scope, caption, children }: {
+export function SettingsShell<T extends string>({ areas, selected, onSelect, title, scope, caption, jump, children }: {
   areas: readonly SettingsArea<T>[];
   selected: T;
   onSelect: (area: T) => void;
   title: ReactNode;
   scope: ReactNode;
   caption?: ReactNode;
+  /** Bumped when a command or button opens a named screen; on a phone it then skips the menu (#2671). */
+  jump?: number;
   children: ReactNode;
 }) {
   const mobile = useIsMobile();
   const [view, setView] = useState<"menu" | "content">("menu");
   const current = areas.find((area) => area.id === selected) ?? areas[0];
-  useEffect(() => setView(mobile ? "menu" : "content"), [mobile]);
+  useEffect(() => setView(mobile && !jump ? "menu" : "content"), [mobile, jump]);
   const menu = (
     <nav aria-label="Settings areas" className="flex flex-col gap-px">
       {areas.map((area) => {

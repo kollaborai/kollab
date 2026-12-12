@@ -384,7 +384,7 @@ export type Loadout = {
   description?: string;
 };
 export type LoadoutWrite = Pick<Loadout, "name" | "provider_profile" | "model"> & Partial<Pick<Loadout, "effort" | "temperature" | "max_tokens" | "description" | "compaction_threshold_k">>;
-export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name">>;
+export type LoadoutUpdate = Partial<Omit<LoadoutWrite, "name"> & { new_name: string }>;
 export type JobName = "default" | "voice" | "utility";
 export type JobAssignment = { use: string; fallback: string };
 export type Jobs = Record<JobName, JobAssignment>;
@@ -688,6 +688,10 @@ export type SlashCommand = {
   mode?: string;
   /** Daemon panel this command opens (`config`, `llm`, ...), when it has one. */
   panel?: string;
+  /** Where the command works. Older engines send nothing; read that as `both`. */
+  surfaces?: "terminal" | "web" | "both";
+  /** The screen a `web` command opens, as the palette shows it (`Settings › Providers`). */
+  screen?: string;
   enabled?: boolean;
   parameters?: SlashParameter[];
   subcommands?: SlashSubcommand[];

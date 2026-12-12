@@ -67,7 +67,13 @@ const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
 /** A list missing from an engine answer reads as empty; rendering it undefined blanks the whole app. */
 const listOf = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 
-export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvider?: () => void }) {
+/** The adapter a harness runs. The engine masks saved command arguments, so the mask is never shown (#2698). */
+function harnessCommand(profile: Profile): string {
+  const first = profile.acp_command?.[0] ?? "";
+  return profile.acp_adapter || (first === bullets ? "" : first);
+}
+
+export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [choices, setChoices] = useState<ModelChoice[]>([]);
   const [loadouts, setLoadouts] = useState<Loadout[]>([]);
@@ -95,6 +101,15 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   const [editingProvider, setEditingProvider] = useState<Profile | null>(null);
   const [providerInitialStep, setProviderInitialStep] = useState<"provider" | "name" | "connect">("provider");
   const feedbackRef = useRef<HTMLParagraphElement | null>(null);
+  // `/add-provider` opens Settings here with the dialog already open; each request opens it once.
+  const handledAddRequest = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (addProviderRequest === undefined || handledAddRequest.current === addProviderRequest) return;
+    handledAddRequest.current = addProviderRequest;
+    setEditingProvider(null);
+    setProviderInitialStep("provider");
+    setProviderDialogOpen(true);
+  }, [addProviderRequest]);
   const openAddProvider = () => { setEditingProvider(null); setProviderInitialStep("provider"); setProviderDialogOpen(true); onAddProvider?.(); };
 
   useEffect(() => {
@@ -130,6 +145,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
     }
   }, [api]);
   useEffect(() => { void reload(); }, [reload]);
+  const reloadAndNotify = async () => { await reload(); onProfilesChanged?.(); };
 
   const selected = profiles.find((profile) => profile.name === selectedName) ?? null;
   useEffect(() => { setModelSearch(""); }, [selectedName]);
@@ -170,6 +186,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
         errorMessage ??= messageOf(reason);
       }
       if (jobsRevisionRef.current === revision) setError(errorMessage ?? "");
+      if (errorMessage === null) onProfilesChanged?.();
     });
   };
 
@@ -194,13 +211,14 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
     setError("");
     try {
       if (editingName) {
-        await api.updateLoadout(editingName, body satisfies LoadoutUpdate);
+        const renamed = draft.name.trim() !== editingName ? { new_name: draft.name.trim() } : {};
+        await api.updateLoadout(editingName, { ...body, ...renamed } satisfies LoadoutUpdate);
       } else {
         await api.createLoadout({ name: draft.name.trim(), ...body } satisfies LoadoutWrite);
       }
       setDraft(null);
       setEditingName(null);
-      await reload();
+      await reloadAndNotify();
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -215,7 +233,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
       await api.deleteLoadout(editingName);
       setDraft(null);
       setEditingName(null);
-      await reload();
+      await reloadAndNotify();
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -228,7 +246,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
     setError("");
     try {
       await api.deleteProfile(selected.name);
-      await reload();
+      await reloadAndNotify();
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -258,7 +276,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
   const providerRows = (items: Profile[]) => items.map((profile) => {
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
-    const subtitle = isHarness(profile) ? profile.acp_command?.[0] ?? profile.acp_adapter ?? "ACP" : kind;
+    const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
     return (
       <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
@@ -284,7 +302,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             <Button type="button" className="pointer-coarse:min-h-11" onClick={openAddProvider}>Add Provider</Button>
           </section>
         </div>
-        <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reload} />
+        <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reloadAndNotify} />
       </>
     );
   }
@@ -323,7 +341,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             {isHarness(selected) ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] || selected.acp_adapter || selected.provider}</p></div>
+                <div><h3 className="mb-1 text-xs font-semibold">ACP Command</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{harnessCommand(selected) || selected.provider}</p></div>
                 <div><h3 className="mb-1 text-xs font-semibold">Arguments</h3><p className="bg-input/30 break-all rounded-lg px-3 py-2 font-mono text-sm">{selected.acp_command?.[0] === bullets ? bullets : selected.acp_command?.slice(1).join(" ") || "—"}</p></div>
                 </div>
                 <p className="text-xs text-muted-foreground">Command and arguments stay private. Edit to replace the complete command.</p>
@@ -427,7 +445,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
       {draft ? <Dialog open onOpenChange={(open) => { if (!open) { setDraft(null); setError(""); } }}>
         <DialogContent className="max-h-[calc(100dvh-2*var(--safe-top))] w-full max-w-2xl overflow-y-auto">
           <DialogHeader><DialogTitle>{editingName ? "Edit Profile" : "New Profile"}</DialogTitle></DialogHeader>
-            <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" className="pointer-coarse:min-h-11" value={draft.name} disabled={!!editingName} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+            <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" className="pointer-coarse:min-h-11" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
             <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value, model: "" })}><SelectTrigger aria-label="Provider" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem className="pointer-coarse:min-h-11" key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}</SelectContent></Select></label>
             <label className="grid gap-1.5 text-sm font-medium">Model<Select value={draft.model} onValueChange={(value) => setDraft({ ...draft, model: value })}><SelectTrigger aria-label="Model" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose a model" /></SelectTrigger><SelectContent>{draftModels.map((model) => <SelectItem className="pointer-coarse:min-h-11" key={model} value={model}>{model}</SelectItem>)}</SelectContent></Select></label>
             <label className="grid gap-1.5 text-sm font-medium">Effort<Select value={draft.effort || "none"} onValueChange={(value) => setDraft({ ...draft, effort: value === "none" ? "" : value })}><SelectTrigger aria-label="Effort" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem className="pointer-coarse:min-h-11" value="none">None</SelectItem>{["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <SelectItem className="pointer-coarse:min-h-11" key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</SelectItem>)}</SelectContent></Select></label>
@@ -438,7 +456,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             </div>
         </DialogContent>
       </Dialog> : null}
-      <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} initialStep={providerInitialStep} onOpenChange={(open) => { setProviderDialogOpen(open); if (!open) setProviderInitialStep("provider"); }} onSaved={reload} />
+      <AddProviderDialog api={api} profiles={profiles} open={providerDialogOpen} profile={editingProvider} initialStep={providerInitialStep} onOpenChange={(open) => { setProviderDialogOpen(open); if (!open) setProviderInitialStep("provider"); }} onSaved={reloadAndNotify} />
       <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open) setConfirmation(null); }}>
         <AlertDialogContent className="w-full max-w-2xl">
           <AlertDialogHeader><AlertDialogTitle>{confirmation ? `Remove ${confirmation.name}?` : "Confirm removal"}</AlertDialogTitle><AlertDialogDescription>{confirmation?.kind === "provider" ? <>{loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).length ? <>These Profiles use this provider: {loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).map((loadout) => loadout.name).join(", ")}. Remove them too? </> : null}This cannot be undone.</> : "This cannot be undone."}</AlertDialogDescription></AlertDialogHeader>
