@@ -984,11 +984,15 @@ async def test_remove_and_claim_race_has_one_serialized_winner():
 
 
 @pytest.mark.asyncio
-async def test_operation_ledger_saturates_with_explicit_rejection_and_keeps_old_replay():
+async def test_operation_ledger_saturates_with_explicit_rejection_and_keeps_old_replay(
+    monkeypatch,
+):
+    now = [1_000]
+    monkeypatch.setattr(queue_module.time, "monotonic_ns", lambda: now[0])
     queue = WebMessageQueue(
         scope_id="conversation-owner-a",
         max_operations=1,
-        operation_retry_lease_seconds=0.003,
+        operation_retry_lease_seconds=3 / 1e9,
     )
     items = (WebMessage(_request_id(queue, "request-1"), b"body"),)
     first = await queue.enqueue_batch(
@@ -1009,7 +1013,7 @@ async def test_operation_ledger_saturates_with_explicit_rejection_and_keeps_old_
         )
     assert (await queue.snapshot()).revision == first.revision
 
-    await asyncio.sleep(0.01)
+    now[0] += 10_000_000
     second = await queue.enqueue_batch(
         _op(queue, "op-after-expiry"),
         _batch_id(queue, "batch-after-expiry"),
