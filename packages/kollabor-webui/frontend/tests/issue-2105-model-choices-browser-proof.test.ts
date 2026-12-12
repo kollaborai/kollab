@@ -4,7 +4,11 @@ import { expect, it } from "vitest";
 const proof = readFileSync(new URL("./issue-2105-model-choices-browser-acceptance.mjs", import.meta.url), "utf8");
 
 it("loads Vite without writing its bundled config under node_modules", () => {
-  expect(proof).toMatch(/openVite\(\{\s*configLoader: "runner"\s*\}\)/);
+  expect(proof).toMatch(/openVite\(\{\s*configLoader: "runner"/);
+});
+
+it("pre-discovers the app entry dependencies", () => {
+  expect(proof).toMatch(/optimizeDeps:\s*\{\s*entries: \["index\.html"\]\s*\}/);
 });
 
 it("does not wait for the cold application module graph during navigation", () => {
