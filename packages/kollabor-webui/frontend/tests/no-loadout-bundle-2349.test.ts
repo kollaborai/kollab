@@ -38,6 +38,12 @@ it("allows a lowercase API value but rejects a bare Loadout label", () => {
   expect(() => checkBundle(directory)).toThrow(/label\.js: Loadout/);
 });
 
+it("rejects a standalone lowercase loadout label in built JavaScript", () => {
+  const directory = bundleDirectory();
+  writeFileSync(path.join(directory, "app.js"), 'document.body.textContent="loadout";');
+  expect(() => checkBundle(directory)).toThrow(/app\.js: loadout/);
+});
+
 it("finds visible copy after an internal name in the same bundle literal", () => {
   const directory = bundleDirectory();
   writeFileSync(path.join(directory, "app.js"), 'const label="loadout_key Saved loadout";');
