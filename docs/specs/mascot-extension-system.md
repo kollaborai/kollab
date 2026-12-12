@@ -162,7 +162,7 @@ does not decode pixels or draw meshes.
 ID, or null for None; `kollab.gem` is the built-in gem). `GET/PUT /agents/appearance` carry a `revision`; a stale
 PUT returns 409 `appearance_conflict`, a new reference that does not resolve returns 422 with its field (a character key is a reference even when its slot map is empty), and a
 saved reference whose files are gone round-trips unchanged. A PUT's shape is checked before its revision (a `season` that is not a slug, a `gems` or look that is not an object, and malformed mascot picks are refused, never dropped, since dropping them would erase what is saved): a
-malformed body returns 422 even when its revision is also stale, since a rebase cannot repair it. Saves and birth recording share one lock.
+malformed body returns 422 even when its revision is also stale, since a rebase cannot repair it. A stored file that cannot be read refuses every PUT with 409 `appearance_unreadable` naming the file, and the editor says to fix or move it. Saves and birth recording share one lock.
 
 ### Rendering (#2630)
 Three.js renders every glTF character on one shared WebGL context, separate from the gem renderer's, so a page holds at most two avatar contexts. Activities

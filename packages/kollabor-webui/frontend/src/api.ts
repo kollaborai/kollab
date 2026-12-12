@@ -1122,16 +1122,20 @@ export function appearanceErrorText(error: unknown): string {
     ? (error.body as { detail?: unknown }).detail
     : undefined;
   if (detail && typeof detail === "object") {
-    const { code } = detail as { code?: unknown };
+    const { code, field } = detail as { code?: unknown; field?: unknown };
     if (code === "appearance_too_large") {
       return "This look has too many picks to save. Remove some characters or hats, then Save again.";
     }
     if (code === "invalid_mascot_reference") {
       return "A character or hat in this look is no longer installed. Pick another one, then Save again.";
     }
+    if (code === "appearance_unreadable") {
+      const file = typeof field === "string" && field ? field : "appearance.json in Kollab's hub folder";
+      return `Kollab can't read the file that keeps saved looks, so it won't save over it. Fix or move ${file}, then Save again.`;
+    }
     if (code === "invalid_appearance") {
-      // The engine's reason (a missing revision, bad data) means nothing here; reopening reloads the saved look.
-      return "This look could not be saved. Close Appearance, open it again, then redo your picks and Save.";
+      // The engine's reason (a bad revision or data) means nothing here; a reload fetches the saved look again.
+      return "This look could not be saved. Reload this page, then redo your picks and Save.";
     }
   }
   return errorText(error);
