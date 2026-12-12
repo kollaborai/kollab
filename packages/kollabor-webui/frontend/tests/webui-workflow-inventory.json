@@ -761,6 +761,30 @@
         "No browser workflow covers file creation, folder creation, rename or deletion."
       ],
       "limitation": "Workspace file mutations are reachable in the file browser but are not covered by an isolated browser scenario."
+    },
+    {
+      "name": "Installed character avatars",
+      "controls": [
+        "character avatar canvas",
+        "character still",
+        "character poster fallback"
+      ],
+      "states": [
+        "moving clip per activity",
+        "still that wears its parts",
+        "part added after the character drew",
+        "2D frame character",
+        "poster when the model cannot draw",
+        "drawn at the screen's pixel density"
+      ],
+      "status": "partial",
+      "suites": [
+        "mascot-host"
+      ],
+      "coverage": [
+        "tests/acceptance/mascot-host-2630.browser.mjs drives the renderer host with the example characters in a real browser."
+      ],
+      "limitation": "The host is checked on a fixture page; picking a character in Appearance is not part of this suite."
     }
   ],
   "limitations": [
