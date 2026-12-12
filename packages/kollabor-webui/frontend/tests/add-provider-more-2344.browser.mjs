@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
@@ -15,14 +16,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const shots = process.env.ADD_PROVIDER_MORE_SHOTS;
 const errors = [];
-
-const vite = await createServer({
-  root: frontendRoot,
-  configFile: path.join(frontendRoot, "vite.config.ts"),
-  clearScreen: false,
-  logLevel: "error",
-  server: { host: "127.0.0.1", port: 0, strictPort: false },
-});
+const cacheDir = path.join(tmpdir(), "kollab-add-provider-more-2344-vite");
+let vite;
 let browser;
 const fits = (page, width) => page.evaluate(() => {
   const dialog = document.querySelector('[role="dialog"]');
@@ -38,6 +33,16 @@ const fits = (page, width) => page.evaluate(() => {
 });
 
 try {
+  vite = await createServer({
+    root: frontendRoot,
+    configFile: path.join(frontendRoot, "vite.config.ts"),
+    configLoader: "runner",
+    cacheDir,
+    optimizeDeps: { entries: ["tests/acceptance/add-provider-more-2344.fixture.tsx"] },
+    clearScreen: false,
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
   await vite.listen();
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH ?? chromium.executablePath() });
@@ -49,10 +54,14 @@ try {
     for (const width of [390, 820, 1280]) {
       const where = `${theme} ${width}px`;
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`${origin}/tests/acceptance/add-provider-more-2344.html`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${origin}/tests/acceptance/add-provider-more-2344.html`, { waitUntil: "commit" });
       await page.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
       const search = page.getByLabel("More API providers");
-      await search.waitFor();
+      try {
+        await search.waitFor({ state: "visible", timeout: 90_000 });
+      } catch (error) {
+        throw new Error(`Add Provider fixture did not render (${where}); browser errors: ${errors.join(" | ") || "none"}`, { cause: error });
+      }
       await search.fill("de");
       await page.getByRole("button", { name: /DeepSeek/ }).waitFor();
       // The search sits at the bottom of step 1: the last match must be visible without scrolling by hand.
@@ -81,5 +90,5 @@ try {
   console.log(`PASS API-provider search and Groq Connect step at 390, 820, 1280px in dark and light${shots ? `; shots in ${shots}` : ""}`);
 } finally {
   await browser?.close();
-  await vite.close();
+  await vite?.close();
 }
