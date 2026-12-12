@@ -34,3 +34,10 @@ test("launch sends only member folders that differ from the team folder", async 
 test("the sheet no longer calls member folders not built yet", () => {
   assert.doesNotMatch(sheet, /Folder per member: Not built yet/);
 });
+
+test("each member row has one folder picker sized like its Profile select", () => {
+  const picker = readFileSync(new URL("../src/components/shell/WorkspacePicker.tsx", import.meta.url), "utf8");
+  assert.equal(sheet.match(/id=\{`team-launch-member-folder-/g)?.length, 1);
+  assert.match(sheet, /<WorkspacePicker\b[^>]*?id=\{`team-launch-member-folder-[^>]*?className="[^"]*\bmin-h-11\b/);
+  assert.match(picker, /className=\{cn\([^)]*\bclassName\b/);
+});
