@@ -1,9 +1,9 @@
 # Small-business bundled roles
 
-Issue: #2615  
-Status: Draft  
-Owner: Agent bundle maintainers  
-Priority score: 3 | Blocks go-live: yes, until the role evaluations pass
+- Issue: #2615
+- Status: Draft
+- Owner: Agent bundle maintainers
+- Priority score: 3 | Blocks go-live: yes, until the role evaluations pass
 
 ## Problem
 Small-business owners need help with recurring work across hospitality, real estate, field services, and general business operations. Issue #2615 requests ten ready-to-use specialist roles. This issue request is the available evidence; user counts and task frequency have not been measured. The assumption is that scoped roles and playbooks reduce the setup and repeated prompting needed for these tasks.
