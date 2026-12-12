@@ -268,7 +268,7 @@ describe("Add Provider dialog (#2330)", () => {
     expect(api.createProfile).toHaveBeenCalledWith(expect.objectContaining({ model: "qwen3-32b" }));
   });
 
-  it("shows discovered models in a searchable, disabled catalog for custom and direct connections", async () => {
+  it("shows discovered models in a searchable catalog with switches for custom and direct connections", async () => {
     api.checkProvider.mockResolvedValue({ success: true, message: "Connected", models: ["qwen3-32b", "llama-3.3"] });
     await renderDialog();
     await click("Custom Endpoint");
@@ -281,8 +281,8 @@ describe("Add Provider dialog (#2330)", () => {
     expect(host.querySelector('[aria-label="Search models"]')).toBeTruthy();
     expect(host.querySelectorAll('[data-model-row]')).toHaveLength(2);
     expect(host.querySelectorAll('[role="switch"]')).toHaveLength(2);
-    expect([...host.querySelectorAll<HTMLButtonElement>("button")].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => item.disabled)).toBe(true);
-    expect(host.textContent).toContain("Choosing which models show: Not built yet.");
+    expect([...host.querySelectorAll<HTMLButtonElement>("button")].filter((item) => /All On|All Off/.test(item.textContent ?? "")).every((item) => !item.disabled)).toBe(true);
+    expect(host.textContent).toContain("Models switched off stay out of the model pickers.");
     await fill("Search models", "qwen");
     expect(host.querySelectorAll('[data-model-row]')).toHaveLength(1);
     expect(host.textContent).toContain("qwen3-32b");
