@@ -220,15 +220,21 @@ async def _warm_model_choices() -> None:
         logger.warning("model picker warm-up failed", exc_info=True)
 
 
-def stop_daemon_on_shutdown(session: Any, *, mode: str, desktop: bool) -> bool:
+def stop_daemon_on_shutdown(
+    session: Any, *, mode: str, desktop: bool, restarting: bool = False
+) -> bool:
     """Whether engine shutdown stops this session's agent (#2674).
 
     "keep" leaves every agent running. Inside the desktop app the app itself
     stops agents (Stop Agents) through the engine before it quits, so shutdown
-    leaves them. Otherwise only agents the web UI does not own are stopped.
+    leaves them. "stop" stops every agent, unless this shutdown is an orderly
+    restart (``/handover`` was called), which hands web UI agents to the next
+    engine. Otherwise only agents the web UI does not own are stopped.
     """
     if mode == "keep" or desktop:
         return False
+    if mode == "stop" and not restarting:
+        return True
     return not session.webui_owned
 
 
@@ -362,11 +368,12 @@ async def _engine_lifespan(app: FastAPI):
             config.reload()  # the setting may have changed since start
             quit_mode = str(config.get("application.quit_agents", "ask") or "ask")
             in_desktop = bool(os.environ.get("KOLLAB_DESKTOP_CHANNEL"))
+            restarting = bool(getattr(app.state, "handover_prepared", False))
             for session in list(_sessions.values()):
                 try:
                     await session.shutdown(
                         stop_daemon=stop_daemon_on_shutdown(
-                            session, mode=quit_mode, desktop=in_desktop
+                            session, mode=quit_mode, desktop=in_desktop, restarting=restarting
                         )
                     )
                 except Exception:
@@ -594,6 +601,7 @@ def create_app(port: Optional[int] = None) -> FastAPI:
         """Flush persistent WebUI session metadata before an orderly restart."""
         store = app.state.handover_store
         count = store.prepare_handover() if store is not None else 0
+        app.state.handover_prepared = True  # Stop Agents keeps agents across a restart
         return {"ok": True, "persistent_sessions": count}
 
     @app.get("/version")
