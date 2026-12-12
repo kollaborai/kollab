@@ -1708,6 +1708,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           profile={selectedProfile}
           loadouts={loadouts}
           initialTab={agentLibraryInitialTab}
+          onLaunchOpen={() => void loadProfiles()}
           onLaunched={() => {
             void loadSessions();
             void refreshAgentPool();
@@ -1748,6 +1749,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
             profiles={profiles}
+            onProfilesChanged={() => void loadProfiles()}
             open={settingsOpen}
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
             tab={settingsTab}
