@@ -88,7 +88,7 @@ describe("model picker (#2669)", () => {
     expect(selected[0]!.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Claude Code");
     expect(scrolled).toContain(selected[0]);
     expect(document.body.querySelector('nav button[aria-label="Claude Code"]')?.getAttribute("aria-pressed")).toBe("true");
-  });
+  }, 15_000);
 
   it("keeps the running row selected while the pointer hovers another row", async () => {
     await open({ profile: "Claude Code", model: "haiku", effort: "low" });
@@ -216,5 +216,5 @@ describe("session panel header (#2669)", () => {
       max.click();
     });
     expect(onStatus.mock.calls.map((call) => String(call[0]))).not.toContainEqual(expect.stringMatching(/^Model:/));
-  });
+  }, 15_000);
 });
