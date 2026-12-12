@@ -875,6 +875,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         _fail("too_many_animation_samples", "visual.model")
     names: set[str] = set()
     skinned_nodes = 0
+    parented: set[int] = set()
     for node in nodes:
         if not isinstance(node, dict) or set(node) - {
             "name",
@@ -923,9 +924,13 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             if not isinstance(name, str) or name in names:
                 _fail("duplicate_node_name", "visual.model")
             names.add(name)
-        for child in node.get("children", []):
-            if type(child) is not int or child < 0 or child >= len(nodes):
+        children = node.get("children", [])
+        if not isinstance(children, list):
+            _fail("invalid_node", "visual.model")
+        for child in children:  # nodes form trees: one parent each
+            if type(child) is not int or child < 0 or child >= len(nodes) or child in parented:
                 _fail("invalid_node", "visual.model")
+            parented.add(child)
     # Every node that names a mesh draws it again, so the budget counts drawn copies.
     if sum(mesh_triangles[node["mesh"]] for node in nodes if "mesh" in node) > 50_000:
         _fail("too_many_triangles", "visual.model")
@@ -947,8 +952,12 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     for index in range(len(nodes)):
         visit(index)
     root_nodes = scenes[0].get("nodes", [])
-    if not isinstance(root_nodes, list) or any(type(n) is not int or not 0 <= n < len(nodes) for n in root_nodes):
-        _fail("invalid_scene", "visual.model")
+    if (
+        not isinstance(root_nodes, list)
+        or any(type(n) is not int or not 0 <= n < len(nodes) or n in parented for n in root_nodes)
+        or len(set(root_nodes)) != len(root_nodes)
+    ):
+        _fail("invalid_scene", "visual.model")  # scene roots are listed once and have no parent
     reachable: set[int] = set()
 
     def mark(index: int) -> None:
