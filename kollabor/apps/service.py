@@ -107,6 +107,16 @@ def _mascot_ids_elsewhere(package: list[tuple[str, Path, dict[str, Any]]], masco
     return taken
 
 
+def _same_file(installed: Path, shipped: Path) -> bool | None:
+    """True for the same bytes, None when either file is missing, False otherwise (unreadable counts as changed)."""
+    try:
+        return installed.read_bytes() == shipped.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+
+
 def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> None:
     """Validate a staged copy with the engine's validator, then move assets into place and manifests last.
 
@@ -175,7 +185,8 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
                 other = None
             if other != manifest["id"]:
                 raise ValueError(f"{folder}/{path.name}: other_item at id (it is not {manifest['id']}, so it stays)")
-    # An asset file is the package's own only when the installed manifest names it (a reinstall).
+    # An asset file is the package's own when the installed manifest names it (a reinstall) or it holds the package's
+    # own bytes (its manifest was taken out and the file left behind), so nothing of the person's is written over.
     for folder, path, manifest in package:
         try:
             installed = json.loads((mascots_dir / folder / path.name).read_text(encoding="utf-8"))
@@ -184,7 +195,7 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
             owned = set()
         for name in _mascot_assets(manifest):
             asset = mascots_dir / "assets" / manifest["id"] / name
-            if asset.exists() and name not in owned:
+            if asset.exists() and name not in owned and _same_file(asset, path.parent / name) is not True:
                 rel = asset.relative_to(mascots_dir).as_posix()
                 raise ValueError(f"{rel}: other_file (it is not from this package, so it stays)")
     root_exists = mascots_dir.exists()
@@ -819,21 +830,14 @@ class AppsService:
         if not package:
             return "unavailable", "This copy of Kollab has no files for it", "", []
 
-        def same(installed: Path, shipped: Path) -> bool | None:
-            try:
-                return installed.read_bytes() == shipped.read_bytes()
-            except FileNotFoundError:
-                return None
-            except OSError:
-                return False
-
-        manifests = [same(self.mascots_dir / folder / path.name, path) for folder, path, _ in package]
+        manifests = [_same_file(self.mascots_dir / folder / path.name, path) for folder, path, _ in package]
         # The assets of each manifest Apps wrote count too: a reinstall can keep a manifest and change its poster,
-        # and Add would write over them. A file where a missing manifest's asset goes is Add's other_file refusal.
+        # and Add would write over them. Once some of the package is in, a changed file left where a taken-out
+        # manifest's asset goes is the person's too (Add would refuse it); with none of it in, Add's refusal says so.
         assets = [
-            same(self.mascots_dir / "assets" / manifest["id"] / name, path.parent / name)
+            _same_file(self.mascots_dir / "assets" / manifest["id"] / name, path.parent / name)
             for (_, path, manifest), written in zip(package, manifests)
-            if written
+            if written or (written is None and True in manifests)
             for name in _mascot_assets(manifest)
         ]
         if False in manifests or False in assets:
