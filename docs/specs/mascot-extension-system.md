@@ -141,7 +141,10 @@ clip. PNG posters and textures are read chunk by chunk with checksums through IE
 inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster, 1024x1024
 per embedded texture,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
-URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, dense (not sparse) inverse bind matrices, nodes forming
+URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, vertex attributes
+with the accessor type, component type, normalization and vertex count glTF 2.0 gives them, one set of four bone
+influences (`JOINTS_0` and `WEIGHTS_0`, not sparse) on every primitive of a skinned node with joint indices inside its
+skin, non-empty anchor names, dense (not sparse) inverse bind matrices, nodes forming
 trees (one parent each, scene roots listed once), sparse accessors whose views hold their counts and whose indices
 rise inside the accessor, one scene of mesh and skeleton nodes, unique clip and anchor names, bounded triangles (counted for every
 node that draws a mesh), nodes, joints, clips and keyframes (times read from the binary data, not the declared

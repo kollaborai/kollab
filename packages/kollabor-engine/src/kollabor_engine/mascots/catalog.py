@@ -478,7 +478,7 @@ _VERTEX_ATTRIBUTES: dict[str, tuple[set[str], set[int], bool]] = {
 
 
 def _check_vertex_attributes(attributes: dict[str, Any], accessors: list[dict[str, Any]]) -> None:
-    """Each core attribute has its glTF accessor shape and the POSITION vertex count; JOINTS_n pairs with WEIGHTS_n."""
+    """Each core attribute has its glTF accessor shape and the POSITION vertex count; bone influences are one set."""
     count = accessors[attributes["POSITION"]]["count"]
     for name, index in attributes.items():
         accessor = accessors[index]
@@ -494,10 +494,11 @@ def _check_vertex_attributes(attributes: dict[str, Any], accessors: list[dict[st
         # Integer kinds of TEXCOORD, COLOR and WEIGHTS are normalized; joint indices and floats never are.
         if accessor.get("normalized", False) is not (normalized and accessor["componentType"] != 5126):
             _fail("invalid_mesh", "visual.model")
-        if semantic in {"JOINTS", "WEIGHTS"}:
-            pair = ("WEIGHTS" if semantic == "JOINTS" else "JOINTS") + name[len(semantic):]
-            if pair not in attributes:
-                _fail("invalid_mesh", "visual.model")
+        # The web host draws four bone influences per vertex, from set 0 only; JOINTS_0 pairs with WEIGHTS_0.
+        if semantic in {"JOINTS", "WEIGHTS"} and (
+            name != f"{semantic}_0" or not {"JOINTS_0", "WEIGHTS_0"} <= set(attributes)
+        ):
+            _fail("invalid_mesh", "visual.model")
 
 
 def validate_glb(data: bytes) -> dict[str, Any]:
@@ -610,6 +611,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
     total_accessor_values = 0
     scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
+    joint_highest: dict[int, int] = {}  # unsigned byte or short VEC4 accessor -> its largest value, read from the data
     for accessor_index, accessor in enumerate(accessors):
         if not isinstance(accessor, dict) or set(accessor) - {
             "bufferView",
@@ -712,6 +714,17 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                     low, high = min(low, value), max(high, value)
             if data_type == "SCALAR" and "sparse" not in accessor:
                 scalar_ranges[accessor_index] = (low, high)
+        if data_type == "VEC4" and component_type in {5121, 5123} and "sparse" not in accessor:
+            highest = 0
+            if "bufferView" in accessor:
+                view = views[accessor["bufferView"]]
+                size = component_bytes[component_type]
+                stride = view.get("byteStride", 4 * size)
+                start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+                fmt = "<" + ("B" if size == 1 else "H") * 4
+                for sample in range(count):
+                    highest = max(highest, *struct.unpack_from(fmt, bin_chunk, start + sample * stride))
+            joint_highest[accessor_index] = highest
     for image in gltf.get("images", []):
         if (
             "uri" in image
@@ -949,6 +962,12 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 or not 0 <= node["skin"] < len(skins)
             ):
                 _fail("invalid_node", "visual.model")
+            # Every primitive bends with the skin: it has bone influences, and its joint indices name the skin's joints.
+            # ponytail: a sparse JOINTS_0 is refused rather than read; read its values if an exporter needs it.
+            for primitive in meshes[node["mesh"]]["primitives"]:
+                joints = primitive["attributes"].get("JOINTS_0")
+                if joints not in joint_highest or joint_highest[joints] >= len(skins[node["skin"]]["joints"]):
+                    _fail("invalid_mesh", "visual.model")
             skinned_nodes += 1
         if "matrix" in node and any(key in node for key in ("translation", "rotation", "scale")):
             _fail("invalid_node", "visual.model")
