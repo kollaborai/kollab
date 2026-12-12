@@ -114,9 +114,9 @@ def parse_hub_mention(text: str) -> tuple[str, str] | None:
 
 def _needs_terminal_reply(command_name: str) -> str:
     """The one line a fullscreen command answers with where no terminal exists."""
-    from kollabor.panels import COMMAND_PANELS, PANEL_LOCATIONS
+    from kollabor.panels import PANEL_LOCATIONS, panel_for_command
 
-    panel = COMMAND_PANELS.get(command_name)
+    panel = panel_for_command(command_name)
     if panel is None:
         return f"/{command_name} needs the terminal UI"
     if command_name == "voice":
@@ -1748,13 +1748,22 @@ class LocalStateService(StateService):
                     "subcommands": subcommands,
                 }
             )
-        from kollabor.panels import panel_for_command
+        from kollabor.panels import command_surface, panel_for_command, screen_label
 
+        offered: list[dict[str, Any]] = []
         for entry in catalog:
             panel = panel_for_command(entry["name"])
+            surfaces = command_surface(entry["mode"], panel)
+            if surfaces == "terminal":
+                # A fullscreen terminal view with no web screen has nothing to
+                # show here; the web palette never offers it (#2671, #2676).
+                continue
             if panel:
                 entry["panel"] = panel
-        return catalog
+                entry["screen"] = screen_label(panel)
+            entry["surfaces"] = surfaces
+            offered.append(entry)
+        return offered
 
     # === Panels (kollabor.panels) ===
 
