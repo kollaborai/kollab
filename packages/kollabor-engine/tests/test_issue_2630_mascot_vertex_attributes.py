@@ -288,8 +288,8 @@ def _first_vertex(document: dict, accessor_index: int) -> tuple[float, ...]:
     return struct.unpack_from("<3f", _binary(), view.get("byteOffset", 0) + accessor.get("byteOffset", 0))
 
 
-def _override_first_index(document: dict, target: dict, values_from: int) -> None:
-    """Make target a sparse accessor whose first-indexed vertex takes the first vertex of accessor values_from."""
+def _override_first_index(document: dict, target: dict, values_from: int, length: int = 12) -> None:
+    """Make target a sparse accessor whose first-indexed element takes the first element of accessor values_from."""
     primitive = _skinned_primitive(document)
     indices = document["accessors"][primitive["indices"]]
     target["sparse"] = {
@@ -299,7 +299,7 @@ def _override_first_index(document: dict, target: dict, values_from: int) -> Non
             "byteOffset": indices.get("byteOffset", 0),
             "componentType": indices["componentType"],
         },
-        "values": {"bufferView": _view_over(document, values_from, 12)},
+        "values": {"bufferView": _view_over(document, values_from, length)},
     }
 
 
@@ -363,3 +363,59 @@ def test_a_skin_may_carry_more_inverse_bind_matrices_than_joints():
         skin["inverseBindMatrices"] = len(document["accessors"]) - 1
 
     mascot_catalog.validate_glb(_edited(extra_matrix))
+
+
+def test_color_and_texture_coordinate_morph_targets_are_accepted():
+    # glTF 2.0 morph targets may move COLOR_n and TEXCOORD_n as well; three.js loads COLOR_0 morphs.
+    def colored_targets(document):
+        _mesh, primitive = _morphed(document)
+        for target in primitive["targets"]:
+            target["COLOR_0"] = target["POSITION"]
+            target["TEXCOORD_0"] = primitive["attributes"]["TEXCOORD_0"]
+
+    mascot_catalog.validate_glb(_edited(colored_targets))
+
+
+def test_sparse_triangle_indices_are_read_with_their_overrides():
+    def same_index(document):
+        index = _skinned_primitive(document)["indices"]
+        _override_first_index(document, document["accessors"][index], index, length=2)
+
+    mascot_catalog.validate_glb(_edited(same_index))
+
+
+def test_a_sparse_triangle_index_past_the_last_vertex_is_refused():
+    def far_index(document):
+        primitive = _skinned_primitive(document)
+        vertices = _vertex_count(document, primitive)
+        source = max(
+            (p for mesh in document["meshes"] for p in mesh["primitives"]), key=lambda p: _vertex_count(document, p)
+        )["indices"]
+        accessor = document["accessors"][source]
+        view = document["bufferViews"][accessor["bufferView"]]
+        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        values = struct.unpack_from(f"<{accessor['count']}H", _binary(), start)
+        far = next(order for order, value in enumerate(values) if value >= vertices)
+        document["bufferViews"].append({"buffer": 0, "byteOffset": start + 2 * far, "byteLength": 2})
+        indices = document["accessors"][primitive["indices"]]
+        indices["sparse"] = {
+            "count": 1,
+            "indices": {
+                "bufferView": indices["bufferView"],
+                "byteOffset": indices.get("byteOffset", 0),
+                "componentType": 5123,
+            },
+            "values": {"bufferView": len(document["bufferViews"]) - 1},
+        }
+
+    _refused(far_index)
+
+
+def test_sparse_joint_indices_are_read_with_their_overrides():
+    def same_joints(document):
+        joints = _skinned_primitive(document)["attributes"]["JOINTS_0"]
+        accessor = document["accessors"][joints]
+        size = {5121: 1, 5123: 2}[accessor["componentType"]] * 4
+        _override_first_index(document, accessor, joints, length=size)
+
+    mascot_catalog.validate_glb(_edited(same_joints))
