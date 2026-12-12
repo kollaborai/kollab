@@ -82,6 +82,9 @@ def _acp_install_command(command: list[str]) -> Optional[str]:
     from kollabor.llm.acp_bridge import ACPProfile
 
     executable = command[0] if command else ""
+    # OpenCode's own docs give this install; it runs its ACP server as `opencode acp` (#2345).
+    if executable.replace(chr(92), "/").rsplit("/", 1)[-1] == "opencode":
+        return "npm install -g @opencode/cli"
     for adapter in ACPProfile.BUILTIN_PROFILES.values():
         configured = adapter.get("command", ())
         install = adapter.get("install")
@@ -272,6 +275,9 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
         "@agentclientprotocol/codex-acp": "codex-acp",
     }
     executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1]
+    # CLIs that run their own ACP server through an `acp` subcommand (#2345).
+    if executable in ("opencode", "agy") and "acp" in command[1:]:
+        return executable
     for label in known_packages.values():
         if executable == label:
             return label

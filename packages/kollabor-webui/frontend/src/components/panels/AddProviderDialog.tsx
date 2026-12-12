@@ -17,17 +17,14 @@ import { Switch } from "@/components/ui/switch";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
 
 type Step = "provider" | "name" | "connect";
-type ProviderKind = "claude-code" | "codex" | "acp" | "anthropic" | "openai" | "openai_responses" | "openrouter" | "gemini" | "azure" | "custom";
-type ProviderChoice = { id: ProviderKind; label: string; subtitle: string; kind: "harness" | "key" | "signin" | "custom"; provider: string; adapter?: string; connectionDescription: string };
-
-const NOT_BUILT = [
-  { label: "OpenCode", subtitle: "Open-source app · Not built yet" },
-  { label: "Antigravity CLI", subtitle: "Google agent app · Not built yet" },
-];
+type ProviderKind = "claude-code" | "codex" | "opencode" | "antigravity" | "acp" | "anthropic" | "openai" | "openai_responses" | "openrouter" | "gemini" | "azure" | "custom";
+type ProviderChoice = { id: ProviderKind; label: string; subtitle: string; kind: "harness" | "key" | "signin" | "custom"; provider: string; adapter?: string; args?: string; connectionDescription: string };
 
 const CHOICES: ProviderChoice[] = [
   { id: "claude-code", label: "Claude Code", subtitle: "Anthropic agent app", kind: "harness", provider: "acp", adapter: "claude-agent-acp", connectionDescription: "Harness · Agent app started over ACP. It brings its own tools and sign-in." },
   { id: "codex", label: "Codex", subtitle: "OpenAI agent app", kind: "harness", provider: "acp", adapter: "codex-acp", connectionDescription: "Harness · Agent app started over ACP. It brings its own tools and sign-in." },
+  { id: "opencode", label: "OpenCode", subtitle: "Open-source agent app", kind: "harness", provider: "acp", adapter: "opencode", args: "acp", connectionDescription: "Harness · Agent app started over ACP. It brings its own tools and sign-in." },
+  { id: "antigravity", label: "Antigravity CLI", subtitle: "Google agent app", kind: "harness", provider: "acp", adapter: "agy", args: "acp", connectionDescription: "Harness · Agent app started over ACP. It brings its own tools and sign-in." },
   { id: "acp", label: "Local ACP Command", subtitle: "Any agent app started by a command", kind: "harness", provider: "acp", connectionDescription: "Harness · Agent app started over ACP. It brings its own tools and sign-in." },
   { id: "anthropic", label: "Anthropic API", subtitle: "API key", kind: "key", provider: "anthropic", connectionDescription: "Direct Connection · Kollab runs the model on its own engine." },
   { id: "openai", label: "OpenAI API", subtitle: "API key", kind: "key", provider: "openai", connectionDescription: "Direct Connection · Kollab runs the model on its own engine." },
@@ -38,13 +35,12 @@ const CHOICES: ProviderChoice[] = [
   { id: "custom", label: "Custom Endpoint", subtitle: "OpenAI or Anthropic format", kind: "custom", provider: "custom", connectionDescription: "Custom Endpoint · Any server that speaks the OpenAI or Anthropic API." },
 ];
 export const DEFAULTS: Record<string, string> = {
-  "claude-code": "Claude Code", codex: "Codex", acp: "Local ACP Command", anthropic: "Anthropic API",
+  "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity CLI", acp: "Local ACP Command", anthropic: "Anthropic API",
   openai: "OpenAI API", openai_responses: "ChatGPT", openrouter: "OpenRouter", gemini: "Gemini API",
   azure: "Azure OpenAI", azure_openai: "Azure OpenAI", custom: "Local Models",
 };
-const HARNESS_CHOICES: Array<ProviderChoice | (typeof NOT_BUILT)[number]> = [
+const HARNESS_CHOICES = [
   ...CHOICES.filter((item) => item.kind === "harness" && item.id !== "acp"),
-  ...NOT_BUILT,
   ...CHOICES.filter((item) => item.kind === "harness" && item.id === "acp"),
 ];
 const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -384,7 +380,7 @@ export function AddProviderDialog({
       </DialogHeader>
       <div data-dialog-scroll-viewport className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
         {step === "provider" ? <div className="space-y-5">
-          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => "id" in item ? <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { setChoiceId(item.id); setCommand(item.adapter ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button> : <button type="button" key={item.label} disabled className="cursor-not-allowed rounded-lg bg-muted/50 p-3 text-left opacity-60"><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span></button>)}</div></section>
+          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { setChoiceId(item.id); setCommand(item.adapter ?? ""); setArgs(item.args ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div></section>
           <section><h3 className="text-sm font-semibold">Direct Connections</h3><p className="text-muted-foreground mt-1 text-xs">Kollab runs the model itself on its own engine, with its own tools, hooks and agents.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => setChoiceId(item.id)} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}><span className="block text-sm font-medium">{item.label}</span><span className="text-xs text-muted-foreground">{item.subtitle}</span>{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div><div aria-disabled="true" className="bg-muted/50 mt-2 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2"><span className="text-sm text-muted-foreground">More API providers: Groq, DeepSeek, Mistral, xAI, Together...</span><span className="shrink-0 text-xs text-muted-foreground">Not built yet</span></div></section>
         </div> : null}
         {step === "name" ? <div className="w-full max-w-[520px] space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{choice.label}</span><span className="text-muted-foreground">{choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">ID</Label><Input id="provider-id" aria-label="ID" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}
