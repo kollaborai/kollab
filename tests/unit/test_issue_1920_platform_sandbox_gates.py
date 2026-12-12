@@ -34,6 +34,13 @@ def test_platform_sandbox_tests_do_not_treat_launcher_failure_as_success():
 
 def test_platform_review_policy_requires_evidence_for_changed_platforms():
     policy = (ROOT / "SOFTWARE_DEVELOPMENT_LIFECYCLE.md").read_text(encoding="utf-8")
+    review_skill = (ROOT / "bundles/skills/code-review/SKILL.md").read_text(
+        encoding="utf-8"
+    )
 
-    assert "changed platform" in policy.lower()
-    assert "unverified" in policy.lower()
+    for instructions in (policy, review_skill):
+        lowered = instructions.lower()
+        assert "changed platform" in lowered
+        assert "successful platform-specific required ci job" in lowered
+        assert "exact reviewed head" in lowered
+        assert "unverified" in lowered
