@@ -796,3 +796,58 @@ def test_every_primitive_attribute_must_name_an_accessor():
         mascot_catalog.validate_glb(_glb(document, binary))
     document["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = 0
     mascot_catalog.validate_glb(_glb(document, binary))
+
+
+# Sixth clean-room round, on 28f939bdb: each test below failed before its fix.
+
+
+def _png_with_data(png: bytes, image_data: bytes) -> bytes:
+    start = png.index(b"IDAT") - 4
+    length = struct.unpack_from(">I", png, start)[0]
+    chunk = struct.pack(">I", len(image_data)) + b"IDAT" + image_data
+    chunk += struct.pack(">I", zlib.crc32(b"IDAT" + image_data))
+    return png[:start] + chunk + png[start + 12 + length :]
+
+
+def test_jpeg_with_a_bare_scan_marker_is_refused():
+    start_of_scan = TINY_JPEG.index(b"\xff\xda")
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(TINY_JPEG[:start_of_scan] + b"\xff\xda\xff\xd9", "poster.jpg")
+
+
+def test_png_whose_data_is_short_of_its_rows_is_refused():
+    png = _tiny_png()
+    assert mascot_catalog.validate_poster(_png_with_data(png, zlib.compress(b"\x00\x00\x00")), "p.png") == "image/png"
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(_png_with_data(png, zlib.compress(b"\x00")), "poster.png")
+
+
+def test_sparse_views_must_hold_what_they_promise():
+    binary = bytes(36) + bytes(4) + bytes(4)
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "Body", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 4},
+            {"buffer": 0, "byteOffset": 40, "byteLength": 4},
+        ],
+        "accessors": [
+            {
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "sparse": {
+                    "count": 3,
+                    "indices": {"bufferView": 1, "componentType": 5121},
+                    "values": {"bufferView": 2},
+                },
+            }
+        ],
+    }
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_accessor"):
+        mascot_catalog.validate_glb(_glb(document, binary))
