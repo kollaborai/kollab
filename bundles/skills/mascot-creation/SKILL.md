@@ -70,7 +70,7 @@ Gem hat (`kind: part`, `slot: headwear`, `profile: gem.crown.v1`, `visual.format
   clip leaves the manifest's `frame` box.
 - `activities` maps each activity to a clip name in `body.glb`. Every clip it names must exist. Keep the node
   named `Headwear` if the character has a hat slot; the hat GLB's origin sits on it.
-- Limits: 8 MiB per GLB, 50,000 triangles, clips up to 20 seconds, PNG or JPEG textures embedded in the GLB. The only allowed glTF extension is `KHR_materials_unlit`; Three.js exports `KHR_materials_emissive_strength` when `emissiveIntensity` is not 1. Give every named node a unique name; naming two meshes `Eye` will fail.
+- Limits: 8 MiB per GLB, 50,000 triangles, clips up to 20 seconds, PNG or JPEG textures embedded in the GLB. The only allowed glTF extension is `KHR_materials_unlit`; Three.js exports `KHR_materials_emissive_strength` when `emissiveIntensity` is not 1, so keep it at 1. Give every named node a unique name; naming two meshes `Eye` will fail.
 
 ## 4. Check and install
 
