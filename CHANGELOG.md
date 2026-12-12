@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.32.0] - 2026-12-12
 
 ### Added
+- Providers: each model a Provider lists now has an on and off switch, in Add Provider and in a Provider's details, with All On and All Off. Only the models left on show in the web and terminal model pickers, and the Provider's default model always shows (#2343).
 - ChatGPT, OpenAI API, OpenRouter, Azure OpenAI and OpenCode show their brand marks in Add Provider, the Providers list and Setup's provider choices. The one-color marks turn white in the dark theme (#2689).
 - Agents can make mascots: the bundled `mascot-creation` skill copies a starter (a gem hat, a 2D character or a 3D character with its hat), edits it to your brief and installs it. `kollab --mascot new <starter> <folder>` and `kollab --mascot install <folder>` do the same by hand, with the checks Apps uses. Guide: `docs/guides/make-your-own-mascot.md` (#2635).
 - Apps lists the bundled mascots (Clay Walker, Puddle, Hamburger Hat) under Mascots. Add checks the package with the engine's mascot validator and copies it into `~/.kollab/mascots/`, and Agent Settings → Appearance lists it without a restart; Remove takes it out again (#2634).
@@ -18,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add structure and real-model behavior evaluation gates for bundled roles (#2606).
 
 ### Fixed
+- Empty replies from local OpenAI-compatible streams now show an error; Ollama endpoints include context-length guidance (#2746).
+- The PhoneLink browser proof loads Playwright only after its harness is ready (#2738).
 - The model picker shows the Codex and Claude Code marks for Profiles added in Settings > Providers, in its left rail, under each model and on the Model button, instead of a letter (#2766).
 - Document the GLB extension and node naming rules for mascot creation (#2762).
 - Flat avatars now use the same agent color in rows, the composer, and Appearance settings (#2761).
