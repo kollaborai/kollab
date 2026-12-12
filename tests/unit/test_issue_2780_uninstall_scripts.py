@@ -1,0 +1,382 @@
+"""uninstall.sh and uninstall.ps1 remove every Kollab install and keep data unless purged (#2780).
+
+Each run gets a throwaway HOME and a PATH of logging stubs in front of /usr/bin:/bin,
+so no package manager, keyring, service manager or process of the real machine is
+touched. KOLLAB_UNINSTALL_ROOT moves /Applications and /etc into the sandbox.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the stubs are shell scripts"
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+UNINSTALL_SH = REPO_ROOT / "uninstall.sh"
+UNINSTALL_PS1 = REPO_ROOT / "uninstall.ps1"
+DARWIN = sys.platform == "darwin"
+
+# One stub for every external command the scripts call. It logs "<name> <args>"
+# and answers the queries as if kollab were installed through uv and pipx.
+STUB = r"""#!/bin/bash
+name="$(basename "$0")"
+echo "$name $*" >> "$STUB_LOG"
+case "$name $*" in
+    "uv tool list") printf 'kollab v0.31.0\n- kollab\n' ;;
+    "pipx list --short") echo "kollab 0.31.0" ;;
+    "brew list --formula kollab") exit 1 ;;
+    "python3 -m pip show kollab"|"python -m pip show kollab")
+        [[ -n "${STUB_EDITABLE:-}" ]] || exit 1
+        printf 'Name: kollab\nEditable project location: %s\n' "$STUB_EDITABLE" ;;
+    "security find-generic-password -s kollab") exit 0 ;;
+    "security "*) exit 44 ;;
+    "secret-tool search --all service kollab") echo "[/1]" ;;
+    "dpkg -S /usr/share/kollab/runtime/kollab") echo "kollab: /usr/share/kollab/runtime/kollab" ;;
+    "pgrep "*) [[ -n "${STUB_PGREP_PIDS:-}" ]] && echo "$STUB_PGREP_PIDS"; exit 0 ;;
+    "sudo "*) exec "$@" ;;
+    "cmdkey /list")
+        echo "    Target: LegacyGeneric:target=kollab"
+        echo "    Target: LegacyGeneric:target=openai@kollab"
+        echo "    Target: LegacyGeneric:target=git:https://github.com" ;;
+esac
+exit 0
+"""
+STUBBED = (
+    "uv pipx brew python3 python security secret-tool launchctl systemctl sudo dpkg "
+    "pgrep cmdkey"
+).split()
+
+
+class Sandbox:
+    def __init__(self, root: Path):
+        self.home = root / "home"
+        self.system = root / "system"
+        self.log = root / "stub.log"
+        self.bin = root / "bin"
+        for directory in (self.home, self.system, self.bin):
+            directory.mkdir()
+        self.log.touch()
+        for name in STUBBED:
+            stub = self.bin / name
+            stub.write_text(STUB, encoding="utf-8")
+            stub.chmod(0o755)
+        self.env = {
+            "HOME": str(self.home),
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "STUB_LOG": str(self.log),
+            "KOLLAB_UNINSTALL_ROOT": str(self.system),
+            "LANG": "C",
+        }
+
+    def make(self, relative: str, content: str = "x", *, binary: bool = False) -> Path:
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if binary:
+            path.write_bytes(b"\x7fELF" + b"\0" * 16)
+            path.chmod(0o755)
+        else:
+            path.write_text(content, encoding="utf-8")
+        return path
+
+    def calls(self) -> str:
+        return self.log.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def box(tmp_path: Path) -> Sandbox:
+    sandbox = Sandbox(tmp_path)
+    sandbox.make(".local/bin/kollab", binary=True)
+    sandbox.make(".local/share/kollab/venv/bin/python")
+    sandbox.make(".kollab/config.json", "{}")
+    sandbox.make(".kollab-dev/config.json", "{}")
+    if DARWIN:
+        sandbox.make("Library/Caches/ai.kollabor.kollab/cache.db")
+    else:
+        sandbox.make(".local/share/ai.kollabor.kollab/state.json")
+    return sandbox
+
+
+def run_sh(box: Sandbox, *args: str, **kwargs) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["/bin/bash", str(UNINSTALL_SH), *args],
+        env={**box.env, **kwargs.pop("env", {})},
+        text=True,
+        capture_output=True,
+        timeout=120,
+        check=False,
+        **kwargs,
+    )
+
+
+def test_dry_run_lists_every_install_and_changes_nothing(box: Sandbox) -> None:
+    result = run_sh(box, "--dry-run")
+
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert f"release binary {box.home}/.local/bin/kollab" in out
+    assert "uv tool install of kollab" in out
+    assert "pipx install of kollab" in out
+    assert f"kept {box.home}/.kollab (--purge deletes it)" in out
+    assert "Dry run: nothing changed." in out
+    assert (box.home / ".local/bin/kollab").exists()
+    assert (box.home / ".local/share/kollab/venv").exists()
+    assert "uninstall" not in box.calls()
+
+
+def test_yes_removes_the_programs_and_keeps_the_data(box: Sandbox) -> None:
+    result = run_sh(box, "--yes")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Kollab is uninstalled." in result.stdout
+    assert not (box.home / ".local/bin/kollab").exists()
+    assert not (box.home / ".local/share/kollab/venv").exists()
+    assert "uv tool uninstall kollab" in box.calls()
+    assert "pipx uninstall kollab" in box.calls()
+    assert (box.home / ".kollab/config.json").exists()
+    assert (box.home / ".kollab-dev/config.json").exists()
+    assert "delete-generic-password" not in box.calls()
+    assert "secret-tool clear" not in box.calls()
+
+
+def test_purge_deletes_the_data_and_the_keyring_entries(box: Sandbox) -> None:
+    result = run_sh(box, "--yes", "--purge")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (box.home / ".kollab").exists()
+    assert not (box.home / ".kollab-dev").exists()
+    if DARWIN:
+        assert not (box.home / "Library/Caches/ai.kollabor.kollab").exists()
+        assert "security delete-generic-password -s kollab" in box.calls()
+    else:
+        assert not (box.home / ".local/share/ai.kollabor.kollab").exists()
+        assert "secret-tool clear service kollab" in box.calls()
+
+
+def test_it_refuses_without_a_terminal_or_yes(box: Sandbox) -> None:
+    result = run_sh(box, stdin=subprocess.DEVNULL, start_new_session=True)
+
+    assert result.returncode == 1
+    assert "Run it again with --yes" in result.stderr
+    assert (box.home / ".local/bin/kollab").exists()
+    assert "uninstall" not in box.calls()
+
+
+def test_an_editable_source_checkout_is_left_alone(box: Sandbox) -> None:
+    result = run_sh(box, "--yes", env={"STUB_EDITABLE": "/src/kollab"})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "source checkout at /src/kollab" in result.stdout
+    assert "pip uninstall" not in box.calls()
+
+
+def test_a_pip_console_script_is_not_taken_for_the_binary(box: Sandbox) -> None:
+    box.make(".local/bin/kollab", "#!/usr/bin/python3\nimport kollabor_cli_main\n")
+
+    result = run_sh(box, "--dry-run")
+
+    assert "release binary" not in result.stdout
+
+
+def test_running_kollab_processes_are_stopped(box: Sandbox) -> None:
+    # Orphan the process so init reaps it and `kill -0` stops seeing it.
+    spawn = subprocess.run(
+        ["/bin/sh", "-c", "sleep 300 >/dev/null 2>&1 & echo $!"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    pid = int(spawn.stdout.strip())
+    try:
+        result = run_sh(box, "--yes", env={"STUB_PGREP_PIDS": str(pid)})
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"stop process {pid}: sleep 300" in result.stdout
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail(f"process {pid} still running")
+    finally:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.host_process_enumeration
+def test_processes_match_on_the_program_not_a_mention(
+    box: Sandbox, tmp_path: Path
+) -> None:
+    # The first draft matched any command line mentioning kollab: an agent whose
+    # prompt named kollabor_cli_main, and the shell running the uninstaller.
+    (box.bin / "pgrep").unlink()  # the real pgrep; --dry-run lists, never stops
+    # A symlink: macOS kills a copied system binary (its signature no longer
+    # matches), and argv[0] is all the match looks at.
+    binary = tmp_path / "prog/kollab"
+    binary.parent.mkdir()
+    binary.symlink_to("/bin/sleep")
+    script = tmp_path / "venv/bin/kollab"
+    script.parent.mkdir(parents=True)
+    script.write_text("import time\ntime.sleep(300)\n", encoding="utf-8")
+    commands = {
+        "binary": [str(binary), "300"],
+        "console script": [sys.executable, str(script)],
+        "shell mention": [
+            "/bin/sh",
+            "-c",
+            "sleep 300; : -m kollabor_cli_main /x/kollab",
+        ],
+        "python mention": [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(300)  # -m kollabor_cli_main",
+        ],
+    }
+    # Own sessions, so killing a group also ends the shell's sleep child.
+    procs = {
+        kind: subprocess.Popen(
+            argv,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        for kind, argv in commands.items()
+    }
+    try:
+        out = run_sh(box, "--dry-run").stdout
+    finally:
+        for proc in procs.values():
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+    for kind in ("binary", "console script"):
+        assert f"stop process {procs[kind].pid}:" in out, kind
+    for kind in ("shell mention", "python mention"):
+        assert f"stop process {procs[kind].pid}:" not in out, kind
+
+
+@pytest.mark.skipif(not DARWIN, reason="launchd and Kollab.app are macOS")
+def test_macos_service_and_app_are_removed(box: Sandbox) -> None:
+    plist = box.make("Library/LaunchAgents/ai.kollabor.kollab-proj-1a2b3c4d.plist")
+    app = box.system / "Applications/Kollab.app"
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents/Info.plist").write_text(
+        "<plist><dict><key>CFBundleIdentifier</key>"
+        "<string>ai.kollabor.kollab</string></dict></plist>",
+        encoding="utf-8",
+    )
+    other = box.home / "Applications/Kollab.app/Contents"
+    other.mkdir(parents=True)
+    (other / "Info.plist").write_text("<plist>com.example.other</plist>")
+
+    result = run_sh(box, "--yes")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not plist.exists()
+    assert "launchctl bootout gui/" in box.calls()
+    assert not app.exists()
+    assert other.exists()
+    assert "is not Kollab's" in result.stdout
+
+
+@pytest.mark.skipif(DARWIN, reason="systemd, .deb and AppImage are Linux")
+def test_linux_service_package_and_appimage_are_removed(box: Sandbox) -> None:
+    unit = box.system / "etc/systemd/system/kollab-proj-1a2b3c4d.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Unit]\n", encoding="utf-8")
+    image = box.make("Applications/Kollab_0.31.0_amd64.AppImage", binary=True)
+
+    result = run_sh(box, "--yes")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not unit.exists()
+    assert "systemctl disable --now kollab-proj-1a2b3c4d.service" in box.calls()
+    assert "dpkg -r kollab" in box.calls()
+    assert not image.exists()
+
+
+# --- uninstall.ps1 ---------------------------------------------------------
+
+PWSH = shutil.which("pwsh")
+
+
+def needs_pwsh(test):
+    """pwsh present, and the guarded CI job: the process guard treats any script
+    run by pwsh as opaque, and uninstall.ps1 does scan Win32_Process on Windows."""
+    test = pytest.mark.host_process_enumeration(test)
+    return pytest.mark.skipif(PWSH is None, reason="PowerShell 7 (pwsh) not installed")(
+        test
+    )
+
+
+def run_ps1(box: Sandbox, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {
+        **box.env,
+        "USERPROFILE": str(box.home),
+        "APPDATA": str(box.home / "AppData/Roaming"),
+        "LOCALAPPDATA": str(box.home / "AppData/Local"),
+    }
+    return subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-File", str(UNINSTALL_PS1), *args],
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+
+
+@needs_pwsh
+def test_ps1_dry_run_lists_and_changes_nothing(box: Sandbox) -> None:
+    result = run_ps1(box, "-DryRun")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "uv tool install of kollab" in result.stdout
+    assert "pipx install of kollab" in result.stdout
+    assert "kept 2 API key(s) in Credential Manager" in result.stdout
+    assert (box.home / ".kollab").exists()
+    assert "uninstall" not in box.calls()
+
+
+@needs_pwsh
+def test_ps1_purge_deletes_data_and_only_kollab_credentials(box: Sandbox) -> None:
+    box.make("AppData/Roaming/ai.kollabor.kollab/state.json")
+    box.make("AppData/Local/ai.kollabor.kollab/EBWebView/x")
+
+    result = run_ps1(box, "-Yes", "-Purge")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Kollab is uninstalled." in result.stdout
+    assert not (box.home / ".kollab").exists()
+    assert not (box.home / ".kollab-dev").exists()
+    assert not (box.home / "AppData/Roaming/ai.kollabor.kollab").exists()
+    assert not (box.home / "AppData/Local/ai.kollabor.kollab").exists()
+    calls = box.calls()
+    assert "uv tool uninstall kollab" in calls
+    assert "cmdkey /delete:kollab" in calls
+    assert "cmdkey /delete:openai@kollab" in calls
+    assert "github" not in calls.split("cmdkey /list", 1)[1]
+
+
+@needs_pwsh
+def test_ps1_refuses_without_a_console_or_yes(box: Sandbox) -> None:
+    result = run_ps1(box)
+
+    assert result.returncode == 1
+    assert "Run it again with -Yes" in result.stdout
+    assert (box.home / ".kollab").exists()
+    assert "uninstall" not in box.calls()
