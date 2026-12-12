@@ -43,3 +43,9 @@ it("finds visible copy after an internal name in the same bundle literal", () =>
   writeFileSync(path.join(directory, "app.js"), 'const label="loadout_key Saved loadout";');
   expect(() => checkBundle(directory)).toThrow(/Saved loadout/);
 });
+
+it("decodes escaped whitespace before checking built JavaScript copy", () => {
+  const directory = bundleDirectory();
+  writeFileSync(path.join(directory, "app.js"), String.raw`const label="Saved\x20loadouts";`);
+  expect(() => checkBundle(directory)).toThrow(/Saved.*loadouts/);
+});
