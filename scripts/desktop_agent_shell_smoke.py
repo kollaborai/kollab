@@ -32,7 +32,13 @@ asyncio.run(main())
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
-    runtime = parser.parse_args().runtime.resolve()
+    parser.add_argument(
+        "--no-sandbox",
+        action="store_true",
+        help="run the shell commands without the OS sandbox",
+    )
+    args = parser.parse_args()
+    runtime = args.runtime.resolve()
     assert runtime.is_file() and os.access(runtime, os.X_OK), f"runtime is not executable: {runtime}"
 
     with tempfile.TemporaryDirectory(prefix="kollab-agent-shell-smoke-") as scratch:
@@ -47,8 +53,9 @@ def main() -> None:
             "SHELL": "/bin/zsh" if Path("/bin/zsh").exists() else "/bin/bash",
             "PEX_INTERPRETER": "1",
         }
+        smoke = SMOKE.replace("agent_sandbox=True", f"agent_sandbox={not args.no_sandbox}")
         result = subprocess.run(
-            [str(runtime), "-c", SMOKE],
+            [str(runtime), "-c", smoke],
             cwd=work,
             env=env,
             check=False,
@@ -62,7 +69,8 @@ def main() -> None:
                 f"packaged runtime agent shell smoke failed ({result.returncode}):\n"
                 f"{result.stderr[-4000:]}"
             )
-        expected = {"sandboxed echo hi: passed", "sandboxed git status: passed"}
+        mode = "unsandboxed" if args.no_sandbox else "sandboxed"
+        expected = {f"{mode} echo hi: passed", f"{mode} git status: passed"}
         missing = expected.difference(result.stdout.splitlines())
         if missing:
             raise SystemExit(
