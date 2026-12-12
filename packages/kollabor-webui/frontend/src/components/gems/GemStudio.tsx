@@ -3,6 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEven
 import { ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
+import { appearanceErrorText } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
 import { titleCase } from "@/components/panels/panel-model";
@@ -240,7 +241,7 @@ function StudioBody({
         }
       }
     } catch (err) {
-      setError({ message: err instanceof Error ? err.message : String(err) });
+      setError({ message: appearanceErrorText(err) });
     } finally {
       setSaving(false);
     }
