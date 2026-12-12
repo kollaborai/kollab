@@ -372,6 +372,84 @@ def test_ps1_purge_deletes_data_and_only_kollab_credentials(box: Sandbox) -> Non
     assert "github" not in calls.split("cmdkey /list", 1)[1]
 
 
+# (image name, Win32_Process.CommandLine, is it Kollab)
+PS1_PROCESSES = [
+    ("kollab.exe", r"C:\Users\a\.local\bin\kollab.exe --detached", True),
+    (
+        "kollab-desktop.exe",
+        r'"C:\Users\a\AppData\Local\Kollab\kollab-desktop.exe"',
+        True,
+    ),
+    (
+        "python.exe",
+        r'"C:\Python314\python.exe" -I -B -u -m kollabor_cli_main --web-ui',
+        True,
+    ),
+    (
+        "python.exe",
+        r'"C:\Python314\python.exe" -c "from kollabor_webui import main; main()"',
+        True,
+    ),
+    (
+        "python.exe",
+        r'"C:\uv\tools\kollab\Scripts\python.exe" "C:\uv\tools\kollab\Scripts\kollab.exe" --detached',
+        True,
+    ),
+    (
+        "python.exe",
+        r'python.exe -c "import time; time.sleep(9)  # -m kollabor_cli_main"',
+        False,
+    ),
+    (
+        "python.exe",
+        r'"C:\Python314\python.exe" review.py --notes "C:\x\kollab --flag"',
+        False,
+    ),
+    ("pwsh.exe", r'pwsh -c "python -m kollabor_cli_main"', False),
+    ("codex.exe", r"codex exec read C:\dev\kollab\uninstall.ps1", False),
+]
+
+
+@needs_pwsh
+@pytest.mark.xfail(strict=True, reason="#2780: the Python match is not anchored yet")
+def test_ps1_processes_match_on_the_program_not_a_mention(tmp_path: Path) -> None:
+    # Test-KollabProcess, lifted out of uninstall.ps1 by its AST, against Windows
+    # command lines: a python whose arguments only mention kollab is not Kollab.
+    rows = "\n".join(
+        ",@('{}', '{}', ${})".format(
+            name, line.replace("'", "''"), "true" if want else "false"
+        )
+        for name, line, want in PS1_PROCESSES
+    )
+    probe = tmp_path / "probe.ps1"
+    probe.write_text(
+        f"""
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('{UNINSTALL_PS1}', [ref]$null, [ref]$null)
+$fnType = [System.Management.Automation.Language.FunctionDefinitionAst]
+$fn = $ast.Find({{ param($n) $n -is $fnType -and $n.Name -eq 'Test-KollabProcess' }}, $true)
+Invoke-Expression $fn.Extent.Text
+$rows = @(
+{rows}
+)
+foreach ($r in $rows) {{
+    $got = [bool](Test-KollabProcess $r[0] $r[1])
+    if ($got -ne $r[2]) {{ "MISMATCH want=$($r[2]) $($r[0]) $($r[1])" }}
+}}
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-File", str(probe)],
+        text=True,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "MISMATCH" not in result.stdout, result.stdout
+
+
 @needs_pwsh
 def test_ps1_refuses_without_a_console_or_yes(box: Sandbox) -> None:
     result = run_ps1(box)

@@ -37,6 +37,15 @@ function Test-Command([string]$Name) {
     [bool](Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)
 }
 
+# A Kollab process, matched on what runs, never on an argument that merely
+# mentions kollab: kollab.exe / kollab-desktop.exe, or Python running kollab's
+# console script or one of its modules.
+function Test-KollabProcess([string]$Name, [string]$CommandLine) {
+    if ($Name -match '^kollab') { return $true }
+    ($Name -match '^python') -and
+        ($CommandLine -match '(\s-m kollabor_|\s-c from kollabor_|[\\/]kollab(\.exe)?"?(\s|$))')
+}
+
 function Invoke-KollabUninstall {
     $ErrorActionPreference = 'Continue'
     $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
@@ -47,16 +56,8 @@ function Invoke-KollabUninstall {
     # --- processes -------------------------------------------------------
 
     if ($onWindows) {
-        # Matched on what runs, never on an argument that merely mentions kollab:
-        # kollab.exe / kollab-desktop.exe, or Python running kollab's console
-        # script or one of its modules.
         $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessId -ne $PID -and (
-                $_.Name -match '^kollab' -or (
-                    $_.Name -match '^python' -and
-                    $_.CommandLine -match '(\s-m kollabor_|\s-c from kollabor_|[\\/]kollab(\.exe)?"?(\s|$))'
-                )
-            )
+            $_.ProcessId -ne $PID -and (Test-KollabProcess $_.Name "$($_.CommandLine)")
         })
         foreach ($p in $procs) {
             $id = $p.ProcessId
