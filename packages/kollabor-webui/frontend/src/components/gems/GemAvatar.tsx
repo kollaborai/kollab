@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import type { GemAppearance } from "@/api";
+import { useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
 import { cn } from "@/lib/utils";
 import { useGemAppearance, useGemLook, useLookKey } from "./gem-appearance";
 import { GEM_PAD, gemEngine, type GemProps } from "./gem-engine";
 import { captureHeadshot, headshotKey } from "./gem-headshot";
+import { isGemCrownPart, type GemCrownPart } from "./gem-parts";
 import { seasonFor, type Aura, type EyeStyle, type FurStyle, type HairStyle, type HatStyle, type Season, type Sparkle } from "./gem-face";
 import { gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
@@ -38,10 +41,15 @@ export function GemAvatar({ size = 32, className, label, where, ...own }: GemAva
   const season = asked === "auto" ? ((look.season as Season | "auto" | undefined) ?? "auto") : asked;
   // A seasonal costume covers the hat a gem was born with, not one the user picked.
   const inSeason = (season === "auto" ? seasonFor() : season) !== "none";
+  // An installed hat the user picked (#2632) wears over everything but a hat the caller set itself.
+  const appearanceState = useGemAppearance();
+  const snapshot = useMascotCatalog()?.snapshot ?? null;
+  const hatPart = own.hat !== undefined ? own.hatPart : (own.hatPart ?? installedHat(snapshot, appearanceState?.appearance, key));
   const gem: Omit<GemProps, "size"> = {
     ...own,
     face: own.face ?? (look.face as EyeStyle | undefined),
     hat: own.hat ?? ((look.hat ?? (inSeason ? undefined : look.bornHat)) as HatStyle | "auto" | undefined),
+    hatPart,
     season,
     cut: own.cut ?? (look.cut as GemCut | undefined),
     hair: own.hair ?? (look.hair as HairStyle | "none" | undefined),
@@ -65,9 +73,8 @@ export function GemAvatar({ size = 32, className, label, where, ...own }: GemAva
   // A saved look in a real list (not a studio preview, not a tile that sets its own look) keeps a
   // headshot, so a browser that cannot draw gems shows this gem instead of a blob. It is taken
   // while the gem is idle or offline (each keeps its own portrait); work props are never baked in.
-  const appearanceState = useGemAppearance();
   const api = appearanceState?.api ?? null;
-  const ownLook = own.face ?? own.hat ?? own.cut ?? own.hair ?? own.hairColor ?? own.fur ?? own.furColor
+  const ownLook = own.face ?? own.hat ?? own.hatPart ?? own.cut ?? own.hair ?? own.hairColor ?? own.fur ?? own.furColor
     ?? own.hairKnobs ?? own.furKnobs ?? own.auras ?? own.sparkles ?? own.auraColor;
   const keepsHeadshot = !!api && !appearanceState?.preview && appearanceState?.appearance != null
     && ownLook === undefined && (own.season ?? "auto") === "auto"
@@ -158,4 +165,12 @@ export function GemAvatar({ size = 32, className, label, where, ...own }: GemAva
       />
     </span>
   );
+}
+
+/** The installed gem hat a look picked, if that package is still installed and is a gem hat. */
+function installedHat(snapshot: MascotCatalogSnapshot | null, appearance: GemAppearance | null | undefined, key: string) {
+  const id = appearance?.gems?.[key]?.partsByCharacter?.["kollab.gem"]?.headwear;
+  if (!snapshot || typeof id !== "string") return undefined;
+  const part = snapshot.items.find((item) => item.id === id && item.manifest.kind === "part")?.manifest;
+  return isGemCrownPart(part) ? (part as GemCrownPart) : undefined;
 }
