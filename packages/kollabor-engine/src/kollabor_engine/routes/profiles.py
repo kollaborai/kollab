@@ -524,6 +524,9 @@ async def list_profiles(workspace: _Workspace = ""):
                     or (
                         profile.name == pm.active_profile_name
                         and bool(getattr(pm, "is_auto_detected", False))
+                        # A ChatGPT sign-in is rebuilt from stored tokens at startup, but the
+                        # user added it, so it stays in the Providers list (#2656).
+                        and not bool(getattr(pm, "is_oauth_profile", False))
                     )
                 ),
                 "api_key_set": _profile_has_configured_api_credentials(profile),
