@@ -43,7 +43,8 @@ describe("New Profile with a model-less harness (#2712)", () => {
 
     const modelLabel = [...document.body.querySelectorAll("label")]
       .find((label) => label.textContent?.startsWith("Model"));
-    expect(modelLabel?.textContent).toContain("This harness may need sign-in before it lists models.");
-    expect(modelLabel?.querySelector("p")?.className).toContain("text-muted-foreground");
+    const explanation = modelLabel?.parentElement?.querySelector("p");
+    expect(explanation?.textContent).toBe("This harness may need sign-in before it lists models.");
+    expect(explanation?.className).toContain("text-muted-foreground");
   });
 });
