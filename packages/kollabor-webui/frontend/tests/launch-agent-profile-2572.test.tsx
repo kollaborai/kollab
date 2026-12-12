@@ -21,13 +21,12 @@ test("the sheet lists Default before Profile details and explains the default", 
   assert.match(option, /loadout\.provider_profile/);
   assert.match(option, /loadout\.model/);
   assert.match(option, /loadout\.effort/);
-  assert.match(sheet, /value="default"/);
+  assert.match(sheet, /value=\{DEFAULT_CHOICE\}/);
 });
 
 test("Launch Agent sends its selected Profile and folder to session creation", () => {
   assert.match(sheet, /api\.createSession\(/);
-  assert.match(sheet, /profile:\s*selectedProfile === "default"\s*\?\s*undefined\s*:\s*selectedProfile/);
-  assert.match(sheet, /use_default_profile:\s*selectedProfile === "default"/);
+  assert.match(sheet, /\.\.\.launchProfileFields\(selectedProfile\)/);
   assert.match(sheet, /workspace:\s*target/);
   assert.match(sheet, /Launch Agent/);
 });

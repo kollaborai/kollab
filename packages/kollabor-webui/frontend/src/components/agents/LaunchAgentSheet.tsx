@@ -8,6 +8,16 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LoadoutOption } from "@/components/agents/LoadoutOption";
 
+/** Select value for Default. Profile values carry a prefix, so a Profile named "default" never collides with it. */
+export const DEFAULT_CHOICE = "default";
+export const profileChoice = (name: string) => `profile:${name}`;
+
+/** The session fields a Profile select value launches with. */
+export function launchProfileFields(choice: string): { profile: string | undefined; use_default_profile: boolean } {
+  if (choice === DEFAULT_CHOICE) return { profile: undefined, use_default_profile: true };
+  return { profile: choice.slice("profile:".length), use_default_profile: false };
+}
+
 export function LaunchAgentSheet({
   api,
   persona,
@@ -23,10 +33,10 @@ export function LaunchAgentSheet({
   loadouts: Loadout[];
   onLaunched: () => void;
 }) {
-  const [selectedProfile, setSelectedProfile] = useState("default");
+  const [selectedProfile, setSelectedProfile] = useState(DEFAULT_CHOICE);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState("");
-  const selectedLoadout = loadouts.find((entry) => entry.name === selectedProfile);
+  const selectedLoadout = loadouts.find((entry) => profileChoice(entry.name) === selectedProfile);
 
   const launch = async () => {
     if (launching) return;
@@ -37,8 +47,7 @@ export function LaunchAgentSheet({
       await api.createSession({
         agent: persona.agent || undefined,
         identity: persona.roster ? `${persona.roster}/${persona.name}` : persona.name,
-        profile: selectedProfile === "default" ? undefined : selectedProfile,
-        use_default_profile: selectedProfile === "default",
+        ...launchProfileFields(selectedProfile),
         workspace: target,
       });
       onLaunched();
@@ -69,9 +78,9 @@ export function LaunchAgentSheet({
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="default">Default</SelectItem>
+              <SelectItem value={DEFAULT_CHOICE}>Default</SelectItem>
               {loadouts.map((entry) => (
-                <SelectItem key={entry.name} value={entry.name}>
+                <SelectItem key={entry.name} value={profileChoice(entry.name)}>
                   <LoadoutOption loadout={entry} />
                 </SelectItem>
               ))}
