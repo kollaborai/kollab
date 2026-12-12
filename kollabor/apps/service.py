@@ -111,7 +111,8 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
     """Validate a staged copy with the engine's validator, then move assets into place and manifests last.
 
     Raises ValueError (naming each file, code and field) or OSError; on either, nothing new stays in the library.
-    Installing a package again replaces its own files, so an author can rebuild and reinstall.
+    Installing a package again replaces its own files, so an author can rebuild and reinstall; other files in its
+    asset folders stay.
     """
     from kollabor_engine.mascots import build_catalog
 
@@ -178,16 +179,22 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
         if problems or loaded != {manifest["id"] for _, _, manifest in package}:
             raise ValueError("; ".join(problems) or "the package did not load")
         moves = []
-        for _, _, manifest in package:  # assets first
+        for _, _, manifest in package:  # assets first, file by file, so the folder's other files stay
             staged = staging / "assets" / manifest["id"]
             if staged.is_dir():
-                moves.append((staged, mascots_dir / "assets" / manifest["id"]))
+                target = mascots_dir / "assets" / manifest["id"]
+                moves.extend((asset, target / asset.name) for asset in sorted(staged.iterdir()))
         for folder, path, _ in sorted(package, key=lambda entry: entry[0] != "parts"):  # manifests last
             moves.append((staging / folder / path.name, mascots_dir / folder / path.name))
         for index, (source, target) in enumerate(moves):
-            if not target.parent.exists():
-                target.parent.mkdir()
-                created_dirs.append(target.parent)
+            missing = []
+            parent = target.parent
+            while not parent.exists():
+                missing.append(parent)
+                parent = parent.parent
+            for directory in reversed(missing):
+                directory.mkdir()
+                created_dirs.append(directory)
             if target.exists() or target.is_symlink():
                 backup = staging / f"backup-{index}"
                 os.replace(target, backup)
@@ -607,7 +614,10 @@ class AppsService:
             shutil.rmtree(self.skills_dir / app_id)
             return _result(True, f"Removed {row['label']}.", skills_changed=True)
         if row["kind"] == "mascot" and "remove" in row["actions"]:
-            await asyncio.to_thread(self._remove_mascot, self._catalog_app(row) or {})
+            try:
+                await asyncio.to_thread(self._remove_mascot, self._catalog_app(row) or {})
+            except OSError as exc:
+                return _result(False, f"Could not remove {row['label']}: {exc}")
             return _result(True, f"Removed {row['label']}.")
         if row["kind"] == "mcp" and row["state"] != "available":
             raise ValueError(f"{row['label']} was set up outside Apps, so Apps leaves it alone")
@@ -794,14 +804,33 @@ class AppsService:
         return _result(True, f"Added {app['name']}. Pick it in Agent Settings, under Appearance.")
 
     def _remove_mascot(self, app: dict[str, Any]) -> None:
-        """Manifests first, so the library never lists an item whose files are gone, then their assets."""
+        """Take out only the files Apps wrote, manifests first; if any of them cannot move, all of them go back.
+
+        Each file moves into a holding folder inside the library before anything is deleted, so a refused step
+        leaves the package installed. Other files in an asset folder stay, and the folder goes only when empty.
+        """
         package = self._mascot_package(app)
-        for folder, path, _ in package:
-            (self.mascots_dir / folder / path.name).unlink(missing_ok=True)
+        files = [self.mascots_dir / folder / path.name for folder, path, _ in package]
         for _, _, manifest in package:
-            assets = self.mascots_dir / "assets" / manifest["id"]
-            if assets.is_dir() and not assets.is_symlink():
-                shutil.rmtree(assets)
+            files.extend(self.mascots_dir / "assets" / manifest["id"] / name for name in _mascot_assets(manifest))
+        holding = Path(tempfile.mkdtemp(dir=self.mascots_dir, prefix=".apps-"))
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for index, path in enumerate(files):
+                if path.exists() or path.is_symlink():
+                    os.replace(path, holding / str(index))
+                    moved.append((holding / str(index), path))
+        except BaseException:
+            for held, path in reversed(moved):
+                os.replace(held, path)  # if this fails too, the files stay in the holding folder
+            shutil.rmtree(holding, ignore_errors=True)
+            raise
+        shutil.rmtree(holding, ignore_errors=True)
+        for _, _, manifest in package:
+            try:
+                (self.mascots_dir / "assets" / manifest["id"]).rmdir()
+            except OSError:
+                pass  # missing, or holds the person's own files
 
     def _on_path(self, exe: str) -> bool:
         return bool(self.which(exe))
