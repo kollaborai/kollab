@@ -24,6 +24,18 @@ function htmlText(source) {
   return text.replace(/&nbsp;|&#(?:0*32|0*160|x0*20|x0*a0);/gi, " ");
 }
 
+function decodeJavaScriptEscapes(text) {
+  return text.replace(
+    /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{([\da-f]+)\}|([\\'"`nrtfv]))/gi,
+    (_escape, hex, unicode, codePoint, character) => {
+      if (hex) return String.fromCharCode(Number.parseInt(hex, 16));
+      if (unicode) return String.fromCharCode(Number.parseInt(unicode, 16));
+      if (codePoint) return String.fromCodePoint(Number.parseInt(codePoint, 16));
+      return ({ n: "\n", r: "\r", t: "\t", f: "\f", v: "\v" })[character] ?? character;
+    },
+  );
+}
+
 export function findBundleHits(directory) {
   const hits = [];
   const visit = (current) => {
@@ -44,7 +56,7 @@ export function findBundleHits(directory) {
       }
       const literals = source.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs);
       for (const literal of literals) {
-        const text = literal[0].slice(1, -1);
+        const text = decodeJavaScriptEscapes(literal[0].slice(1, -1));
         if (hasVisibleLoadoutText(text)) {
           const term = /loadouts?/i.exec(text);
           const index = term?.index ?? -1;
