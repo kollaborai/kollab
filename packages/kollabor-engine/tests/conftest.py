@@ -13,6 +13,19 @@ for route_module in pkgutil.iter_modules(routes.__path__):
 
 
 @pytest.fixture(autouse=True)
+def restore_voice_revoke_listeners():
+    """Keep app-created voice listeners from leaking into later tests."""
+    from kollabor_agent.voice_admission import VOICE_ADMISSION_CAPABILITIES
+
+    registry = VOICE_ADMISSION_CAPABILITIES
+    with registry._lock:
+        listeners = registry._revoke_listeners[:]
+    yield
+    with registry._lock:
+        registry._revoke_listeners[:] = listeners
+
+
+@pytest.fixture(autouse=True)
 def no_real_voice_service(monkeypatch):
     """Voice talks to a scratch root's service: a voice start asks the service for
     its status and replaces an idle one running other code, the developer's too."""
