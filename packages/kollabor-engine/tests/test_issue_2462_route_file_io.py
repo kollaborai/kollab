@@ -169,3 +169,35 @@ async def test_list_mcp_servers_does_not_block_event_loop(monkeypatch):
 
     result = await _assert_canary_runs_during(mcp.list_servers())
     assert result["servers"] == {"local": {"enabled": True}}
+
+
+@pytest.mark.asyncio
+async def test_plugin_vendor_scan_does_not_block_event_loop(monkeypatch, tmp_path):
+    import threading
+
+    from kollabor_plugins import registry
+
+    loop = asyncio.get_running_loop()
+    canary_ran = threading.Event()
+
+    def slow_vendor_scan(_root):
+        loop.call_soon_threadsafe(canary_ran.set)
+        time.sleep(0.08)
+        assert canary_ran.is_set()
+        return None, set()
+
+    monkeypatch.setattr(registry, "_prepare_vendor", slow_vendor_scan)
+    plugin_file = tmp_path / "engine.py"
+    plugin_file.write_text(
+        "from fastapi import APIRouter\n"
+        "def create(context):\n"
+        "    return APIRouter()\n"
+    )
+    dispatcher = plugins.PluginDispatcher(
+        plugins.PluginEventHub(), plugins.PluginTokenStore()
+    )
+
+    loaded = await dispatcher._load(
+        SimpleNamespace(root=tmp_path), "revision", "engine.py:create"
+    )
+    await dispatcher._close(loaded)
