@@ -6,6 +6,7 @@ and the engine's own catalog builder checks what landed in the library.
 
 import asyncio
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -170,3 +171,78 @@ def test_bundled_catalog_lists_the_three_examples_under_mascots(tmp_path):
     sections = {section["id"]: section for section in service.sections(service.rows())}
     assert sections["mascot"]["title"] == "Mascots"
     assert sorted(sections["mascot"]["ids"]) == ["mascot:clay-walker", "mascot:hamburger-hat", "mascot:puddle"]
+
+
+# Apps adds and removes only the files it ships; a person's other files and a failed step leave the library as it was.
+needs_permissions = pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs POSIX folder permissions"
+)
+
+
+def test_add_keeps_files_it_does_not_ship_in_an_asset_folder(env):
+    service, library = env["service"], env["library"]
+    own = library / "assets" / "local.clay-walker-headwear" / "notes.txt"
+    own.parent.mkdir(parents=True)
+    own.write_text("mine", encoding="utf-8")
+
+    result = asyncio.run(service.add("mascot:clay-walker"))
+
+    assert result["ok"], result["message"]
+    assert own.read_text(encoding="utf-8") == "mine"
+    assert (own.parent / "headwear.glb").is_file()
+    assert [item["id"] for item in build_catalog(library).items] == ["local.clay-walker", "local.clay-walker-headwear"]
+
+
+def test_remove_keeps_files_it_did_not_ship(env):
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    own = library / "assets" / "local.puddle" / "notes.txt"
+    own.write_text("mine", encoding="utf-8")
+
+    result = asyncio.run(service.remove("mascot:puddle"))
+
+    assert result["ok"], result["message"]
+    assert own.read_text(encoding="utf-8") == "mine"
+    assert not (library / "characters" / "local.puddle.json").exists()
+    assert not (library / "assets" / "local.puddle" / "poster.png").exists()
+
+
+@needs_permissions
+def test_failed_add_leaves_the_library_as_it_was(env):
+    service, library = env["service"], env["library"]
+    part = library / "parts" / "local.clay-walker-headwear.json"
+    part.parent.mkdir(parents=True)
+    shutil.copyfile(env["examples"] / "clay-walker" / part.name, part)
+    own = library / "assets" / "local.clay-walker-headwear" / "notes.txt"
+    own.parent.mkdir(parents=True)
+    own.write_text("mine", encoding="utf-8")
+    characters = library / "characters"
+    characters.mkdir()
+    before = _files(library)
+    characters.chmod(0o555)
+    try:
+        result = asyncio.run(service.add("mascot:clay-walker"))
+    finally:
+        characters.chmod(0o755)
+
+    assert not result["ok"]
+    assert _files(library) == before
+    assert own.read_text(encoding="utf-8") == "mine"
+
+
+@needs_permissions
+def test_failed_remove_leaves_the_package_installed(env):
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:clay-walker"))["ok"]
+    before = _files(library)
+    characters = library / "characters"
+    characters.chmod(0o555)
+    try:
+        result = asyncio.run(service.remove("mascot:clay-walker"))
+    finally:
+        characters.chmod(0o755)
+
+    assert not result["ok"]
+    assert _files(library) == before
+    assert [item["id"] for item in build_catalog(library).items] == ["local.clay-walker", "local.clay-walker-headwear"]
+    assert _row(service, "mascot:clay-walker")["state"] == "added"
