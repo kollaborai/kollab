@@ -1848,6 +1848,13 @@ const AssistantMessage: FC = () => {
     return typeof value === "string" ? value : undefined;
   });
   const rowStatus = useAuiState((s) => s.message.metadata.custom.chatRowStatus);
+  const isEmptyReply = useAuiState((s) => {
+    if (s.message.metadata.custom.chatRowKind !== "reply") return false;
+    const parts = s.message.parts;
+    if (parts.length === 0) return true;
+    const part = parts[0];
+    return parts.length === 1 && part?.type === "text" && part.text.trim() === "";
+  });
   const partsPreview = chatStreamPartsPreviewFromCustom(
     useAuiState((s) => s.message.metadata.custom),
   );
@@ -1870,6 +1877,11 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-relaxed wrap-break-word pointer-fine:text-sm"
       >
+        {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
+          <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
+            The model sent an empty reply.
+          </p>
+        ) : null}
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType({
             reasoning: ["group-chainOfThought", "group-reasoning"],
