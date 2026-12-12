@@ -27,6 +27,8 @@ MAX_ENTRIES = 256
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_GLB_BYTES = 8 * 1024 * 1024
 MAX_POSTER_BYTES = 512 * 1024
+# Up to four live characters with four textures each stay near 64 MiB of decoded texture memory.
+MAX_TEXTURE_SIDE = 1024
 MAX_CATALOG_ASSET_BYTES = 64 * 1024 * 1024
 MAX_JSON_DEPTH = 48
 _ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
@@ -684,7 +686,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         start = image_view.get("byteOffset", 0)
         image_bytes = bin_chunk[start : start + image_view["byteLength"]]
         image_name = "embedded.png" if image["mimeType"] == "image/png" else "embedded.jpg"
-        validate_poster(image_bytes, image_name)
+        try:  # the poster checks, with a texture's own size cap and names
+            validate_poster(image_bytes, image_name, max_side=MAX_TEXTURE_SIDE, max_bytes=None)  # GLB cap applies
+        except MascotValidationError as exc:
+            _fail("texture_dimensions" if exc.code == "poster_dimensions" else "invalid_texture", "visual.model")
     if len(gltf.get("textures", [])) > 4 or len(gltf.get("images", [])) > 4:
         _fail("too_many_textures", "visual.model")
     images, samplers = gltf.get("images", []), gltf.get("samplers", [])
@@ -1065,15 +1070,17 @@ def _check_png_chunks(data: bytes) -> None:
     _fail("invalid_poster", "poster")
 
 
-def validate_poster(data: bytes, filename: str) -> str:
+def validate_poster(
+    data: bytes, filename: str, max_side: int = 512, max_bytes: int | None = MAX_POSTER_BYTES
+) -> str:
     """Check poster signature and dimensions before a client allocates a bitmap."""
-    if len(data) > MAX_POSTER_BYTES:
+    if max_bytes is not None and len(data) > max_bytes:
         _fail("file_too_large", "poster")
     if filename.lower().endswith(".png"):
         if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
             _fail("invalid_poster", "poster")
         width, height = struct.unpack_from(">II", data, 16)
-        if not (1 <= width <= 512 and 1 <= height <= 512):
+        if not (1 <= width <= max_side and 1 <= height <= max_side):
             _fail("poster_dimensions", "poster")
         _check_png_chunks(data)
         mime = "image/png"
@@ -1113,7 +1120,7 @@ def validate_poster(data: bytes, filename: str) -> str:
         if not width or not height or end <= coded or data[end + 2 :].strip(b"\x00"):
             _fail("invalid_poster", "poster")
         mime = "image/jpeg"
-    if not (1 <= width <= 512 and 1 <= height <= 512):
+    if not (1 <= width <= max_side and 1 <= height <= max_side):
         _fail("poster_dimensions", "poster")
     return mime
 

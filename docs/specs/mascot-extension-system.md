@@ -137,7 +137,8 @@ The examples in `bundles/mascots/examples/` are the reference packages and pass 
 Regular files only, no symlinks or reparse points along the path (the library folder itself included), read
 through opened handles that never wait on a pipe, with size checks on the bytes used. Every glTF activity names a
 clip. PNG posters and textures are read chunk by chunk with checksums through IEND, and their image data must
-inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster,
+inflate to exactly the scanlines the header promises; JPEGs need a scan with coded data and an end marker. Caps: 256 entries, 256 KiB per manifest, 8 MiB per GLB, 512 KiB and 512x512 per poster, 1024x1024
+per embedded texture,
 64 MiB of assets per catalog. GLB: one internal BIN chunk, embedded PNG or JPEG textures only, no buffer or image
 URIs, every mesh attribute, material, texture and skeleton reference naming something that exists, nodes forming
 trees (one parent each, scene roots listed once), sparse accessors whose views hold their counts and whose indices
