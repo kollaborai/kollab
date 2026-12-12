@@ -106,6 +106,12 @@ describe("Add Provider: OpenCode and Antigravity CLI harnesses (#2345)", () => {
     expect(proof).toContain("process.argv[2]");
   });
 
+  it("avoids cold dependency optimization in the browser proof", () => {
+    const proof = readFileSync("tests/add-provider-harnesses-2345.browser.mjs", "utf8");
+
+    expect(proof).toContain("optimizeDeps: { noDiscovery: true, include: [] }");
+  });
+
   it("offers both as harness tiles you can pick", async () => {
     await renderDialog();
     for (const label of ["OpenCode", "Antigravity CLI"]) {
