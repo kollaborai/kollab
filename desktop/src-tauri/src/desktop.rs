@@ -399,7 +399,7 @@ fn child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 /// outside an AppImage. The browser opener needs this too: a browser started
 /// with the image's LD_LIBRARY_PATH loads the image's libraries.
 fn without_appimage_env(mut command: Command) -> Command {
-    if let Some(appdir) = std::env::var("APPDIR").ok().filter(|dir| !dir.is_empty()) {
+    if let Some(appdir) = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty()) {
         let vars = std::env::vars_os();
         for (name, value) in appimage_env_changes(&appdir, vars) {
             match value {
@@ -416,10 +416,10 @@ fn without_appimage_env(mut command: Command) -> Command {
 /// image is dropped, and so is APPIMAGE, which tells a program it runs from one.
 /// `None` removes the variable.
 fn appimage_env_changes(
-    appdir: &str,
+    appdir: impl AsRef<std::ffi::OsStr>,
     vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
-    let appdir = Path::new(appdir);
+    let appdir = Path::new(appdir.as_ref());
     vars.filter_map(|(name, value)| {
         if name == std::ffi::OsStr::new("APPIMAGE") {
             return Some((name, None));
