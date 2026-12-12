@@ -675,3 +675,82 @@ def test_triangle_budget_counts_every_node_that_draws_a_mesh():
     document["nodes"] = document["nodes"][:5]
     document["scenes"][0]["nodes"] = list(range(5))
     mascot_catalog.validate_glb(_glb(document, binary))
+
+
+# Fourth clean-room round, on 3ff944907: each test below failed before its fix.
+
+TINY_JPEG = base64.b64decode(
+    "/9j/wAALCAABAAEBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEG"
+    "E1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWG"
+    "h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9sAQwAWFhYWFhYm"
+    "FhYmNiYmJjZJNjY2NklcSUlJSUlcb1xcXFxcXG9vb29vb29vhoaGhoaGnJycnJyvr6+vr6+vr6+v/9oACAEBAAA/AOur/9k="
+)
+
+
+def test_a_surrogate_in_a_diagnostic_still_encodes(mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    (mascot_root / "parts" / "local.dup.json").write_text('{"\\ud800": 1, "\\ud800": 2}', encoding="utf-8")
+    snapshot = mascot_catalog.build_catalog(mascot_root)
+    assert [item["id"] for item in snapshot.items] == ["local.hamburger-hat"]
+    assert [error["file"] for error in snapshot.errors] == ["local.dup.json"]
+    json.dumps(snapshot.errors, ensure_ascii=False).encode("utf-8")
+
+
+def test_an_unusable_root_has_its_own_revision(tmp_path):
+    empty = mascot_catalog.build_catalog(tmp_path / "missing").revision
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked = tmp_path / "mascots"
+    linked.symlink_to(outside, target_is_directory=True)
+    assert mascot_catalog.build_catalog(linked).revision != empty
+
+
+@pytest.mark.skipif(
+    not hasattr(__import__("os"), "geteuid") or __import__("os").geteuid() == 0,
+    reason="needs POSIX permissions that apply to this user",
+)
+def test_an_unreadable_library_folder_is_a_diagnostic(mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    mascot_root.chmod(0o600)  # the folder lists, but nothing inside can be looked up
+    try:
+        snapshot = mascot_catalog.build_catalog(mascot_root)
+    finally:
+        mascot_root.chmod(0o755)
+    assert snapshot.items == ()
+    assert {"file": "parts", "code": "unreadable_directory", "field": "directory"} in snapshot.errors
+
+
+def test_keyframe_budget_counts_the_times_too():
+    times = 20_001
+    binary = bytes(times * 4) + struct.pack("<fff", 0, 0, 0)
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "Body"}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": times * 4},
+            {"buffer": 0, "byteOffset": times * 4, "byteLength": 12},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": times, "type": "SCALAR", "min": [0], "max": [0]},
+            {"bufferView": 1, "componentType": 5126, "count": 1, "type": "VEC3"},
+        ],
+        "animations": [
+            {
+                "name": "Stroll",
+                "samplers": [{"input": 0, "output": 1}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+            }
+        ],
+    }
+    with pytest.raises(mascot_catalog.MascotValidationError, match="too_many_animation_samples"):
+        mascot_catalog.validate_glb(_glb(document, binary))
+
+
+def test_truncated_jpeg_poster_is_refused():
+    assert mascot_catalog.validate_poster(TINY_JPEG, "poster.jpg") == "image/jpeg"
+    start_of_scan = TINY_JPEG.index(b"\xff\xda")
+    with pytest.raises(mascot_catalog.MascotValidationError, match="invalid_poster"):
+        mascot_catalog.validate_poster(TINY_JPEG[:start_of_scan], "poster.jpg")
