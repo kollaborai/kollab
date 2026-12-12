@@ -1,6 +1,7 @@
 """Profile management routes."""
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import logging
@@ -329,6 +330,15 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         checked = _HARNESS_SIGN_IN.get(profile.name)
         if checked and checked[0] == result["choices_fingerprint"]:
             result["sign_in_status"] = checked[1]
+    elif str(getattr(profile, "auth_type", "")).lower() == "oauth":
+        from kollabor_ai.oauth.token_storage import stored_login_mark
+
+        login_name = None if profile.name == "openai-oauth" else profile.name
+        result["sign_in_status"] = (
+            "signed_in"
+            if stored_login_mark("openai", login_name)
+            else "not_signed_in"
+        )
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     for key in (
@@ -1113,8 +1123,10 @@ async def delete_profile(name: str):
 @router.post("/{name}/test")
 async def test_profile(name: str):
     """Test a profile's API key and connectivity."""
+    # Keep the checked launch inputs. A profile can be edited while the check
+    # awaits the adapter, and its result must not certify that newer config.
+    profile = copy.deepcopy(_get_profile_manager().get_profile(name))
     result = await _run_profile_test(name)
-    profile = _get_profile_manager().get_profile(name)
     if profile is not None and profile.get_provider() == "acp":
         _remember_sign_in(profile, result)
     return result

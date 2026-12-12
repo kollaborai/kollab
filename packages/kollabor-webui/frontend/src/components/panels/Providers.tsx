@@ -66,7 +66,7 @@ const jobState = (jobs: Jobs, job: JobName, profile: string): JobState => {
 /** A list missing from an engine answer reads as empty; rendering it undefined blanks the whole app. */
 const listOf = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
 
-// What a harness's last Check Connection proved about its sign-in (#2342).
+// Sign-in state proved by a harness check or the local OAuth login (#2342).
 const SIGN_IN_LABEL: Record<string, string> = { signed_in: "Signed In", not_signed_in: "Not Signed In" };
 
 export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvider?: () => void }) {
@@ -309,7 +309,7 @@ export function Providers({ api, onAddProvider }: { api: EngineApi; onAddProvide
             <div className="flex items-start justify-between gap-3 md:flex-col md:items-stretch">
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-semibold">{selected.name}</h2>
-                <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Agent app started over ACP. It brings its own tools and sign-in."].filter(Boolean).join(" · ")}` : isCustom(selected) ? `Custom Endpoint · ${selected.description || "Any server that speaks the OpenAI or Anthropic API."}` : `Direct Connection · ${selected.description || "Kollab runs the model on its own engine."}`}</p>
+                <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Agent app started over ACP. It brings its own tools and sign-in."].filter(Boolean).join(" · ")}` : isCustom(selected) ? `Custom Endpoint · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Any server that speaks the OpenAI or Anthropic API."].filter(Boolean).join(" · ")}` : `Direct Connection · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Kollab runs the model on its own engine."].filter(Boolean).join(" · ")}`}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2 md:self-end">
                 <Button type="button" size="sm" variant="secondary" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => { setEditingProvider(selected); setProviderInitialStep("name"); setProviderDialogOpen(true); }}>Edit</Button>
