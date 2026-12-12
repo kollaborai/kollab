@@ -133,6 +133,15 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
                 or not (path.parent / name).is_file()
             ):
                 raise ValueError(f"{path.name}: invalid_asset at {field}")
+    directories = [mascots_dir]
+    directories.extend(mascots_dir / folder for folder in {folder for folder, _, _ in package})
+    asset_ids = {manifest["id"] for _, _, manifest in package if _mascot_assets(manifest)}
+    if asset_ids:
+        directories.append(mascots_dir / "assets")
+        directories.extend(mascots_dir / "assets" / item_id for item_id in asset_ids)
+    for directory in directories:
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise ValueError(f"{directory}: not a safe directory")
     clash = sorted({manifest["id"] for _, _, manifest in package} & _mascot_ids_elsewhere(package, mascots_dir))
     if clash:
         raise ValueError(f"another package in your library already uses {', '.join(clash)}")
@@ -173,6 +182,15 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
                 backups.append((backup, target))
             os.replace(source, target)
             placed.append(target)
+        snapshot = build_catalog(mascots_dir)
+        problems = [
+            f"{e['file']}: {e['code']} at {e['field']}"
+            for e in snapshot.errors
+            if e["file"] in names | {"mascots", "characters", "parts"}
+        ]
+        loaded = {item["id"] for item in snapshot.items if item.get("source") == "local"}
+        if problems or not {manifest["id"] for _, _, manifest in package} <= loaded:
+            raise ValueError("; ".join(problems) or "the package did not load")
     except BaseException:
         try:
             for target in reversed(placed):

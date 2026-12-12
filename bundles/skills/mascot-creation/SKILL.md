@@ -50,7 +50,8 @@ Gem hat (`kind: part`, `slot: headwear`, `profile: gem.crown.v1`, `visual.format
 
 - Coordinates are in a 1 by 1 box: (0, 0) top left, (1, 1) bottom right. Keep the body inside 0.15 to 0.85.
 - `activities` holds `idle` (required), and any of `thinking`, `speaking`, `working`, `error`, `offline`. A
-  missing one plays `idle` (or `working` for busy states). Each has `loop` and 1 to 60 `frames`; each frame has
+  missing activity plays `idle` (or `working` for busy states); a missing `offline` activity shows the poster
+  when the agent is offline. Each has `loop` and 1 to 60 `frames`; each frame has
   `durationMs` (33 to 2000) and `shapes`, at most 30 seconds per activity.
 - `anchors` per frame (`[x, y, rotation, scale]`) move the hat slot; `defaultAnchors` covers frames without one.
 - `poster.png` is the still shown in lists: edit the `ellipse(...)` calls in `draw-poster.py` (pixel
