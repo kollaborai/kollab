@@ -15,6 +15,8 @@ from kollabor_agent.agent_types import AgentTypeStore
 from kollabor_config.file_lock import locked_file
 
 from ..folders import agents_in_folder, hub_folder
+from ..gem_appearance import _KEY as _LOOK_KEY
+from ..gem_appearance import _SLUG as _SEASON
 from ..gem_appearance import (
     AppearanceConflict,
     AppearanceInvalid,
@@ -588,9 +590,15 @@ def _validate_new_mascot_references(
                 item = items.get(avatar["id"])
                 if item is None or item.get("kind") != "character":
                     raise MascotReferenceInvalid("avatar.id")
+        old_parts = old.get("partsByCharacter", {})
         for character_id, slots in look.get("partsByCharacter", {}).items():
-            old_slots = old.get("partsByCharacter", {}).get(character_id, {})
+            old_slots = old_parts.get(character_id, {})
             character = items.get(character_id)
+            # A new character key is a reference even when every slot in it is empty.
+            if character_id not in old_parts and character_id != "kollab.gem" and (
+                character is None or character.get("kind") != "character"
+            ):
+                raise MascotReferenceInvalid(f"partsByCharacter.{character_id}")
             for slot, part_id in slots.items():
                 if part_id is None or part_id == old_slots.get(slot):
                     continue
@@ -641,13 +649,21 @@ def _validate_mascot_reference_shape(body: Dict[str, Any], clean: Dict[str, Any]
         if not isinstance(raw_look, dict):
             continue
         avatar = raw_look.get("avatar")
-        if isinstance(avatar, dict) and avatar.get("kind") == "mascot":
+        mascot_avatar = isinstance(avatar, dict) and avatar.get("kind") == "mascot"
+        if "partsByCharacter" in raw_look and not isinstance(raw_look["partsByCharacter"], dict):
+            raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter")
+        # Normalization drops a look under an invalid key; mascot picks in it are refused instead of lost.
+        if (mascot_avatar or "partsByCharacter" in raw_look) and not (
+            isinstance(look_key, str) and _LOOK_KEY.fullmatch(look_key)
+        ):
+            raise AppearanceInvalid(f"gems.{look_key}")
+        if mascot_avatar:
             normalized = clean_gems.get(look_key, {}).get("avatar")
             if normalized is None or normalized.get("kind") != "mascot":
                 raise AppearanceInvalid(f"gems.{look_key}.avatar.id")
-        raw_parts = raw_look.get("partsByCharacter")
-        if not isinstance(raw_parts, dict):
+        if "partsByCharacter" not in raw_look:
             continue
+        raw_parts = raw_look["partsByCharacter"]
         for character_id, raw_slots in raw_parts.items():
             if not isinstance(character_id, str) or len(character_id) > 64 or not _MASCOT_ID.fullmatch(character_id):
                 raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter")
@@ -670,6 +686,16 @@ async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]
     revision = body.get("revision") if isinstance(body, dict) else None
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
         raise HTTPException(status_code=400, detail={"code": "invalid_revision"})
+    # Normalization drops what is malformed, so a malformed field would erase what is saved; refuse it instead.
+    bad_field = None
+    if "season" in body and not (isinstance(body["season"], str) and _SEASON.fullmatch(body["season"])):
+        bad_field = "season"
+    elif "gems" in body and not isinstance(body["gems"], dict):
+        bad_field = "gems"
+    elif "gems" in body:
+        bad_field = next((f"gems.{key}" for key, look in body["gems"].items() if not isinstance(look, dict)), None)
+    if bad_field:
+        raise HTTPException(status_code=422, detail={"code": "invalid_appearance", "field": bad_field})
     try:
         validate_appearance_bounds(body)
     except AppearanceInvalid as exc:
@@ -679,9 +705,9 @@ async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]
         _validate_mascot_reference_shape(body, clean)
     except AppearanceInvalid as exc:
         raise HTTPException(status_code=422, detail={"code": "invalid_mascot_reference", "field": str(exc)}) from exc
-    from ..mascots import get_catalog
+    from ..mascots import refresh_catalog
 
-    catalog = await asyncio.to_thread(get_catalog)
+    catalog = await asyncio.to_thread(refresh_catalog)
     try:
         stored = await asyncio.to_thread(
             save_appearance,

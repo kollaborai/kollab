@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from kollabor_config.config_utils import (
-    APP_CONFIG_DIR_NAME,
     get_bundled_rosters_dir,
     get_bundled_teams_dir,
     get_config_directory,
+    get_local_config_directory,
 )
 
 logger = logging.getLogger(__name__)
@@ -320,7 +320,7 @@ _SOURCES = ("bundled", "user", "project")
 
 def project_dir(folder: Optional[Any] = None) -> Path:
     """The ``.kollab`` of ``folder`` (default: the current directory)."""
-    return Path(folder or Path.cwd()) / APP_CONFIG_DIR_NAME
+    return get_local_config_directory(Path(folder) if folder else None)
 
 
 def _library_dirs(kind: str, folder: Optional[Any]) -> List[Tuple[str, Path]]:

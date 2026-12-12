@@ -164,10 +164,14 @@ export function bindSkinnedAttachment(character: GLTF, clothing: GLTF, skinName:
     }
   }
 
+  // The wearable's own geometry and skeleton are replaced below; nothing else holds them, so free them here.
+  const replaced = new Set<{ dispose(): void }>();
   for (const mesh of clothingMeshes) {
     const mapped = geometryRemaps.get(mesh.geometry)!;
+    replaced.add(mesh.geometry).add(mesh.skeleton);
     mesh.geometry = mesh.geometry.clone();
     mesh.geometry.setAttribute("skinIndex", mapped);
     mesh.bind(targetSkeleton, mesh.bindMatrix.clone());
   }
+  replaced.forEach((resource) => resource.dispose());
 }

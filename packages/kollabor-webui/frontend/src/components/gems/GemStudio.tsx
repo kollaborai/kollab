@@ -49,7 +49,7 @@ import {
   type EyeStyle,
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
-import { gemHatPick, resolveGemLook, withLook } from "./gem-look";
+import { draftAfterConflict, draftAfterSave, gemHatPick, resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
 type Rgb = [number, number, number];
@@ -179,8 +179,11 @@ function StudioBody({
   // It opens as what the agent is then: one that exits while it is open leaves the pool.
   const [pinned] = useState(pooled);
   // What the editor opened on: a save that meets a newer copy merges only what changed since then.
-  const [base] = useState<GemAppearance>(() => studio?.appearance ?? {});
+  const [base, setBase] = useState<GemAppearance>(() => studio?.appearance ?? {});
   const [draft, setDraft] = useState<GemAppearance>(base);
+  // The draft as it is now, read when a save returns: picks can change while the save is in flight.
+  const latestDraft = useRef(draft);
+  useEffect(() => { latestDraft.current = draft; }, [draft]);
   const [selected, setSelected] = useState(focus?.gem ?? "");
   const [activity, setActivity] = useState<Activity>("idle");
   const [saving, setSaving] = useState(false);
@@ -252,8 +255,21 @@ function StudioBody({
     setSaving(true);
     setError(null);
     try {
-      await studio.saveDraft(base, draft);
-      onDone();
+      const result = await studio.saveDraft(base, draft, () => {
+        setDraft((previous) => ({ ...previous, revision: undefined }));
+      });
+      if (result.conflict) {
+        setBase(result.base);
+        setDraft((now) => draftAfterConflict(draft, now, result.draft));
+        setError({ message: "This look changed in another window. Your picks are kept; Save again to use them." });
+      } else {
+        const pending = draftAfterSave(draft, latestDraft.current, result.saved);
+        if (!pending) onDone();
+        else {
+          setBase(result.saved);
+          setDraft(pending);
+        }
+      }
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -335,12 +351,13 @@ function StudioBody({
                 season="auto"
                 follow
                 animationPriority="active"
-                size={character ? (phone ? 150 : 210) : phone ? 120 : 150}
+                size={phone ? 120 : 150}
                 label={name}
               />
             ) : null}
-            {/* A routine's props (a yo-yo, a laptop) reach past the gem by its canvas overhang; the name starts below it. gap-4 gives 1rem of it. */}
-            <div className="text-center" style={character ? undefined : { marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
+            {/* Gems and characters both draw past their box by the canvas overhang (a gem's routine props, a character's
+                feet); the name starts below it. gap-4 gives 1rem of it. */}
+            <div className="text-center" style={{ marginTop: `${(((GEM_PAD - 1) / 2) * (phone ? 120 : 150)) / 16 - 1}rem` }}>
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{character ? characterLabel : titleCase(current?.caste || "")}</p>
             </div>

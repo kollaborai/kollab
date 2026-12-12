@@ -322,6 +322,16 @@ async def test_appearance_revision_conflict_and_missing_revision(client, mascot_
     )
     assert stale_missing.status_code == 409
     assert stale_missing.json()["detail"]["code"] == "appearance_conflict"
+    # Clean-room review round 4, on e313da9a8: shape is checked before the revision, so a malformed body that is
+    # also stale returns 422; a rebase could not repair it.
+    stale_malformed = await client.put(
+        "/agents/appearance",
+        json={
+            "revision": first["revision"],
+            "gems": {"lapis": {"avatar": {"kind": "mascot", "id": "../../outside"}}},
+        },
+    )
+    assert stale_malformed.status_code == 422
     stale = await client.put("/agents/appearance", json=selected)
     assert stale.status_code == 409
     assert stale.json()["detail"]["code"] == "appearance_conflict"
@@ -411,3 +421,111 @@ def test_appearance_selection_counts_reject_truncation():
     too_many = {f"local.character-{index}": {} for index in range(gem_appearance.MAX_PART_CHARACTERS + 1)}
     with pytest.raises(gem_appearance.AppearanceInvalid, match="partsByCharacter"):
         gem_appearance.validate_appearance_bounds({"gems": {"lapis": {"partsByCharacter": too_many}}})
+
+
+@pytest.mark.asyncio
+async def test_new_part_removed_after_catalog_read_is_rejected(client, mascot_root):
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    await client.get("/agents/mascots")
+    (mascot_root / "parts" / "local.hamburger-hat.json").unlink()
+    revision = (await client.get("/agents/appearance")).json()["revision"]
+    response = await client.put("/agents/appearance", json={
+        "revision": revision,
+        "gems": {"lapis": {"partsByCharacter": {"kollab.gem": {"headwear": "local.hamburger-hat"}}}},
+    })
+    assert response.status_code == 422
+    assert response.json()["detail"]["field"] == "partsByCharacter.kollab.gem.headwear"
+
+
+@pytest.mark.asyncio
+async def test_new_part_installed_after_catalog_read_is_accepted(client, mascot_root):
+    await client.get("/agents/mascots")
+    _install(mascot_root, "local.hamburger-hat.json", _hat())
+    revision = (await client.get("/agents/appearance")).json()["revision"]
+    response = await client.put("/agents/appearance", json={
+        "revision": revision,
+        "gems": {"lapis": {"partsByCharacter": {"kollab.gem": {"headwear": "local.hamburger-hat"}}}},
+    })
+    assert response.status_code == 200
+    assert response.json()["gems"]["lapis"]["partsByCharacter"]["kollab.gem"]["headwear"] == "local.hamburger-hat"
+
+
+# Clean-room review round 3, on 1cc114fd9: a new character key whose only slot is null skipped the
+# catalog check, so an unknown character ID was saved.
+def test_new_character_with_only_empty_slots_is_rejected():
+    catalog = SimpleNamespace(items=(), contracts={})
+    missing = {"gems": {"lapis": {"partsByCharacter": {"local.missing": {"headwear": None}}}}}
+    with pytest.raises(MascotReferenceInvalid, match=r"partsByCharacter\.local\.missing"):
+        _validate_new_mascot_references(missing, {"gems": {}}, catalog)
+    # A missing character the look already had stays, and the gem needs no catalog entry.
+    _validate_new_mascot_references(missing, missing, catalog)
+    gem = {"gems": {"lapis": {"partsByCharacter": {"kollab.gem": {"headwear": None}}}}}
+    _validate_new_mascot_references(gem, {"gems": {}}, catalog)
+
+
+# Clean-room review round 5, on d0954b7d2: malformed mascot picks were dropped by normalization and saved as 200.
+@pytest.mark.asyncio
+async def test_malformed_mascot_picks_are_refused_not_dropped(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    stale = "0" * 64
+    for revision in (current, stale):
+        not_an_object = await client.put(
+            "/agents/appearance",
+            json={"revision": revision, "gems": {"lapis": {"partsByCharacter": "invalid"}}},
+        )
+        assert not_an_object.status_code == 422
+        assert not_an_object.json()["detail"]["field"] == "gems.lapis.partsByCharacter"
+    bad_key = await client.put(
+        "/agents/appearance",
+        json={
+            "revision": current,
+            "gems": {"bad key": {"partsByCharacter": {"local.missing": {"headwear": "local.missing"}}}},
+        },
+    )
+    assert bad_key.status_code == 422
+    assert bad_key.json()["detail"]["field"] == "gems.bad key"
+
+
+@pytest.mark.asyncio
+async def test_clearing_every_pick_of_a_look_is_not_malformed(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    cleared = await client.put(
+        "/agents/appearance",
+        json={"revision": current, "gems": {"lapis": {"partsByCharacter": {}}}},
+    )
+    assert cleared.status_code == 200
+
+
+# Clean-room review round 6, on 2b9d17f87: a gems value or a look that is not an object normalized to nothing,
+# so a save erased the saved picks.
+@pytest.mark.asyncio
+async def test_gems_and_looks_that_are_not_objects_are_refused(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    for revision in (current, "0" * 64):
+        not_a_map = await client.put("/agents/appearance", json={"revision": revision, "gems": []})
+        assert not_a_map.status_code == 422
+        assert not_a_map.json()["detail"] == {"code": "invalid_appearance", "field": "gems"}
+    not_a_look = await client.put("/agents/appearance", json={"revision": current, "gems": {"lapis": "x"}})
+    assert not_a_look.status_code == 422
+    assert not_a_look.json()["detail"] == {"code": "invalid_appearance", "field": "gems.lapis"}
+
+
+@pytest.mark.asyncio
+async def test_a_season_that_is_not_a_slug_is_refused(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    bad = await client.put("/agents/appearance", json={"revision": current, "season": 5, "gems": {}})
+    assert bad.status_code == 422
+    assert bad.json()["detail"] == {"code": "invalid_appearance", "field": "season"}
+
+
+# Clean-room review round 7, on 80020af5e: an empty slot map under a new character was normalized away, so the
+# reference check (round 3) never saw it.
+@pytest.mark.asyncio
+async def test_a_new_unknown_character_with_an_empty_slot_map_is_refused(client, mascot_root):
+    current = (await client.get("/agents/appearance")).json()["revision"]
+    missing = {"revision": current, "gems": {"lapis": {"partsByCharacter": {"local.missing": {}}}}}
+    refused = await client.put("/agents/appearance", json=missing)
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == {"code": "invalid_mascot_reference", "field": "partsByCharacter.local.missing"}
+    gem = {"revision": current, "gems": {"lapis": {"partsByCharacter": {"kollab.gem": {}}}}}
+    assert (await client.put("/agents/appearance", json=gem)).status_code == 200

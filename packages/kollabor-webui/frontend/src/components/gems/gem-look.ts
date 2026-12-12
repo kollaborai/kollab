@@ -1,4 +1,4 @@
-import type { AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
+import { isAppearanceConflictError, type AvatarSpec, type EngineApi, type GemAppearance, type GemLook, type LookColor } from "../../api.ts";
 
 /**
  * The ids a saved look may use (gem-face.ts's eye, hat and season styles), and
@@ -159,6 +159,53 @@ export function rebaseGemAppearanceDraft(
   }
   if (appearance.gems && !Object.keys(appearance.gems).length) delete appearance.gems;
   return appearance;
+}
+
+/** The editor's draft after a save conflict: the conflict's draft plus any pick made while the save was in flight. */
+export function draftAfterConflict(sent: GemAppearance, now: GemAppearance, conflict: GemAppearance): GemAppearance {
+  return rebaseGemAppearanceDraft(sent, now, conflict);
+}
+
+/** Save once, rebasing disjoint edits; overlapping edits require an explicit second Save. */
+/**
+ * The editor's draft after a successful save: null when nothing changed while the save was in flight (the editor
+ * closes), otherwise those newer picks on top of what was saved, for another Save.
+ */
+export function draftAfterSave(sent: GemAppearance, now: GemAppearance, saved: GemAppearance): GemAppearance | null {
+  const edited = appearancePaths(sent, now).some((path) => !sameJsonValue(valueAt(sent, path), valueAt(now, path)));
+  return edited ? rebaseGemAppearanceDraft(sent, now, saved) : null;
+}
+
+export async function saveGemAppearanceDraft(
+  api: Pick<EngineApi, "saveGemAppearance" | "getGemAppearance">,
+  base: GemAppearance,
+  draft: GemAppearance,
+  invalidateRevision: () => void = () => {},
+): Promise<{ conflict: false; saved: GemAppearance } | { conflict: true; base: GemAppearance; draft: GemAppearance }> {
+  if (draft.revision) {
+    try {
+      return { conflict: false, saved: await api.saveGemAppearance(draft) };
+    } catch (error) {
+      if (!isAppearanceConflictError(error)) throw error;
+      invalidateRevision();
+    }
+  }
+  const current = await api.getGemAppearance();
+  const rebased = rebaseGemAppearanceDraft(base, draft, current);
+  const overlaps = appearancePaths(base, draft).some((path) =>
+    !sameJsonValue(valueAt(base, path), valueAt(draft, path)) &&
+    !sameJsonValue(valueAt(base, path), valueAt(current, path)) &&
+    !sameJsonValue(valueAt(draft, path), valueAt(current, path)),
+  );
+  if (overlaps) return { conflict: true, base: current, draft: rebased };
+  try {
+    return { conflict: false, saved: await api.saveGemAppearance(rebased) };
+  } catch (error) {
+    if (!isAppearanceConflictError(error)) throw error;
+    invalidateRevision();
+    const latest = await api.getGemAppearance();
+    return { conflict: true, base: latest, draft: rebaseGemAppearanceDraft(current, rebased, latest) };
+  }
 }
 
 /**

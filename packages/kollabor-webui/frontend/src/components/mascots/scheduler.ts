@@ -4,12 +4,15 @@ export type ScheduledView = {
   reducedMotion: boolean;
   priority: number;
   lastFrameAt: number;
+  /** False while it cannot draw yet (a 3D model waiting for a slot), so it never takes a turn from one that can. */
+  ready?: boolean;
   draw(now: number, deltaSeconds: number): void;
 };
 
 /** One document scheduler for 2D composition and custom 3D avatar instances. */
 export class MascotScheduler {
   private readonly views = new Set<ScheduledView>();
+  private active = new Set<ScheduledView>();
   private raf = 0;
   private previousAt = 0;
   private disposed = false;
@@ -19,9 +22,10 @@ export class MascotScheduler {
     const delta = this.previousAt ? Math.min((now - this.previousAt) / 1000, 0.1) : 0;
     this.previousAt = now;
     const active = [...this.views]
-      .filter((view) => view.visible && view.live && !view.reducedMotion)
-      .sort((a, b) => b.priority - a.priority || a.lastFrameAt - b.lastFrameAt)
+      .filter((view) => view.visible && view.live && !view.reducedMotion && view.ready !== false)
+      .sort((a, b) => b.priority - a.priority || Number(this.active.has(b)) - Number(this.active.has(a)))
       .slice(0, 4);
+    this.active = new Set(active);
     for (const view of active) {
       if (now - view.lastFrameAt < 1000 / 30) continue;
       // A view draws at most 30 times a second, so it advances by the time since its own last draw, not the last tick.
@@ -45,6 +49,7 @@ export class MascotScheduler {
     this.schedule();
     return () => {
       this.views.delete(view);
+      this.active.delete(view);
       if (!this.views.size && this.raf) cancelAnimationFrame(this.raf);
       if (!this.views.size) this.raf = 0;
     };
@@ -61,6 +66,7 @@ export class MascotScheduler {
     this.raf = 0;
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     this.views.clear();
+    this.active.clear();
   }
 
   private readonly onVisibilityChange = () => {
