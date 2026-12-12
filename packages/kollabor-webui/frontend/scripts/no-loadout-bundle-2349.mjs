@@ -20,7 +20,7 @@ export function findBundleHits(directory) {
         const term = /loadouts?/i.exec(text);
         const index = term?.index ?? -1;
         const visible = term !== null && (
-          /^(?:Loadout|Loadouts)$/i.test(text)
+          /^Loadouts?$/.test(text)
           || /\s/.test(text[index - 1] ?? "")
           || /\s/.test(text[index + term[0].length] ?? "")
         );
