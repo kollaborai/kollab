@@ -56,10 +56,10 @@ export async function openChatStoreHarness(fixture, options = {}) {
           expectedConnection,
         );
       } else {
-      throw new Error(
-        `${error instanceof Error ? error.message : String(error)}; ` +
-          `connection=${connection ?? "missing"}; page errors=${pageErrors.join(" | ") || "none"}`,
-      );
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)}; ` +
+            `connection=${connection ?? "missing"}; page errors=${pageErrors.join(" | ") || "none"}`,
+        );
       }
     }
     if (waitForComposer) await page.getByRole("textbox", { name: "Message input" }).waitFor();
