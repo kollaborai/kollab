@@ -6,6 +6,8 @@ import type { AgentPoolEntry, EngineApi, GemAppearance } from "@/api";
 import { AvatarImageProvider } from "@/components/agents/Avatar";
 import { AgentAppearance } from "@/components/gems/GemStudio";
 import { GemAppearanceProvider } from "@/components/gems/gem-appearance";
+import { resolveActivity } from "@/components/mascots/activity";
+import type { MascotActivity, MascotMappedActivity } from "@/components/mascots/types";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import catalog from "./fixtures/mascot-catalog-response-2631.json";
 import clay from "../../../../bundles/mascots/examples/clay-walker/local.clay-walker.json";
@@ -25,6 +27,7 @@ vi.mock("@/components/gems/GemAvatar", () => ({ GemAvatar: () => <span /> }));
 let element: HTMLDivElement;
 let root: Root;
 let api: EngineApi;
+let manifests: Record<string, Partial<Record<MascotMappedActivity, unknown>>>;
 const agent: AgentPoolEntry = { name: "lapis" };
 const picked = (id: string): GemAppearance => ({ gems: { lapis: { avatar: { kind: "mascot", id } } } });
 beforeEach(() => {
@@ -43,6 +46,16 @@ beforeEach(() => {
   walker.visual = clay.visual as typeof walker.visual;
   items.items.push({ ...structuredClone(walker), ...puddle, source: "local", revision: walker.revision } as typeof walker);
   items.items.push({ ...structuredClone(walker), id: "local.idle-only", label: "Idle Only", visual: { ...walker.visual, activities: { idle: walker.visual.activities.idle } } } as typeof walker);
+  const clip = walker.visual.activities.idle;
+  const examples = {
+    "local.working-typing": { idle: clip, working: clip, typing: clip },
+    "local.reading": { idle: clip, reading: clip },
+    "local.all-working": { idle: clip, working: clip, typing: clip, reading: clip, searching: clip, messaging: clip, tasking: clip },
+  };
+  for (const [id, activities] of Object.entries(examples)) {
+    items.items.push({ ...structuredClone(walker), id, label: id, visual: { ...walker.visual, activities } } as typeof walker);
+  }
+  manifests = { [clay.id]: clay.visual.activities, [puddle.id]: puddle.visual.activities, ...examples };
   api = { getGemAppearance: vi.fn().mockResolvedValue({}), getMascotCatalog: vi.fn().mockResolvedValue(items), getMascotAsset: vi.fn().mockResolvedValue(new Blob(["x"])) } as unknown as EngineApi;
 });
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); vi.unstubAllGlobals(); });
@@ -91,4 +104,29 @@ it("keeps the gem activity row unchanged", async () => {
   await mount();
   expect(labels()).toEqual(["Idle", "Thinking", "Typing", "Speaking", "Dance", "Error", "Dreaming"]);
   expect(document.body.textContent).toContain("Random Look");
+});
+it("previews working and typing as distinct mapped activities", async () => {
+  await mount(picked("local.working-typing"));
+  expect(labels()).toEqual(["Idle", "Working", "Typing"]);
+  await click([...row()!.querySelectorAll('[role="radio"]')].find((node) => node.textContent === "Working"));
+  expect(resolveActivity(manifests["local.working-typing"], preview.activities.at(-1) as MascotActivity)).toBe("working");
+  await click([...row()!.querySelectorAll('[role="radio"]')].find((node) => node.textContent === "Typing"));
+  expect(preview.activities.at(-1)).toBe("typing");
+});
+it("shows reading when it is the only mapped activity besides idle", async () => {
+  await mount(picked("local.reading"));
+  expect(labels()).toEqual(["Idle", "Reading"]);
+});
+it("hides unreachable working when every working-family activity is mapped", async () => {
+  await mount(picked("local.all-working"));
+  expect(labels()).toEqual(["Idle", "Typing", "Reading", "Searching", "Messaging", "Tasking"]);
+});
+it.each([clay.id, puddle.id, "local.working-typing", "local.reading", "local.all-working"])("each %s button resolves to its own activity", async (id) => {
+  await mount(picked(id));
+  const buttons = [...row()!.querySelectorAll('[role="radio"]')];
+  expect(buttons.length).toBeGreaterThan(1);
+  for (const button of buttons) {
+    await click(button);
+    expect(resolveActivity(manifests[id], preview.activities.at(-1) as MascotActivity)).toBe(button.textContent!.toLowerCase());
+  }
 });
