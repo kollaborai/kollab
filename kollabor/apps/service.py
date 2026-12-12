@@ -87,10 +87,10 @@ def read_mascot_package(folder: Path) -> list[tuple[str, Path, dict[str, Any]]]:
     return package
 
 
-def _mascot_ids_elsewhere(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> set[str]:
-    """IDs that library manifests other than this package's own files already use."""
+def _mascot_ids_elsewhere(package: list[tuple[str, Path, dict[str, Any]]], mascots_dir: Path) -> dict[str, str]:
+    """IDs that library manifests other than this package's own files already use, each with its file."""
     own = {(folder, path.name) for folder, path, _ in package}
-    taken: set[str] = set()
+    taken: dict[str, str] = {}
     for folder in ("characters", "parts"):
         directory = mascots_dir / folder
         if not directory.is_dir():
@@ -103,7 +103,7 @@ def _mascot_ids_elsewhere(package: list[tuple[str, Path, dict[str, Any]]], masco
             except (OSError, ValueError):
                 continue
             if isinstance(manifest, dict) and isinstance(manifest.get("id"), str):
-                taken.add(manifest["id"])
+                taken.setdefault(manifest["id"], f"{folder}/{path.name}")
     return taken
 
 
@@ -146,9 +146,27 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
     for directory in directories:
         if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
             raise ValueError(f"{directory}: not a safe directory")
-    clash = sorted({manifest["id"] for _, _, manifest in package} & _mascot_ids_elsewhere(package, mascots_dir))
+    taken = _mascot_ids_elsewhere(package, mascots_dir)
+    clash = sorted({manifest["id"] for _, _, manifest in package} & taken.keys())
     if clash:
-        raise ValueError(f"another package in your library already uses {', '.join(clash)}")
+        clashes = [f"{taken[item_id]}: duplicate_id at id ({item_id} is already in your library)" for item_id in clash]
+        raise ValueError("; ".join(clashes))
+    # Only the package's own regular files are replaced: a folder or link in their place, or a same-named
+    # manifest that holds another item, is the person's and stays.
+    targets = [mascots_dir / folder / path.name for folder, path, _ in package]
+    targets += [mascots_dir / "assets" / m["id"] / name for _, _, m in package for name in _mascot_assets(m)]
+    for target in targets:
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError(f"{target.relative_to(mascots_dir).as_posix()}: not a safe file")
+    for folder, path, manifest in package:
+        existing = mascots_dir / folder / path.name
+        if existing.exists():
+            try:
+                other = json.loads(existing.read_text(encoding="utf-8")).get("id")
+            except (OSError, ValueError, AttributeError):
+                other = None
+            if other != manifest["id"]:
+                raise ValueError(f"{folder}/{path.name}: other_item at id (it is not {manifest['id']}, so it stays)")
     root_exists = mascots_dir.exists()
     # What the library already reports, so the install is refused only for problems it causes.
     before = build_catalog(mascots_dir) if root_exists else None
@@ -616,7 +634,7 @@ class AppsService:
         if row["kind"] == "mascot" and "remove" in row["actions"]:
             try:
                 await asyncio.to_thread(self._remove_mascot, self._catalog_app(row) or {})
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 return _result(False, f"Could not remove {row['label']}: {exc}")
             return _result(True, f"Removed {row['label']}.")
         if row["kind"] == "mcp" and row["state"] != "available":
@@ -810,9 +828,18 @@ class AppsService:
         leaves the package installed. Other files in an asset folder stay, and the folder goes only when empty.
         """
         package = self._mascot_package(app)
+        directories = [self.mascots_dir, self.mascots_dir / "assets"]
+        directories += [self.mascots_dir / folder for folder in {folder for folder, _, _ in package}]
+        directories += [self.mascots_dir / "assets" / manifest["id"] for _, _, manifest in package]
+        for directory in directories:
+            if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                raise ValueError(f"{directory}: not a safe directory")
         files = [self.mascots_dir / folder / path.name for folder, path, _ in package]
         for _, _, manifest in package:
             files.extend(self.mascots_dir / "assets" / manifest["id"] / name for name in _mascot_assets(manifest))
+        for path in files:
+            if path.exists() and not path.is_file() and not path.is_symlink():
+                raise ValueError(f"{path}: not a safe file")
         holding = Path(tempfile.mkdtemp(dir=self.mascots_dir, prefix=".apps-"))
         moved: list[tuple[Path, Path]] = []
         try:
