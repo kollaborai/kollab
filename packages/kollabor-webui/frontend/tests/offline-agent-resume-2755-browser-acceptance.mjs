@@ -4,13 +4,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
-import { makeFixtures, openPage, openVite } from "./learn-browser-acceptance.mjs";
+import { preview } from "vite";
+import { makeFixtures, openPage } from "./learn-browser-acceptance.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(scriptDir, "..");
 const outputDir = path.resolve(process.argv[2] ?? path.join(frontendRoot, "artifacts"));
 
 async function main() {
+  if (!fs.existsSync(path.join(frontendRoot, "dist", "index.html"))) {
+    throw new Error("Built frontend is missing; run npm run build before this proof.");
+  }
   const fixtures = makeFixtures({
     offline: [{
       identity: "lapis",
@@ -24,7 +28,17 @@ async function main() {
       { role: "assistant", content: "We decided to keep the existing plan." },
     ],
   });
-  const { server, baseUrl } = await openVite();
+  const server = await preview({
+    root: frontendRoot,
+    configFile: path.join(frontendRoot, "vite.config.ts"),
+    preview: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
+  const address = server.httpServer.address();
+  if (!address || typeof address === "string") {
+    await server.close();
+    throw new Error("Vite preview did not expose a local listener.");
+  }
+  const baseUrl = `http://127.0.0.1:${address.port}`;
   let browser;
   try {
     browser = await chromium.launch({
@@ -51,7 +65,9 @@ async function main() {
     }
   } finally {
     await browser?.close();
-    await server.close();
+    await new Promise((resolve, reject) => {
+      server.httpServer.close((error) => (error ? reject(error) : resolve()));
+    });
   }
 }
 
