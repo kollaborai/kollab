@@ -14,7 +14,7 @@ import pytest
 from kollabor_engine.mascots import build_catalog
 
 from kollabor.apps.catalog import load_catalog, validate_catalog
-from kollabor.apps.service import AppsService
+from kollabor.apps.service import AppsService, install_mascot_package, read_mascot_package
 from kollabor_agent import MCPManager
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "bundles" / "mascots" / "examples"
@@ -146,7 +146,9 @@ def test_an_id_another_library_file_uses_is_refused(env):
 
     assert result == {
         "ok": False,
-        "message": "Could not add Puddle: another package in your library already uses local.puddle",
+        "message": (
+            "Could not add Puddle: characters/mine.json: duplicate_id at id (local.puddle is already in your library)"
+        ),
         "mcp_changed": False,
         "skills_changed": False,
     }
@@ -246,3 +248,47 @@ def test_failed_remove_leaves_the_package_installed(env):
     assert _files(library) == before
     assert [item["id"] for item in build_catalog(library).items] == ["local.clay-walker", "local.clay-walker-headwear"]
     assert _row(service, "mascot:clay-walker")["state"] == "added"
+
+
+def test_add_refuses_a_folder_where_a_package_file_goes(env):
+    service, library = env["service"], env["library"]
+    folder = library / "assets" / "local.puddle" / "poster.png"
+    folder.mkdir(parents=True)
+    (folder / "notes.txt").write_text("mine", encoding="utf-8")
+    before = _files(library)
+
+    result = asyncio.run(service.add("mascot:puddle"))
+
+    assert not result["ok"]
+    assert "assets/local.puddle/poster.png: not a safe file" in result["message"]
+    assert _files(library) == before
+
+
+@needs_permissions
+def test_remove_does_not_follow_a_linked_asset_folder(env, tmp_path):
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    outside = tmp_path / "outside"
+    (library / "assets" / "local.puddle").rename(outside)
+    (library / "assets" / "local.puddle").symlink_to(outside, target_is_directory=True)
+    kept = sorted(path.name for path in outside.iterdir())
+
+    result = asyncio.run(service.remove("mascot:puddle"))
+
+    assert not result["ok"]
+    assert "not a safe directory" in result["message"]
+    assert sorted(path.name for path in outside.iterdir()) == kept
+    assert (library / "characters" / "local.puddle.json").is_file()
+
+
+def test_install_leaves_a_same_named_manifest_that_holds_another_item(env):
+    library = env["library"]
+    draft = library / "characters" / "local.puddle.json"
+    draft.parent.mkdir(parents=True)
+    draft.write_text(json.dumps({"id": "local.mine", "kind": "character"}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"characters/local\.puddle\.json: other_item at id"):
+        install_mascot_package(read_mascot_package(env["examples"] / "puddle"), library)
+
+    assert json.loads(draft.read_text(encoding="utf-8"))["id"] == "local.mine"
+    assert _files(library) == ["characters", "characters/local.puddle.json"]
