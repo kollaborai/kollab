@@ -64,6 +64,8 @@ COMMAND_PANELS: dict[str, str] = {
     "setup": "setup",
     "connect": "connect",
     "mcp": "apps",
+    "skills": "apps",
+    "skill": "apps",
     "voice": "voice",
 }
 
