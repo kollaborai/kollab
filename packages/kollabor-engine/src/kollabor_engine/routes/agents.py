@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -14,7 +15,19 @@ from kollabor_agent.agent_types import AgentTypeStore
 from kollabor_config.file_lock import locked_file
 
 from ..folders import agents_in_folder, hub_folder
-from ..gem_appearance import load_appearance, record_births, save_appearance
+from ..gem_appearance import _KEY as _LOOK_KEY
+from ..gem_appearance import _SLUG as _SEASON
+from ..gem_appearance import (
+    AppearanceConflict,
+    AppearanceInvalid,
+    AppearanceTooLarge,
+    appearance_revision,
+    load_appearance,
+    record_births,
+    save_appearance,
+    validate_appearance_bounds,
+)
+from ..gem_appearance import normalize as normalize_appearance
 from ..hub_bridge import HubBridge
 from ..workspace_folder import folder_or_400
 from .rosters import avatar_descriptor, persona_dict
@@ -23,6 +36,12 @@ from .rosters import avatar_descriptor, persona_dict
 COORDINATOR_IDENTITY = "koordinator"
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+
+_MASCOT_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
+
+
+class MascotReferenceInvalid(AppearanceInvalid):
+    """A deliberate new mascot or attachment is unavailable or incompatible."""
 skills_router = APIRouter(tags=["agents"])
 _bridge = HubBridge()
 logger = logging.getLogger(__name__)
@@ -550,21 +569,168 @@ async def get_gem_appearance() -> Dict[str, Any]:
         asyncio.to_thread(os.path.realpath, os.getcwd()),
         asyncio.to_thread(crew_names),
     )
-    return {**appearance, "home": home, "crew": sorted(crew)}
+    return {**appearance, "revision": appearance_revision(appearance), "home": home, "crew": sorted(crew)}
+
+
+def _validate_new_mascot_references(
+    clean: Dict[str, Any], current: Dict[str, Any], catalog: Any = None
+) -> None:
+    """Validate deliberate new selections while preserving unchanged missing IDs."""
+    if catalog is None:
+        from ..mascots import get_catalog
+
+        catalog = get_catalog()
+    items = {item["id"]: item for item in catalog.items}
+    current_gems = current.get("gems", {})
+    for look_key, look in clean.get("gems", {}).items():
+        old = current_gems.get(look_key, {})
+        avatar = look.get("avatar")
+        old_avatar = old.get("avatar")
+        if avatar and avatar.get("kind") == "mascot":
+            if avatar != old_avatar:
+                item = items.get(avatar["id"])
+                if item is None or item.get("kind") != "character":
+                    raise MascotReferenceInvalid("avatar.id")
+        old_parts = old.get("partsByCharacter", {})
+        for character_id, slots in look.get("partsByCharacter", {}).items():
+            old_slots = old_parts.get(character_id, {})
+            character = items.get(character_id)
+            # A new character key is a reference even when every slot in it is empty.
+            if character_id not in old_parts and character_id != "kollab.gem" and (
+                character is None or character.get("kind") != "character"
+            ):
+                raise MascotReferenceInvalid(f"partsByCharacter.{character_id}")
+            for slot, part_id in slots.items():
+                if part_id is None or part_id == old_slots.get(slot):
+                    continue
+                part = items.get(part_id)
+                if part is None or part.get("kind") != "part" or part.get("slot") != slot:
+                    raise MascotReferenceInvalid(f"partsByCharacter.{character_id}.{slot}")
+                if character_id == "kollab.gem":
+                    gem_slot_profiles = {
+                        "headwear": ("gem.crown.v1", "overlay2d"),
+                        "face": ("gem.face.v1", "overlay2d"),
+                        "eyes": ("gem.face.v1", "overlay2d"),
+                        "eyewear": ("gem.face.v1", "overlay2d"),
+                        "hair": ("gem.coat.v1", "coat"),
+                        "fur": ("gem.coat.v1", "coat"),
+                    }
+                    expected = gem_slot_profiles.get(slot)
+                    if expected is None or (
+                        part.get("profile"), part.get("visual", {}).get("format")
+                    ) != expected:
+                        raise MascotReferenceInvalid(f"partsByCharacter.{character_id}.{slot}")
+                elif character is None or character.get("kind") != "character":
+                    raise MascotReferenceInvalid(f"partsByCharacter.{character_id}.{slot}")
+                else:
+                    supported = character.get("slots", {}).get(slot)
+                    if not supported or (part.get("profile"), part.get("visual", {}).get("format")) != (
+                        supported.get("profile"), supported.get("format")
+                    ):
+                        raise MascotReferenceInvalid(f"partsByCharacter.{character_id}.{slot}")
+                    if supported.get("format") == "skinnedMesh3d":
+                        from ..mascots import compatible_skin
+
+                        if not compatible_skin(
+                            catalog.contracts.get(part_id, {}),
+                            catalog.contracts.get(character_id, {}),
+                            supported.get("skin", ""),
+                        ):
+                            raise MascotReferenceInvalid(f"partsByCharacter.{character_id}.{slot}")
+
+
+def _validate_mascot_reference_shape(body: Dict[str, Any], clean: Dict[str, Any]) -> None:
+    """Reject malformed explicit mascot references before normalization can drop them."""
+    raw_gems = body.get("gems")
+    if not isinstance(raw_gems, dict):
+        return
+    clean_gems = clean.get("gems", {})
+    slots = {"face", "eyes", "hair", "fur", "headwear", "eyewear", "clothing", "hands"}
+    for look_key, raw_look in raw_gems.items():
+        if not isinstance(raw_look, dict):
+            continue
+        avatar = raw_look.get("avatar")
+        mascot_avatar = isinstance(avatar, dict) and avatar.get("kind") == "mascot"
+        if "partsByCharacter" in raw_look and not isinstance(raw_look["partsByCharacter"], dict):
+            raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter")
+        # Normalization drops a look under an invalid key; mascot picks in it are refused instead of lost.
+        if (mascot_avatar or "partsByCharacter" in raw_look) and not (
+            isinstance(look_key, str) and _LOOK_KEY.fullmatch(look_key)
+        ):
+            raise AppearanceInvalid(f"gems.{look_key}")
+        if mascot_avatar:
+            normalized = clean_gems.get(look_key, {}).get("avatar")
+            if normalized is None or normalized.get("kind") != "mascot":
+                raise AppearanceInvalid(f"gems.{look_key}.avatar.id")
+        if "partsByCharacter" not in raw_look:
+            continue
+        raw_parts = raw_look["partsByCharacter"]
+        for character_id, raw_slots in raw_parts.items():
+            if not isinstance(character_id, str) or len(character_id) > 64 or not _MASCOT_ID.fullmatch(character_id):
+                raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter")
+            if not isinstance(raw_slots, dict):
+                raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter.{character_id}")
+            for slot, item_id in raw_slots.items():
+                if slot not in slots:
+                    raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter.{character_id}.{slot}")
+                if item_id is not None and (
+                    not isinstance(item_id, str)
+                    or len(item_id) > 64
+                    or not _MASCOT_ID.fullmatch(item_id)
+                ):
+                    raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter.{character_id}.{slot}")
 
 
 @router.put("/appearance")
 async def put_gem_appearance(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
-    """Replace the user's picks and season; born looks stay. Returns what was stored."""
+    """Save editable appearance fields if the caller has the current revision (409 otherwise)."""
+    revision = body.get("revision") if isinstance(body, dict) else None
+    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
+        raise HTTPException(status_code=400, detail={"code": "invalid_revision"})
+    # Normalization drops what is malformed, so a malformed field would erase what is saved; refuse it instead.
+    bad_field = None
+    if "season" in body and not (isinstance(body["season"], str) and _SEASON.fullmatch(body["season"])):
+        bad_field = "season"
+    elif "gems" in body and not isinstance(body["gems"], dict):
+        bad_field = "gems"
+    elif "gems" in body:
+        bad_field = next((f"gems.{key}" for key, look in body["gems"].items() if not isinstance(look, dict)), None)
+    if bad_field:
+        raise HTTPException(status_code=422, detail={"code": "invalid_appearance", "field": bad_field})
     try:
-        stored = await asyncio.to_thread(save_appearance, body)
+        validate_appearance_bounds(body)
+    except AppearanceInvalid as exc:
+        raise HTTPException(status_code=422, detail={"code": "appearance_too_large", "field": str(exc)}) from exc
+    clean = normalize_appearance(body)
+    try:
+        _validate_mascot_reference_shape(body, clean)
+    except AppearanceInvalid as exc:
+        raise HTTPException(status_code=422, detail={"code": "invalid_mascot_reference", "field": str(exc)}) from exc
+    from ..mascots import refresh_catalog
+
+    catalog = await asyncio.to_thread(refresh_catalog)
+    try:
+        stored = await asyncio.to_thread(
+            save_appearance,
+            body,
+            expected_revision=revision,
+            validate=lambda submitted, current: _validate_new_mascot_references(submitted, current, catalog),
+        )
+    except AppearanceConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "appearance_conflict"}) from exc
+    except MascotReferenceInvalid as exc:
+        raise HTTPException(status_code=422, detail={"code": "invalid_mascot_reference", "field": str(exc)}) from exc
+    except AppearanceTooLarge as exc:
+        raise HTTPException(status_code=422, detail={"code": "appearance_too_large", "field": str(exc)}) from exc
+    except AppearanceInvalid as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_appearance", "field": str(exc)}) from exc
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Could not save gem appearance: {exc}") from exc
     home, crew = await asyncio.gather(
         asyncio.to_thread(os.path.realpath, os.getcwd()),
         asyncio.to_thread(crew_names),
     )
-    return {**stored, "home": home, "crew": sorted(crew)}
+    return {**stored, "revision": appearance_revision(stored), "home": home, "crew": sorted(crew)}
 
 
 @router.get("/mascots")

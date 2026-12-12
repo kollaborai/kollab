@@ -35,6 +35,7 @@ gems. The renderer skips ids it does not know, and malformed fields are
 dropped rather than stored.
 """
 
+import hashlib
 import json
 import logging
 import math
@@ -42,9 +43,10 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from kollabor_config.config_utils import get_config_directory
+from kollabor_config.file_lock import locked_file
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +59,11 @@ _PICTURE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$
 MAX_PICTURE = 200_000
 MAX_EMOJI = 16
 _KEY = re.compile(r"^[a-z][a-z0-9_-]{0,31}(@[^\x00-\x1f\x7f]{1,1024})?$")
+_MASCOT_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
+_PART_SLOTS = {"face", "eyes", "hair", "fur", "headwear", "eyewear", "clothing", "hands"}
+MAX_PART_CHARACTERS = 32
+MAX_PARTS_PER_CHARACTER = len(_PART_SLOTS)
+MAX_APPEARANCE_BYTES = 1024 * 1024
 
 # Birth faces match gem-appearance.tsx's visually checked EVERYDAY_FACES.
 # Hats exclude seasonal groups; hair uses HAIR_STYLES in a HAIR_COLORS shade,
@@ -190,6 +197,9 @@ def _avatar(value: Any) -> Optional[Dict[str, str]]:
     kind = value.get("kind")
     if kind in ("gem", "initials"):
         return {"kind": kind}
+    mascot_id = value.get("id")
+    if kind == "mascot" and isinstance(mascot_id, str) and len(mascot_id) <= 64 and _MASCOT_ID.fullmatch(mascot_id):
+        return {"kind": "mascot", "id": mascot_id}
     emoji = value.get("value")
     if (
         kind == "emoji"
@@ -237,6 +247,32 @@ def _look(value: Any, allow_color: bool) -> Dict[str, Any]:
     avatar = _avatar(value.get("avatar")) if allow_color else None
     if avatar:
         look["avatar"] = avatar
+    parts = value.get("partsByCharacter") if allow_color else None
+    if isinstance(parts, dict):
+        normalized_parts: Dict[str, Dict[str, Optional[str]]] = {}
+        for character, choices in list(parts.items())[:MAX_PART_CHARACTERS]:
+            valid_character = (
+                isinstance(character, str)
+                and len(character) <= 64
+                and _MASCOT_ID.fullmatch(character)
+            )
+            if not valid_character or not isinstance(choices, dict):
+                continue
+            kept: Dict[str, Optional[str]] = {}
+            for slot, item_id in list(choices.items())[:MAX_PARTS_PER_CHARACTER]:
+                if slot not in _PART_SLOTS:
+                    continue
+                valid_item = (
+                    isinstance(item_id, str)
+                    and len(item_id) <= 64
+                    and _MASCOT_ID.fullmatch(item_id)
+                )
+                if item_id is None or valid_item:
+                    kept[slot] = item_id
+            # Kept even when empty: a character key is a reference, checked like any other.
+            normalized_parts[character] = kept
+        if normalized_parts:
+            look["partsByCharacter"] = normalized_parts
     # Auras are the user's picks only.
     auras = value.get("auras") if allow_color else None
     if isinstance(auras, list):
@@ -312,15 +348,83 @@ def load_appearance() -> Dict[str, Any]:
     return _read() or normalize({})
 
 
-def save_appearance(doc: Any) -> Dict[str, Any]:
+class AppearanceConflict(ValueError):
+    """The Studio document was based on an older editable revision."""
+
+
+class AppearanceInvalid(ValueError):
+    """The submitted document cannot be stored without losing user data."""
+
+
+class AppearanceTooLarge(AppearanceInvalid):
+    """The submitted appearance exceeds a document or selection bound."""
+
+
+def appearance_revision(doc: Any) -> str:
+    clean = normalize(doc)
+    editable = {"season": clean["season"], "gems": clean["gems"]}
+    canonical = json.dumps(editable, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def validate_appearance_bounds(doc: Any) -> None:
+    """Reject new documents whose selection maps would otherwise be truncated."""
+    if not isinstance(doc, dict):
+        return
+    gems = doc.get("gems")
+    if isinstance(gems, dict) and len(gems) > MAX_GEMS:
+        raise AppearanceInvalid("gems")
+    if not isinstance(gems, dict):
+        return
+    for look_key, look in gems.items():
+        if not isinstance(look, dict):
+            continue
+        by_character = look.get("partsByCharacter")
+        if not isinstance(by_character, dict):
+            continue
+        if len(by_character) > MAX_PART_CHARACTERS:
+            raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter")
+        for character_id, choices in by_character.items():
+            if isinstance(choices, dict) and len(choices) > MAX_PARTS_PER_CHARACTER:
+                raise AppearanceInvalid(f"gems.{look_key}.partsByCharacter.{character_id}")
+
+
+def _appearance_lock_path() -> Path:
+    path = appearance_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.with_name(".appearance.lock")
+
+
+def save_appearance(
+    doc: Any,
+    expected_revision: Optional[str] = None,
+    validate: Optional[Callable[[Dict[str, Any], Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
     """Write the studio's document atomically and return what was stored.
 
     Born looks come from disk, never from the request, so a studio opened
     before a gem was born cannot drop the look it was born with.
     """
+    try:
+        encoded = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise AppearanceInvalid("appearance must be JSON data") from exc
+    if len(encoded) > MAX_APPEARANCE_BYTES:
+        raise AppearanceTooLarge("appearance document is too large")
+    validate_appearance_bounds(doc)
+    if not isinstance(expected_revision, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_revision):
+        raise AppearanceInvalid("revision is required")
     clean = normalize(doc)
-    clean["born"] = load_appearance()["born"]
-    _write(clean)
+    with locked_file(_appearance_lock_path(), "a+", private=True):
+        current = _read()
+        if current is None:
+            raise AppearanceInvalid("stored appearance is unreadable")
+        if appearance_revision(current) != expected_revision:
+            raise AppearanceConflict("appearance_conflict")
+        if validate is not None:
+            validate(clean, current)
+        clean["born"] = current["born"]
+        _write(clean)
     return clean
 
 
@@ -413,41 +517,37 @@ def record_births(names: Iterable[str], crew: Iterable[str] = ()) -> None:
     is left alone for the user to recover.
     """
     crew = set(crew)
-    # ponytail: no file lock. The engine does this read-modify-write without
-    # yielding, but two engines on one machine writing at once can lose a birth.
-    doc = _read()
-    if doc is None:
-        return
-    born = doc["born"]
-    newborn = [
-        name for name in dict.fromkeys(names) if _slug(name) and name not in born
-    ]
-    newborn = newborn[: max(0, MAX_GEMS - len(born))]
-    for name in newborn:
-        born[name] = {
-            "face": _drawn(name, "face", BIRTH_FACES),
-            "hat": _drawn(name, "hat", BIRTH_HATS),
-            **(crew_coat(name) if name in crew else _birth_coat(name)),
-        }
-    # A gem whose coat was never drawn, or drawn bare before fur was made the
-    # common birth, draws it once more; a drawn coat sticks for good.
-    bare = [
-        name
-        for name, look in born.items()
-        if name not in crew and look.get("hair", "none") == "none" and "fur" not in look
-    ]
-    wrote = bool(newborn)
-    for name in crew:
-        if name in born and not _crew_shaped(born[name]):
-            born[name].update(crew_coat(name))
-            wrote = True
-    for name in bare:
-        coat = _birth_coat(name)
-        if {**born[name], **coat} != born[name]:
-            born[name].update(coat)
-            wrote = True
-    if wrote:
-        try:
-            _write(doc)
-        except OSError as exc:
-            logger.warning("Could not record gem births %s: %s", newborn, exc)
+    with locked_file(_appearance_lock_path(), "a+", private=True):
+        doc = _read()
+        if doc is None:
+            return
+        born = doc["born"]
+        newborn = [
+            name for name in dict.fromkeys(names) if _slug(name) and name not in born
+        ]
+        newborn = newborn[: max(0, MAX_GEMS - len(born))]
+        for name in newborn:
+            born[name] = {
+                "face": _drawn(name, "face", BIRTH_FACES),
+                "hat": _drawn(name, "hat", BIRTH_HATS),
+                **(crew_coat(name) if name in crew else _birth_coat(name)),
+            }
+        bare = [
+            name for name, look in born.items()
+            if name not in crew and look.get("hair", "none") == "none" and "fur" not in look
+        ]
+        wrote = bool(newborn)
+        for name in crew:
+            if name in born and not _crew_shaped(born[name]):
+                born[name].update(crew_coat(name))
+                wrote = True
+        for name in bare:
+            coat = _birth_coat(name)
+            if {**born[name], **coat} != born[name]:
+                born[name].update(coat)
+                wrote = True
+        if wrote:
+            try:
+                _write(doc)
+            except OSError as exc:
+                logger.warning("Could not record gem births %s: %s", newborn, exc)

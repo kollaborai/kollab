@@ -3,6 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEven
 import { ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
+import { appearanceErrorText } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
 import { titleCase } from "@/components/panels/panel-model";
@@ -47,7 +48,7 @@ import {
   type EyeStyle,
 } from "./gem-face";
 import { FUR_COATS, HAIR_COATS, type CoatStyle } from "./gem-fur";
-import { resolveGemLook, withLook } from "./gem-look";
+import { draftAfterConflict, draftAfterSave, resolveGemLook, withLook } from "./gem-look";
 import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 
 type Rgb = [number, number, number];
@@ -176,7 +177,12 @@ function StudioBody({
   const studio = useGemAppearance();
   // It opens as what the agent is then: one that exits while it is open leaves the pool.
   const [pinned] = useState(pooled);
-  const [draft, setDraft] = useState<GemAppearance>(() => studio?.appearance ?? {});
+  // What the editor opened on: a save that meets a newer copy merges only what changed since then.
+  const [base, setBase] = useState<GemAppearance>(() => studio?.appearance ?? {});
+  const [draft, setDraft] = useState<GemAppearance>(base);
+  // The draft as it is now, read when a save returns: picks can change while the save is in flight.
+  const latestDraft = useRef(draft);
+  useEffect(() => { latestDraft.current = draft; }, [draft]);
   const [selected, setSelected] = useState(focus?.gem ?? "");
   const [activity, setActivity] = useState<Activity>("idle");
   const [saving, setSaving] = useState(false);
@@ -219,10 +225,23 @@ function StudioBody({
     setSaving(true);
     setError(null);
     try {
-      await studio.save(draft);
-      onDone();
+      const result = await studio.saveDraft(base, draft, () => {
+        setDraft((previous) => ({ ...previous, revision: undefined }));
+      });
+      if (result.conflict) {
+        setBase(result.base);
+        setDraft((now) => draftAfterConflict(draft, now, result.draft));
+        setError({ message: "This look changed in another window. Your picks are kept; Save again to use them." });
+      } else {
+        const pending = draftAfterSave(draft, latestDraft.current, result.saved);
+        if (!pending) onDone();
+        else {
+          setBase(result.saved);
+          setDraft(pending);
+        }
+      }
     } catch (err) {
-      setError({ message: err instanceof Error ? err.message : String(err) });
+      setError({ message: appearanceErrorText(err) });
     } finally {
       setSaving(false);
     }
