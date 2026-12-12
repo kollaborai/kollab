@@ -41,6 +41,7 @@ export function WorkspacePicker({
   displayValue,
   displayValueMono = false,
   ariaLabel,
+  className,
   onChange,
   id = "new-session-workspace",
 }: {
@@ -49,6 +50,8 @@ export function WorkspacePicker({
   displayValue?: string;
   displayValueMono?: boolean;
   ariaLabel?: string;
+  /** Extra classes for the trigger, such as a taller row height. */
+  className?: string;
   onChange: (path: string) => void;
   /** The trigger's id, for the label that names it. */
   id?: string;
@@ -141,7 +144,7 @@ export function WorkspacePicker({
           type="button"
           variant="outline"
           size="sm"
-          className="h-8 w-full min-w-0 justify-start gap-2 px-2.5 text-xs font-normal pointer-coarse:min-h-11"
+          className={cn("h-8 w-full min-w-0 justify-start gap-2 px-2.5 text-xs font-normal pointer-coarse:min-h-11", className)}
           title={value || "This engine's folder"}
         >
           <FolderOpenFilled className="text-muted-foreground size-3.5 shrink-0" />

@@ -40,7 +40,7 @@ test("each member can choose a folder", () => {
 test("phone controls use full width and coarse-pointer touch sizing", () => {
   assert.match(sheet, /sm:hidden/);
   assert.match(sheet, /pointer-coarse:[^"`]*min-h-11|pointer-coarse:min-h-11/);
-  assert.match(sheet, /hidden[^"`]*sm:[^"`]*table-cell|hidden[^"`]*sm:block/);
+  assert.match(sheet, /hidden[^"`]*sm:grid/);
 });
 
 test("launchTeam serializes per-member selections using the engine field name", async () => {
