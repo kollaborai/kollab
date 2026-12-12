@@ -7,10 +7,13 @@ A halt from win-a stops win-b's agent, and a resume win-b proposes and win-a con
 restarts launches held during the halt. This runs only on CI.
 """
 
+import _thread
 import argparse
 import asyncio
 import contextlib
 import datetime
+import faulthandler
+import importlib
 import ipaddress
 import json
 import os
@@ -33,16 +36,20 @@ TLS_PORT = 443
 AGENT_ONLINE = re.compile(r"^\s+(?P<name>\S+).*\bpid=(?P<pid>\d+)", re.MULTILINE)
 
 
+def _shared_smoke_tools():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    return importlib.import_module("scripts.windows_halt_smoke")
+
+
 def smoke_env(**extra: str) -> dict[str, str]:
     """This environment minus any binary identity, which would make one kollab act as another."""
-    build_env = {"KOLLAB_BUILD_BRANCH", "KOLLAB_BUILD_SHA"}
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in {"SCIE", "SCIE_ARGV0", "PEX"} | build_env
-    }
-    env["KOLLAB_NO_KEYRING"] = "1"
-    return {**env, **extra}
+    return _shared_smoke_tools().smoke_env(**extra)
+
+
+def kollab_state_dir(home: Path, runtime_channel: str | None = None) -> Path:
+    """Return the state root Kollab uses for this home's launched runtime channel."""
+    return _shared_smoke_tools().kollab_state_dir(home, runtime_channel)
 
 
 def isolated_kollab(venv: Path) -> str:
@@ -83,9 +90,9 @@ def assert_distinct_installs(kollabs: dict[str, str]) -> None:
     print(f"isolated installation prefixes: {json.dumps(prefixes)}")
 
 
-def waiter_records(home: Path) -> list[Path]:
+def waiter_records(home: Path, runtime_channel: str | None = None) -> list[Path]:
     """Find halted launches in the global or project-scoped presence directory."""
-    root = home / ".kollab"
+    root = kollab_state_dir(home, runtime_channel)
     return list((root / "hub" / "presence").glob("halted-*.json")) + list(
         (root / "projects").glob("*/hub/presence/halted-*.json")
     )
@@ -123,6 +130,30 @@ def start_agent(
         )
 
 
+# Before #1744 the whole smoke took about 2.5 minutes on a hosted runner.
+WATCHDOG_SECONDS = 600
+
+
+def arm_watchdog(seconds: float, interrupt=_thread.interrupt_main, out=None) -> threading.Timer:
+    """Past `seconds`, print every thread's stack and interrupt the smoke.
+
+    The interrupt lands in main()'s error path, which prints the agent and relay logs and
+    stops every process the smoke started, so a hang ends with evidence instead of a lost runner.
+    """
+
+    def fire() -> None:
+        stream = out or sys.stderr
+        print(f"windows relay halt smoke: still running after {seconds:.0f}s; thread stacks:", file=stream, flush=True)
+        faulthandler.dump_traceback(file=stream, all_threads=True)
+        stream.flush()
+        interrupt()
+
+    timer = threading.Timer(seconds, fire)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
 def wait_until(check, timeout: float, what: str, why=None) -> None:
     """Poll `check` every 2 s until it is true; past `timeout`, name what never happened."""
     deadline = time.monotonic() + timeout
@@ -154,12 +185,13 @@ def _presence_line(record: Path) -> str:
         return f"  {record}: unreadable ({exc})"
 
 
-def presence_dump(home: Path) -> str:
+def presence_dump(home: Path, runtime_channel: str | None = None) -> str:
     """What the presence folders hold, to debug a socket that never shows up."""
-    lines = [f"  presence folders under {home / '.kollab'}:"]
-    for record in sorted((home / ".kollab" / "hub" / "presence").glob("*.json"))[:4]:
+    root = kollab_state_dir(home, runtime_channel)
+    lines = [f"  presence folders under {root}:"]
+    for record in sorted((root / "hub" / "presence").glob("*.json"))[:4]:
         lines.append(_presence_line(record))
-    for record in sorted((home / ".kollab" / "projects").glob("*/hub/presence/*.json"))[
+    for record in sorted((root / "projects").glob("*/hub/presence/*.json"))[
         :4
     ]:
         lines.append(_presence_line(record))
@@ -179,15 +211,16 @@ def encoder_proof(name: str, project: Path, env: dict[str, str]) -> None:
         "workspace, home = Path(sys.argv[1]), Path(sys.argv[2])\n"
         "resolved = str(workspace.resolve())\n"
         "before_fix = resolved.replace('/', '_').replace(chr(92), '_').lstrip('_')\n"
-        "projects_dir = home / '.kollab' / 'projects'\n"
+        "projects_dir = Path(sys.argv[4]) / 'projects'\n"
         "folders = sorted(os.listdir(projects_dir)) if projects_dir.is_dir() else []\n"
         "print(json.dumps({'resolved_workspace': resolved,\n"
         " 'encode_project_path_after_fix': encode_project_path(workspace),\n"
         " 'old_encoder_before_fix': before_fix, 'real_projects_folders': folders}))\n"
     )
     home = Path(env.get("USERPROFILE") or env.get("HOME"))
+    state_dir = kollab_state_dir(home, env.get("KOLLAB_RUNTIME_CHANNEL"))
     done = subprocess.run(
-        [sys.executable, "-c", code, str(project), str(home), str(ROOT)],
+        [sys.executable, "-c", code, str(project), str(home), str(ROOT), str(state_dir)],
         env=env,
         capture_output=True,
         text=True,
@@ -225,7 +258,7 @@ def socket_answers(sock_path: str, timeout: float = 2.0) -> bool:
         s.close()
 
 
-def folder_socket(home: Path, project: Path) -> str | None:
+def folder_socket(home: Path, project: Path, runtime_channel: str | None = None) -> str | None:
     """This home's live daemon socket for `project`, read straight from the presence folder."""
     if (
         os.name == "nt"
@@ -238,8 +271,9 @@ def folder_socket(home: Path, project: Path) -> str | None:
             return True
 
     wanted = os.path.normcase(os.path.realpath(project))
-    records = sorted((home / ".kollab" / "hub" / "presence").glob("*.json"))
-    records += sorted((home / ".kollab" / "projects").glob("*/hub/presence/*.json"))
+    root = kollab_state_dir(home, runtime_channel)
+    records = sorted((root / "hub" / "presence").glob("*.json"))
+    records += sorted((root / "projects").glob("*/hub/presence/*.json"))
     for record in records:
         try:
             data = json.loads(record.read_text())
@@ -294,43 +328,65 @@ async def cproxy(path: str, op: str, args: dict, timeout: float = 40) -> dict:
     return await AgentMessenger.request_connect_proxy(path, op, args, timeout=timeout)
 
 
-async def halt_act(home: Path, project: Path, action: str, payload: dict) -> dict:
+async def halt_act(
+    home: Path,
+    project: Path,
+    action: str,
+    payload: dict,
+    runtime_channel: str = "stable",
+) -> dict:
     """One halt op for `project` through its halt listener when one runs, else its live owner."""
     from plugins.hub.halt_context import HaltContext
 
-    with as_home(home):
-        return await HaltContext(str(project), home / ".kollab").hub_halt_act(
+    with as_home(home, runtime_channel):
+        return await HaltContext(
+            str(project), kollab_state_dir(home, runtime_channel)
+        ).hub_halt_act(
             action, payload
         )
 
 
 @contextlib.contextmanager
-def as_home(home: Path):
+def as_home(home: Path, runtime_channel: str = "stable"):
     """Run in-process halt calls as the machine at ``home``: the relay owner record is found through it."""
-    saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+    variables = (
+        "HOME",
+        "USERPROFILE",
+        "KOLLAB_RUNTIME_CHANNEL",
+        "KOLLAB_RUNTIME_ORIGINAL_HOME",
+    )
+    saved = {key: os.environ.get(key) for key in variables}
     os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+    os.environ["KOLLAB_RUNTIME_CHANNEL"] = runtime_channel
+    os.environ["KOLLAB_RUNTIME_ORIGINAL_HOME"] = str(home)
     try:
         yield
     finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
             else:
-                os.environ[k] = v
+                os.environ[key] = value
 
 
-async def halt_members(home: Path, project: Path) -> list:
+async def halt_members(
+    home: Path, project: Path, runtime_channel: str = "stable"
+) -> list:
     from plugins.hub.halt_context import HaltContext
 
-    with as_home(home):
-        return await HaltContext(str(project), home / ".kollab").hub_halt_members()
+    with as_home(home, runtime_channel):
+        return await HaltContext(
+            str(project), kollab_state_dir(home, runtime_channel)
+        ).hub_halt_members()
 
 
-def halt_diagnostics(home: Path, project: Path) -> str:
+def halt_diagnostics(
+    home: Path, project: Path, runtime_channel: str = "stable"
+) -> str:
     """Report whether the listener owns a live link without printing private state."""
     from plugins.hub.halt_runtime import read_halt, sock_call
 
-    root = home / ".kollab"
+    root = kollab_state_dir(home, runtime_channel)
     try:
         scopes = len(read_halt(root).get("scopes") or {})
     except Exception as exc:  # diagnostics must not hide the smoke's original failure
@@ -349,16 +405,37 @@ def halt_diagnostics(home: Path, project: Path) -> str:
     return json.dumps({"scopes": scopes, "listener": status})
 
 
-def confirm_resume_when_visible(home: Path, project: Path, order: str, *, timeout: float = 120) -> dict:
+def confirm_resume_when_visible(
+    home: Path,
+    project: Path,
+    order: str,
+    *,
+    timeout: float = 120,
+    runtime_channel: str = "stable",
+) -> dict:
     """Wait for the peer's proposal to reach this listener, then confirm it once."""
     from plugins.hub.halt_context import HaltUnavailable
 
     deadline = time.monotonic() + timeout
     while True:
         try:
-            result = asyncio.run(
-                halt_act(home, project, "confirm_resume", {"confirmed": True, "hash": order})
+            operation = (
+                halt_act(
+                    home,
+                    project,
+                    "confirm_resume",
+                    {"confirmed": True, "hash": order},
+                    runtime_channel,
+                )
+                if runtime_channel != "stable"
+                else halt_act(
+                    home,
+                    project,
+                    "confirm_resume",
+                    {"confirmed": True, "hash": order},
+                )
             )
+            result = asyncio.run(operation)
         except HaltUnavailable as exc:
             if str(exc) != "no single open proposal matches that hash":
                 raise
@@ -528,10 +605,15 @@ def kill_home_processes(home: Path) -> None:
 
 
 async def join_networks(
-    home_a: Path, home_b: Path, project_a: Path, project_b: Path
+    home_a: Path,
+    home_b: Path,
+    project_a: Path,
+    project_b: Path,
+    runtime_channel_a: str = "stable",
+    runtime_channel_b: str = "stable",
 ) -> None:
     """Steps 4-6: win-a attaches, offers a code; win-b enrolls, win-a accepts; win-b joins."""
-    sock_a = folder_socket(home_a, project_a)
+    sock_a = folder_socket(home_a, project_a, runtime_channel_a)
     print(f"step 4: win-a attaches to {DOMAIN}")
     reply = await rpc(sock_a, "state.hub_connect", {"command": DOMAIN}, timeout=180)
     print(f"connect: {json.dumps(reply)[:400]}")
@@ -562,7 +644,7 @@ async def join_networks(
         else:
             await asyncio.sleep(2)
 
-    sock_b = folder_socket(home_b, project_b)
+    sock_b = folder_socket(home_b, project_b, runtime_channel_b)
     submitted = await rpc(sock_b, "state.hub_enroll", {"domain": DOMAIN, "code": code})
     receipt = (
         submitted.get("receipt_id") if submitted.get("status") == "pending" else None
@@ -612,21 +694,25 @@ def relay_halt_smoke(
     def online(name: str) -> bool:
         return status_online(kollabs[name], projects[name], envs[name])
 
+    def channel(name: str) -> str:
+        return envs[name].get("KOLLAB_RUNTIME_CHANNEL", "stable")
+
     def halted(name: str) -> list[Path]:
-        return waiter_records(homes[name])
+        return waiter_records(homes[name], channel(name))
 
     def held(name: str) -> bool:
         from plugins.hub.halt_runtime import read_halt
 
-        return bool(read_halt(homes[name] / ".kollab").get("scopes"))
+        root = kollab_state_dir(homes[name], channel(name))
+        return bool(read_halt(root).get("scopes"))
 
     launch_a = start_agent(kollabs["a"], projects["a"], envs["a"], logs["a"])
     print(f"step 4: win-a --detached: exit {launch_a.wait(timeout=60)}")
     wait_until(
-        lambda: folder_socket(homes["a"], projects["a"]) is not None,
+        lambda: folder_socket(homes["a"], projects["a"], channel("a")) is not None,
         90,
         "win-a's daemon socket",
-        why=lambda: presence_dump(homes["a"]),
+        why=lambda: presence_dump(homes["a"], channel("a")),
     )
     encoder_proof("win-a", projects["a"], envs["a"])
     wait_until(lambda: online("a"), 90, "win-a's agent online in `kollab --hub status`")
@@ -634,13 +720,18 @@ def relay_halt_smoke(
     print("step 5: win-b --detached (its hub socket carries the enrollment)")
     start_agent(kollabs["b"], projects["b"], envs["b"], logs["b"]).wait(timeout=60)
     wait_until(
-        lambda: folder_socket(homes["b"], projects["b"]) is not None,
+        lambda: folder_socket(homes["b"], projects["b"], channel("b")) is not None,
         90,
         "win-b's daemon socket",
-        why=lambda: presence_dump(homes["b"]),
+        why=lambda: presence_dump(homes["b"], channel("b")),
     )
     encoder_proof("win-b", projects["b"], envs["b"])
-    asyncio.run(join_networks(homes["a"], homes["b"], projects["a"], projects["b"]))
+    asyncio.run(
+        join_networks(
+            homes["a"], homes["b"], projects["a"], projects["b"],
+            channel("a"), channel("b"),
+        )
+    )
     wait_until(lambda: online("b"), 90, "win-b's agent online after joining")
 
     # win-a's roster learns win-b over the relay after the join, not at the moment win-b says "joined"
@@ -648,7 +739,7 @@ def relay_halt_smoke(
 
     def two_machines() -> bool:
         nonlocal members
-        members = asyncio.run(halt_members(homes["a"], projects["a"]))
+        members = asyncio.run(halt_members(homes["a"], projects["a"], channel("a")))
         return isinstance(members, list) and len(members) >= 2
 
     wait_until(two_machines, 90, "win-a's member list names two machines", why=lambda: json.dumps(members)[:400])
@@ -678,11 +769,12 @@ def relay_halt_smoke(
             projects["a"],
             "make_bootstrap",  # the founder names the second counting machine; it cannot confirm its own admittee
             {"confirmed": True, "machine": other},
+            channel("a"),
         )
     )
     if confirmed.get("halt_error") or confirmed.get("error"):
         raise SystemExit(f"make_bootstrap refused: {json.dumps(confirmed)[:400]}")
-    counted = asyncio.run(halt_members(homes["a"], projects["a"]))
+    counted = asyncio.run(halt_members(homes["a"], projects["a"], channel("a")))
     counted_b = any(row.get("machine") == other and row.get("counts") for row in counted)
     assert counted_b, f"win-b still does not count: {json.dumps(counted)[:400]}"
 
@@ -692,6 +784,7 @@ def relay_halt_smoke(
             projects["a"],
             "halt",
             {"confirmed": True, "reason": "windows relay smoke"},
+            channel("a"),
         )
     )
     print(f"step 7: win-a halted the network: {json.dumps(halted_a)[:200]}")
@@ -701,8 +794,8 @@ def relay_halt_smoke(
         lambda: held("b"),
         120,
         "win-b recorded the halt received from win-a",
-        why=lambda: f"win-a: {halt_diagnostics(homes['a'], projects['a'])}; "
-        f"win-b: {halt_diagnostics(homes['b'], projects['b'])}",
+        why=lambda: f"win-a: {halt_diagnostics(homes['a'], projects['a'], channel('a'))}; "
+        f"win-b: {halt_diagnostics(homes['b'], projects['b'], channel('b'))}",
     )
     wait_until(
         lambda: not online("a") and not online("b"),
@@ -721,17 +814,23 @@ def relay_halt_smoke(
     start_listener(kollabs["b"], projects["b"], envs["b"])
     start_listener(kollabs["a"], projects["a"], envs["a"])
     wait_until(
-        lambda: (homes["b"] / ".kollab" / "private" / "halt.sock").exists(),
+        lambda: (
+            kollab_state_dir(homes["b"], channel("b")) / "private" / "halt.sock"
+        ).exists(),
         60,
         "win-b's halt listener socket",
     )
     wait_until(
-        lambda: (homes["a"] / ".kollab" / "private" / "halt.sock").exists(),
+        lambda: (
+            kollab_state_dir(homes["a"], channel("a")) / "private" / "halt.sock"
+        ).exists(),
         60,
         "win-a's halt listener socket",
     )
     proposal = asyncio.run(
-        halt_act(homes["b"], projects["b"], "propose_resume", {"confirmed": True})
+        halt_act(
+            homes["b"], projects["b"], "propose_resume", {"confirmed": True}, channel("b")
+        )
     )
     print(f"step 8: win-b proposed resume: {json.dumps(proposal)[:200]}")
     order = proposal.get("hash") or ""
@@ -740,7 +839,9 @@ def relay_halt_smoke(
             f"win-b's resume proposal carries no hash: {json.dumps(proposal)[:400]}"
         )
 
-    confirmed = confirm_resume_when_visible(homes["a"], projects["a"], order)
+    confirmed = confirm_resume_when_visible(
+        homes["a"], projects["a"], order, runtime_channel=channel("a")
+    )
     print(f"step 8: win-a confirmed the resume: {json.dumps(confirmed)[:200]}")
 
     wait_until(
@@ -776,6 +877,7 @@ def main() -> int:
         print("no kollab on PATH; pass --kollab PATH")
         return 2
     args.kollab = os.path.abspath(args.kollab)
+    arm_watchdog(WATCHDOG_SECONDS)
     address, DOMAIN = discovery_address()
     print(f"discovery DNS: {DOMAIN} -> {address}")
 
@@ -784,9 +886,10 @@ def main() -> int:
     homes, projects, envs, logs = {}, {}, {}, {}
     for name in ("r", "a", "b"):  # the relay gets its own home, so it owns no network
         home = base / name
-        (home / ".kollab").mkdir(parents=True)
         homes[name] = home
         envs[name] = smoke_env(HOME=str(home), USERPROFILE=str(home))
+        state_dir = kollab_state_dir(home, envs[name]["KOLLAB_RUNTIME_CHANNEL"])
+        state_dir.mkdir(parents=True)
         if name != "r":
             projects[name] = home / f"project-{name}"  # distinct folders: the device name is hostname + folder
             projects[name].mkdir()
@@ -807,8 +910,9 @@ def main() -> int:
         "a",
         "b",
     ):  # seed_home.sh's fields, pointed at this throwaway CA and private address
-        (homes[name] / ".kollab" / "connect-guide-seen").touch()
-        (homes[name] / ".kollab" / "config.json").write_text(
+        state_dir = kollab_state_dir(homes[name], envs[name]["KOLLAB_RUNTIME_CHANNEL"])
+        (state_dir / "connect-guide-seen").touch()
+        (state_dir / "config.json").write_text(
             json.dumps(
                 {
                     "application": {"setup_completed": True},

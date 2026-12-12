@@ -24,11 +24,28 @@ AGENT_ONLINE = re.compile(r"^\s+(?P<name>\S+).*\bpid=(?P<pid>\d+)", re.MULTILINE
 
 
 def smoke_env(**extra: str) -> dict[str, str]:
-    """This environment minus any binary identity, which would make one kollab act as another."""
+    """Build the smoke environment with the checkout's normal runtime channel."""
     build_env = {"KOLLAB_BUILD_BRANCH", "KOLLAB_BUILD_SHA"}
     env = {key: value for key, value in os.environ.items() if key not in {"SCIE", "SCIE_ARGV0", "PEX"} | build_env}
     env["KOLLAB_NO_KEYRING"] = "1"
+    # Match the artifact the smoke launches. In particular, a source checkout
+    # selects the dev config and Hub socket roots when kollab itself starts.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import kollabor_cli_main
+
+    env["KOLLAB_RUNTIME_CHANNEL"] = "dev" if kollabor_cli_main._should_use_dev_runtime() else "stable"
     return {**env, **extra}
+
+
+def kollab_state_dir(home: Path, runtime_channel: str | None = None) -> Path:
+    """Return this home's canonical global state root for a launched Kollab channel."""
+    from kollabor_paths import APP_CONFIG_DIR_NAME, DEV_CONFIG_DIR_NAME
+
+    channel = runtime_channel or "stable"
+    if channel.strip().lower() == "dev":
+        return home / DEV_CONFIG_DIR_NAME / APP_CONFIG_DIR_NAME
+    return home / APP_CONFIG_DIR_NAME
 
 
 def enable_child_diagnostics(home: Path, env: dict[str, str]) -> Path:
@@ -214,10 +231,11 @@ def main() -> int:
     home = Path(tempfile.mkdtemp(prefix="kollab-halt-smoke-"))
     project = home / "project"
     project.mkdir()
-    (home / ".kollab").mkdir()
-    (home / ".kollab" / "config.json").write_text(json.dumps({"application": {"setup_completed": True}}))
     log = home / "detached.log"
     env = smoke_env(HOME=str(home), USERPROFILE=str(home))
+    state_dir = kollab_state_dir(home, env["KOLLAB_RUNTIME_CHANNEL"])
+    state_dir.mkdir(parents=True)
+    (state_dir / "config.json").write_text(json.dumps({"application": {"setup_completed": True}}))
     child_stderr = enable_child_diagnostics(home, env)
     # This process runs the halt itself, so it needs the same home before any kollab import.
     os.environ.clear()

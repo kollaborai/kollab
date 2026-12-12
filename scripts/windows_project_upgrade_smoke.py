@@ -12,6 +12,67 @@ from pathlib import Path, PureWindowsPath
 from windows_halt_smoke import kill_home_processes, smoke_env, start_agent, status_online, wait_until
 
 
+def hub_presence_diagnostics(home: Path, runtime_channel: str | None = None) -> str:
+    """Show both runtime channels' presence records and socket folders on timeout."""
+    config_roots = (home / ".kollab", home / ".kollab-dev" / ".kollab")
+    presence_dirs = []
+    socket_roots = []
+    for config_root in config_roots:
+        presence_dirs.extend(
+            [config_root / "hub" / "presence", *config_root.glob("projects/*/hub/presence")]
+        )
+        socket_roots.append(config_root / "hub-sockets")
+
+    rows = []
+    for directory in sorted(set(presence_dirs), key=str):
+        for record in sorted(directory.glob("*.json")) if directory.is_dir() else ():
+            try:
+                data = json.loads(record.read_text(encoding="utf-8"))
+                rows.append(f"  {record}: socket_path={data.get('socket_path')!r}")
+            except (OSError, ValueError) as exc:
+                rows.append(f"  {record}: unreadable ({exc})")
+    if not rows:
+        rows.append("  (no presence records found)")
+
+    folders = []
+    for root in socket_roots:
+        contents = sorted(path.name for path in root.iterdir()) if root.is_dir() else []
+        folders.append(f"  {root}: {contents or '(missing or empty)'}")
+    return (
+        f"KOLLAB_RUNTIME_CHANNEL={runtime_channel or os.environ.get('KOLLAB_RUNTIME_CHANNEL', '(unset)')}\n"
+        f"presence records:\n{chr(10).join(rows)}\n"
+        f"hub-sockets folders checked:\n{chr(10).join(folders)}"
+    )
+
+
+def lookup_agent_presence(directory_factory, project: Path, runtime_channel: str):
+    """Read Hub presence using the launched agent's runtime channel.
+
+    The directory is built inside the channel scope: LocalAgentDirectory fixes its
+    config and socket roots when it is constructed.
+    """
+    previous_channel = os.environ.get("KOLLAB_RUNTIME_CHANNEL")
+    os.environ["KOLLAB_RUNTIME_CHANNEL"] = runtime_channel
+    try:
+        return directory_factory().agents(project)
+    finally:
+        if previous_channel is None:
+            os.environ.pop("KOLLAB_RUNTIME_CHANNEL", None)
+        else:
+            os.environ["KOLLAB_RUNTIME_CHANNEL"] = previous_channel
+
+
+def setup_smoke_environment(env: dict[str, str]) -> None:
+    """Install the isolated smoke environment while retaining this process's channel."""
+    previous_channel = os.environ.get("KOLLAB_RUNTIME_CHANNEL")
+    os.environ.clear()
+    os.environ.update(env)
+    if previous_channel is None:
+        os.environ.pop("KOLLAB_RUNTIME_CHANNEL", None)
+    else:
+        os.environ["KOLLAB_RUNTIME_CHANNEL"] = previous_channel
+
+
 class ConversationConfig:
     def __init__(self, directory):
         self._conversations_dir = directory
@@ -102,10 +163,12 @@ def seed_and_read(kollab, home, project, env):
     # answer a handshake first. Poll for the live directory entry under the
     # same deadline discipline as the status wait instead of asserting
     # one-shot in the startup window.
+    agent_channel = env["KOLLAB_RUNTIME_CHANNEL"]
     wait_until(
-        lambda: LocalAgentDirectory().agents(project),
+        lambda: lookup_agent_presence(LocalAgentDirectory, project, agent_channel),
         120,
         "the upgraded workspace's live Hub presence",
+        why=lambda: hub_presence_diagnostics(home, agent_channel),
     )
     vault = AgentVault("upgrade")
     assert vault.get_recent_stream()[0]["content"] == "saved vault"
@@ -229,8 +292,7 @@ def main():
     env.pop("KOLLAB_VAULT_DATA_PROJECT", None)
     env.pop("KOLLAB_VAULT_DATA_IDENTITY", None)
     env.pop("KOLLAB_VAULT_DATA_DIR", None)
-    os.environ.clear()
-    os.environ.update(env)
+    setup_smoke_environment(env)
     (home / ".kollab").mkdir(mode=0o700)
     (home / ".kollab" / "config.json").write_text(json.dumps({"application": {"setup_completed": True}}))
     original = Path.cwd()
