@@ -3,6 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEven
 import { DangerFilled, ShuffleFilled, RefreshFilled, RotateLeftFilled } from "@aliimam/icons";
 import { RadioGroup } from "radix-ui";
 import type { AgentPoolEntry, AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
+import { appearanceErrorText } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
 import { isMascotPartCompatible, mascotName, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
@@ -284,7 +285,7 @@ function StudioBody({
         }
       }
     } catch (err) {
-      setError({ message: err instanceof Error ? err.message : String(err) });
+      setError({ message: appearanceErrorText(err) });
     } finally {
       setSaving(false);
     }

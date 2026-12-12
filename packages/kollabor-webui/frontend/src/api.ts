@@ -1116,6 +1116,26 @@ export function isAppearanceConflictError(error: unknown): error is ApiError {
   return body.code === "appearance_conflict" || detail === "appearance_conflict";
 }
 
+/** A refused appearance save as a sentence for the Save row: what happened and what to do. */
+export function appearanceErrorText(error: unknown): string {
+  const detail = error instanceof ApiError && error.body && typeof error.body === "object"
+    ? (error.body as { detail?: unknown }).detail
+    : undefined;
+  if (detail && typeof detail === "object") {
+    const { code, field } = detail as { code?: unknown; field?: unknown };
+    if (code === "appearance_too_large") {
+      return "This look has too many picks to save. Remove some characters or hats, then Save again.";
+    }
+    if (code === "invalid_mascot_reference") {
+      return "A character or hat in this look is no longer installed. Pick another one, then Save again.";
+    }
+    if (code === "invalid_appearance") {
+      return typeof field === "string" && field ? `This look could not be saved: ${field}.` : "This look could not be saved.";
+    }
+  }
+  return errorText(error);
+}
+
 /** Build the only allowed mascot asset paths; manifests never supply a URL or filesystem path. */
 export function mascotAssetPath(id: string, revision: string, role: "model" | "poster"): string {
   if (!id || !revision || (role !== "model" && role !== "poster")) throw new Error("Invalid mascot asset reference");
