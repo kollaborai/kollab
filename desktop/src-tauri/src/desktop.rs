@@ -1682,6 +1682,7 @@ mod tests {
         assert_eq!(agents, vec!["owned"]);
     }
 
+    #[cfg(unix)]
     fn appimage_env(vars: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
         let vars = vars.iter().map(|(name, value)| {
             (
@@ -1704,6 +1705,7 @@ mod tests {
 
     // The AppImage's AppRun pointed PYTHONHOME into the image, so kollab died with
     // "No module named 'encodings'" and the app showed its install page.
+    #[cfg(unix)]
     #[test]
     fn a_kollab_started_from_the_appimage_drops_the_images_python_and_libraries() {
         let changes = appimage_env(&[
@@ -1729,6 +1731,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_path_that_only_shares_the_images_prefix_is_kept() {
         let changes = appimage_env(&[("PATH", "/tmp/.mount_kollabXY/bin:/tmp/.mount_kollabX/usr/bin")]);
