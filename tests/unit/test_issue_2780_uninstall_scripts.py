@@ -610,3 +610,69 @@ def test_pip_patterns_cover_every_package_kollab_ships() -> None:
     for script, pattern in patterns.items():
         missed = [dist for dist in dists if not re.fullmatch(pattern, dist)]
         assert not missed, f"{script} would leave {missed} installed"
+
+
+def test_process_matchers_and_appimage_glob_fit_how_kollab_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from kollabor import binary
+    from scripts import desktop_release
+
+    sh_pattern = re.compile(_found(r"PROCESS_PATTERN='([^']+)'", UNINSTALL_SH))
+    ps1_name = _found(r"\$Name -match '([^']+)'", UNINSTALL_PS1)
+    module_prefixes = {
+        "uninstall.sh": _found(r"\|-m (kollabor_)\|", UNINSTALL_SH),
+        "uninstall.ps1": _found(r"-m\\s\+(kollabor_)\|", UNINSTALL_PS1),
+    }
+    cmd_name = _found(r'(?m)^CMD_NAME="([^"]+)"', REPO_ROOT / "install.sh")
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
+    desktop = tomllib.loads((REPO_ROOT / "desktop/src-tauri/Cargo.toml").read_text())[
+        "package"
+    ]["name"]
+
+    # kollab_argv() is how kollab starts itself again: from source, from the
+    # release binary (SCIE plus a pex venv), and from Kollab.app's runtime.
+    pex = tmp_path / "pex"
+    pex.mkdir()
+    (pex / "PEX-INFO").write_text("{}")
+    app = tmp_path / "Kollab.app/Contents/Resources/app-runtime/runtime"
+    app.mkdir(parents=True)
+    (app / "KOLLAB-APP").write_text("")
+    monkeypatch.delenv("SCIE", raising=False)
+    restarts = [binary.kollab_argv()]
+    monkeypatch.setenv("SCIE", f"{tmp_path}/.local/bin/{cmd_name}")
+    monkeypatch.setattr(sys, "prefix", str(pex))
+    restarts.append(binary.kollab_argv())
+    monkeypatch.delenv("SCIE")
+    monkeypatch.setattr(sys, "prefix", str(app))
+    restarts.append(binary.kollab_argv())
+
+    command_lines = [" ".join([*argv, "--detached"]) for argv in restarts]
+    command_lines += [
+        f"/venv/bin/python3.14 /venv/bin/{script} --detached"
+        for script in project["scripts"]
+    ]
+    command_lines.append(f"/Applications/Kollab.app/Contents/MacOS/{desktop}")
+    for line in command_lines:
+        assert sh_pattern.search(line), f"uninstall.sh would not stop: {line}"
+    assert f'"$BIN_DIR/{cmd_name}"' in UNINSTALL_SH.read_text(encoding="utf-8")
+
+    for exe in (cmd_name, desktop):
+        assert re.match(ps1_name, f"{exe}.exe"), f"uninstall.ps1 would not stop {exe}"
+    for script, target in project["scripts"].items():
+        module = target.split(":")[0]
+        for name, prefix in module_prefixes.items():
+            assert module.startswith(prefix), f"{name} misses -m {module}"
+
+    appimage_glob = _found(r'"\$image"/(\S+\.AppImage)', UNINSTALL_SH)
+    tauri = json.loads(
+        (REPO_ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+    )
+    names = [
+        name
+        for name in desktop_release.desktop_names("linux-x86_64", "1.2.3")
+        if name.endswith(".AppImage")
+    ]
+    names.append(f"{tauri['productName']}_1.2.3_amd64.AppImage")  # a local build
+    for name in names:
+        assert fnmatch(name, appimage_glob), f"uninstall.sh would not find {name}"
