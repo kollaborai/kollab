@@ -46,3 +46,88 @@ def test_upgrade_presence_timeout_diagnostics_show_channel_records_and_socket_ro
     assert "ruby.sock" in diagnostic
     assert str(stable_root) in diagnostic
     assert str(dev_root) in diagnostic
+
+
+def test_upgrade_presence_lookup_uses_agent_channel_and_restores_previous(monkeypatch):
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+
+    from windows_project_upgrade_smoke import lookup_agent_presence
+
+    class Directory:
+        def agents(self, project):
+            assert project == Path("workspace")
+            assert __import__("os").environ["KOLLAB_RUNTIME_CHANNEL"] == "dev"
+            return ["agent"]
+
+    assert lookup_agent_presence(Directory(), Path("workspace"), "dev") == ["agent"]
+    assert __import__("os").environ["KOLLAB_RUNTIME_CHANNEL"] == "stable"
+
+
+def test_upgrade_presence_lookup_restores_channel_when_lookup_raises(monkeypatch):
+    import os
+
+    monkeypatch.delenv("KOLLAB_RUNTIME_CHANNEL", raising=False)
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+
+    from windows_project_upgrade_smoke import lookup_agent_presence
+
+    class Directory:
+        def agents(self, _project):
+            assert os.environ["KOLLAB_RUNTIME_CHANNEL"] == "dev"
+            raise RuntimeError("directory failed")
+
+    try:
+        lookup_agent_presence(Directory(), Path("workspace"), "dev")
+    except RuntimeError as error:
+        assert str(error) == "directory failed"
+    else:
+        raise AssertionError("lookup should propagate its exception")
+    assert "KOLLAB_RUNTIME_CHANNEL" not in os.environ
+
+
+def test_upgrade_smoke_environment_setup_restores_parent_runtime_channel(monkeypatch):
+    import os
+
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+
+    from windows_project_upgrade_smoke import setup_smoke_environment
+
+    setup_smoke_environment({"KOLLAB_RUNTIME_CHANNEL": "dev", "SMOKE_MARKER": "yes"})
+
+    assert os.environ["KOLLAB_RUNTIME_CHANNEL"] == "stable"
+    assert os.environ["SMOKE_MARKER"] == "yes"
+
+
+def test_upgrade_config_loader_layers_project_state_only_on_stable_channel(
+    monkeypatch, tmp_path
+):
+    import json
+
+    from kollabor_config.config_utils import encode_project_path
+    from kollabor_config.loader import ConfigLoader
+    from kollabor_config.manager import ConfigManager
+
+    home = tmp_path / "home"
+    project = tmp_path / "workspace"
+    home.mkdir()
+    project.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.chdir(project)
+    global_config = home / ".kollab" / "config.json"
+    global_config.parent.mkdir()
+    global_config.write_text(json.dumps({"global_probe": "stable global config"}))
+    project_config = (
+        global_config.parent / "projects" / encode_project_path(project) / "config.json"
+    )
+    project_config.parent.mkdir(parents=True)
+    project_config.write_text(json.dumps({"upgrade_probe": "saved project config"}))
+
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")
+    stable = ConfigLoader(ConfigManager(global_config), fast_mode=True)
+    assert stable._load_user_config_with_fallback()["upgrade_probe"] == "saved project config"
+
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
+    dev = ConfigLoader(ConfigManager(global_config), fast_mode=True)
+    assert "upgrade_probe" not in dev._load_user_config_with_fallback()
