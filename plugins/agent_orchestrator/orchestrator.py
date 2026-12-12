@@ -7,6 +7,7 @@ import logging
 import os
 import shlex
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -857,6 +858,36 @@ class AgentOrchestrator:
         if self.stop_spawned_on_shutdown is True:
             for agent in list(self.agents.values()):
                 self._kill_session(agent.full_name)
+        else:
+            for agent in self.agents.values():
+                self._keep_output_pipe_alive(agent)
 
         self.agents.clear()
         logger.info("Agent orchestrator shutdown complete")
+
+    @staticmethod
+    def _keep_output_pipe_alive(agent: AgentSession) -> None:
+        """Drain a surviving child's output after this process exits.
+
+        The detached agent writes to a pipe owned by its orchestrator. If the
+        orchestrator exits first, the next child write raises BrokenPipeError
+        and terminates the agent. A detached reader keeps the pipe writable
+        until the agent itself exits; output is discarded once the owner has
+        shut down.
+        """
+        proc = agent.proc
+        stdout = getattr(proc, "stdout", None)
+        if proc is None or stdout is None or proc.poll() is not None:
+            return
+        from kollabor_config import proc_ctl
+
+        try:
+            proc_ctl.start_child(
+                [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+                detached=True,
+                stdin=stdout,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            logger.exception("Could not keep stdout open for surviving agent %s", agent.full_name)
