@@ -84,7 +84,10 @@ def _acp_install_command(command: list[str]) -> Optional[str]:
 
     executable = command[0] if command else ""
     # OpenCode's own docs give this install; it runs its ACP server as `opencode acp` (#2345).
-    if executable.replace(chr(92), "/").rsplit("/", 1)[-1] == "opencode":
+    executable_name = executable.replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+    if executable_name.endswith((".exe", ".cmd", ".bat")):
+        executable_name = executable_name.rsplit(".", 1)[0]
+    if executable_name == "opencode":
         return "npm install -g @opencode/cli"
     for adapter in ACPProfile.BUILTIN_PROFILES.values():
         configured = adapter.get("command", ())
@@ -350,9 +353,12 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
         "@agentclientprotocol/codex-acp": "codex-acp",
     }
     executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1]
+    harness_executable = executable.casefold()
+    if harness_executable.endswith((".exe", ".cmd", ".bat")):
+        harness_executable = harness_executable.rsplit(".", 1)[0]
     # CLIs that run their own ACP server through an `acp` subcommand (#2345).
-    if executable in ("opencode", "agy") and "acp" in command[1:]:
-        return executable
+    if harness_executable in ("opencode", "agy") and "acp" in command[1:]:
+        return harness_executable
     for label in known_packages.values():
         if executable == label:
             return label
