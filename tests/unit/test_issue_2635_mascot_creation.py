@@ -132,3 +132,110 @@ def test_the_skill_passes_the_bundled_skill_validator():
     )
     assert result.returncode == 0, result.stderr
     assert (REPO / "bundles" / "skills" / "mascot-creation" / "SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("field,name", [
+    ("poster", "../../escape.png"),
+    ("poster", "/absolute.png"),
+    ("poster", "sub\\escape.png"),
+    ("poster", "bad..png"),
+    ("poster", "missing.png"),
+    ("visual.model", "../body.glb"),
+    ("visual.model", "linked.glb"),
+])
+def test_unsafe_assets_are_rejected_before_install(tmp_path, field, name):
+    folder = tmp_path / "blob"
+    new_mascot_folder("clay-walker", folder, EXAMPLES)
+    manifest_path = folder / "local.blob.json"
+    manifest = json.loads(manifest_path.read_text())
+    if field == "poster":
+        manifest["poster"] = name
+    else:
+        manifest["visual"]["model"] = name
+    if name == "linked.glb":
+        (folder / name).symlink_to(folder / "body.glb")
+    manifest_path.write_text(json.dumps(manifest))
+    library = tmp_path / "library"
+    with pytest.raises(ValueError) as exc:
+        install_mascot_package(read_mascot_package(folder), library)
+    assert manifest_path.name in str(exc.value) and field in str(exc.value)
+    assert not [p for p in library.rglob("*") if p.is_file()] if library.exists() else True
+    assert not (tmp_path / "escape.png").exists()
+
+
+def test_unknown_kind_rejects_whole_package(home, capsys):
+    folder = home / "blob"
+    new_mascot_folder("clay-walker", folder, EXAMPLES)
+    path = folder / "local.blob.json"
+    manifest = json.loads(path.read_text())
+    manifest["kind"] = "charcter"
+    path.write_text(json.dumps(manifest))
+    assert _mascot_cli(["install", str(folder)]) == 1
+    error = capsys.readouterr().err
+    assert path.name in error and "kind" in error
+    assert not list((home / ".kollab" / "mascots").rglob("*.json"))
+
+
+@pytest.mark.parametrize("bad_id", [None, 42, [], "../../escape"])
+def test_bad_id_reports_file_and_field(home, capsys, bad_id):
+    folder = home / "blob"
+    new_mascot_folder("puddle", folder, EXAMPLES)
+    path = folder / "local.blob.json"
+    manifest = json.loads(path.read_text())
+    if bad_id is None:
+        del manifest["id"]
+    else:
+        manifest["id"] = bad_id
+    path.write_text(json.dumps(manifest))
+    assert _mascot_cli(["install", str(folder)]) == 1
+    error = capsys.readouterr().err
+    assert path.name in error and "id" in error
+    assert not list((home / ".kollab" / "mascots").rglob("*.json"))
+
+
+def test_bad_json_reports_filename(home, capsys):
+    folder = home / "blob"
+    new_mascot_folder("puddle", folder, EXAMPLES)
+    path = folder / "local.blob.json"
+    path.write_text('{"kind":')
+    assert _mascot_cli(["install", str(folder)]) == 1
+    assert path.name in capsys.readouterr().err
+    assert not list((home / ".kollab" / "mascots").rglob("*.json"))
+
+
+@pytest.mark.parametrize("fail_at", [2, 3, 4])
+def test_failed_reinstall_restores_entire_library(tmp_path, monkeypatch, fail_at):
+    from kollabor.apps import service
+
+    folder = tmp_path / "blob"
+    library = tmp_path / "library"
+    new_mascot_folder("puddle", folder, EXAMPLES)
+    install_mascot_package(read_mascot_package(folder), library)
+    before = {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()}
+    path = folder / "local.blob.json"
+    manifest = json.loads(path.read_text())
+    manifest["label"] = "Changed"
+    path.write_text(json.dumps(manifest))
+    original = service.os.replace
+    calls = 0
+
+    def fail_move(source, target):
+        nonlocal calls
+        calls += 1
+        if calls == fail_at:
+            raise OSError("injected move failure")
+        return original(source, target)
+
+    monkeypatch.setattr(service.os, "replace", fail_move)
+    with pytest.raises(OSError, match="injected move failure"):
+        install_mascot_package(read_mascot_package(folder), library)
+    after = {p.relative_to(library): p.read_bytes() for p in library.rglob("*") if p.is_file()}
+    assert before == after
+
+
+def test_authoring_docs_explain_name_limit_and_git_init():
+    skill = (REPO / "bundles/skills/mascot-creation/SKILL.md").read_text()
+    guide = (REPO / "docs/guides/make-your-own-mascot.md").read_text()
+    for document in (skill, guide):
+        assert "40 characters" in document
+        assert "git init -q" in document
