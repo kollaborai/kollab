@@ -41,3 +41,9 @@ test("each member row has one folder picker sized like its Profile select", () =
   assert.match(sheet, /<WorkspacePicker\b[^>]*?id=\{`team-launch-member-folder-[^>]*?className="[^"]*\bmin-h-11\b/);
   assert.match(picker, /className=\{cn\([^)]*\bclassName\b/);
 });
+
+test("member folder labels use the basename for Windows paths", () => {
+  assert.ok(sheet.includes(String.raw`memberFolders[name].split(/[\\/]/)`));
+  const selected = String.raw`D:\Project\member-workspace`;
+  assert.equal(selected.split(/[\\/]/).filter(Boolean).pop(), "member-workspace");
+});
