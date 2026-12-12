@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight2Filled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi, JobName, Jobs, Loadout, LoadoutUpdate, LoadoutWrite, ModelChoice, Profile } from "@/api";
+import { ProviderMark } from "@/components/icons/ProviderMark";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -152,6 +153,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const harnesses = useMemo(() => profiles.filter(isHarness), [profiles]);
   const direct = useMemo(() => profiles.filter((profile) => !isHarness(profile)), [profiles]);
   const providerFor = (name: string) => profiles.find((profile) => profile.name === name);
+  const draftProvider = draft ? profiles.find((profile) => profile.name === draft.provider_profile) : undefined;
   const draftModels = draft ? [...new Set([...choices.filter((choice) => choice.profile === draft.provider_profile).map((choice) => choice.model), draft.model].filter(Boolean))] : [];
 
   const stepJob = async (loadout: Loadout, job: JobName) => {
@@ -265,7 +267,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         setChoices(listOf((await api.listModelChoices("", true))?.choices));
       }
       else {
-        setError(result.error || result.message || "Connection check failed.");
+        setError(result.message || result.error || "Connection check failed.");
         setInstallable(result.installable ?? "");
       }
     } catch (reason) {
@@ -276,13 +278,14 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const providerRows = (items: Profile[]) => items.map((profile) => {
     const count = countModels(profile, choices);
     const kind = providerLabel(profile);
+    const markKey = isHarness(profile) ? profile.acp_adapter : isCustom(profile) ? undefined : profile.provider;
     const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
     return (
       <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
         aria-label={profile.name}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
-        <span className="flex w-full min-w-0 items-center gap-2"><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
+        <span className="flex w-full min-w-0 items-center gap-2"><ProviderMark id={markKey} /><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
         <span className={`text-muted-foreground truncate text-xs ${isHarness(profile) ? "font-mono" : ""}`}>{subtitle}{count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}</span>
       </button>
     );
@@ -447,7 +450,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
           <DialogHeader><DialogTitle>{editingName ? "Edit Profile" : "New Profile"}</DialogTitle></DialogHeader>
             <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" className="pointer-coarse:min-h-11" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
             <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value, model: "" })}><SelectTrigger aria-label="Provider" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem className="pointer-coarse:min-h-11" key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}</SelectContent></Select></label>
-            <label className="grid gap-1.5 text-sm font-medium">Model<Select value={draft.model} onValueChange={(value) => setDraft({ ...draft, model: value })}><SelectTrigger aria-label="Model" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose a model" /></SelectTrigger><SelectContent>{draftModels.map((model) => <SelectItem className="pointer-coarse:min-h-11" key={model} value={model}>{model}</SelectItem>)}</SelectContent></Select></label>
+            <div className="grid gap-1.5"><label className="grid gap-1.5 text-sm font-medium">Model<Select value={draft.model} onValueChange={(value) => setDraft({ ...draft, model: value })}><SelectTrigger aria-label="Model" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose a model" /></SelectTrigger><SelectContent>{draftModels.map((model) => <SelectItem className="pointer-coarse:min-h-11" key={model} value={model}>{model}</SelectItem>)}</SelectContent></Select></label>{draftProvider && isHarness(draftProvider) && draftModels.length === 0 ? <p className="text-muted-foreground text-sm">This harness may need sign-in before it lists models.</p> : null}</div>
             <label className="grid gap-1.5 text-sm font-medium">Effort<Select value={draft.effort || "none"} onValueChange={(value) => setDraft({ ...draft, effort: value === "none" ? "" : value })}><SelectTrigger aria-label="Effort" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem className="pointer-coarse:min-h-11" value="none">None</SelectItem>{["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <SelectItem className="pointer-coarse:min-h-11" key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</SelectItem>)}</SelectContent></Select></label>
             {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
             <div className="flex flex-wrap justify-between gap-2">
