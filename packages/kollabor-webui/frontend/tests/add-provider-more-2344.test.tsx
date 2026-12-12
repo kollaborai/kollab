@@ -147,4 +147,20 @@ describe("Add Provider: more API providers (#2344)", () => {
     await click("Next");
     expect(inputValue("Base URL")).toBe("");
   });
+  it("brings the matches into view as you type", async () => {
+    await renderDialog();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    await fill("More API providers", "de");
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("asks for the key of a picked API provider instead of calling it optional", async () => {
+    await renderDialog();
+    await fill("More API providers", "groq");
+    await click("Groq");
+    await click("Next");
+    await click("Next");
+    expect(document.querySelector('label[for="provider-api-key"]')?.textContent).toBe("API Key");
+    expect(document.querySelector<HTMLInputElement>('[aria-label="API Key"]')?.placeholder).not.toBe("Optional");
+  });
 });
