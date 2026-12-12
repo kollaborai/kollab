@@ -52,7 +52,7 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${origin}/tests/acceptance/add-provider-harnesses-2345.html`, { waitUntil: "domcontentloaded", timeout: 180000 });
         await page.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
-        const tile = page.getByRole("button", { name: new RegExp(`^${label}`) });
+        const tile = page.getByRole("button", { name: new RegExp(label) });
         await tile.waitFor();
         assert.equal(await tile.isDisabled(), false, where);
         await tile.click();
