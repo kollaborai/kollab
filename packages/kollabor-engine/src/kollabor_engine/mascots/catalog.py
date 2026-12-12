@@ -1461,12 +1461,12 @@ def get_catalog() -> MascotCatalog:
 
 
 def read_asset(item_id: str, revision: str, role: str) -> tuple[bytes, str]:
-    if not _ID.fullmatch(item_id) or not re.fullmatch(r"[a-f0-9]{64}", revision) or role not in {"model", "poster"}:
-        raise KeyError((item_id, revision, role))
     with _CATALOG_LOCK:
         catalog = _CATALOGS.get(_cache_key(_root()))
         if catalog is None:
             _CATALOGS.clear()  # the root changed: a return to the old one must rebuild, never serve its old snapshot
+        valid = _ID.fullmatch(item_id) and re.fullmatch(r"[a-f0-9]{64}", revision) and role in {"model", "poster"}
+        if catalog is None or not valid:
             raise KeyError((item_id, revision, role))
         try:
             return catalog.assets[(item_id, revision, role)]
