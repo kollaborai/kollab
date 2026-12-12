@@ -1148,3 +1148,37 @@ def test_an_asset_request_under_a_new_root_drops_the_old_snapshot(tmp_path, monk
     monkeypatch.setattr(mascot_catalog, "_root", lambda: first)
     with pytest.raises(KeyError):
         mascot_catalog.read_asset("local.clay-walker", revision, "poster")
+
+
+# Clean-room review round 19, on 8d9555c07: a malformed request returned before the old snapshot was dropped.
+def test_a_malformed_asset_request_under_a_new_root_drops_the_old_snapshot(tmp_path, monkeypatch):
+    first = tmp_path / "first" / "mascots"
+    second = tmp_path / "second" / "mascots"
+    character = {
+        "schemaVersion": 1,
+        "kind": "character",
+        "id": "local.clay-walker",
+        "label": "Clay Walker",
+        "poster": "poster.png",
+        "visual": {
+            "format": "gltf",
+            "model": "body.glb",
+            "frame": {"center": [0, 1, 0], "size": [2, 2, 1]},
+            "activities": {"idle": {"clip": "Stroll", "loop": True}},
+        },
+    }
+    _install(first, "local.clay-walker.json", character, {"poster.png": _tiny_png(), "body.glb": _minimal_glb()})
+    second.mkdir(parents=True)
+    monkeypatch.setattr(mascot_catalog, "_CATALOGS", type(mascot_catalog._CATALOGS)())
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: first)
+    snapshot = mascot_catalog.get_catalog()
+    assert snapshot.errors == ()
+    revision = snapshot.items[0]["revision"]
+    assert mascot_catalog.read_asset("local.clay-walker", revision, "poster")[0] == _tiny_png()
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: second)
+    with pytest.raises(KeyError):
+        mascot_catalog.read_asset("local.clay-walker", revision, "invalid")
+    (first / "characters" / "local.clay-walker.json").unlink()
+    monkeypatch.setattr(mascot_catalog, "_root", lambda: first)
+    with pytest.raises(KeyError):
+        mascot_catalog.read_asset("local.clay-walker", revision, "poster")
