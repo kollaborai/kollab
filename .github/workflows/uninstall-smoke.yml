@@ -1,0 +1,88 @@
+name: uninstall-smoke
+
+# uninstall.ps1 against real installs on a Windows runner (#2780): uv tool, pip,
+# the desktop app's NSIS installer, a Credential Manager entry and data folders,
+# with a decoy credential and a decoy process that must survive. The removal
+# runs in Windows PowerShell 5.1, the version every Windows ships.
+
+on:
+  pull_request:
+    paths:
+      - uninstall.ps1
+      - .github/workflows/uninstall-smoke.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Any released NSIS installer works: the test needs its Uninstall entry.
+      DESKTOP_SETUP: https://github.com/kollaborai/kollab/releases/download/v0.31.0/kollab-desktop-windows-x86_64-0.31.0-setup.exe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          cache-suffix: ${{ github.job }}
+
+      - name: Install Kollab with uv, pip and the desktop installer
+        shell: pwsh
+        run: |
+          uv tool install kollab
+          python -m pip install --quiet kollab
+          Invoke-WebRequest $env:DESKTOP_SETUP -OutFile "$env:RUNNER_TEMP\kollab-setup.exe"
+          Start-Process "$env:RUNNER_TEMP\kollab-setup.exe" -ArgumentList '/S' -Wait
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.kollab", "$env:APPDATA\ai.kollabor.kollab" | Out-Null
+          '{}' | Set-Content "$env:USERPROFILE\.kollab\config.json"
+          cmdkey /generic:openai@kollab /user:openai /pass:not-a-key | Out-Null
+          cmdkey /generic:keep-me /user:x /pass:not-a-key | Out-Null
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object DisplayName -eq 'Kollab' | Format-List DisplayName, DisplayVersion, UninstallString
+
+      - name: Dry run lists everything and changes nothing (PowerShell 7)
+        shell: pwsh
+        run: |
+          ./uninstall.ps1 -DryRun
+          if ($LASTEXITCODE) { throw "uninstall.ps1 -DryRun exited $LASTEXITCODE" }
+          if (-not (Test-Path "$env:USERPROFILE\.kollab")) { throw 'the dry run deleted data' }
+
+      - name: Uninstall with -Purge (Windows PowerShell 5.1) and check what is left
+        shell: pwsh
+        run: |
+          # A process named kollab-* must be stopped; a python that only mentions kollab must not.
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\kollab-probe.exe"
+          $kollab = Start-Process "$env:RUNNER_TEMP\kollab-probe.exe" -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+          $decoy = Start-Process python -ArgumentList '-c', '"import time; time.sleep(900)  # -m kollabor_cli_main"' -PassThru -WindowStyle Hidden
+
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -Yes -Purge
+          $code = $LASTEXITCODE
+
+          $fail = @()
+          if ($code) { $fail += "uninstall.ps1 exited $code" }
+          if ((uv tool list) -match '^kollab ') { $fail += 'uv tool install' }
+          python -m pip show kollab *> $null
+          if ($LASTEXITCODE -eq 0) { $fail += 'pip install' }
+          $global:LASTEXITCODE = 0
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+              Where-Object DisplayName -eq 'Kollab') { $fail += 'desktop app' }
+          if (Test-Path "$env:USERPROFILE\.kollab") { $fail += '.kollab' }
+          if (Test-Path "$env:APPDATA\ai.kollabor.kollab") { $fail += 'app data' }
+          $creds = cmdkey /list | Out-String
+          if ($creds -match 'openai@kollab') { $fail += 'kollab credential' }
+          if ($creds -notmatch 'keep-me') { $fail += 'decoy credential was deleted' }
+          if (Get-Process -Id $kollab.Id -ErrorAction SilentlyContinue) { $fail += 'kollab-probe still running' }
+          if (-not (Get-Process -Id $decoy.Id -ErrorAction SilentlyContinue)) { $fail += 'decoy python was stopped' }
+          Stop-Process -Id $decoy.Id -Force -ErrorAction SilentlyContinue
+          if ($fail) { throw "wrong after uninstall: $($fail -join ', ')" }
+          'uninstall.ps1 removed every install and left the decoys alone'
