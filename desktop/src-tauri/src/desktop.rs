@@ -1537,6 +1537,8 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    static ENGINE_ENV_LOCK: Mutex<()> = Mutex::new(());
+
     // #2674: quitting asks about running agents; keeping them is the default.
     fn quit_agents_setting(value: &str) -> QuitAgents {
         parse_quit_agents(Some(&format!(r#"{{"application":{{"quit_agents":{value}}}}}"#)))
@@ -1580,8 +1582,7 @@ mod tests {
 
     #[test]
     fn quit_agents_count_only_engine_owned_sessions() {
-        static ENV_LOCK: Mutex<()> = Mutex::new(());
-        let _env_lock = ENV_LOCK.lock().unwrap();
+        let _env_lock = ENGINE_ENV_LOCK.lock().unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let home = std::env::temp_dir().join(format!("kollab-quit-agents-{}", std::process::id()));
@@ -1759,6 +1760,7 @@ mod tests {
 
     #[test]
     fn spawned_kollab_receives_the_web_ui_hosts_flag() {
+        let _env_lock = ENGINE_ENV_LOCK.lock().unwrap();
         let old_webui_port = std::env::var_os("KOLLAB_WEBUI_PORT");
         let old_engine_port = std::env::var_os("KOLLAB_ENGINE_PORT");
         std::env::set_var("KOLLAB_WEBUI_PORT", "8080");
