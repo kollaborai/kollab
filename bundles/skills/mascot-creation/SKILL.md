@@ -20,15 +20,15 @@ Pick the smallest one that fits. Ask one question only if the brief could mean e
 
 ## 2. Copy it
 
-The folder name becomes the ID (`local.<folder name>`): it starts with a letter and has lowercase letters, digits and dashes.
+The folder name becomes the ID (`local.<folder name>`): it starts with a letter, has lowercase letters, digits and dashes, and is at most 40 characters.
 
 ```sh
 kollab --mascot new puddle ~/kollab-mascots/sprout
 cd ~/kollab-mascots/sprout
-git add -A && git commit -qm "Start from the puddle starter"
+git init -q && git add -A && git commit -qm "Start from the puddle starter"
 ```
 
-The folder is already a git repository, and every ID, file name and script reference is already renamed. Set `label` (1 to 80 characters, Title Case) in
+The starter initializes a git repository when git is available; the command above also initializes it if needed. Every ID, file name and script reference is already renamed. Set `label` (1 to 80 characters, Title Case) in
 each manifest to the name the person will see.
 
 ## 3. Change it to the brief

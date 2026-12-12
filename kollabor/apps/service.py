@@ -72,9 +72,15 @@ def read_mascot_package(folder: Path) -> list[tuple[str, Path, dict[str, Any]]]:
     """(library folder, manifest path, manifest) for each character and part manifest in a package folder."""
     package = []
     for path in sorted(folder.glob("*.json")):
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(manifest, dict) and manifest.get("kind") in ("character", "part"):
-            package.append(("characters" if manifest["kind"] == "character" else "parts", path, manifest))
+        if path.name in ("package.json", "package-lock.json"):
+            continue  # npm metadata, not a mascot manifest
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError(f"{path.name}: invalid_json: {exc}") from exc
+        if not isinstance(manifest, dict) or manifest.get("kind") not in ("character", "part"):
+            raise ValueError(f"{path.name}: invalid_kind at kind")
+        package.append(("characters" if manifest["kind"] == "character" else "parts", path, manifest))
     return package
 
 
@@ -108,12 +114,35 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
 
     if not package:
         raise ValueError("the folder has no character or part manifest")
+    for _, path, manifest in package:
+        item_id = manifest.get("id")
+        if not isinstance(item_id, str) or not re.fullmatch(r"[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+", item_id):
+            raise ValueError(f"{path.name}: invalid_id at id")
+        visual = manifest.get("visual")
+        assets = [("poster", manifest.get("poster"))] if "poster" in manifest else []
+        if isinstance(visual, dict) and "model" in visual:
+            assets.append(("visual.model", visual["model"]))
+        for field, name in assets:
+            if (
+                not isinstance(name, str)
+                or not name
+                or ".." in name
+                or "/" in name
+                or "\\" in name
+                or (path.parent / name).is_symlink()
+                or not (path.parent / name).is_file()
+            ):
+                raise ValueError(f"{path.name}: invalid_asset at {field}")
     clash = sorted({manifest["id"] for _, _, manifest in package} & _mascot_ids_elsewhere(package, mascots_dir))
     if clash:
         raise ValueError(f"another package in your library already uses {', '.join(clash)}")
+    root_exists = mascots_dir.exists()
     mascots_dir.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(dir=mascots_dir, prefix=".apps-"))
     placed: list[Path] = []
+    backups: list[tuple[Path, Path]] = []
+    created_dirs: list[Path] = []
+    keep_staging = False
     try:
         for folder, path, manifest in package:
             (staging / folder).mkdir(exist_ok=True)
@@ -127,30 +156,46 @@ def install_mascot_package(package: list[tuple[str, Path, dict[str, Any]]], masc
         loaded = {item["id"] for item in snapshot.items if item.get("source") == "local"}
         if problems or loaded != {manifest["id"] for _, _, manifest in package}:
             raise ValueError("; ".join(problems) or "the package did not load")
+        moves = []
         for _, _, manifest in package:  # assets first
             staged = staging / "assets" / manifest["id"]
-            if not staged.is_dir():
-                continue
-            target = mascots_dir / "assets" / manifest["id"]
-            target.parent.mkdir(exist_ok=True)
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)  # left by an earlier copy whose manifest is gone or the same
-            os.replace(staged, target)
-            placed.append(target)
+            if staged.is_dir():
+                moves.append((staged, mascots_dir / "assets" / manifest["id"]))
         for folder, path, _ in sorted(package, key=lambda entry: entry[0] != "parts"):  # manifests last
-            target = mascots_dir / folder / path.name
-            target.parent.mkdir(exist_ok=True)
-            os.replace(staging / folder / path.name, target)
+            moves.append((staging / folder / path.name, mascots_dir / folder / path.name))
+        for index, (source, target) in enumerate(moves):
+            if not target.parent.exists():
+                target.parent.mkdir()
+                created_dirs.append(target.parent)
+            if target.exists() or target.is_symlink():
+                backup = staging / f"backup-{index}"
+                os.replace(target, backup)
+                backups.append((backup, target))
+            os.replace(source, target)
             placed.append(target)
     except BaseException:
-        for target in reversed(placed):  # nothing partial stays in the library
-            if target.is_dir():
-                shutil.rmtree(target, ignore_errors=True)
-            else:
-                target.unlink(missing_ok=True)
+        try:
+            for target in reversed(placed):
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                else:
+                    target.unlink(missing_ok=True)
+            for backup, target in reversed(backups):
+                os.replace(backup, target)
+            for directory in reversed(created_dirs):
+                directory.rmdir()
+        except BaseException:
+            keep_staging = True  # preserve backups if the filesystem also rejects restoration
+            raise
         raise
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        if not keep_staging:
+            shutil.rmtree(staging, ignore_errors=True)
+            if not root_exists:
+                try:
+                    mascots_dir.rmdir()
+                except OSError:
+                    pass
 
 
 def new_mascot_folder(starter: str, folder: Path, examples: Path | None = None) -> str:
