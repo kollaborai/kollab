@@ -1129,8 +1129,13 @@ export function appearanceErrorText(error: unknown): string {
     if (code === "invalid_mascot_reference") {
       return "A character or hat in this look is no longer installed. Pick another one, then Save again.";
     }
+    if (code === "appearance_unreadable") {
+      const file = typeof field === "string" && field ? field : "appearance.json in Kollab's hub folder";
+      return `Kollab can't read the file that keeps saved looks, so it won't save over it. Fix or move ${file}, then Save again.`;
+    }
     if (code === "invalid_appearance") {
-      return typeof field === "string" && field ? `This look could not be saved: ${field}.` : "This look could not be saved.";
+      // The engine's reason (a bad revision or data) means nothing here; a reload fetches the saved look again.
+      return "This look could not be saved. Reload this page, then redo your picks and Save.";
     }
   }
   return errorText(error);
