@@ -429,3 +429,58 @@ def test_a_package_installed_outside_apps_is_not_removed_from_apps(env):
     with pytest.raises(ValueError, match="can't be removed from Apps"):
         asyncio.run(service.remove("mascot:puddle"))
     assert [item["id"] for item in build_catalog(library).items if item.get("source") == "local"] == ["local.puddle"]
+
+
+def _ledger(env) -> Path:
+    return env["library"].with_name("mascots-from-apps.json")
+
+
+def test_add_puts_nothing_in_when_its_record_cannot_be_written(env):
+    """Review round 20: the record is written before any file moves, so a failed write leaves the library as it was."""
+    service, library = env["service"], env["library"]
+    _ledger(env).mkdir(parents=True)
+
+    result = asyncio.run(service.add("mascot:puddle"))
+
+    assert not result["ok"]
+    assert _files(library) == []
+
+
+def test_remove_deletes_nothing_when_its_record_cannot_be_written(env):
+    """Review round 20: Remove forgets the record first, so a failed write keeps every file."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    before = _files(library)
+    _ledger(env).chmod(0o444)
+
+    result = asyncio.run(service.remove("mascot:puddle"))
+
+    assert not result["ok"]
+    assert _files(library) == before
+
+
+def test_a_reinstall_with_the_cli_after_apps_added_it_is_the_persons(env):
+    """Review round 20: kollab --mascot install takes the package over, even with the bytes Apps wrote."""
+    service, library = env["service"], env["library"]
+    assert asyncio.run(service.add("mascot:puddle"))["ok"]
+    install_mascot_package(read_mascot_package(env["examples"] / "puddle"), library)  # what --mascot install runs
+
+    row = _row(service, "mascot:puddle")
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+
+
+def test_apps_does_not_repair_a_copy_put_in_another_way(env):
+    """Review round 20: a repair would make Apps the owner, and Remove would then delete the person's manifest."""
+    service, library = env["service"], env["library"]
+    install_mascot_package(read_mascot_package(env["examples"] / "puddle"), library)  # what --mascot install runs
+    (library / "assets" / "local.puddle" / "poster.png").unlink()
+
+    row = _row(service, "mascot:puddle")
+    result = asyncio.run(service.add("mascot:puddle"))
+
+    assert (row["state"], row["actions"]) == ("added", [])
+    assert row["note"] == "Your own copy is installed, so Apps leaves it alone"
+    assert not result["ok"]
+    assert (library / "characters" / "local.puddle.json").exists()
