@@ -699,6 +699,12 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             attributes = primitive.get("attributes")
             if not isinstance(attributes, dict) or "POSITION" not in attributes:
                 _fail("invalid_mesh", "visual.model")
+            targets = primitive.get("targets", [])
+            if not isinstance(targets, list) or not all(isinstance(target, dict) for target in targets):
+                _fail("invalid_mesh", "visual.model")
+            for reference in [*attributes.values(), *(value for target in targets for value in target.values())]:
+                if type(reference) is not int or not 0 <= reference < len(accessors):
+                    _fail("invalid_mesh", "visual.model")
             position = attributes["POSITION"]
             if type(position) is not int or not 0 <= position < len(accessors):
                 _fail("invalid_mesh", "visual.model")
@@ -947,13 +953,30 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     }
 
 
+def _png_data_inflates(stream: bytes, width: int, height: int) -> bool:
+    """The image data is one whole zlib stream no larger than the largest image of this size could need."""
+    limit = 2 * height * (1 + width * 8) + 1024  # 16-bit RGBA, with room for interlacing: a decompression bomb guard
+    inflater = zlib.decompressobj()
+    total = 0
+    try:
+        piece = inflater.decompress(stream, 65536)
+        while piece:
+            total += len(piece)
+            if total > limit:
+                return False
+            piece = inflater.decompress(inflater.unconsumed_tail, 65536)
+    except zlib.error:
+        return False
+    return total > 0 and inflater.eof
+
+
 def _check_png_chunks(data: bytes) -> None:
     """Every chunk is whole with a matching CRC, image data is present, and IEND is reached.
 
     Bytes after IEND are allowed: GLB buffer views pad embedded textures to four bytes.
     """
     cursor = 8
-    has_data = False
+    image_data = bytearray()
     while cursor + 12 <= len(data):
         length, kind = struct.unpack_from(">I4s", data, cursor)
         end = cursor + 12 + length
@@ -962,9 +985,10 @@ def _check_png_chunks(data: bytes) -> None:
         if zlib.crc32(data[cursor + 4 : end - 4]) != struct.unpack_from(">I", data, end - 4)[0]:
             _fail("invalid_poster", "poster")
         if kind == b"IDAT":
-            has_data = True
+            image_data += data[cursor + 8 : end - 4]
         if kind == b"IEND":
-            if not has_data:
+            width, height = struct.unpack_from(">II", data, 16)
+            if not _png_data_inflates(bytes(image_data), width, height):
                 _fail("invalid_poster", "poster")
             return
         cursor = end
@@ -1230,7 +1254,7 @@ def _snapshot(
     # A file name or a quoted key can hold a lone surrogate; "?" stands in so the response encodes.
     clean = tuple(
         {key: value.encode("utf-8", "replace").decode("utf-8") for key, value in error.items()}
-        for error in errors[:MAX_ENTRIES]
+        for error in errors  # bounded: one per candidate (at most MAX_ENTRIES), one per folder, one cap notice
     )
     parts = [*revision_parts, *(json.dumps(error, sort_keys=True).encode() for error in clean)]
     return MascotCatalog(hashlib.sha256(b"\n".join(parts)).hexdigest(), tuple(items), clean, assets, contracts)
