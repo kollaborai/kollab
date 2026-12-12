@@ -461,8 +461,20 @@ function StudioBody({
                       return (
                         <TabsContent key={slot} value={`slot-${slot}`} className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                           <div className="flex flex-col gap-3">
+                            {pickedPart?.status === "missing" || pickedPart?.status === "incompatible" ? (
+                              <p role="status" className="flex items-start gap-1.5 text-xs text-pretty">
+                                <DangerFilled aria-hidden="true" className="text-destructive size-4 shrink-0" />
+                                <span>
+                                  {pickedPart.status === "missing"
+                                    ? `${missingName(pickedPart.id)} isn't installed on this computer`
+                                    : `${partName(snapshot, pickedPart.id)} no longer fits ${characterLabel}`}
+                                  , so {characterLabel} shows no {(SLOT_TABS[slot] ?? slot).toLowerCase()}. Pick another one or None.
+                                </span>
+                              </p>
+                            ) : null}
                             <div className="flex flex-wrap gap-1.5">
-                              <Chip active={pickedPart?.status !== "selected"} onClick={() => setPart(slot, null)}>
+                              {/* A saved part that is gone or no longer fits is not None: saving keeps it, and it returns if reinstalled. */}
+                              <Chip active={!pickedPart || ["default", "none", "invalid"].includes(pickedPart.status)} onClick={() => setPart(slot, null)}>
                                 None
                               </Chip>
                             </div>
@@ -1075,6 +1087,12 @@ function fitsLabel(snapshot: MascotCatalogSnapshot, part: Record<string, unknown
       .map((item) => String(item.label)),
   ];
   return owners.length ? new Intl.ListFormat("en", { type: "conjunction" }).format(owners) : "a character that isn't installed";
+}
+
+/** An installed part's label, else a name made from its id. */
+function partName(snapshot: MascotCatalogSnapshot, id: string): string {
+  const label = snapshot.items.find((item) => item.id === id)?.manifest.label;
+  return typeof label === "string" ? label : missingName(id);
 }
 
 /** A character that is gone has no label left: "local.clay-walker" reads as Clay Walker. */
