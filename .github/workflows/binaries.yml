@@ -26,6 +26,31 @@ on:
         description: Immutable release source commit resolved by the main controller
         required: true
         type: string
+      apple_signing_mode:
+        description: unsigned, or developer-id to sign and notarize the macOS desktop apps
+        required: false
+        type: string
+        default: unsigned
+    # Only the Developer ID steps read these; an unsigned build never sees them.
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_PRIVATE_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       apple_signing_mode:
