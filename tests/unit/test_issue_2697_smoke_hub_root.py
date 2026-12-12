@@ -1,10 +1,13 @@
 """Windows smoke readers use the same runtime channel as the launched source CLI."""
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from kollabor_config import hub_paths
 from scripts import windows_halt_smoke
+from scripts import windows_relay_halt_smoke as relay_smoke
 
 
 def test_smoke_environment_uses_source_runtime_hub_socket_root(monkeypatch, tmp_path):
@@ -66,6 +69,39 @@ def test_upgrade_presence_lookup_uses_agent_channel_and_restores_previous(monkey
 
     assert lookup_agent_presence(Directory, Path("workspace"), "dev") == ["agent"]
     assert __import__("os").environ["KOLLAB_RUNTIME_CHANNEL"] == "stable"
+
+
+def test_state_directory_matches_launched_runtime_channel(tmp_path: Path) -> None:
+    assert windows_halt_smoke.kollab_state_dir(tmp_path, "dev") == (
+        tmp_path / ".kollab-dev" / ".kollab"
+    )
+    assert windows_halt_smoke.kollab_state_dir(tmp_path, "stable") == (
+        tmp_path / ".kollab"
+    )
+
+
+def test_relay_waiter_records_follow_runtime_channel(tmp_path: Path) -> None:
+    state_dir = tmp_path / ".kollab-dev" / ".kollab"
+    record = state_dir / "hub" / "presence" / "halted-123.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("{}", encoding="utf-8")
+
+    assert relay_smoke.waiter_records(tmp_path, "dev") == [record]
+
+
+def test_relay_folder_socket_finds_dev_channel_presence(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    record = tmp_path / ".kollab-dev" / ".kollab" / "hub" / "presence" / "agent.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(
+        '{"pid": ' + str(os.getpid()) + ', "project": "' + str(project) + '", '
+        '"socket_path": "live.sock"}',
+        encoding="utf-8",
+    )
+
+    with patch.object(relay_smoke, "socket_answers", return_value=True):
+        assert relay_smoke.folder_socket(tmp_path, project, "dev") == "live.sock"
 
 
 def test_upgrade_presence_lookup_restores_channel_when_lookup_raises(monkeypatch):
