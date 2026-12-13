@@ -1,63 +1,30 @@
 """Role labels survive local presence export and the remote network row path."""
 
-pytest_plugins = ("unit.test_relay_agent_bridge",)
+pytest_plugins = ("unit.test_relay_agent_bridge", "unit.test_hub_local_directory")
 
-import json
-import os
-import socket
-import time
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
 from kollabor_engine.network_aggregate import _ingest_remote_rows
 
-from kollabor_config.config_utils import encode_project_path
-from plugins.hub.local_directory import LocalAgentDirectory
-
 from .test_relay_agent_bridge import _directory_reply, address
 
 
-def test_local_presence_exports_role_metadata_to_the_directory(tmp_path):
-    config = tmp_path / "config"
-    workspace = tmp_path / "project"
-    workspace.mkdir()
-    socket_root = tmp_path / "sockets"
-    socket_root.mkdir(mode=0o700)
-    route = socket_root / "agent.sock"
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(str(route))
-    route.chmod(0o600)
-    presence = config / "projects" / encode_project_path(workspace) / "hub" / "presence"
-    presence.mkdir(parents=True)
-    (presence / "claims-agent.json").write_text(
-        json.dumps(
-            {
-                "agent_id": "claims-agent",
-                "identity": "claims-agent",
-                "agent_name": "claims-agent",
-                "display_name": "Claims Specialist",
-                "division": "Claims",
-                "project": str(workspace),
-                "pid": os.getpid(),
-                "socket_path": str(route),
-                "last_heartbeat": time.time(),
-                "state": "ready",
-                "is_coordinator": False,
-            }
-        ),
-        encoding="utf-8",
+def test_local_presence_exports_role_metadata_to_the_directory(directory):
+    view, publish = directory
+    _, _, workspace = publish(
+        "one",
+        agent_name="claims-agent",
+        display_name="Claims Specialist",
+        division="Claims",
     )
-    (presence / "claims-agent.json").chmod(0o600)
-    try:
-        directory = LocalAgentDirectory(config, socket_dir=socket_root)
-        [agent] = directory.agents(workspace)
-        [row] = directory.publishable_agents(workspace, "b" * 32)
 
-        assert (agent.display_name, agent.division) == ("Claims Specialist", "Claims")
-        assert (row["display_name"], row["division"]) == ("Claims Specialist", "Claims")
-    finally:
-        listener.close()
+    [agent] = view.agents(workspace)
+    [row] = view.publishable_agents(workspace, "b" * 32)
+
+    assert (agent.display_name, agent.division) == ("Claims Specialist", "Claims")
+    assert (row["display_name"], row["division"]) == ("Claims Specialist", "Claims")
 
 
 @pytest.mark.asyncio
@@ -124,6 +91,14 @@ async def test_directory_role_metadata_is_opt_in_for_legacy_requesters(bridges):
         display_name="Claims Specialist",
         division="Claims",
     )
+    original_export = right.directory.publishable_agents
+
+    def export_with_role_metadata(*args, **kwargs):
+        rows = original_export(*args, **kwargs)
+        rows[0].update(display_name="Claims Specialist", division="Claims")
+        return rows
+
+    right.directory.publishable_agents = export_with_role_metadata
 
     opted_in = await right._receive(
         left.commands.client.public_key,
