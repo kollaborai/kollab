@@ -228,7 +228,7 @@ try {
       assert.deepEqual(diagnostics.unhandledFetches, [], "Demo requested data outside its fixture");
       assert.deepEqual(diagnostics.unhandledSockets, [], "Demo opened an unsupported socket");
       assert.ok(diagnostics.fixtureFetches.length > 0, "Demo did not use its fixture transport");
-      assert.equal(diagnostics.writes.length, 1, "The demo write did not stay inside the read-only transport");
+      assert.equal(diagnostics.writes.length, 1, `The demo write did not stay inside the read-only transport: ${JSON.stringify(diagnostics.writes)}`);
       assert.deepEqual(actualWebSockets, [], `A real WebSocket was opened in demo mode: ${actualWebSockets.join(", ")}`);
       assert.deepEqual(pageErrors, [], `The demo raised browser errors: ${pageErrors.join("; ")}`);
 
