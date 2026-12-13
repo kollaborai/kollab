@@ -60,7 +60,8 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('mobile-rehearsal-ios-{0}', github.run_id) || 'mobile-store-ios' }}
       cancel-in-progress: false
-    runs-on: macos-15
+    # Xcode 26 or later: App Store Connect refuses builds made with an older iOS SDK.
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       IOS_SIGNING_AVAILABLE: ${{ secrets.IOS_DIST_CERTIFICATE != '' && secrets.IOS_DIST_CERTIFICATE_PASSWORD != '' && secrets.IOS_APPSTORE_PROFILE != '' }}
@@ -169,6 +170,9 @@ jobs:
               raise SystemExit(
                   f"iOS bundle version {actual_version!r} does not match release {release_version!r}"
               )
+          sdk = app_info.get("DTPlatformVersion", "0")
+          if int(sdk.split(".")[0]) < 26:
+              raise SystemExit(f"iOS SDK {sdk} is older than 26; App Store Connect refuses it")
           # App Store Connect takes at most three integers here; the build number is one.
           bundle_version = app_info.get("CFBundleVersion")
           if bundle_version != os.environ["KOLLAB_BUILD_NUMBER"]:
