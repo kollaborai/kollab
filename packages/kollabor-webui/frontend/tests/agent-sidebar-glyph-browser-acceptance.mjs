@@ -219,9 +219,9 @@ async function main() {
           {
             "Open Remote Coordinator on remote-build": null,
             "Open Remote Only Agent on remote-build": null,
-            "Open Remote Typed Agent on remote-build": "Research",
+            "Open Remote Typed Agent on remote-build": "Claims Specialist",
           },
-          "a remote row shows the type its device reported and never one inferred from local roster names",
+          "a remote row shows the role title its device reported and never one inferred from local roster names",
         );
 
         const untypedOfflineRows = view.page
