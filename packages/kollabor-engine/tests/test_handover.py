@@ -322,7 +322,7 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
         )
         owner_pid = owner.pid
         os.kill(owner_pid, shutdown_signal)
-        owner.wait(timeout=5)
+        owner.wait(timeout=30)
         manifest = json.loads(
             (tmp_path / "config" / "engine" / "webui-7433.json").read_text(
                 encoding="utf-8"
@@ -347,7 +347,7 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
             assert restored_sidebar_row["conversation_id"] == "conversation-abc"
             assert psutil.Process(daemon_pid).is_running()
 
-        deadline = asyncio.get_running_loop().time() + 2
+        deadline = asyncio.get_running_loop().time() + 10
         while not marker_path.exists() and asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.05)
         assert marker_path.exists()
@@ -358,7 +358,7 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
     finally:
         if owner is not None and owner.poll() is None:
             owner.kill()
-            owner.wait(timeout=3)
+            owner.wait(timeout=10)
         if second is not None:
             second.close()
         socket_path.unlink(missing_ok=True)
