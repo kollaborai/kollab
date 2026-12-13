@@ -60,9 +60,14 @@ def answer(route: str, body: dict) -> str:
                 return (f"Done. All {count} checkout tests pass.\n"
                         "- Claude Code CLI: fixed coupon rounding\n- Lapis: reviewed the diff")
             return "The checkout suite still has a failure."
-    # Presence notes, startup traffic, and anything outside the scripted turns
-    # must not become plausible looking demo replies.
-    return ""
+    # Keep the same local scripted model useful for the hosted review workspace,
+    # where reviewers can ask a short question outside the screenshot story.
+    if result:
+        return "The review workspace is ready. You can inspect checkout.py in Files or run it in Terminal."
+    return (
+        "This is the scripted App Review workspace. I can explain the small "
+        "checkout.py example; you can also inspect it in Files or try commands in Terminal."
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
