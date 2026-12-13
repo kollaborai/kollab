@@ -269,6 +269,15 @@ served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
 
+### Demo mode
+
+The store app start screen offers **Pair a Computer** and **Try the Demo**.
+Demo mode runs the same bundled phone UI against a static, read-only sample
+workspace and never opens a relay connection. Sending, approving, or changing
+data is blocked; the persistent demo banner offers **Pair a Computer** to return
+to the scan and paste flow. The demo fixture is included only in the store
+bundle, not the browser WebUI build.
+
 Store builds do not load web plugin parts (#1203), since those are executable
 code served by the computer. Data available through the existing engine API
 continues to work.
