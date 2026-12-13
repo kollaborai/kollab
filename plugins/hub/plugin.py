@@ -12594,11 +12594,11 @@ class HubPlugin(BasePlugin):
             r"(?:my|our|own|private|self[- ]hosted|independent) network|"
             r"(?:my|our|own|private|self[- ]hosted) directory|"
             r"network (?:trust|setup|join)|"
-            r"connect (?:the )?(?:agents?|computers?|devices?)|"
-            r"(?:agents?|computers?|devices?)\b.{0,24}\b(?:always[- ]on|online)|"
+            r"connect (?:the )?agents?|"
+            r"agents?\b.{0,24}\b(?:always[- ]on|online)|"
             r"always[- ]on\b.{0,20}\bagents?|"
-            r"(?:agents?|devices?|computers?)\b.{0,24}\bnetwork)\b|"
-            r"\bnetwork\b.{0,24}\b(?:agents?|devices?|computers?|trust|join|setup)\b|"
+            r"agents?\b.{0,24}\bnetwork)\b|"
+            r"\bnetwork\b.{0,24}\b(?:agents?|trust|join|setup)\b|"
             r"\.kollab|/connect",
             text,
         )
