@@ -3,7 +3,6 @@
 import importlib.util
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
     "demo_model_issue_2642", ROOT / "scripts" / "readme_shots" / "demo_model.py"
