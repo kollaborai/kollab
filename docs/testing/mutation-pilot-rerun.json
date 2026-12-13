@@ -1,8 +1,10 @@
 {
-  "description": "Reproducible six-mutant-per-module sample rerun after merging current main; the runner archived HEAD and overlaid these worktree source/test files.",
-  "measured_at_utc": "2026-12-13T06:52:02.203102+00:00",
-  "revision": "12eacc062fc625b4644146e8fbd0fe8497c169e9",
-  "dirty_source_overlays": {
+  "description": "Six-mutant-per-module sample rerun on this branch after merging the current main and latest PR head.",
+  "measured_at_utc": "2026-12-13T07:02:13.726101+00:00",
+  "revision": "9799a7bb7d938443c9e769e9c534af834c7c1e9b",
+  "origin_main": "0f76921dee601590ef484e44919d8db56a87ea5f",
+  "pr_head": "40978ca9d0f362bb746e08b3b6939fc513c9532d",
+  "source_overlay_sha256": {
     "scripts/verification/mutation_gate.py": "6eb0a27caa00d5efdbd80c851d933753e8891cfec56a965023d941b0b005536c",
     "tests/unit/test_issue_2814_mutation_gate.py": "77eb350bcd4935609dab7e6452110ed11f741130419d18cccf44077270876182",
     "tests/unit/test_issue_2814_mutation_regressions.py": "363dacdcc763dfdc0754291a376452f87de2a74699e8fc93e7215c074a3b2b29",
@@ -21,11 +23,11 @@
   "survivors": 5,
   "invalid": 0,
   "module_logs": {
-    "config": "config-loader\t1/6\tif:negate\tpackages/kollabor-config/src/kollabor_config/loader.py:58\tkilled/assert\nconfig-loader\t2/6\treturn:none\tpackages/kollabor-config/src/kollabor_config/loader.py:212\tsurvived\nconfig-loader\t3/6\tif:negate\tpackages/kollabor-config/src/kollabor_config/loader.py:473\tkilled/assert\nconfig-loader\t4/6\tconst:True->False\tpackages/kollabor-config/src/kollabor_config/loader.py:726\tsurvived\nconfig-loader\t5/6\treturn:none\tpackages/kollabor-config/src/kollabor_config/loader.py:946\tkilled/assert\nconfig-loader\t6/6\tif:negate\tpackages/kollabor-config/src/kollabor_config/loader.py:1121\tkilled/assert\n\n=== summary ===\nconfig-loader\t4/6 killed\tscore 66.7%\tassert-kills 4\tsurvived 2\tinvalid 0\t74.62s\nwrote /tmp/2814-config-sample.json\ngate passed: every measured module meets 0.0%\n",
-    "executor": "hook-executor\t1/6\tbool:Or->And\tpackages/kollabor-events/src/kollabor_events/executor.py:43\tkilled/error\nhook-executor\t2/6\tcmp:IsNot->Is\tpackages/kollabor-events/src/kollabor_events/executor.py:105\tkilled/assert\nhook-executor\t3/6\tcall:remove\tpackages/kollabor-events/src/kollabor_events/executor.py:133\tkilled/assert\nhook-executor\t4/6\tconst:True->False\tpackages/kollabor-events/src/kollabor_events/executor.py:191\tkilled/assert\nhook-executor\t5/6\tcmp:Eq->NotEq\tpackages/kollabor-events/src/kollabor_events/executor.py:227\tkilled/assert\nhook-executor\t6/6\tcall:remove\tpackages/kollabor-events/src/kollabor_events/executor.py:261\tsurvived\n\n=== summary ===\nhook-executor\t5/6 killed\tscore 83.3%\tassert-kills 4\tsurvived 1\tinvalid 0\t28.25s\nwrote /tmp/2814-executor-sample.json\ngate passed: every measured module meets 0.0%\n",
-    "registry": "hook-registry\t1/6\tcall:remove\tpackages/kollabor-events/src/kollabor_events/registry.py:25\tsurvived\nhook-registry\t2/6\treturn:none\tpackages/kollabor-events/src/kollabor_events/registry.py:84\tkilled/assert\nhook-registry\t3/6\tconst:True->False\tpackages/kollabor-events/src/kollabor_events/registry.py:115\tkilled/assert\nhook-registry\t4/6\tconst:False->True\tpackages/kollabor-events/src/kollabor_events/registry.py:155\tkilled/assert\nhook-registry\t5/6\treturn:none\tpackages/kollabor-events/src/kollabor_events/registry.py:216\tkilled/assert\nhook-registry\t6/6\tif:negate\tpackages/kollabor-events/src/kollabor_events/registry.py:263\tkilled/assert\n\n=== summary ===\nhook-registry\t5/6 killed\tscore 83.3%\tassert-kills 5\tsurvived 1\tinvalid 0\t28.15s\nwrote /tmp/2814-registry-sample.json\ngate passed: every measured module meets 0.0%\n",
-    "hub": "hub-delivery\t1/6\tconst:True->False\tplugins/hub/delivery.py:11\tsurvived\nhub-delivery\t2/6\tconst:True->False\tplugins/hub/delivery.py:46\tkilled/assert\nhub-delivery\t3/6\tconst:True->False\tplugins/hub/delivery.py:50\tkilled/assert\nhub-delivery\t4/6\tif:negate\tplugins/hub/delivery.py:53\tkilled/assert\nhub-delivery\t5/6\tbool:And->Or\tplugins/hub/delivery.py:62\tkilled/assert\nhub-delivery\t6/6\tconst:False->True\tplugins/hub/delivery.py:72\tkilled/assert\n\n=== summary ===\nhub-delivery\t5/6 killed\tscore 83.3%\tassert-kills 5\tsurvived 1\tinvalid 0\t22.9s\nwrote /tmp/2814-hub-sample.json\ngate passed: every measured module meets 0.0%\n",
-    "permissions": "permissions-bridge\t1/6\tif:negate\tkollabor/llm/permissions/attach_bridge.py:37\tkilled/assert\npermissions-bridge\t2/6\treturn:none\tkollabor/llm/permissions/attach_bridge.py:141\tkilled/error\npermissions-bridge\t3/6\tcmp:NotIn->In\tkollabor/llm/permissions/attach_bridge.py:184\tkilled/assert\npermissions-bridge\t4/6\tcall:remove\tkollabor/llm/permissions/attach_bridge.py:285\tkilled/assert\npermissions-bridge\t5/6\tnot:drop\tkollabor/llm/permissions/attach_bridge.py:362\tkilled/assert\npermissions-bridge\t6/6\tcmp:In->NotIn\tkollabor/llm/permissions/attach_bridge.py:444\tkilled/assert\n\n=== summary ===\npermissions-bridge\t6/6 killed\tscore 100.0%\tassert-kills 5\tsurvived 0\tinvalid 0\t26.36s\nwrote /tmp/2814-permissions-sample.json\ngate passed: every measured module meets 0.0%\n"
+    "config": "config-loader\t1/6\tif:negate\tpackages/kollabor-config/src/kollabor_config/loader.py:58\tkilled/assert\nconfig-loader\t2/6\treturn:none\tpackages/kollabor-config/src/kollabor_config/loader.py:212\tsurvived\nconfig-loader\t3/6\tif:negate\tpackages/kollabor-config/src/kollabor_config/loader.py:473\tkilled/assert\nconfig-loader\t4/6\tconst:True->False\tpackages/kollabor-config/src/kollabor_config/loader.py:726\tsurvived\nconfig-loader\t5/6\treturn:none\tpackages/kollabor-config/src/kollabor_config/loader.py:946\tkilled/assert\nconfig-loader\t6/6\tif:negate\tpackages/kollabor-config/src/kollabor_config/loader.py:1121\tkilled/assert\n\n=== summary ===\nconfig-loader\t4/6 killed\tscore 66.7%\tassert-kills 4\tsurvived 2\tinvalid 0\t77.06s\nwrote /tmp/2814-config-sample.json\ngate passed: every measured module meets 0.0%\n",
+    "executor": "hook-executor\t1/6\tbool:Or->And\tpackages/kollabor-events/src/kollabor_events/executor.py:43\tkilled/error\nhook-executor\t2/6\tcmp:IsNot->Is\tpackages/kollabor-events/src/kollabor_events/executor.py:105\tkilled/assert\nhook-executor\t3/6\tcall:remove\tpackages/kollabor-events/src/kollabor_events/executor.py:133\tkilled/assert\nhook-executor\t4/6\tconst:True->False\tpackages/kollabor-events/src/kollabor_events/executor.py:191\tkilled/assert\nhook-executor\t5/6\tcmp:Eq->NotEq\tpackages/kollabor-events/src/kollabor_events/executor.py:227\tkilled/assert\nhook-executor\t6/6\tcall:remove\tpackages/kollabor-events/src/kollabor_events/executor.py:261\tsurvived\n\n=== summary ===\nhook-executor\t5/6 killed\tscore 83.3%\tassert-kills 4\tsurvived 1\tinvalid 0\t28.11s\nwrote /tmp/2814-executor-sample.json\ngate passed: every measured module meets 0.0%\n",
+    "registry": "hook-registry\t1/6\tcall:remove\tpackages/kollabor-events/src/kollabor_events/registry.py:25\tsurvived\nhook-registry\t2/6\treturn:none\tpackages/kollabor-events/src/kollabor_events/registry.py:84\tkilled/assert\nhook-registry\t3/6\tconst:True->False\tpackages/kollabor-events/src/kollabor_events/registry.py:115\tkilled/assert\nhook-registry\t4/6\tconst:False->True\tpackages/kollabor-events/src/kollabor_events/registry.py:155\tkilled/assert\nhook-registry\t5/6\treturn:none\tpackages/kollabor-events/src/kollabor_events/registry.py:216\tkilled/assert\nhook-registry\t6/6\tif:negate\tpackages/kollabor-events/src/kollabor_events/registry.py:263\tkilled/assert\n\n=== summary ===\nhook-registry\t5/6 killed\tscore 83.3%\tassert-kills 5\tsurvived 1\tinvalid 0\t28.29s\nwrote /tmp/2814-registry-sample.json\ngate passed: every measured module meets 0.0%\n",
+    "hub": "hub-delivery\t1/6\tconst:True->False\tplugins/hub/delivery.py:11\tsurvived\nhub-delivery\t2/6\tconst:True->False\tplugins/hub/delivery.py:46\tkilled/assert\nhub-delivery\t3/6\tconst:True->False\tplugins/hub/delivery.py:50\tkilled/assert\nhub-delivery\t4/6\tif:negate\tplugins/hub/delivery.py:53\tkilled/assert\nhub-delivery\t5/6\tbool:And->Or\tplugins/hub/delivery.py:62\tkilled/assert\nhub-delivery\t6/6\tconst:False->True\tplugins/hub/delivery.py:72\tkilled/assert\n\n=== summary ===\nhub-delivery\t5/6 killed\tscore 83.3%\tassert-kills 5\tsurvived 1\tinvalid 0\t21.78s\nwrote /tmp/2814-hub-sample.json\ngate passed: every measured module meets 0.0%\n",
+    "permissions": "permissions-bridge\t1/6\tif:negate\tkollabor/llm/permissions/attach_bridge.py:37\tkilled/assert\npermissions-bridge\t2/6\treturn:none\tkollabor/llm/permissions/attach_bridge.py:141\tkilled/error\npermissions-bridge\t3/6\tcmp:NotIn->In\tkollabor/llm/permissions/attach_bridge.py:184\tkilled/assert\npermissions-bridge\t4/6\tcall:remove\tkollabor/llm/permissions/attach_bridge.py:285\tkilled/assert\npermissions-bridge\t5/6\tnot:drop\tkollabor/llm/permissions/attach_bridge.py:362\tkilled/assert\npermissions-bridge\t6/6\tcmp:In->NotIn\tkollabor/llm/permissions/attach_bridge.py:444\tkilled/assert\n\n=== summary ===\npermissions-bridge\t6/6 killed\tscore 100.0%\tassert-kills 5\tsurvived 0\tinvalid 0\t26.76s\nwrote /tmp/2814-permissions-sample.json\ngate passed: every measured module meets 0.0%\n"
   },
   "modules": {
     "config": {
@@ -39,7 +41,7 @@
         "tests/unit/test_issue_2814_mutation_gate.py"
       ],
       "baseline_tests": 179,
-      "baseline_seconds": 9.178,
+      "baseline_seconds": 9.42,
       "generated_total": 374,
       "changed_since": null,
       "eligible_total": 374,
@@ -50,7 +52,7 @@
       "survived": 2,
       "invalid": 0,
       "score": 0.6667,
-      "wall_seconds": 74.62,
+      "wall_seconds": 77.06,
       "results": [
         {
           "module": "packages/kollabor-config/src/kollabor_config/loader.py",
@@ -62,7 +64,7 @@
           "new": "(not (not api_key))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 9.2,
+          "seconds": 9.631,
           "collection_changed": false
         },
         {
@@ -75,7 +77,7 @@
           "new": "return",
           "verdict": "survived",
           "kill_kind": "",
-          "seconds": 9.217,
+          "seconds": 9.484,
           "collection_changed": false
         },
         {
@@ -88,7 +90,7 @@
           "new": "(not (provider == 'openai'))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 9.616,
+          "seconds": 9.534,
           "collection_changed": false
         },
         {
@@ -101,7 +103,7 @@
           "new": "(False)",
           "verdict": "survived",
           "kill_kind": "",
-          "seconds": 9.155,
+          "seconds": 9.474,
           "collection_changed": false
         },
         {
@@ -114,7 +116,7 @@
           "new": "return",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 18.841,
+          "seconds": 19.323,
           "collection_changed": false
         },
         {
@@ -127,7 +129,7 @@
           "new": "(not ('kollabor' in config_to_save and 'llm' in config_to_save['kollabor']))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 9.416,
+          "seconds": 10.193,
           "collection_changed": false
         }
       ]
@@ -142,7 +144,7 @@
         "tests/unit/test_issue_2814_mutation_gate.py"
       ],
       "baseline_tests": 33,
-      "baseline_seconds": 3.984,
+      "baseline_seconds": 3.88,
       "generated_total": 91,
       "changed_since": null,
       "eligible_total": 91,
@@ -153,7 +155,7 @@
       "survived": 1,
       "invalid": 0,
       "score": 0.8333,
-      "wall_seconds": 28.25,
+      "wall_seconds": 28.11,
       "results": [
         {
           "module": "packages/kollabor-events/src/kollabor_events/executor.py",
@@ -165,7 +167,7 @@
           "new": "(config and {})",
           "verdict": "killed",
           "kill_kind": "error",
-          "seconds": 3.208,
+          "seconds": 3.179,
           "collection_changed": false
         },
         {
@@ -178,7 +180,7 @@
           "new": "(hook.timeout is None)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 5.039,
+          "seconds": 5.003,
           "collection_changed": false
         },
         {
@@ -191,7 +193,7 @@
           "new": "pass",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.997,
+          "seconds": 4.039,
           "collection_changed": false
         },
         {
@@ -204,7 +206,7 @@
           "new": "(False)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 4.025,
+          "seconds": 3.978,
           "collection_changed": false
         },
         {
@@ -217,7 +219,7 @@
           "new": "(error_action != 'stop')",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 4.027,
+          "seconds": 4.03,
           "collection_changed": false
         },
         {
@@ -230,7 +232,7 @@
           "new": "pass",
           "verdict": "survived",
           "kill_kind": "",
-          "seconds": 3.97,
+          "seconds": 4.005,
           "collection_changed": false
         }
       ]
@@ -245,7 +247,7 @@
         "tests/unit/test_issue_2814_mutation_gate.py"
       ],
       "baseline_tests": 33,
-      "baseline_seconds": 3.928,
+      "baseline_seconds": 4.015,
       "generated_total": 75,
       "changed_since": null,
       "eligible_total": 75,
@@ -256,7 +258,7 @@
       "survived": 1,
       "invalid": 0,
       "score": 0.8333,
-      "wall_seconds": 28.15,
+      "wall_seconds": 28.29,
       "results": [
         {
           "module": "packages/kollabor-events/src/kollabor_events/registry.py",
@@ -268,7 +270,7 @@
           "new": "pass",
           "verdict": "survived",
           "kill_kind": "",
-          "seconds": 3.99,
+          "seconds": 3.92,
           "collection_changed": false
         },
         {
@@ -281,7 +283,7 @@
           "new": "return",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.979,
+          "seconds": 4.021,
           "collection_changed": false
         },
         {
@@ -294,7 +296,7 @@
           "new": "(False)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 4.048,
+          "seconds": 4.119,
           "collection_changed": false
         },
         {
@@ -307,7 +309,7 @@
           "new": "(True)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 4.05,
+          "seconds": 4.041,
           "collection_changed": false
         },
         {
@@ -320,7 +322,7 @@
           "new": "return",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 4.094,
+          "seconds": 4.065,
           "collection_changed": false
         },
         {
@@ -333,7 +335,7 @@
           "new": "(not (not hook_found))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 4.059,
+          "seconds": 4.109,
           "collection_changed": false
         }
       ]
@@ -349,7 +351,7 @@
         "tests/unit/test_issue_2814_mutation_gate.py"
       ],
       "baseline_tests": 28,
-      "baseline_seconds": 3.207,
+      "baseline_seconds": 3.148,
       "generated_total": 37,
       "changed_since": null,
       "eligible_total": 37,
@@ -360,7 +362,7 @@
       "survived": 1,
       "invalid": 0,
       "score": 0.8333,
-      "wall_seconds": 22.9,
+      "wall_seconds": 21.78,
       "results": [
         {
           "module": "plugins/hub/delivery.py",
@@ -372,7 +374,7 @@
           "new": "(False)",
           "verdict": "survived",
           "kill_kind": "",
-          "seconds": 3.654,
+          "seconds": 3.046,
           "collection_changed": false
         },
         {
@@ -385,7 +387,7 @@
           "new": "(False)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.344,
+          "seconds": 3.073,
           "collection_changed": false
         },
         {
@@ -398,7 +400,7 @@
           "new": "(False)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.16,
+          "seconds": 3.175,
           "collection_changed": false
         },
         {
@@ -411,7 +413,7 @@
           "new": "(not (context.approval_state in {'approved', 'auto_approved'}))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.272,
+          "seconds": 3.119,
           "collection_changed": false
         },
         {
@@ -424,7 +426,7 @@
           "new": "(context.same_project or not self.strict_local_unknown)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.124,
+          "seconds": 3.136,
           "collection_changed": false
         },
         {
@@ -437,7 +439,7 @@
           "new": "(True)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.135,
+          "seconds": 3.079,
           "collection_changed": false
         }
       ]
@@ -452,7 +454,7 @@
         "tests/unit/test_issue_2814_mutation_gate.py"
       ],
       "baseline_tests": 57,
-      "baseline_seconds": 3.609,
+      "baseline_seconds": 3.648,
       "generated_total": 284,
       "changed_since": null,
       "eligible_total": 284,
@@ -463,7 +465,7 @@
       "survived": 0,
       "invalid": 0,
       "score": 1.0,
-      "wall_seconds": 26.36,
+      "wall_seconds": 26.76,
       "results": [
         {
           "module": "kollabor/llm/permissions/attach_bridge.py",
@@ -475,7 +477,7 @@
           "new": "(not (details))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 4.655,
+          "seconds": 4.691,
           "collection_changed": false
         },
         {
@@ -488,7 +490,7 @@
           "new": "return",
           "verdict": "killed",
           "kill_kind": "error",
-          "seconds": 3.565,
+          "seconds": 3.651,
           "collection_changed": false
         },
         {
@@ -501,7 +503,7 @@
           "new": "(response in self._pending_option_ids.get(key, set()))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.663,
+          "seconds": 3.805,
           "collection_changed": false
         },
         {
@@ -514,7 +516,7 @@
           "new": "pass",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.548,
+          "seconds": 3.719,
           "collection_changed": false
         },
         {
@@ -527,7 +529,7 @@
           "new": "(isinstance(reply, dict))",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.556,
+          "seconds": 3.42,
           "collection_changed": false
         },
         {
@@ -540,7 +542,7 @@
           "new": "(value.strip().upper() not in ConfirmationResponse.__members__)",
           "verdict": "killed",
           "kill_kind": "assert",
-          "seconds": 3.76,
+          "seconds": 3.822,
           "collection_changed": false
         }
       ]
