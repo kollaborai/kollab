@@ -98,6 +98,8 @@ describe("web UI look (#2759)", () => {
     await act(async () => root.render(<SessionContextMeter api={api} sessionId="s1" />));
     const row = host.querySelector<HTMLButtonElement>("button");
     expect(row?.textContent).toContain("Unavailable");
+    expect(row?.textContent).toContain("Context usage is unavailable");
+    expect(row?.getAttribute("aria-description")).toBe("Context usage is unavailable");
     expect(row?.querySelector("span[title='Context usage is unavailable']")).toBeTruthy();
   });
 

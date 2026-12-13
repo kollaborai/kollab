@@ -68,7 +68,7 @@ async function main() {
       if (width === 1280) {
         const contextRow = session.page.getByRole("button", { name: "Context unavailable", exact: true });
         await contextRow.waitFor({ state: "visible" });
-        assert.equal(await contextRow.locator("span").last().textContent(), "Unavailable");
+        assert.equal(await contextRow.getByText("Unavailable", { exact: true }).textContent(), "Unavailable");
         assert.equal(await contextRow.locator("span[title]").getAttribute("title"), "Context usage is unavailable");
       }
 
