@@ -19138,7 +19138,7 @@ class HubPlugin(BasePlugin):
 
         return {"network": network, "device": device, "trust": trust, "agents": agents}
 
-    async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> str:
+    async def _handle_network_attach_request(self, to: str, *, quiet: bool = False) -> dict:
         """Answer a local `network_attach`: a one-shot socket to agent@device.
 
         The web UI opens an agent on another computer through this
@@ -19151,10 +19151,9 @@ class HubPlugin(BasePlugin):
         if relay is None:
             await self._start_relay_agent()
             relay = getattr(self, "_relay_agent", None)
-        if relay is None or not hasattr(relay, "attach"):
+        if relay is None:
             raise ValueError("opening agents from the network is not available on this build")
-        handle_text = format_handle(*handle)
-        return await (relay.attach(handle_text, quiet=True) if quiet else relay.attach(handle_text))
+        return await relay.attach_details(format_handle(*handle), quiet=quiet)
 
     async def _handle_network_send_request(
         self, to: str, content: str, wait_seconds: int

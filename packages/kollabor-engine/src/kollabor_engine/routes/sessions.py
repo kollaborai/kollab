@@ -1344,11 +1344,21 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         raise HTTPException(status_code=409, detail="Session daemon is not running")
 
     try:
-        snapshot = await session.state.set_active_profile(
-            body.name,
-            model=body.model,
-            effort=body.effort,
-        )
+        if getattr(session, "device", ""):
+            from kollabor.state.snapshots import ProfileSnapshot
+
+            from .device_settings import request_device_settings
+
+            remote = await request_device_settings(session, "session_profile", body.model_dump())
+            snapshot = ProfileSnapshot.from_dict(remote)
+        else:
+            snapshot = await session.state.set_active_profile(
+                body.name,
+                model=body.model,
+                effort=body.effort,
+            )
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:

@@ -330,6 +330,11 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
 @router.get("/{session_id}/panels/{name}")
 async def describe_panel(session_id: str, name: str, request: Request):
     session = await _live_session(session_id)
+    if getattr(session, "device", "") and name in {"config", "voice", "connect"}:
+        from .device_settings import request_device_settings
+
+        panel = await request_device_settings(session, "read_panel", {"panel": name})
+        return JSONResponse(panel, headers=_NO_STORE)
     try:
         params = _query_params(request)
         target = session
@@ -353,6 +358,15 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
     session = await _live_session(session_id)
     try:
         payload = await _json_body(request)
+        if getattr(session, "device", ""):
+            if (name, action) not in {("config", "save"), ("voice", "save"), ("connect", "rename")}:
+                raise HTTPException(403, "Open this setting on the target device to continue")
+            from .device_settings import request_device_settings
+
+            outcome = await request_device_settings(
+                session, "save_panel", {"panel": name, "action": action, "body": payload}
+            )
+            return JSONResponse(outcome, headers=_NO_STORE)
         if name == "connect-join":
             payload["_kollab_input_source"] = UserInputSource.WEBUI.value
         if name == "connect" and action.startswith(USE_COMPUTER_NETWORK + ":"):
@@ -368,6 +382,8 @@ async def panel_action(session_id: str, name: str, action: str, request: Request
         outcome = await target.state.panel_action(name, action, payload)
         if name == "connect" and isinstance(outcome.get("panel"), dict):
             outcome = {**outcome, "panel": await _with_computer_networks(session, outcome["panel"])}
+    except HTTPException:
+        raise
     except Exception as exc:
         return _failure(session_id, exc)
     await _refresh_profile_mirror(session)

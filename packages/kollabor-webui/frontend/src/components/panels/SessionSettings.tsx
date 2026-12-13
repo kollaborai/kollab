@@ -22,8 +22,10 @@ export function SessionSettings({
   profiles,
   onSessionUpdated,
   hub,
+  readOnly = false,
 }: {
   api: EngineApi;
+  readOnly?: boolean;
   session: Session;
   /** The agent's persona name ("Maya Lindqvist"), when it has one. */
   displayName?: string;
@@ -294,7 +296,7 @@ export function SessionSettings({
           <Button
             type="button"
             onClick={() => void apply()}
-            disabled={applyBusy}
+            disabled={applyBusy || readOnly}
           >
             {applyBusy ? "Applying…" : "Apply"}
           </Button>

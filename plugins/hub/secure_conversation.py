@@ -58,6 +58,7 @@ _SECURE_APP_METHODS = frozenset(
         "config_sync",
         "network_members",
         "network_halt",
+        "agent_settings",
     }
     | ATTACH_METHODS
 )

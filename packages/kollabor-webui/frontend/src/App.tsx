@@ -625,6 +625,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [agentSettingsTab, setAgentSettingsTab] = useState<AgentSettingsTab>("session");
   const [agentSettingsFor, setAgentSettingsFor] = useState<string | null>(null);
   const [agentSettingsTarget, setAgentSettingsTarget] = useState<Session | null>(null);
+  const [appSettingsTarget, setAppSettingsTarget] = useState<Session | null>(null);
 
   useEffect(() => {
     const syncPageRoute = () => {
@@ -724,7 +725,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const hostMount = panelHostMount(activeSession, settingsOpen, api.haltFolder);
   const host = {
     ...hostMount,
-    key: `${hostMount.key}-${settingsMode === "agent" ? agentSettingsFor ?? activeId ?? "active" : "app"}`,
+    key: `${hostMount.key}-${settingsMode === "agent" ? agentSettingsFor ?? activeId ?? "active" : appSettingsTarget?.session_id ?? "app"}`,
   };
   const operationRef = useRef(0);
   // True once a chat is open or being opened, by the person or by the restore on load: the
@@ -1534,6 +1535,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     } else {
       setAgentSettingsFor(null);
       setAgentSettingsTarget(null);
+      setAppSettingsTarget(activeSession?.device ? activeSession : null);
       setSettingsMode("app");
       setSettingsTab(request?.tab ?? "configuration");
     }
@@ -1559,14 +1561,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const switchSettingsMode = (mode: "app" | "agent") => {
     setSettingsMode(mode);
     if (mode === "agent") {
-      setAgentSettingsFor(activeId || null);
-      setAgentSettingsTarget(activeSession ?? null);
+      const target = appSettingsTarget ?? activeSession;
+      setAgentSettingsFor(target?.session_id ?? null);
+      setAgentSettingsTarget(target ?? null);
       setAgentSettingsTab("session");
     } else {
+      const target = agentSettingsTarget ?? activeSession;
+      setAppSettingsTarget(target?.device ? target : null);
       setAgentSettingsFor(null);
       setAgentSettingsTarget(null);
     }
   };
+  const localSettingsSession = activeSession?.device
+    ? sessions.find((session) => !session.device && !session.external)
+    : host.session;
   const selectedSettingsSession = agentSettingsFor
     ? sessions.find((item) => item.session_id === agentSettingsFor) || agentSettingsTarget
     : activeSession;
@@ -1783,12 +1791,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             key={host.key}
             api={api}
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
-            session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
+            session={(settingsMode === "agent" ? settingsSession ?? host.session : appSettingsTarget ?? localSettingsSession)
+              ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
             profiles={profiles}
             onProfilesChanged={() => void loadProfiles()}
             open={settingsOpen}
-            onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
+            onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); setAppSettingsTarget(null); } }}
             tab={settingsTab}
             onTabChange={setSettingsTab}
             intent={settingsIntent}
@@ -1802,6 +1811,17 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             onModeChange={switchSettingsMode}
             agentTab={agentSettingsTab}
             onAgentTabChange={setAgentSettingsTab}
+            onOpenDeviceAgent={(target) => {
+              setAgentSettingsFor(target.session_id);
+              setAgentSettingsTarget(target);
+              setAgentSettingsTab("system-prompt");
+              setSettingsMode("agent");
+            }}
+            onOpenDeviceApp={(target) => {
+              setAppSettingsTarget(target);
+              setSettingsTab("configuration");
+              setSettingsMode("app");
+            }}
             appearance={settingsAppearance}
             hub={settingsHub}
           />
