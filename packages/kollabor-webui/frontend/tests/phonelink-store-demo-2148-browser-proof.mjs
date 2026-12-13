@@ -163,6 +163,7 @@ try {
         if (process.env.KOLLAB_PHONE_DEMO_DEBUG) console.log(`Banner layout: ${JSON.stringify(layout)}`);
         assert.ok(layout, "Demo layout did not render");
         assert.ok(layout.app.bottom <= layout.banner.top + 1, `Demo banner covers app content: ${JSON.stringify(layout)}`);
+        assert.ok(layout.banner.top - layout.app.bottom <= 2, `Demo app stops short of the banner: ${JSON.stringify(layout)}`);
         assert.ok(layout.banner.bottom <= layout.viewportHeight + 1, `Demo banner leaves the viewport: ${JSON.stringify(layout)}`);
         assert.ok(layout.message.hit && layout.pair.hit, `Demo banner controls are covered: ${JSON.stringify(layout)}`);
         assert.notEqual(layout.message.color, "rgba(0, 0, 0, 0)", `Demo banner message is transparent: ${JSON.stringify(layout)}`);
