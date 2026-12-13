@@ -1,6 +1,7 @@
 """Profile management routes."""
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import logging
@@ -397,16 +398,47 @@ def _restore_masked_acp_arguments(command: list[str], existing: Any) -> list[str
     return list(command)
 
 
+def _launch_digest(profile: LLMProfile) -> str:
+    """Keyed digest of a harness's launch inputs, safe to return to the browser."""
+    from kollabor.llm import acp_discovery
+
+    launch = acp_discovery.launch_fingerprint(profile).encode()
+    return hmac.new(_choices_fingerprint_key(), launch, hashlib.sha256).hexdigest()
+
+
+# What the last Check Connection proved about each harness's sign-in, with the
+# launch it ran, so a changed command or environment drops it (#2342).
+# ponytail: in memory, so rows show no status after an engine restart until the next check.
+_HARNESS_SIGN_IN: Dict[str, tuple[str, str]] = {}
+# A late result must not replace one from a newer overlapping check.
+_HARNESS_SIGN_IN_PENDING: Dict[str, object] = {}
+
+
+def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) -> None:
+    """Keep a harness's sign-in status, by saved name, only when its connection check proved one."""
+    if result.get("success"):
+        _HARNESS_SIGN_IN[name] = (_launch_digest(profile), "signed_in")
+    elif result.get("error") == "authentication_required":
+        _HARNESS_SIGN_IN[name] = (_launch_digest(profile), "not_signed_in")
+    else:
+        _HARNESS_SIGN_IN.pop(name, None)
+
+
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
     """Return profile metadata safe for list/get/create/update API responses."""
     result = profile.to_dict()
     if str(getattr(profile, "provider", "")).lower() == "acp":
-        from kollabor.llm import acp_discovery
+        result["choices_fingerprint"] = _launch_digest(profile)
+        checked = _HARNESS_SIGN_IN.get(profile.name)
+        if checked and checked[0] == result["choices_fingerprint"]:
+            result["sign_in_status"] = checked[1]
+    elif str(getattr(profile, "auth_type", "")).lower() == "oauth":
+        from kollabor_ai.oauth.token_storage import stored_login_mark
 
-        launch = acp_discovery.launch_fingerprint(profile).encode()
-        result["choices_fingerprint"] = hmac.new(
-            _choices_fingerprint_key(), launch, hashlib.sha256
-        ).hexdigest()
+        login_name = None if profile.name == "openai-oauth" else profile.name
+        login_mark = stored_login_mark("openai", login_name)
+        if login_mark is not None:
+            result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     for key in (
@@ -1234,6 +1266,31 @@ async def delete_profile(name: str):
 @router.post("/{name}/test")
 async def test_profile(name: str):
     """Test a profile's API key and connectivity."""
+    # Keep the checked launch inputs. A profile can be edited while the check
+    # awaits the adapter, and its result must not certify that newer config.
+    profile = copy.deepcopy(_get_profile_manager().get_profile(name))
+    check_token = None
+    if profile is not None and profile.get_provider() == "acp":
+        check_token = object()
+        _HARNESS_SIGN_IN_PENDING[name] = check_token
+    try:
+        result = await _run_profile_test(name)
+        if (
+            check_token is not None
+            and _HARNESS_SIGN_IN_PENDING.get(name) is check_token
+        ):
+            _remember_sign_in(name, profile, result)
+        return result
+    finally:
+        if (
+            check_token is not None
+            and _HARNESS_SIGN_IN_PENDING.get(name) is check_token
+        ):
+            _HARNESS_SIGN_IN_PENDING.pop(name, None)
+
+
+async def _run_profile_test(name: str) -> Dict[str, Any]:
+    """Run one profile's connection test and return its result."""
     pm = _get_profile_manager()
     profile = pm.get_profile(name)
 

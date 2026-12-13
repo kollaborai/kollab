@@ -66,9 +66,10 @@ def login_mark(tokens: dict) -> str:
     return "token:" + marker.hex()[:16]
 
 
-def stored_login_mark(provider: str, profile_name: str | None = None) -> str:
+def stored_login_mark(provider: str, profile_name: str | None = None) -> str | None:
     """login_mark of the login stored for a provider, or for one profile's own
-    login; "" when there is none. Reads only: never refreshes, never raises."""
+    login; "" when there is none, or None when stored data cannot be read.
+    Reads only: never refreshes, never raises."""
     try:
         if profile_name is not None:
             from kollabor_config.provisioned_state import ProvisionedStateFile
@@ -77,10 +78,14 @@ def stored_login_mark(provider: str, profile_name: str | None = None) -> str:
         else:
             paths = [d / "oauth" / f"{provider}.json" for d in get_config_directory_candidates()]
             path = next((p for p in paths if p.exists()), None)
-            data = json.loads(path.read_text(encoding="utf-8")) if path else None
+            if path is None:
+                return ""
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return None
         return login_mark(data if isinstance(data, dict) else {})
     except Exception:
-        return ""
+        return None
 
 
 class OAuthTokenStorage:

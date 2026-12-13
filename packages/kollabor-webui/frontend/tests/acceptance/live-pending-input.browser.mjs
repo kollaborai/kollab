@@ -1,6 +1,8 @@
-// Run after `npm ci`: npm run test:e2e:live-pending-input
+// Run after `npm ci`: npm run test:e2e:live-pending-input [-- <screenshot folder>]
 // A local fake stream checks the pending input while a different client owns the running turn.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   harnessRequests,
   harnessValue,
@@ -10,7 +12,36 @@ import {
   waitForHarnessValue,
 } from "./chat-store-browser.mjs";
 
-const harness = await openChatStoreHarness("live-pending-input");
+const outputDir = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : process.env.KOLLAB_BROWSER_ARTIFACT_DIR
+    ? path.resolve(process.env.KOLLAB_BROWSER_ARTIFACT_DIR)
+    : null;
+const screenshotSizes = [
+  { width: 390, height: 844 },
+  { width: 820, height: 1180 },
+  { width: 1440, height: 900 },
+];
+
+async function captureQueuedState(page) {
+  if (!outputDir) return;
+  fs.mkdirSync(outputDir, { recursive: true });
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
+    for (const size of screenshotSizes) {
+      await page.setViewportSize(size);
+      await page.screenshot({
+        path: path.join(outputDir, `live-pending-input-queued-${theme}-${size.width}.png`),
+        animations: "disabled",
+      });
+    }
+  }
+}
+
+const harness = await openChatStoreHarness("live-pending-input", {
+  readyTimeoutMs: 120_000,
+  navigationTimeoutMs: 120_000,
+});
 const { page } = harness;
 try {
   await publish(page, "input.state", { id: "remote-input", state: "started", turn_id: "remote-turn" });
@@ -48,7 +79,12 @@ try {
   await waitForHarnessValue(page, "assistant", "AlphaBeta");
   assert.equal((await harnessValue(page, "ids")).split("|").filter((id) => id === inputId).length, 1,
     "the stream row replaces the pending row without making a second bubble");
-  await page.getByRole("button", { name: "Send Now" }).click();
+  // A queued message shows in the queue box only, not as a bubble in the thread (#2254).
+  await page.getByRole("list", { name: "Queued messages" }).getByText("A page send during the remote turn").waitFor();
+  assert.equal(await page.locator('[data-role="user"]', { hasText: "A page send during the remote turn" }).count(), 0,
+    "the queued message has no bubble in the thread");
+  await captureQueuedState(page);
+  await page.getByRole("button", { name: "Send 1 queued message now" }).click();
   await page.waitForFunction((id) => window.chatHarness.requests.some((request) =>
     request.path === `/sessions/s1/inputs/${id}/send-now` && request.method === "POST"), inputId);
 
