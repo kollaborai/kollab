@@ -6,7 +6,7 @@ import { JSDOM } from "jsdom";
 function hasVisibleLoadoutText(text) {
   if (/^\s*\/[^\s]*loadouts?[^\s]*\s*$/i.test(text)) return false;
   if (/^Loadouts?$/i.test(text)) return true;
-  if (/(^|\s)loadouts?(?=\s|$)/i.test(text)) return true;
+  if (/(^|[\s("'\[])loadouts?(?=[.,;:!?)\]"']*(?:\s|$))/i.test(text)) return true;
   return /^[^a-z\d_$]*loadouts?[^a-z\d_$]*$/i.test(text);
 }
 
