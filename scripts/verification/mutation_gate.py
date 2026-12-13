@@ -54,6 +54,7 @@ CASES: dict[str, dict] = {
             "tests/unit/test_hub_delivery_policy.py",
             "tests/unit/test_hub_delivery_trace.py",
             "tests/unit/test_issue_2814_mutation_regressions.py",
+            "tests/unit/test_issue_2814_mutation_gate.py",
         ],
         "why": "hub routing policy: deliver/reject/quarantine branches",
     },
@@ -62,6 +63,7 @@ CASES: dict[str, dict] = {
         "tests": [
             "tests/unit/test_event_bus.py",
             "tests/unit/test_issue_2814_mutation_regressions.py",
+            "tests/unit/test_issue_2814_mutation_gate.py",
         ],
         "why": "hook execution: timeout, retry and error-action logic",
     },
@@ -70,6 +72,7 @@ CASES: dict[str, dict] = {
         "tests": [
             "tests/unit/test_event_bus.py",
             "tests/unit/test_issue_2814_mutation_regressions.py",
+            "tests/unit/test_issue_2814_mutation_gate.py",
         ],
         "why": "hook registry: priority ordering and lookup",
     },
@@ -78,6 +81,7 @@ CASES: dict[str, dict] = {
         "tests": [
             "tests/unit/test_attach_permission_bridge.py",
             "tests/unit/test_issue_2814_mutation_regressions.py",
+            "tests/unit/test_issue_2814_mutation_gate.py",
         ],
         "why": "tool permission bridge: approvals crossing to the vendor",
     },
@@ -87,6 +91,7 @@ CASES: dict[str, dict] = {
             "tests/unit/config/",
             "tests/unit/test_config_extension.py",
             "tests/unit/test_issue_2814_mutation_regressions.py",
+            "tests/unit/test_issue_2814_mutation_gate.py",
         ],
         "why": "config loading: layering, validation and fallbacks",
     },
@@ -413,6 +418,32 @@ def classify(
     return "killed", ("assert" if assert_like else "error")
 
 
+def gate_violations(
+    reports: list[dict], min_score: float, changed_lines_only: bool
+) -> list[str]:
+    """Return per-module gate failures; invalid mutants always block."""
+    violations = []
+    for report in reports:
+        name = report["name"]
+        eligible = report["eligible_total"]
+        if report["invalid"]:
+            violations.append(f"{name}: {report['invalid']} invalid mutant(s)")
+        if not eligible:
+            if not changed_lines_only:
+                violations.append(f"{name}: no eligible mutants were measured")
+            continue
+        denominator = report["killed"] + report["survived"]
+        if not denominator:
+            violations.append(f"{name}: no valid mutants were scored")
+            continue
+        score = 100 * report["killed"] / denominator
+        if score < min_score:
+            violations.append(
+                f"{name}: {score:.1f}% is below the {min_score:.1f}% minimum"
+            )
+    return violations
+
+
 def sweep(
     name: str,
     cap: int,
@@ -430,7 +461,7 @@ def sweep(
             exclude_issue_tests and Path(target).name.startswith("test_issue_2814_")
         )
     ]
-    extra = [ROOT / module]
+    extra = [ROOT / module, ROOT / "scripts/verification/mutation_gate.py"]
     # Export local test additions/edits alongside the selected module so an
     # in-progress PR can score tests that are not yet present in HEAD.
     extra.extend(
@@ -551,6 +582,12 @@ def main() -> None:
     parser.add_argument(
         "--cap", type=int, default=40, help="mutants per module (0 = all)"
     )
+    parser.add_argument(
+        "--min-score",
+        type=float,
+        default=100.0,
+        help="minimum killed percentage required in every measured module (default: 100)",
+    )
     parser.add_argument("--revision", default="HEAD")
     parser.add_argument(
         "--changed-since", help="only mutate added/modified lines since this ref"
@@ -568,6 +605,14 @@ def main() -> None:
     args = parser.parse_args()
 
     names = args.module or sorted(CASES)
+    if args.cap < 0:
+        parser.error("--cap must be 0 or greater")
+    if not 0 <= args.min_score <= 100:
+        parser.error("--min-score must be between 0 and 100")
+    if args.command != "discover" and args.changed_since and args.cap != 0:
+        parser.error(
+            "--changed-since requires --cap 0 to score every changed-line mutant"
+        )
 
     if args.command == "discover":
         for name in names:
@@ -609,6 +654,17 @@ def main() -> None:
     if args.json_out:
         args.json_out.write_text(json.dumps(reports, indent=2))
         print(f"wrote {args.json_out}")
+
+    violations = gate_violations(reports, args.min_score, bool(args.changed_since))
+    if violations:
+        print("\n=== gate failed ===")
+        for violation in violations:
+            print(f"- {violation}")
+        raise SystemExit(1)
+    if args.changed_since and not any(report["eligible_total"] for report in reports):
+        print("gate passed: no changed mutation sites in the selected modules")
+    else:
+        print(f"gate passed: every measured module meets {args.min_score:.1f}%")
 
 
 if __name__ == "__main__":

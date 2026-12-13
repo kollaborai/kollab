@@ -9,8 +9,10 @@ pilot needs generated AST operators, per-module scores, survivor reports, and ch
 filtering. The untracked `mutation_gate.py` already had a useful temporary Git snapshot,
 pytest isolation, and module/test mapping, so I kept and hardened that approach. The first
 smoke run exposed an `ast.Module` without source positions; the runner now ignores unpositioned
-nodes, rejects changed collection counts, excludes no-op `return None -> return None`, and
-supports deterministic samples, focused source lines, and `--changed-since`.
+nodes, rejects test-collection and skip-state drift, checks pytest exit failures, excludes no-op
+`return None -> return None`, and supports deterministic samples, focused source lines, and
+`--changed-since`. Changed-line filtering intersects the mutant's full AST span, so wrapped
+conditions are not missed.
 
 ## Scope and method
 
@@ -46,9 +48,23 @@ survivors. These are **pilot samples, not exhaustive module scores**.
 
 A test failure counts as a killed mutant, including two that fail through an exception rather
 than an assertion. The 24 assertion kills are the stronger evidence. Invalid mutants and
-collection-count changes are not scored as kills. The suite also found and removed an equivalent
-candidate (`loader.py:204`, `return None` changed to the same `return None`) from the current
-catalog.
+collection/skip-state changes are not scored as kills. The suite also found and removed an
+equivalent candidate (`loader.py:204`, `return None` changed to the same `return None`) from the
+current catalog.
+
+## Gate contract
+
+- `--min-score` defaults to **100% per measured module**. Any surviving or invalid mutant makes
+  the command exit nonzero; a healthy module cannot offset a weak one.
+- `--changed-since` requires `--cap 0`, so the changed-line gate cannot silently score a sample.
+- No eligible mutant sites are an accepted no-op only when `--changed-since` is supplied; a
+  focused or whole-module sweep that scores nothing fails closed.
+- For exploratory score collection where survivors are expected, pass `--min-score 0`. Invalid
+  setup or collection outcomes still fail.
+
+This was verified against a real surviving hub mutant: the runner printed 0/1 and exited 1 at
+the default threshold. An empty changed-line set exits 0, and a changed-line run with a nonzero
+cap is rejected before testing.
 
 ## Survivors and disposition
 
@@ -120,13 +136,14 @@ For a targeted regression replay, pass `sweep --module <name> --focus-lines <com
 
 ## Validation and limitations
 
-- `tests/unit/test_issue_2814_mutation_regressions.py`: 12 tests, all passed; the file passed 20
-  repeated runs.
+- `tests/unit/test_issue_2814_mutation_regressions.py` and
+  `tests/unit/test_issue_2814_mutation_gate.py`: 16 tests passed, repeated 20 times together.
 - Config, hook, registry, hub, and permission focused mutation replays completed with no invalid
   mutants. The full five-module rescore was attempted but stopped at `ENOSPC` while writing a
   temporary config-loader snapshot. The data-volume scan showed 7.7 GiB available but 100%
   reported capacity and found no automatically stageable cache/worktree candidates; I left
   unrelated user caches, active UV MCP environments, and worktrees untouched.
-- Thus the 26/30 figures are the successfully completed module samples plus the focused config
-  sample, not a claim that all 861 mutations were run. Full catalog execution is explicitly
+- The 26/30 figures are the successfully completed module samples plus the focused config
+  sample, not a claim that all 861 mutations were run. Exploratory score runs use `--min-score 0`;
+  the CI invocation uses the default 100% threshold. Full catalog execution is explicitly
   projected, not measured end-to-end.
