@@ -533,11 +533,10 @@ async function demoMain() {
   document.documentElement.classList.add("kollab-phone-demo");
   const layout = document.createElement("style");
   layout.textContent = `
-    .kollab-phone-demo #root > div { height: calc(100dvh - 72px); }
+    .kollab-phone-demo #root > div { height: calc(100dvh - var(--kollab-demo-banner, 72px)); }
     .kollab-phone-demo .kollab-phone-banner { padding-left: 16px; padding-right: 16px; }
     .kollab-phone-demo .kollab-phone-banner-message { max-width: 100%; text-align: center; }
     @media (max-width: 520px) {
-      .kollab-phone-demo #root > div { height: calc(100dvh - 120px); }
       .kollab-phone-demo .kollab-phone-banner { flex-direction: column; gap: 4px; }
     }
   `;
@@ -545,7 +544,18 @@ async function demoMain() {
 
   try {
     const { DEMO_BANNER_TEXT, DemoTransport } = await import("../demo/transport");
-    const showDemoBanner = () => banner(DEMO_BANNER_TEXT, demoPairAction);
+    // The app ends where the banner starts, whatever height the banner wraps to.
+    // Its height changes when the app's fonts load or the phone rotates.
+    const fit = new ResizeObserver(([entry]) => {
+      const height = entry.target.getBoundingClientRect().height;
+      document.documentElement.style.setProperty("--kollab-demo-banner", `${height}px`);
+    });
+    const showDemoBanner = () => {
+      banner(DEMO_BANNER_TEXT, demoPairAction);
+      fit.disconnect();
+      const bar = document.querySelector(".kollab-phone-banner");
+      if (bar) fit.observe(bar);
+    };
     const transport = new DemoTransport(location.origin, showDemoBanner);
     transport.install(window);
     showDemoBanner();
