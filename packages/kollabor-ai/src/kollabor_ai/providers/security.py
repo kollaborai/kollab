@@ -26,6 +26,11 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Set
 from urllib.parse import urlparse
 
+from kollabor_config.config_utils import (
+    get_provider_env_value,
+    is_dev_runtime,
+)
+
 from ..goal_image_scope import safe_goal_error_cause
 
 # Cryptography imports for Tier 2 encrypted file storage
@@ -97,6 +102,11 @@ class APIKeyManager:
 
     SERVICE_NAME = "kollab"
 
+    @classmethod
+    def service_name(cls) -> str:
+        """Return the keyring identity for the active runtime channel."""
+        return "kollab-dev" if is_dev_runtime() else cls.SERVICE_NAME
+
     def __init__(self):
         """
         Initialize OS keyring manager.
@@ -144,7 +154,7 @@ class APIKeyManager:
             )
         async with self._lock:
             try:
-                keyring.set_password(self.SERVICE_NAME, profile_name, api_key)
+                keyring.set_password(self.service_name(), profile_name, api_key)
                 logger.info(f"Stored API key in OS keyring for profile: {profile_name}")
             except KeyringError as e:
                 raise RuntimeError(
@@ -166,7 +176,7 @@ class APIKeyManager:
             return None
         async with self._lock:
             try:
-                return keyring.get_password(self.SERVICE_NAME, profile_name)
+                return keyring.get_password(self.service_name(), profile_name)
             except KeyringError as e:
                 logger.error(f"Failed to retrieve key for {profile_name}: {e}")
                 return None
@@ -185,7 +195,7 @@ class APIKeyManager:
             return False
         async with self._lock:
             try:
-                keyring.delete_password(self.SERVICE_NAME, profile_name)
+                keyring.delete_password(self.service_name(), profile_name)
                 logger.info(
                     f"Deleted API key from OS keyring for profile: {profile_name}"
                 )
@@ -442,14 +452,14 @@ class EnvironmentKeyStorage:
         # Try provider-specific env var
         env_var = env_vars.get(provider.lower())
         if env_var:
-            key = os.environ.get(env_var)
+            key = get_provider_env_value(env_var)
             if key:
                 logger.debug(f"Retrieved {env_var} from environment")
                 return key
 
         # Try generic profile name
         generic_env = f"{profile_name.upper()}_API_KEY"
-        return os.environ.get(generic_env)
+        return get_provider_env_value(generic_env)
 
     async def delete_key(self, profile_name: str) -> bool:
         """
@@ -647,7 +657,7 @@ class APIKeyLoader:
 
         # Tier 3: Environment variables (highest priority)
         env_var = self._get_env_var_name(provider)
-        env_key = os.environ.get(env_var)
+        env_key = get_provider_env_value(env_var)
         if env_key:
             logger.debug(f"Using API key from {env_var} environment variable")
             return env_key
