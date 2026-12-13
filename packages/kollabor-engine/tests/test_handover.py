@@ -143,11 +143,12 @@ def test_fake_owner_registration_wait_allows_slow_startup(tmp_path: Path) -> Non
     """Owner startup under load may take longer than the former 10s wait."""
     owner = None
     daemon_pid = 0
+    socket_path = Path("/tmp") / f"k2870-{uuid.uuid4().hex[:8]}.sock"
     try:
         owner, daemon_pid = _spawn_manifest_owner(
             tmp_path / "config",
             tmp_path,
-            Path("/tmp") / f"k2870-{uuid.uuid4().hex[:8]}.sock",
+            socket_path,
             tmp_path / "detached.txt",
             7433,
             startup_delay=10.1,
@@ -157,6 +158,7 @@ def test_fake_owner_registration_wait_allows_slow_startup(tmp_path: Path) -> Non
             _stop_process(owner)
         if daemon_pid:
             _stop_pid(daemon_pid)
+        socket_path.unlink(missing_ok=True)
 
 
 
