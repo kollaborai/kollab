@@ -71,7 +71,9 @@ const harness = spawn(
 let harnessOutput = "";
 let harnessReady = false;
 const ready = new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error(`PhoneLink harness did not start: ${harnessOutput}`)), 30_000);
+  // The wait ends on the harness's "ready" line or its exit; this is only a hang guard. Importing the
+  // repo packages takes over 30 s on a busy machine, so the guard allows two minutes.
+  const timer = setTimeout(() => reject(new Error(`PhoneLink harness did not start: ${harnessOutput}`)), 120_000);
   harness.stdout.on("data", (chunk) => {
     harnessOutput += String(chunk);
     if (!harnessReady && harnessOutput.includes("ready")) {
