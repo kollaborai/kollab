@@ -3402,7 +3402,11 @@ class ProfileManager:
             logger.error("Provisioned profile identity and authentication are fixed")
             return False
         original_profile = copy.deepcopy(profile)
-        original_active_profile_name = self._active_profile_name
+        original_active_profile_name = (
+            self._active_profile_name
+            if new_name and new_name != original_name
+            else None
+        )
 
         # A level the resulting provider never sends is refused before anything
         # changes, so a launch flag or API write cannot store it.
@@ -3523,7 +3527,8 @@ class ProfileManager:
                     profile.__dict__.clear()
                     profile.__dict__.update(copy.deepcopy(original_profile.__dict__))
                     self._profiles[original_name] = profile
-                    self._active_profile_name = original_active_profile_name
+                    if original_active_profile_name is not None:
+                        self._active_profile_name = original_active_profile_name
                     return False
 
         logger.info(f"Updated profile: {profile.name}")
