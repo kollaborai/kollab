@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 import pytest
-import test_issue_2780_uninstall_scripts as suite
+from unit import test_issue_2780_uninstall_scripts as suite
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the stubs are shell scripts"
