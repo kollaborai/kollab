@@ -499,6 +499,38 @@ def test_invalid_history_schema_is_rejected(tmp_path: Path) -> None:
         fast_tier.load_history_index(index)
 
 
+def test_malformed_history_entries_fall_back_to_full_suite(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repo(tmp_path)
+    history = root / "malformed-history.json"
+    history.write_text(
+        json.dumps(
+            {
+                "schema_version": fast_tier._HISTORY_SCHEMA,
+                "source_to_tests": {"kollab/service.py": "not-a-test-list"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = fast_tier.main(
+        [
+            "--root",
+            str(root),
+            "--files",
+            "kollab/service.py",
+            "--history-index",
+            str(history),
+        ]
+    )
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert "Full unit suite fallback: historical issue index is missing or invalid" in output
+    assert "tests/unit/test_service.py" in output
+
+
 def test_pytest_run_uses_scratch_home_and_disables_keyring(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
