@@ -152,6 +152,8 @@ export type PhoneIdentity = {
   room: string;
   host: string;
   expires: number;
+  /** Permanent operator-created App Store / Play review invitation. */
+  review?: boolean;
   /** The phone's Ed25519 public key; its private keys are sealed in IndexedDB. */
   key?: string;
   /** Only where the browser cannot keep sealed WebCrypto keys. */
@@ -738,6 +740,7 @@ export async function phoneIdentity(): Promise<PhoneIdentity> {
       room: parameters.get("room") ?? "",
       host: parameters.get("host") ?? "",
       expires: Number(parameters.get("expires")),
+      review: parameters.get("review") === "1",
       seed: hex(sodium.randombytes_buf(32)),
       approved: false,
     };
@@ -748,7 +751,8 @@ export async function phoneIdentity(): Promise<PhoneIdentity> {
       !KEY.test(identity.host) ||
       !Number.isSafeInteger(identity.expires) ||
       identity.expires <= Date.now() / 1000 ||
-      identity.expires > Date.now() / 1000 + 330
+      (!identity.review && identity.expires > Date.now() / 1000 + 330) ||
+      (parameters.has("review") && !identity.review)
     ) {
       throw new Error(
         "This QR code has expired or is invalid. Create a new one on your computer.",

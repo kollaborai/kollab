@@ -12,6 +12,7 @@ import base64
 import contextlib
 import gzip
 import hashlib
+import hmac
 import importlib.metadata
 import io
 import json
@@ -511,9 +512,15 @@ class PhoneLink:
         directory: Path | None = None,
         port: int | None = None,
         open_phone_bridge=None,
+        review_token: str | None = None,
     ):
         self.port = port
         self.app = app
+        self.review_token = (
+            review_token
+            if review_token is not None
+            else os.environ.get("KOLLAB_REVIEW_PAIRING_TOKEN", "")
+        ).strip()
         self.directory = directory or get_config_directory() / "phonelink"
         self.records: dict[str, dict] = {}
         self._read_contexts: dict[str, SessionReadContext] = {}
@@ -526,6 +533,7 @@ class PhoneLink:
         self.audio = PhoneAudioManager(open_phone_bridge or _no_phone_bridge)
         self._call_stops: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
+        self._review_lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._loaded = False
         self._owner_fd: int | None = None
@@ -752,6 +760,23 @@ class PhoneLink:
             self._write_owner()
             self._loaded = True
             self._closed = False
+            configured_review_hash = (
+                hashlib.sha256(self.review_token.encode()).hexdigest()
+                if self.review_token
+                else ""
+            )
+            stale_review_ids = [
+                identifier
+                for identifier, row in self.records.items()
+                if row.get("review")
+                and not hmac.compare_digest(
+                    str(row.get("review_token_hash", "")), configured_review_hash
+                )
+            ]
+            for identifier in stale_review_ids:
+                self.records.pop(identifier, None)
+            if stale_review_ids:
+                self._persist()
             for identifier, row in self.records.items():
                 record_state = (
                     "linked"
@@ -1012,6 +1037,23 @@ class PhoneLink:
                         except Exception as exc:
                             # Keep the transport resilient without exposing raw URLs or errors.
                             self._report_error(f"maintenance:{identifier}", exc, identifier)
+                    client = self.clients.get(identifier)
+                    if (
+                        client
+                        and self.review_token
+                        and hmac.compare_digest(
+                            str(row.get("review_token_hash", "")),
+                            hashlib.sha256(self.review_token.encode()).hexdigest(),
+                        )
+                    ):
+                        for peer_item in client.peers():
+                            if not peer_item["approved"]:
+                                try:
+                                    await self.approve(
+                                        identifier, peer_item["key"], _return_status=False
+                                    )
+                                except Exception as exc:
+                                    self._report_error("review_approve", exc, identifier)
                 await asyncio.sleep(5)
         except asyncio.CancelledError:
             pass
@@ -1049,8 +1091,19 @@ class PhoneLink:
         for identifier, row in self.records.items():
             client = self.clients.get(identifier)
             peers = client.peers() if client else []
+            token_hash = hashlib.sha256(self.review_token.encode()).hexdigest()
+            if self.review_token and hmac.compare_digest(
+                str(row.get("review_token_hash", "")), token_hash
+            ):
+                for peer_item in peers:
+                    if not peer_item["approved"]:
+                        try:
+                            await self.approve(identifier, peer_item["key"], _return_status=False)
+                        except Exception as exc:
+                            self._report_error("review_approve", exc, identifier)
+                peers = client.peers() if client else []
             pending = []
-            if not row["key"] and row["expires"] >= time.time():
+            if not row["key"] and (row.get("review") or row["expires"] >= time.time()):
                 pending = [{"key": p["key"], "code": pairing_code(p["key"])} for p in peers if not p["approved"]]
                 for peer_item in pending:
                     marker = (identifier, peer_item["key"])
@@ -1099,7 +1152,7 @@ class PhoneLink:
             "phones": phones,
         }
 
-    async def offer(self, name: str, actor: dict | None = None) -> dict:
+    async def offer(self, name: str, actor: dict | None = None, *, review: bool = False) -> dict:
         await self.start()
         if not isinstance(name, str) or len(name.strip()) > 48 or (name.strip() and not name.strip().isprintable()):
             self._event(
@@ -1136,7 +1189,15 @@ class PhoneLink:
                 "host": "",
                 "seen": 0,
                 "created": int(time.time()),
-                "expires": int(time.time()) + 300,
+                "expires": 253402300799 if review else int(time.time()) + 300,
+                **(
+                    {
+                        "review": True,
+                        "review_token_hash": hashlib.sha256(self.review_token.encode()).hexdigest(),
+                    }
+                    if review
+                    else {}
+                ),
             }
         try:
             client = await self._client(identifier)
@@ -1164,6 +1225,7 @@ class PhoneLink:
                     "room": client.state.room,
                     "host": client.public_key,
                     "expires": self.records[identifier]["expires"],
+                    **({"review": "1"} if review else {}),
                 }
             )
             link = network["origin"] + "/relay/v1/phone/#" + fragment
@@ -1183,7 +1245,39 @@ class PhoneLink:
             )
             return result
 
-    async def approve(self, identifier: str, key: str, actor: dict | None = None) -> dict:
+    async def review_offer(self, token: str) -> dict:
+        """Return the single persistent review invite only to a token holder."""
+        async with self._review_lock:
+            return await self._review_offer(token)
+
+    async def _review_offer(self, token: str) -> dict:
+        await self.start()
+        candidate = token if isinstance(token, str) else ""
+        if not self.review_token or not hmac.compare_digest(
+            candidate.encode("utf-8"), self.review_token.encode("utf-8")
+        ):
+            self._event("denied", cause="review_token_rejected")
+            raise PhoneLinkError("Review pairing is unavailable.")
+        fingerprint = hashlib.sha256(self.review_token.encode()).hexdigest()
+        for identifier, row in self.records.items():
+            if (
+                row.get("review")
+                and hmac.compare_digest(
+                    str(row.get("review_token_hash", "")), fingerprint
+                )
+            ):
+                client = self.clients.get(identifier) or await self._client(identifier)
+                fragment = urlencode({"v": "1", "id": identifier, "room": client.state.room,
+                                      "host": client.public_key, "expires": row["expires"], "review": "1"})
+                link = row["origin"] + "/relay/v1/phone/#" + fragment
+                return {"id": identifier, "name": row["name"], "expires_at": row["expires"],
+                        "fingerprint": host_fingerprint(client.public_key), "link": link,
+                        "qr_svg": segno.make(link, error="m").svg_inline(scale=4, border=4, dark="#000", light="#fff")}
+        return await self.offer("App Review", review=True)
+
+    async def approve(
+        self, identifier: str, key: str, actor: dict | None = None, *, _return_status: bool = True
+    ) -> dict:
         await self.start()
         async with self._lock:
             row = self.records.get(identifier)
@@ -1228,7 +1322,7 @@ class PhoneLink:
             actor=actor,
             record_state="linked",
         )
-        return await self.status(actor=actor)
+        return await self.status(actor=actor) if _return_status else {"approved": True}
 
     async def revoke(
         self,
