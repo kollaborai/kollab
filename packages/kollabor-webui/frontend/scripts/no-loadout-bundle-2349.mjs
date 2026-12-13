@@ -67,8 +67,7 @@ function templateMayRenderLoadout(template) {
     if (staticExpression(expressions[index]) !== null
       || !/^\s*[a-z_$][\w$]*\s*$/i.test(expressions[index])) continue;
     for (const term of terms) {
-      for (const split of [4, 7]) {
-        if (split > term.length) continue;
+      for (let split = 1; split < term.length; split += 1) {
         const prefix = term.slice(0, split);
         const suffix = term.slice(split);
         const before = resolved[index];
@@ -77,8 +76,10 @@ function templateMayRenderLoadout(template) {
         const startsWithSuffix = !suffix
           || new RegExp(`^${suffix}(?=$|[^a-z\\d_$])`, "i").test(after);
         const beforeWordBoundary = !/[a-z\\d_$]$/i.test(before);
+        const hasVisibleContext = before.length === 0 || /[a-z]/i.test(before);
         const startsWithStaticSuffix = suffix
           && beforeWordBoundary
+          && hasVisibleContext
           && new RegExp(`^${suffix}(?=$|[^a-z\\d_$])`, "i").test(after);
         if ((endsWithPrefix && (startsWithSuffix || !after)) || startsWithStaticSuffix) {
           return `${prefix}\${...}${suffix}`;
