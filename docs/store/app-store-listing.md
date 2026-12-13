@@ -4,7 +4,7 @@
 
 | Field | Draft | Character count / limit |
 |---|---|---:|
-| Name | `Kollab` | 6 / 30 |
+| Name | `Kollab AI` | 9 / 30 |
 | Subtitle | `Your agents, from your iPhone` | 29 / 30 |
 | Promotional text | `Control the AI agents running on your own computer from your iPhone.` | 68 / 170 |
 | Keywords | `coding,terminal,assistant,computer,remote,voice,automation,programming,workflow,pairing` | 87 / 100 |
@@ -12,6 +12,9 @@
 | Primary category | Developer Tools | — |
 | Privacy policy | https://kollabor.ai/privacy | — |
 | Support | https://kollabor.ai/support | — |
+
+The App Store Connect record is named `Kollab AI`: App Store Connect refused
+plain `Kollab` because another app already uses that name.
 
 Apple allows a 30-character name and subtitle, 170-character promotional
 text, and 100 characters of comma-separated keywords. This keyword set avoids
