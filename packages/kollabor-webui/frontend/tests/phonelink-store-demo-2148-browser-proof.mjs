@@ -1,6 +1,6 @@
 // Build and exercise the native store bundle without a computer or relay.
 // Run from this directory with:
-//   node tests/phonelink-store-demo-2148-browser-proof.mjs /home/almazan/backups/claude-work/store-2146/2148-demo-shots
+//   node tests/phonelink-store-demo-2148-browser-proof.mjs [screenshot-dir]
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -13,7 +13,7 @@ const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const repoRoot = path.resolve(frontendRoot, "../../..");
 const mobileRoot = path.join(repoRoot, "desktop/mobile");
 const screenshotDir = path.resolve(
-  process.argv[2] ?? "/home/almazan/backups/claude-work/store-2146/2148-demo-shots",
+  process.argv[2] ?? path.join(frontendRoot, "dist/phonelink-store-proof"),
 );
 const appRoot = path.join(mobileRoot, "dist/phonelink/app");
 const bannerText = "Demo — pair your computer to run real agents.";
