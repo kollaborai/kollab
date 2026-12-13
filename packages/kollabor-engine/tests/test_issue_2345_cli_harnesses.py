@@ -27,7 +27,7 @@ def test_a_missing_opencode_gets_its_documented_install_command():
 
 def test_windows_cli_executable_suffixes_keep_their_fixed_labels_and_install_hint():
     opencode = [r"C:\Program Files\OpenCode\opencode.exe", "acp"]
-    antigravity = [r"C:\Users\Marco\AppData\Local\agy.exe", "acp"]
+    antigravity = [r"C:\Users\dev\AppData\Local\agy.exe", "acp"]
     assert _safe_acp_adapter(opencode) == "opencode"
     assert _safe_acp_adapter(antigravity) == "agy"
     assert _acp_install_command(opencode) == "npm install -g @opencode/cli"
