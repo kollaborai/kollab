@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 import pytest
+
 from unit import test_issue_2780_uninstall_scripts as suite
 
 pytestmark = pytest.mark.skipif(
