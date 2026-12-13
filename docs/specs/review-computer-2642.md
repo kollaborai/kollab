@@ -1,8 +1,8 @@
 # Hosted review computer
 
-Issue: #2642  
-Status: Draft  
-Owner: Mobile release  
+Issue: #2642
+Status: Draft
+Owner: Mobile release
 Priority score: 5 x 1 x 3 / (2 + 1) = 5 | Blocks go-live: yes
 
 ## Problem
