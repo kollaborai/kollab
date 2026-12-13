@@ -121,3 +121,60 @@ async def test_create_session_passes_resume_id_to_daemon_initialization(
     )
 
     assert started["resume_conversation_id"] == "saved-conversation"
+
+
+async def test_create_session_without_resume_uses_default_initializer_call(
+    tmp_path, monkeypatch
+):
+    started = {}
+    registry = {}
+
+    class Session:
+        def __init__(self, **kwargs):
+            self.session_id = kwargs["session_id"]
+            self.workspace = kwargs["workspace"]
+
+        async def initialize(self):
+            started["initialized"] = True
+
+        async def shutdown(self):
+            pass
+
+        def to_dict(self):
+            return {"session_id": self.session_id}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sessions, "_handover_store", None)
+    monkeypatch.setattr(sessions, "get_session_registry", lambda: registry)
+    monkeypatch.setattr(sessions, "EngineSession", Session)
+    monkeypatch.setattr(sessions, "apply_persona", lambda *_: None)
+    monkeypatch.setattr(sessions, "remember_workspace", lambda *_: None)
+    monkeypatch.setattr(
+        "kollabor_config.config_utils.get_project_data_dir", lambda *_: tmp_path
+    )
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/sessions",
+            "headers": [],
+            "query_string": b"",
+            "app": FastAPI(),
+        }
+    )
+
+    await sessions.create_session(
+        sessions.CreateSessionRequest(
+            identity="lapis",
+            workspace=str(tmp_path),
+            credentials=sessions.Credentials(
+                provider="custom",
+                api_key="test-key",
+                model="test-model",
+                base_url="http://127.0.0.1:9/v1",
+            ),
+        ),
+        request,
+    )
+
+    assert started["initialized"]
