@@ -132,6 +132,11 @@ def run_eval(tmp_path, stub, tasks, role="coder"):
 
 
 def test_passing_suite_is_isolated_and_cleans_up_children(tmp_path, stub, monkeypatch):
+    # A symlinked temp root (including macOS /tmp) must agree with the child's getcwd().
+    if os.name == "posix":
+        alias = tmp_path / "temp-alias"
+        alias.symlink_to(tmp_path, target_is_directory=True)
+        monkeypatch.setenv("TMPDIR", str(alias))
     result, records, output = run_eval(tmp_path, stub, passing_tasks())
     assert result.returncode == 0, result.stdout + result.stderr
     assert "openrouter" in result.stdout.lower()

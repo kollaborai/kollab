@@ -7,6 +7,7 @@ import { appearanceErrorText } from "@/api";
 import { Avatar } from "@/components/agents/Avatar";
 import { isGemAvatar } from "@/components/agents/avatar-model";
 import { isMascotPartCompatible, mascotName, resolveMascotSelection, useMascotCatalog, type MascotCatalogSnapshot } from "@/components/agents/mascot-catalog";
+import { WORKING_ACTIVITIES } from "@/components/mascots/activity";
 import { titleCase } from "@/components/panels/panel-model";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,6 +57,20 @@ import { GEM_CUTS, gemSpec, isPoolGem, type GemCut } from "./gem-specs";
 type Rgb = [number, number, number];
 
 const STAGE_ACTIVITIES: Activity[] = ["idle", "thinking", "typing", "speaking", "dance", "error", "dreaming"];
+function characterStageActivities(character: Record<string, unknown>) {
+  const visual = character.visual;
+  if (!isRecord(visual) || !isRecord(visual.activities)) return [];
+  const activities = visual.activities;
+  // Working plays only as the fallback for an unmapped typing, reading, searching, messaging or tasking. With all
+  // five mapped no agent state reaches it, so the preview gets no Working button either.
+  const workingValue = [...WORKING_ACTIVITIES].find((activity) => activities[activity] === undefined);
+  return (["idle", "thinking", "working", ...WORKING_ACTIVITIES, "speaking", "dance", "error", "dreaming", "waiting", "booting", "offline"] as const)
+    .flatMap((option) => {
+      const value = option === "working" ? workingValue : option;
+      return activities[option] !== undefined && value ? [{ key: option, value, label: titleCase(option) }] : [];
+    });
+}
+
 const HAT_GROUPS = [...new Set(HAT_STYLES.map((hat) => hat.group))];
 const SCROLL_TAB = "any-pointer-coarse:min-h-[44px] any-pointer-coarse:min-w-[44px] h-auto flex-none self-stretch px-1.5 focus-visible:ring-inset";
 
@@ -186,7 +201,7 @@ function StudioBody({
   const latestDraft = useRef(draft);
   useEffect(() => { latestDraft.current = draft; }, [draft]);
   const [selected, setSelected] = useState(focus?.gem ?? "");
-  const [activity, setActivity] = useState<Activity>("idle");
+  const [activity, setActivity] = useState<string>("idle");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ message: string } | null>(null);
   const { ref: headerRef, scrollable: headerScrollable } = useScrollRegion();
@@ -219,6 +234,14 @@ function StudioBody({
   const snapshot = catalog?.snapshot ?? null;
   const selection = snapshot && key ? resolveMascotSelection({ snapshot, appearance: draft, lookKey: key, rosterAvatar }) : null;
   const character = selection?.hostData?.character ?? null;
+  const stageActivities = character
+    ? characterStageActivities(character)
+    : STAGE_ACTIVITIES.map((option) => ({ key: option, value: option, label: titleCase(option) }));
+  const selectedActivity = stageActivities.find((option) => option.key === activity);
+  const previewActivity = selectedActivity?.value ?? "idle";
+  useEffect(() => {
+    if (!selectedActivity) setActivity("idle");
+  }, [selectedActivity]);
   const characterId = typeof character?.id === "string" ? character.id : null;
   const characterLabel = typeof character?.label === "string" ? character.label : "";
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
@@ -236,7 +259,7 @@ function StudioBody({
   ];
   const [tab, setTab] = useState<string>(focus?.tab ?? (focus && !dressGem ? "avatar" : "eyes"));
   const shownTab = tabs.includes(tab) ? tab : tabs[0];
-  // Without the gem's activity row and Random Look the stage would shrink; it keeps the gem's height.
+  // Characters can have fewer controls than gems; keep the gem's stage height.
   const stageRef = useRef<HTMLElement>(null);
   const [stageHeight, setStageHeight] = useState<number>();
   const setPart = (slot: string, id: string | null) => {
@@ -361,7 +384,7 @@ function StudioBody({
                 color={current.color}
                 state="idle"
                 live
-                activity={activity}
+                activity={previewActivity}
                 season="auto"
                 follow
                 animationPriority="active"
@@ -375,44 +398,44 @@ function StudioBody({
               <p className="text-lg font-semibold">{name}</p>
               <p className="text-muted-foreground text-xs">{character ? characterLabel : titleCase(current?.caste || "")}</p>
             </div>
-            {!dressGem ? null : (
-              <>
-                <RadioGroup.Root
-                  aria-label="Preview activity"
-                  value={activity}
-                  onValueChange={(value) => setActivity(value as Activity)}
-                  onFocus={revealFocused}
-                  orientation="horizontal"
-                  tabIndex={-1}
-                  className="any-pointer-coarse:min-h-[44px] inline-flex min-h-9 w-full min-w-0 max-w-max items-center justify-start gap-1 overflow-x-auto text-muted-foreground"
-                >
-                  {STAGE_ACTIVITIES.map((option) => (
-                    <RadioGroup.Item
-                      key={option}
-                      value={option}
-                      onFocus={() => setActivity(option)}
-                      className={cn(
-                        SCROLL_TAB,
-                        "inline-flex items-center justify-center border-b-2 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-                        activity === option ? "border-highlight text-foreground" : "border-transparent hover:text-foreground/80",
-                      )}
-                    >
-                      {titleCase(option)}
-                    </RadioGroup.Item>
-                  ))}
-                </RadioGroup.Root>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => pickHat({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() }, null)}
-                  disabled={!current}
-                >
-                  <ShuffleFilled className="size-4" />
-                  Random Look
-                </Button>
-              </>
-            )}
+            {stageActivities.length > 1 && (dressGem || character) ? (
+              <RadioGroup.Root
+                aria-label="Preview activity"
+                value={selectedActivity?.key ?? "idle"}
+                onValueChange={setActivity}
+                onFocus={revealFocused}
+                orientation="horizontal"
+                tabIndex={-1}
+                className="any-pointer-coarse:min-h-[44px] inline-flex min-h-9 w-full min-w-0 max-w-max items-center justify-start gap-1 overflow-x-auto text-muted-foreground"
+              >
+                {stageActivities.map(({ key: option, label }) => (
+                  <RadioGroup.Item
+                    key={option}
+                    value={option}
+                    onFocus={() => setActivity(option)}
+                    className={cn(
+                      SCROLL_TAB,
+                      "inline-flex items-center justify-center border-b-2 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+                      (selectedActivity?.key ?? "idle") === option ? "border-highlight text-foreground" : "border-transparent hover:text-foreground/80",
+                    )}
+                  >
+                    {label}
+                  </RadioGroup.Item>
+                ))}
+              </RadioGroup.Root>
+            ) : null}
+            {dressGem ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => pickHat({ face: pick(EVERYDAY_FACES), hat: pick(EVERYDAY_HATS), ...randomCoat() }, null)}
+                disabled={!current}
+              >
+                <ShuffleFilled className="size-4" />
+                Random Look
+              </Button>
+            ) : null}
           </section>
 
           <aside className="bg-muted/20 flex min-w-0 shrink-0 flex-col lg:min-h-0">
