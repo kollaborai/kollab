@@ -111,7 +111,7 @@ function PhoneComputersPanel() {
         <Button
           type="button"
           variant="ghost"
-          className="min-h-11 w-full justify-start"
+          className="text-destructive hover:text-destructive min-h-11 w-full justify-start px-0"
           disabled={busy || !bridge}
           onClick={() => {
             setError("");
