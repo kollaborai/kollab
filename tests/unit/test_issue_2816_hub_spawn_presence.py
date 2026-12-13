@@ -102,3 +102,30 @@ class TestHubSpawnPresence(IsolatedAsyncioTestCase):
         self.assertEqual(
             plugin._change_feed.released, [("beryl", "hub_identity:beryl")]
         )
+
+    async def test_spawn_timeout_returns_and_logs_captured_startup_output(self):
+        plugin = HubPlugin(event_bus=_EventBus())
+        plugin._identity = SimpleNamespace(identity="koordinator", profile="openai-oauth")
+        plugin._presence = _Presence()
+        plugin._change_feed = _ChangeFeed()
+        plugin._get_orchestrator().orchestrator.capture_output = (
+            lambda _identity, _lines: "BOOT FAILURE: missing config"
+        )
+        persona = SimpleNamespace(name="beryl", agent="coder")
+
+        with (
+            patch.object(
+                HubPlugin, "SPAWN_PRESENCE_TIMEOUT_SECONDS", 0.01, create=True
+            ),
+            patch("plugins.hub.plugin.find_persona", return_value=None),
+            patch("plugins.hub.plugin.roster_personas", return_value=[persona]),
+            patch("plugins.hub.plugin.logger.error") as log_error,
+        ):
+            result = await plugin._handle_spawn_command(
+                {"name": "coder", "task": "inspect", "agent_type_override": "coder"}
+            )
+
+        self.assertIn("BOOT FAILURE: missing config", result)
+        self.assertIn("error", result.lower())
+        log_error.assert_called_once()
+        self.assertIn("BOOT FAILURE: missing config", str(log_error.call_args))
