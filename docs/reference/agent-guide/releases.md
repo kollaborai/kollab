@@ -11,7 +11,9 @@ Version managed centrally in `pyproject.toml`:
 Files reading version: `kollabor/application.py`, `kollabor/cli.py`, `kollabor_config.loader`
 
 To prepare a release version, update the root and workspace metadata, frontend
-and desktop versions together, then run `scripts/check_version_parity.py`.
+and desktop versions together (`desktop/src-tauri/tauri.conf.json` and the iOS
+`gen/apple/project.yml` and `gen/apple/kollab-desktop_iOS/Info.plist`), then run
+`scripts/check_version_parity.py`.
 
 Build provenance is separate from the release version. Python wheel/binary
 builds embed the exact source branch and full HEAD SHA in `kollabor._build_info`;
@@ -29,9 +31,7 @@ a dedicated writer worktree and DRAFT PR, with the three required CI checks
 checkout source-read-only.
 
 1. In a worktree branch `release/X.Y.Z` from current `origin/main`, bump every
-   package version and inter-package constraint to `X.Y.Z` (including
-   `desktop/src-tauri/tauri.conf.json` and the iOS `gen/apple/project.yml` and
-   `gen/apple/kollab-desktop_iOS/Info.plist` versions), update `uv.lock`,
+   package version and inter-package constraint to `X.Y.Z`, update `uv.lock`,
    run `python scripts/changelog.py build` to fold `changes/` into
    `[Unreleased]`, and move `[Unreleased]` entries into matching byte-identical
    changelogs.
