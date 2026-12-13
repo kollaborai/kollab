@@ -78,6 +78,11 @@ cross-origin reads and is never cached.
 - The existing authenticated, session-bound relay envelopes carry a dedicated
   phone channel. A fresh ephemeral key exchange protects the HTTP content per
   connection; reconnect invalidates the old session and its requests.
+- The initial phone session hello negotiates app and computer API versions.
+  The app shows an update path when either peer is below the other's minimum,
+  and only enables optional behavior listed in the computer's `features` field.
+  A host that predates the version fields is API 0; a phone hello without an API
+  field is API 1 for the already shipped store app.
 - The engine dispatches allowed app API calls internally. No public engine
   listener, arbitrary destination proxy, or phone-management API is exposed.
   Chat streaming, explicit Stop, history, and normal tool approvals retain

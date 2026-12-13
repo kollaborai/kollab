@@ -135,6 +135,7 @@ import { navigateToLearn } from "@/learn/navigation";
 import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
+import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
   decideWhatsNew,
   readWhatsNewSeenRaw,
@@ -1350,7 +1351,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
         resume_conversation_id: pick.resumeConversationId,
-        approval_mode: "trust_all",
         workspace: folder || undefined,
       });
       if (start.model || start.effort) {
@@ -1662,6 +1662,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   );
 
   return (
+    <PhoneAppSecurityBoundary>
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
@@ -2044,5 +2045,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       </MediaImageProvider>
       </AvatarImageProvider>
     </GemAppearanceProvider>
+    </PhoneAppSecurityBoundary>
   );
 }

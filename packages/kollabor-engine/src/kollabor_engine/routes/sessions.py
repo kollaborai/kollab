@@ -212,7 +212,8 @@ class CreateSessionRequest(BaseModel):
     # (KOLLAB_LAUNCH_BRIEF); a bundle's own prompt is untouched.
     launch_brief: Optional[str] = None
     workspace: Optional[str] = None
-    approval_mode: str = "trust_all"
+    # Omission keeps the daemon's configured mode; callers can still pin one for this session.
+    approval_mode: Optional[str] = None
     mcp_servers: List[str] = []
     metadata: dict = {}
     credentials: Optional[Credentials] = None
@@ -541,7 +542,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 EngineSession,
                 session_id=session_id,
                 profile=profile,
-                approval_mode=body.approval_mode,
+                approval_mode=body.approval_mode or "",
                 workspace=workspace,
                 system_prompt=safe_system_prompt,
                 mcp_server_names=effective_mcp_servers,
