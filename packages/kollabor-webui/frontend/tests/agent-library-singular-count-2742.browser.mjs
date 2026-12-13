@@ -12,6 +12,7 @@ import { launchAcceptanceBrowser, makeFixtures, openPage } from "./learn-browser
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const screenshotName = "agent-library-singular-count-2742.png";
+const teamScreenshotName = "agent-library-team-singular-count-2742.png";
 
 async function main() {
   const outputDir = process.argv[2];
@@ -37,6 +38,7 @@ async function main() {
     browser = await launchAcceptanceBrowser();
     const fixtures = makeFixtures();
     let rosterRequests = 0;
+    let teamRequests = 0;
     const stagedFixtures = {
       ...fixtures,
       async respond(route) {
@@ -78,6 +80,46 @@ async function main() {
             }),
           });
         }
+        if (request.method() === "GET" && endpoint === "/teams") {
+          teamRequests += 1;
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              teams: [{
+                name: "solo",
+                description: "",
+                roster: "folder-default",
+                lead: "coder",
+                source: "bundled",
+                path: "bundles/teams/solo",
+                members: [{
+                  persona: {
+                    name: "coder",
+                    roster: "folder-default",
+                    display_name: "Coder",
+                    avatar: { kind: "gem" },
+                    color: [36, 117, 190],
+                    agent: "coder",
+                    role: "Writes code",
+                    personality: "",
+                    skills: [],
+                    profile: "",
+                    prompt: "",
+                    caste: "builder",
+                    role_aliases: [],
+                  },
+                  role: "Writes code",
+                  agent: "coder",
+                  profile: "",
+                  prompt: "",
+                  reports_to: null,
+                }],
+              }],
+              problems: [],
+            }),
+          });
+        }
         return fixtures.respond(route);
       },
     };
@@ -94,9 +136,18 @@ async function main() {
       path: path.join(outputDir, screenshotName),
       animations: "disabled",
     });
+    await view.page.getByRole("tab", { name: /^Teams/ }).click();
+    const teamSingularLabel = view.page.getByText("Bundled · 1 Agent", { exact: true });
+    await teamSingularLabel.waitFor({ state: "visible", timeout: 10_000 });
+    assert.equal(teamRequests > 0, true, "the browser loaded the staged one-member team");
+    assert.equal(await view.page.getByText("Bundled · 1 Agents", { exact: true }).count(), 0);
+    await view.page.getByRole("dialog").screenshot({
+      path: path.join(outputDir, teamScreenshotName),
+      animations: "disabled",
+    });
     assert.deepEqual(view.pageErrors, []);
     assert.deepEqual(view.externalRequests, []);
-    console.log(`Agent library singular count browser proof passed; screenshot: ${screenshotName}`);
+    console.log(`Agent library singular count browser proof passed; screenshots: ${screenshotName}, ${teamScreenshotName}`);
   } finally {
     await view?.context.close();
     await browser?.close();
