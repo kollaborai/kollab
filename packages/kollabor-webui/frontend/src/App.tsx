@@ -132,7 +132,7 @@ import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
-import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
+import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
 import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
@@ -469,7 +469,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount />}
+                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -498,7 +498,7 @@ function RuntimeShell({
               <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
                 <Suspense fallback={<ViewLoading />}>
                   <TerminalView
-                    key={`${session.device ?? ""}:${workspace}`}
+                    key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
@@ -1254,8 +1254,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         // First run: nothing to restore and no dismissal on record.
         setSetupGuideOpen(true);
       }
-      // What's New never competes with a first run's setup guide.
-      if (!firstRun) {
+      // What's New never competes with a first run's setup guide or opens over the store demo.
+      if (!firstRun && !inStoreDemo(window.location.search)) {
         void (async () => {
           const decision = decideWhatsNew({
             result: await loadCanonicalWhatsNew(),
