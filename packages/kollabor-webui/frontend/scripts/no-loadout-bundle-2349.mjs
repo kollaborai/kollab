@@ -14,10 +14,12 @@ function hasVisibleLoadoutText(text) {
 }
 
 // Let the HTML parser decode the full named and numeric character-reference sets.
-function htmlText(source) {
+function htmlVisibleTexts(source) {
   const document = new JSDOM(source).window.document;
   document.querySelectorAll("script, style, noscript").forEach((element) => element.remove());
-  return document.body?.textContent ?? "";
+  const attributes = Array.from(document.querySelectorAll("*"))
+    .flatMap((element) => Array.from(element.attributes, ({ name, value }) => `${name}=${value}`));
+  return [document.body?.textContent ?? "", ...attributes];
 }
 
 function decodeJavaScriptEscapes(text) {
@@ -28,6 +30,19 @@ function decodeJavaScriptEscapes(text) {
       if (unicode) return String.fromCharCode(Number.parseInt(unicode, 16));
       if (codePoint) return String.fromCodePoint(Number.parseInt(codePoint, 16));
       return ({ n: "\n", r: "\r", t: "\t", f: "\f", v: "\v" })[character] ?? character;
+    },
+  );
+}
+
+function decodeCssEscapes(text) {
+  return text.replace(
+    /\\(?:([\da-f]{1,6})(?:\r\n|[\t\n\r\f ])?|([\r\n\f])|([^\n\r\f]))/gi,
+    (_escape, hex, newline, character) => {
+      if (hex) {
+        const codePoint = Number.parseInt(hex, 16);
+        return String.fromCodePoint(codePoint === 0 || codePoint > 0x10ffff ? 0xfffd : codePoint);
+      }
+      return newline ? "" : character;
     },
   );
 }
@@ -45,21 +60,41 @@ export function findBundleHits(directory) {
       if (/^_virtual_kollab-changelog-/i.test(entry.name)) continue;
       const source = readFileSync(file, "utf8");
       if (/\.html?$/i.test(entry.name)) {
-        const visibleText = htmlText(source);
-        if (hasVisibleLoadoutText(visibleText)) {
+        const visibleText = htmlVisibleTexts(source).find(hasVisibleLoadoutText);
+        if (visibleText) {
           hits.push(`${path.relative(directory, file)}: ${visibleText.trim()}`);
         }
       }
-      const literals = source.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs);
-      for (const literal of literals) {
-        const text = decodeJavaScriptEscapes(literal[0].slice(1, -1));
+      const scanSource = /\.css$/i.test(entry.name) ? decodeCssEscapes(source) : source;
+      const literals = [...scanSource.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs)];
+      const values = literals.map((literal) => decodeJavaScriptEscapes(literal[0].slice(1, -1)));
+      for (let index = 0; index < literals.length; index += 1) {
+        const literal = literals[index];
+        const text = values[index];
         const isComparedValue = /^loadouts?$/i.test(text)
-          && /(?:===|!==|==|!=)\s*$/.test(source.slice(0, literal.index));
+          && /(?:===|!==|==|!=)\s*$/.test(scanSource.slice(0, literal.index));
         if (hasVisibleLoadoutText(text) && !isComparedValue) {
           const term = /loadouts?/i.exec(text);
           const index = term?.index ?? -1;
           const excerpt = text.length > 200 ? `${text.slice(Math.max(0, index - 80), index + 120)}…` : text;
           hits.push(`${path.relative(directory, file)}: ${excerpt}`);
+        }
+
+        let combined = text;
+        let last = index;
+        while (last + 1 < literals.length) {
+          const gap = scanSource.slice(
+            literals[last].index + literals[last][0].length,
+            literals[last + 1].index,
+          );
+          if (!/^\s*\+\s*$/.test(gap)) break;
+          last += 1;
+          combined += values[last];
+          const compared = /^loadouts?$/i.test(combined)
+            && /(?:===|!==|==|!=)\s*$/.test(scanSource.slice(0, literal.index));
+          if (hasVisibleLoadoutText(combined) && !compared) {
+            hits.push(`${path.relative(directory, file)}: ${combined}`);
+          }
         }
       }
     }
