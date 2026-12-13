@@ -1,5 +1,9 @@
 """Tests that the mutation runner enforces its per-module score policy."""
 
+import subprocess
+import sys
+from pathlib import Path
+
 from scripts.verification.mutation_gate import gate_violations
 
 
@@ -60,3 +64,30 @@ def test_no_changed_mutation_sites_are_exempt_only_for_changed_line_gate():
     assert gate_violations([empty], min_score=100, changed_lines_only=False) == [
         "hook-executor: no eligible mutants were measured"
     ]
+
+
+def test_cli_rejects_focus_lines_with_changed_line_gating():
+    runner = (
+        Path(__file__).resolve().parents[2] / "scripts/verification/mutation_gate.py"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(runner),
+            "sweep",
+            "--module",
+            "hub-delivery",
+            "--changed-since",
+            "HEAD",
+            "--cap",
+            "0",
+            "--focus-lines",
+            "11",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert "--focus-lines cannot be combined with --changed-since" in result.stderr

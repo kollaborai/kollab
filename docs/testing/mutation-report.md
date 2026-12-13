@@ -56,15 +56,16 @@ current catalog.
 
 - `--min-score` defaults to **100% per measured module**. Any surviving or invalid mutant makes
   the command exit nonzero; a healthy module cannot offset a weak one.
-- `--changed-since` requires `--cap 0`, so the changed-line gate cannot silently score a sample.
+- `--changed-since` requires `--cap 0` and cannot be combined with `--focus-lines`, so the
+  changed-line gate cannot silently score a sample or filter away eligible changes.
 - No eligible mutant sites are an accepted no-op only when `--changed-since` is supplied; a
   focused or whole-module sweep that scores nothing fails closed.
 - For exploratory score collection where survivors are expected, pass `--min-score 0`. Invalid
   setup or collection outcomes still fail.
 
 This was verified against a real surviving hub mutant: the runner printed 0/1 and exited 1 at
-the default threshold. An empty changed-line set exits 0, and a changed-line run with a nonzero
-cap is rejected before testing.
+the default threshold. An empty changed-line set exits 0. Changed-line runs with a nonzero cap
+or focused-line filter are rejected before testing.
 
 ## Survivors and disposition
 
@@ -137,7 +138,7 @@ For a targeted regression replay, pass `sweep --module <name> --focus-lines <com
 ## Validation and limitations
 
 - `tests/unit/test_issue_2814_mutation_regressions.py` and
-  `tests/unit/test_issue_2814_mutation_gate.py`: 16 tests passed, repeated 20 times together.
+  `tests/unit/test_issue_2814_mutation_gate.py`: 17 tests passed, repeated 20 times together.
 - Config, hook, registry, hub, and permission focused mutation replays completed with no invalid
   mutants. The full five-module rescore was attempted but stopped at `ENOSPC` while writing a
   temporary config-loader snapshot. The data-volume scan showed 7.7 GiB available but 100%

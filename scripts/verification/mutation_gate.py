@@ -609,6 +609,8 @@ def main() -> None:
         parser.error("--cap must be 0 or greater")
     if not 0 <= args.min_score <= 100:
         parser.error("--min-score must be between 0 and 100")
+    if args.command != "discover" and args.changed_since and args.focus_lines:
+        parser.error("--focus-lines cannot be combined with --changed-since")
     if args.command != "discover" and args.changed_since and args.cap != 0:
         parser.error(
             "--changed-since requires --cap 0 to score every changed-line mutant"
