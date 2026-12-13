@@ -1,6 +1,7 @@
 // Browser proof for both neutral glyph cards in the Add Provider chooser.
 // Run from the frontend: node tests/add-provider-glyphs-2723-browser-proof.mjs <output-folder>
 // Omit the output folder to verify the chooser without writing screenshots.
+// CHROME_PATH and PLAYWRIGHT_CORE_PATH select local browser installs; KOLLAB_BROWSER_ARTIFACT_DIR supplies the output folder.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
