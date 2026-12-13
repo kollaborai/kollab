@@ -61,6 +61,10 @@ jobs:
       IOS_SIGNING_AVAILABLE: ${{ secrets.IOS_DIST_CERTIFICATE != '' && secrets.IOS_DIST_CERTIFICATE_PASSWORD != '' && secrets.IOS_APPSTORE_PROFILE != '' }}
       APPLE_UPLOAD_AVAILABLE: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_PRIVATE_KEY != '' }}
     steps:
+      # One clock for every entry point (direct dispatch or publish.yml): seconds since
+      # 2026-01-01 UTC only grow, fit Android's versionCode limit until 2092, and differ per run.
+      - name: Pick store build number
+        run: echo "KOLLAB_BUILD_NUMBER=$(( $(date -u +%s) - 1767225600 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
@@ -111,7 +115,7 @@ jobs:
           IOS_CERTIFICATE: ${{ secrets.IOS_DIST_CERTIFICATE }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DIST_CERTIFICATE_PASSWORD }}
           IOS_MOBILE_PROVISION: ${{ secrets.IOS_APPSTORE_PROFILE }}
-        run: cargo tauri ios build --target aarch64 --export-method app-store-connect --build-number "$GITHUB_RUN_NUMBER"
+        run: cargo tauri ios build --target aarch64 --export-method app-store-connect --build-number "$KOLLAB_BUILD_NUMBER"
 
       # --no-sign still archives and emits an unsigned device IPA with this
       # locked Tauri CLI; it proves the iOS device target compiles on PRs.
@@ -122,7 +126,7 @@ jobs:
         working-directory: desktop
         env:
           CI: "true"
-        run: cargo tauri ios build --target aarch64 --no-sign --build-number "$GITHUB_RUN_NUMBER"
+        run: cargo tauri ios build --target aarch64 --no-sign --build-number "$KOLLAB_BUILD_NUMBER"
 
       - name: Collect iOS IPA and verify release version
         run: |
@@ -201,6 +205,10 @@ jobs:
       ANDROID_SIGNING_AVAILABLE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE != '' && secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD != '' && secrets.ANDROID_UPLOAD_KEY_ALIAS != '' && secrets.ANDROID_UPLOAD_KEY_PASSWORD != '' }}
       PLAY_UPLOAD_AVAILABLE: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
     steps:
+      # One clock for every entry point (direct dispatch or publish.yml): seconds since
+      # 2026-01-01 UTC only grow, fit Android's versionCode limit until 2092, and differ per run.
+      - name: Pick store build number
+        run: echo "KOLLAB_BUILD_NUMBER=$(( $(date -u +%s) - 1767225600 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
@@ -268,7 +276,7 @@ jobs:
           ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
           ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
-          KOLLAB_ANDROID_VERSION_CODE: ${{ github.run_number }}
+          KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
         run: |
           set -euo pipefail
@@ -288,7 +296,7 @@ jobs:
           env.ANDROID_SIGNING_AVAILABLE != 'true'
         working-directory: desktop
         env:
-          KOLLAB_ANDROID_VERSION_CODE: ${{ github.run_number }}
+          KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
         run: cargo tauri android build --target aarch64 --aab --ci
 
@@ -309,7 +317,7 @@ jobs:
           env.ANDROID_SIGNING_AVAILABLE != 'true'
         working-directory: desktop
         env:
-          KOLLAB_ANDROID_VERSION_CODE: ${{ github.run_number }}
+          KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
         run: cargo tauri android build --target aarch64 --apk --debug --ci
 
