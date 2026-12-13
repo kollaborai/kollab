@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_issue_2780_uninstall_scripts import Sandbox, run_sh
+
+from unit.test_issue_2780_uninstall_scripts import Sandbox, run_sh
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux AppImage paths")
