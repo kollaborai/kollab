@@ -45,7 +45,9 @@ Priority score = 3 x 2 x 2 / (1 + 0) = 12.
   Appearance, and choose Open Gem Studio. This opens the all-gems view with its
   season picker; the embedded Appearance editor remains focused on the selected
   agent. When no session is active, Open Gem Studio is available beside Start
-  Session on the home screen.
+  Session on the home screen. If a selected local session's agent is stopped,
+  Agent Settings > Session also offers Open Gem Studio because Appearance is
+  unavailable for that session.
 - The Help menu has no loading, empty, or error state because it uses static
   labels and does not fetch data. Destination pages and Gem Studio retain their
   existing loading, empty, and error behavior.
@@ -83,7 +85,8 @@ Studio" button that opens the full Gem Studio.
   and closing the mobile sheet on selection. The dropdown is non-modal.
 - `MenuHoverCard.tsx` supplies the Help accessible name and description.
 - `App.tsx` routes Help selections to Learn and What's New and opens the full
-  Gem Studio from the Appearance settings callback.
+  Gem Studio from Appearance, with a Session settings fallback when a local
+  agent is stopped.
 - `PanelHost.tsx` renders the embedded per-agent Appearance editor;
   `GemStudio.tsx` owns its Open Gem Studio control and full studio view.
 - No URL, API shape, setting key, or stored state is added. Gem Studio keeps

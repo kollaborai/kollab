@@ -1578,6 +1578,10 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const settingsAreas = settingsSession
     ? agentSettingsAreas(settingsSession, settingsAgent)
     : { appearance: false, hub: false };
+  const openGemStudio = () => {
+    setSettingsOpen(false);
+    setStudioOpen(true);
+  };
   const settingsHub = settingsSession?.identity && settingsAreas.hub ? {
     on: settingsAgent ? !settingsAgent.solo : null,
     set: async (enabled: boolean) => {
@@ -1594,10 +1598,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       folder: settingsSession.device ? undefined : settingsSession.workspace,
     },
     // The footer has no Gem Studio icon: its all-gems list and season picker open from here.
-    onOpenStudio: () => {
-      setSettingsOpen(false);
-      setStudioOpen(true);
-    },
+    onOpenStudio: openGemStudio,
   } : undefined;
 
   const handleSessionUpdated = useCallback((updated: Session) => {
@@ -1804,6 +1805,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             agentTab={agentSettingsTab}
             onAgentTabChange={setAgentSettingsTab}
             appearance={settingsAppearance}
+            onOpenStudio={settingsMode === "agent" && settingsSession?.identity && !settingsAreas.appearance ? openGemStudio : undefined}
             hub={settingsHub}
           />
         ) : null}
