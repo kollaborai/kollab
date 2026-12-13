@@ -1,6 +1,7 @@
 """#2345: OpenCode and Antigravity CLI run their own ACP server (`opencode acp`, `agy acp`)."""
 
 from kollabor_engine.routes.profiles import _acp_install_command, _safe_acp_adapter
+from kollabor_engine.routes import profiles
 
 
 def test_opencode_and_antigravity_report_a_fixed_label():
@@ -30,3 +31,10 @@ def test_windows_cli_executable_suffixes_keep_their_fixed_labels_and_install_hin
     assert _safe_acp_adapter(opencode) == "opencode"
     assert _safe_acp_adapter(antigravity) == "agy"
     assert _acp_install_command(opencode) == "npm install -g @opencode/cli"
+
+
+def test_windows_runtime_does_not_suggest_unsupported_opencode_npm_install(monkeypatch):
+    assert _acp_install_command(["opencode", "acp"]) == "npm install -g @opencode/cli"
+    monkeypatch.setattr(profiles.os, "name", "nt")
+
+    assert _acp_install_command([r"C:\Program Files\OpenCode\opencode.exe", "acp"]) is None
