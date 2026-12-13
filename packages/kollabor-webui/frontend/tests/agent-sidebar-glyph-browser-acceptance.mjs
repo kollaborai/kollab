@@ -100,6 +100,8 @@ function sidebarFixtures() {
     state: "idle",
     last_seen: 3,
     agent_type: "research",
+    display_name: "Claims Specialist",
+    division: "Claims",
   };
   const offlineWithoutType = {
     identity: "offline-without-type",
@@ -163,6 +165,7 @@ async function main() {
             .map((glyph) => glyph.getAttribute("aria-label"));
           return expected.every((type) => labels.includes(type));
         }, expectedTypes);
+        await view.page.getByRole("img", { name: "Claims Specialist" }).waitFor({ state: "visible" });
 
         const glyphs = await glyphsLocator.evaluateAll((nodes) => nodes.map((node) => ({
           type: node.getAttribute("aria-label"),
