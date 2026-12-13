@@ -25,6 +25,7 @@ describe("PhoneLink store pairing approval (#2147)", () => {
       "shell",
       "banner",
       "fingerprint",
+      "notifyPhoneAppLinkState",
       callback!,
     ) as (
       ...args: unknown[]
@@ -44,6 +45,7 @@ describe("PhoneLink store pairing approval (#2147)", () => {
       { replaceChildren: () => calls.push(["clear-shell"]) },
       (message) => calls.push(["banner", message]),
       "AB12 CD34",
+      () => calls.push(["link-state"]),
     );
 
     expect(root.hidden).toBe(true);
