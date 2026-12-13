@@ -15,6 +15,9 @@ describe("PhoneLink store app loads the bundled phone app as a module (#2557)", 
     const source = read("../src/phonelink/loader/main.ts");
     const body = source.match(/const loadApp = async \(\) => \{([\s\S]*?)\n  \};\n/)?.[1];
     expect(body).toBeTruthy();
+    // storeMain and the demo share the stylesheet + module script loader.
+    const helper = source.match(/async function loadBundledPhoneApp\([\s\S]*?\n\}\n/)?.[0];
+    expect(helper).toBeTruthy();
 
     const screens: unknown[][] = [];
     const scripts: { type?: string; src?: string }[] = [];
@@ -39,7 +42,7 @@ describe("PhoneLink store app loads the bundled phone app as a module (#2557)", 
     };
     const transport = { installFetch() {}, callPacket() {}, reportDiagnostic() {} };
     // The body carries TypeScript casts; strip them the way vite does.
-    const { code } = await transformWithOxc(`const run = async () => {${body}\n};`, "load-app.ts");
+    const { code } = await transformWithOxc(`${helper}\nconst run = async () => {${body}\n};`, "load-app.ts");
 
     const loadApp = new Function(
       "document",

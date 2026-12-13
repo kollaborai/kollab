@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-12-08
+modified: 2026-12-12
 status: active
 ---
 # PhoneLink
@@ -78,6 +78,11 @@ cross-origin reads and is never cached.
 - The existing authenticated, session-bound relay envelopes carry a dedicated
   phone channel. A fresh ephemeral key exchange protects the HTTP content per
   connection; reconnect invalidates the old session and its requests.
+- The initial phone session hello negotiates app and computer API versions.
+  The app shows an update path when either peer is below the other's minimum,
+  and only enables optional behavior listed in the computer's `features` field.
+  A host that predates the version fields is API 0; a phone hello without an API
+  field is API 1 for the already shipped store app.
 - The engine dispatches allowed app API calls internally. No public engine
   listener, arbitrary destination proxy, or phone-management API is exposed.
   Chat streaming, explicit Stop, history, and normal tool approvals retain
@@ -254,6 +259,15 @@ partially initialized session UI. Browser Home Screen installs continue to use
 the signed app files served by the computer as described above.
 Store builds rely on their distribution channel for app updates and do not run
 the in-app update check.
+
+### Demo mode
+
+The store app start screen offers **Pair a Computer** and **Try the Demo**.
+Demo mode runs the same bundled phone UI against a static, read-only sample
+workspace and never opens a relay connection. Sending, approving, or changing
+data is blocked; the persistent demo banner offers **Pair a Computer** to return
+to the scan and paste flow. The demo fixture is included only in the store
+bundle, not the browser WebUI build.
 
 Store builds do not load web plugin parts (#1203), since those are executable
 code served by the computer. Data available through the existing engine API
