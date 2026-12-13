@@ -40,11 +40,13 @@ Windows packaging, or contacting Apple services in fixture tests.
 - The Developer ID app build and dmg notarization run only for
   `developer-id` on `refs/heads/main`. Apple credentials are passed at step
   scope. Signing state is kept under `RUNNER_TEMP`, with a cleanup retry step.
-- `desktop/scripts/sign-macos.sh notarize-dmg <absolute .dmg>` uses the shared
-  notarization authentication selection and Accepted-status check, staples the
-  dmg, and cleans its owned signing-state directory on success or failure.
+- `desktop/scripts/sign-macos.sh notarize-dmg <absolute .dmg>` signs the dmg
+  with the Developer ID identity, uses the shared notarization authentication
+  selection and Accepted-status check, staples the dmg, and cleans its owned
+  signing-state directory on success or failure (#2812).
 - App checks, archive creation, dmg creation, and checksums remain in both
-  modes.
+  modes. A developer-id run writes the dmg checksum again after stapling,
+  because stapling rewrites the image (#2812).
 
 ## Scenarios
 

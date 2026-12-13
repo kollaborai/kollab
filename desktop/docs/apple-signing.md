@@ -129,7 +129,9 @@ bash scripts/sign-macos.sh cleanup
 
 `build` and `seal` both read `KOLLAB_APP_RUNTIME` and fail before any build when
 it does not name a staged runtime. `seal` refuses an app that already holds one.
-`notarize-dmg` notarizes and staples an already-built `.dmg` in its own owned
+`notarize-dmg` imports the signing identity into its own temporary keychain,
+signs an already-built `.dmg` with a secure timestamp, then notarizes and
+staples it (#2812), in its own owned
 `kollab-apple-signing-*` state directory under `RUNNER_TEMP`, selecting the
 same single notarization authentication set as the app submission; it refuses
 any mode other than `developer-id`, non-absolute or non-`.dmg` paths, and

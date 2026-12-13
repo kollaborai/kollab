@@ -227,21 +227,18 @@ notarize() {
   spctl --assess --type execute --verbose=2 "$app"
 }
 
-# Item 5: notarize and staple a built dmg, not only the app inside it, so
-# Gatekeeper accepts the whole image on a clean Mac. Runs in its own owned
-# state directory (the app build already cleaned its keychain state).
+# Item 5: sign, notarize and staple a built dmg, not only the app inside it,
+# so Gatekeeper accepts the whole image on a clean Mac. An unsigned image takes
+# a stapled ticket but fails the distribution check (#2812). Runs in its own
+# owned state directory (the app build already cleaned its keychain state).
 notarize_dmg() {
   local dmg=$1 submission_status=0
   [ "$mode" = developer-id ] || fail 'notarize-dmg applies to developer-id builds'
   case "$dmg" in /*.dmg) ;; *) fail 'the image must be an absolute .dmg path' ;; esac
   [ -f "$dmg" ] || fail "no dmg at $dmg"
-  : "${RUNNER_TEMP:?RUNNER_TEMP is required}" "${APPLE_SIGNING_STATE_DIR:?APPLE_SIGNING_STATE_DIR is required}"
-  check_state_path
-  mkdir "$APPLE_SIGNING_STATE_DIR"
-  : > "$APPLE_SIGNING_STATE_DIR/.owned-by-kollab"
-  trap cleanup_on_exit EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  prepare_keychain
+  codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$dmg"
+  codesign --verify --strict "$dmg"
   notary_auth_args
   xcrun notarytool submit "$dmg" "${NOTARY_AUTH[@]}" --wait --timeout 30m --output-format json > "$APPLE_SIGNING_STATE_DIR/notary-result.json" || submission_status=$?
   check_notary_result "$submission_status"
