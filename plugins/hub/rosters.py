@@ -18,17 +18,18 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from kollabor_config.config_utils import (
-    APP_CONFIG_DIR_NAME,
     get_bundled_rosters_dir,
     get_bundled_teams_dir,
     get_config_directory,
+    get_local_config_directory,
 )
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_ROSTER = "gems"
 ROSTER_CONFIG_PATH = "plugins.hub.roster"
-AVATAR_KINDS = ("gem", "image", "emoji", "initials")
+AVATAR_KINDS = ("gem", "mascot", "image", "emoji", "initials")
+_MASCOT_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
 
 _SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
 # A persona with no color of its own gets one of these, stable per name.
@@ -150,6 +151,11 @@ def _avatar(value: Any, where: str, default: Dict[str, str]) -> Dict[str, str]:
         if not isinstance(glyph, str) or not glyph.strip():
             raise LibraryError(f"{where}: an emoji avatar needs a 'value'")
         return {"kind": "emoji", "value": glyph}
+    if kind == "mascot":
+        mascot_id = value.get("id")
+        if not isinstance(mascot_id, str) or len(mascot_id) > 64 or not _MASCOT_ID.fullmatch(mascot_id):
+            raise LibraryError(f"{where}: a mascot avatar needs a valid 'id'")
+        return {"kind": "mascot", "id": mascot_id}
     if kind == "image":
         src = value.get("src")
         if not isinstance(src, str) or not src.strip():
@@ -314,7 +320,7 @@ _SOURCES = ("bundled", "user", "project")
 
 def project_dir(folder: Optional[Any] = None) -> Path:
     """The ``.kollab`` of ``folder`` (default: the current directory)."""
-    return Path(folder or Path.cwd()) / APP_CONFIG_DIR_NAME
+    return get_local_config_directory(Path(folder) if folder else None)
 
 
 def _library_dirs(kind: str, folder: Optional[Any]) -> List[Tuple[str, Path]]:

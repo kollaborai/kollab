@@ -5,6 +5,7 @@ import type { PluginRecord, PluginsSnapshot } from "./registry";
 import type { CommandSpec, PluginApi } from "./sdk";
 import { pluginsByEnableOrder } from "./plugin-order";
 import { declaredIds } from "./plugin-declarations";
+import { openTarget } from "./loader";
 
 /** A plugin command the composer can run. `k` is its owner's, for error toasts. */
 export type PluginCommandEntry = {
@@ -13,7 +14,15 @@ export type PluginCommandEntry = {
   pluginId: string;
   run: CommandSpec["run"];
   k: PluginApi;
+  /** Set for a page or view command: the title the palette row shows, and the plugin it opens in. */
+  label?: string;
+  screen?: string;
 };
+
+/** `Side View` -> `side-view`: the command name a plugin page or view id becomes. */
+export function slugifyCommandName(id: string): string {
+  return id.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
 
 /** A loaded plugin command hidden by another plugin's earlier enable order. */
 export type PluginCommandConflict = {
@@ -128,6 +137,28 @@ function resolvePluginCommands(
       });
     }
   }
+  // Every page and view opens from a command too. A command a plugin declares (or a built-in) keeps its name.
+  for (const record of ordered) {
+    if (!record.k) continue;
+    const opens = [
+      ...record.contributions.pages.map((page) => ({ id: page.id, title: page.title, target: { page: page.id } })),
+      ...record.contributions.views.map((view) => ({ id: view.id, title: view.label, target: { view: view.id } })),
+    ];
+    for (const item of opens) {
+      const name = slugifyCommandName(item.id);
+      if (!name || taken.has(name) || owners.has(name) || emitted.has(name)) continue;
+      emitted.add(name);
+      entries.push({
+        name,
+        description: `Open ${item.title}`,
+        pluginId: record.id,
+        run: () => openTarget(record.id, item.target),
+        k: record.k,
+        label: item.title,
+        screen: record.name,
+      });
+    }
+  }
   return { entries, conflicts };
 }
 
@@ -177,8 +208,9 @@ export function pluginCommandItems(
   return entries.map(
     (entry): ComposerPaletteItem => ({
       id: entry.name,
-      label: label(entry.name),
+      label: entry.label ?? label(entry.name),
       description: entry.description,
+      ...(entry.screen ? { secondary: entry.screen } : {}),
       type: "command",
       category: "plugins",
       insertText: entry.name,

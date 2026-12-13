@@ -25,6 +25,9 @@ class _Profiles:
     def get_profile(self, name):
         return SimpleNamespace(name=name) if name in ("fake", "fast", "default") else None
 
+    def list_profiles(self):
+        return []
+
 
 @pytest.fixture
 def started(monkeypatch):

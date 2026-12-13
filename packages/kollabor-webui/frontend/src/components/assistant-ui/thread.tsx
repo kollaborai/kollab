@@ -9,6 +9,7 @@ import {
   ComposerPalette,
   type ComposerPaletteItem,
 } from "@/components/assistant-ui/composer-palette";
+import { commandSecondary, webPaletteCommands } from "@/components/assistant-ui/command-surface";
 import {
   ChatStreamContentPreview,
   ChatStreamStreamingContent,
@@ -1218,7 +1219,7 @@ const Composer: FC<{
 
   const commandItems = useMemo<readonly ComposerPaletteItem[]>(
     () => {
-      const visibleCommands = [...commands]
+      const visibleCommands = webPaletteCommands(commands)
         .filter((command) => command.enabled !== false && command.name)
         .sort((left, right) => {
           const categoryCompare = (left.category || "system").localeCompare(
@@ -1255,10 +1256,7 @@ const Composer: FC<{
           searchText: [command.name, ...aliases, command.description]
             .filter(Boolean)
             .join(" "),
-          secondary:
-            aliases.length > 0
-              ? aliases.map((alias) => `/${alias}`).join(" · ")
-              : undefined,
+          secondary: commandSecondary(command),
           insertText: command.name,
           category,
           depth: 0,
