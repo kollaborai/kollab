@@ -50,7 +50,7 @@ def test_openai_api_key_auto_detect_defaults_to_luna(monkeypatch, tmp_path):
 
     active = manager.get_active_profile()
     assert active.name == "openai-auto"
-    assert active.model == "gpt-5.6-luna"
+    assert active.model == "gpt-6-luna"
 
 
 def test_anthropic_auth_token_auto_detects_anthropic_compatible_profile(

@@ -61,7 +61,9 @@ class LoginCommandHandler(BaseCommandHandler):
             aliases=["auth", "oauth"],
             icon="[KEY]",
             subcommands=[
-                SubcommandInfo("openai", "", "Login with OpenAI (ChatGPT account)"),
+                SubcommandInfo(
+                    "openai", "", "Login with OpenAI (ChatGPT account)", terminal_only=True
+                ),
                 SubcommandInfo("status", "", "Show authentication status"),
                 SubcommandInfo("logout", "", "Clear stored tokens"),
             ],

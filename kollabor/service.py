@@ -37,12 +37,32 @@ READY_SECONDS = 30
 def service_name(root: Path) -> str:
     """kollab-<folder>-<hash>: readable, and two folders with one name never collide."""
     slug = re.sub(r"[^a-z0-9]+", "-", root.name.lower()).strip("-")[:32] or "root"
-    return f"kollab-{slug}-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}"
+    from kollabor_config.config_utils import is_dev_runtime
+
+    suffix = "-dev" if is_dev_runtime() else ""
+    return f"kollab-{slug}-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}{suffix}"
 
 
 def service_env(extra: dict[str, str]) -> dict[str, str]:
     # A manager starts with a bare PATH; keep the one this shell finds tools and MCP servers on.
-    return {SERVICE_ENV: "1", "PATH": os.environ.get("PATH", os.defpath), **extra}
+    environment = {SERVICE_ENV: "1", "PATH": os.environ.get("PATH", os.defpath), **extra}
+    if os.environ.get("KOLLAB_RUNTIME_CHANNEL") == "dev":
+        for name in (
+            "KOLLAB_RUNTIME_CHANNEL",
+            "KOLLAB_RUNTIME_ORIGINAL_HOME",
+            "KOLLAB_RUNTIME_ENV_PREPARED",
+            "KOLLAB_CONFIG_DIR",
+            "KOLLAB_VOICE_ROOT",
+            "HOME",
+            "USERPROFILE",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_STATE_HOME",
+        ):
+            if name in os.environ:
+                environment[name] = os.environ[name]
+    return environment
 
 
 def exec_argv() -> list[str]:
