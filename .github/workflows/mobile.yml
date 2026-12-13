@@ -92,6 +92,9 @@ jobs:
         working-directory: packages/kollabor-webui/frontend
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Put the pinned Tauri CLI behind cargo tauri
+        run: echo "$GITHUB_WORKSPACE/scripts/ci" >> "$GITHUB_PATH"
+
       - name: Install Rust iOS target
         run: rustup target add aarch64-apple-ios
 
@@ -107,7 +110,7 @@ jobs:
           IOS_CERTIFICATE: ${{ secrets.IOS_DIST_CERTIFICATE }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DIST_CERTIFICATE_PASSWORD }}
           IOS_MOBILE_PROVISION: ${{ secrets.IOS_APPSTORE_PROFILE }}
-        run: npx --yes @tauri-apps/cli@2.12.0 ios build --target aarch64 --export-method app-store-connect --build-number "$GITHUB_RUN_NUMBER"
+        run: cargo tauri ios build --target aarch64 --export-method app-store-connect --build-number "$GITHUB_RUN_NUMBER"
 
       # --no-sign still archives and emits an unsigned device IPA with this
       # locked Tauri CLI; it proves the iOS device target compiles on PRs.
@@ -118,7 +121,7 @@ jobs:
         working-directory: desktop
         env:
           CI: "true"
-        run: npx --yes @tauri-apps/cli@2.12.0 ios build --target aarch64 --no-sign --build-number "$GITHUB_RUN_NUMBER"
+        run: cargo tauri ios build --target aarch64 --no-sign --build-number "$GITHUB_RUN_NUMBER"
 
       - name: Collect iOS IPA and verify release version
         run: |
@@ -233,9 +236,12 @@ jobs:
       - name: Install Android SDK and pinned NDK
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platform-tools" "platforms;android-37" "ndk;$ANDROID_NDK_VERSION"
+          sdkmanager "platform-tools" "platforms;android-37.0" "ndk;$ANDROID_NDK_VERSION"
           echo "NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Put the pinned Tauri CLI behind cargo tauri
+        run: echo "$GITHUB_WORKSPACE/scripts/ci" >> "$GITHUB_PATH"
 
       - name: Install Rust Android target
         run: rustup target add aarch64-linux-android
@@ -272,7 +278,7 @@ jobs:
           export KOLLAB_ANDROID_UPLOAD_KEYSTORE_PASSWORD="$ANDROID_UPLOAD_KEYSTORE_PASSWORD"
           export KOLLAB_ANDROID_UPLOAD_KEY_ALIAS="$ANDROID_UPLOAD_KEY_ALIAS"
           export KOLLAB_ANDROID_UPLOAD_KEY_PASSWORD="$ANDROID_UPLOAD_KEY_PASSWORD"
-          npx --yes @tauri-apps/cli@2.12.0 android build --target aarch64 --aab --ci
+          cargo tauri android build --target aarch64 --aab --ci
 
       - name: Build unsigned Android AAB rehearsal
         if: >-
@@ -282,7 +288,7 @@ jobs:
         env:
           KOLLAB_ANDROID_VERSION_CODE: ${{ github.run_number }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
-        run: npx --yes @tauri-apps/cli@2.12.0 android build --target aarch64 --aab --ci
+        run: cargo tauri android build --target aarch64 --aab --ci
 
       - name: Collect AAB and enforce 16 KB native page alignment
         run: |
@@ -303,7 +309,7 @@ jobs:
         env:
           KOLLAB_ANDROID_VERSION_CODE: ${{ github.run_number }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
-        run: npx --yes @tauri-apps/cli@2.12.0 android build --target aarch64 --apk --debug --ci
+        run: cargo tauri android build --target aarch64 --apk --debug --ci
 
       - name: Collect APK and enforce 16 KB native page alignment
         if: >-
