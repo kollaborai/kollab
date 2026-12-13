@@ -12538,7 +12538,18 @@ class HubPlugin(BasePlugin):
             )
         )
         if is_plugin_request:
-            return True
+            has_kollab_context = bool(
+                re.search(r"\b(?:kollab(?:or)?|this app|the app|harness)\b", text)
+            )
+            has_other_product_target = bool(
+                re.search(
+                    r"\b(?:for|in|on)\s+(?:my|the)\s+"
+                    r"(?:[\w.-]+\s+)?(?:server|site|website|game|editor|bot|platform|app)\b",
+                    text,
+                )
+            )
+            if has_kollab_context or not has_other_product_target:
+                return True
 
         # A mascot task has its own, more specific skill. Keep it out of the
         # general harness route unless the request also asks about operations.
@@ -12574,7 +12585,7 @@ class HubPlugin(BasePlugin):
             r"project (?:folder|state)|"
             r"(?:self-hosted|private|own) relay|"
             r"(?:set up|setup) (?:a )?(?:private )?relay|relay (?:setup|server|domain)|"
-            r"(?:my|our|own|private|self[- ]hosted) network|"
+            r"(?:my|our|own|private|self[- ]hosted|independent) network|"
             r"(?:my|our|own|private|self[- ]hosted) directory|"
             r"network (?:trust|setup|join)|"
             r"connect (?:the )?(?:agents?|computers?|devices?)|"
