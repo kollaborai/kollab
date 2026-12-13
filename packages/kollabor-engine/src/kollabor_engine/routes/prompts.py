@@ -6,6 +6,7 @@ when it resolves section includes, so a PUT here changes what agents
 receive on their next prompt build. Bundled files are never modified.
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -355,7 +356,9 @@ async def get_library_section(library: str, key: str) -> Dict[str, Any]:
     if library == DEFAULTS_LIBRARY and content is None:
         section = _defaults_section(get_walker(), key)
         try:
-            content = Path(section.source_path).read_text(encoding="utf-8")
+            content = await asyncio.to_thread(
+                Path(section.source_path).read_text, encoding="utf-8"
+            )
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"cannot read {key}: {exc}")
     if content is None:

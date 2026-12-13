@@ -659,6 +659,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     action: PanelIntent;
     nonce: number;
   } | null>(null);
+  const [settingsJump, setSettingsJump] = useState(0);
   const intentNonceRef = useRef(0);
   // The Type a new session runs, shown in New Session. Until the user picks
   // one it is the agent's own bundle: the hub moves an unpinned gem onto it
@@ -730,6 +731,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const openedRef = useRef(false);
   const refreshSignalRef = useRef(0);
 
+  // Appearance's Get More opens Apps, where installed characters come from (#2631). Apps belongs to a chat, so
+  // only an open chat answers: the event is cancelled when Apps can open, and `detail.check` only asks.
+  useEffect(() => {
+    if (!activeSession) return;
+    const openApps = (event: Event) => {
+      event.preventDefault();
+      if ((event as CustomEvent<{ check?: boolean }>).detail?.check) return;
+      setSettingsOpen(false);
+      setAppsOpen(true);
+    };
+    window.addEventListener("kollab:open-apps", openApps);
+    return () => window.removeEventListener("kollab:open-apps", openApps);
+  }, [activeSession]);
+
   useEffect(() => {
     setContextCompactionStatus(null);
   }, [activeId]);
@@ -760,8 +775,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const loadProfiles = useCallback(async () => {
     try {
-      const p = await api.listProfiles(workspacePathRef.current.trim());
+      const folder = workspacePathRef.current.trim();
+      const p = await api.listProfiles(folder);
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
+      if (!pickedByHandRef.current) {
+        const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
+        setSelectedProfile(start.profile);
+        setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
+        setStartedFor(folder);
+      }
     } catch {
       // Keep last known profiles if unavailable.
     }
@@ -1490,6 +1513,18 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const openSettings = useCallback((request?: PanelOpenRequest) => {
+    if (request && "screen" in request) {
+      // A slash command whose screen is not a Settings tab (#2671).
+      if (request.screen === "agents") {
+        setAgentLibraryInitialTab("rosters");
+        setAgentsOpen(true);
+      } else if (request.screen === "apps") {
+        setAppsOpen(true);
+      } else {
+        navigateToWhatsNew();
+      }
+      return;
+    }
     if (request?.tab === "session") {
       setAgentSettingsFor(activeId || null);
       setAgentSettingsTarget(activeSession ?? null);
@@ -1506,6 +1541,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         ? { action: request.intent, nonce: ++intentNonceRef.current }
         : null,
     );
+    setSettingsJump(request?.tab ? ++intentNonceRef.current : 0);
     setSettingsOpen(true);
   }, [activeId, activeSession]);
 
@@ -1707,6 +1743,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           profile={selectedProfile}
           loadouts={loadouts}
           initialTab={agentLibraryInitialTab}
+          onLaunchOpen={() => void loadProfiles()}
           onLaunched={() => {
             void loadSessions();
             void refreshAgentPool();
@@ -1747,11 +1784,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
             profiles={profiles}
+            onProfilesChanged={() => void loadProfiles()}
             open={settingsOpen}
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
             tab={settingsTab}
             onTabChange={setSettingsTab}
             intent={settingsIntent}
+            settingsJump={settingsJump}
             onChanged={() => {
               void loadSessions();
               void loadProfiles();
@@ -1943,6 +1982,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     color={nextGem.color}
                     state={busy ? "working" : "idle"}
                     live
+                    animationPriority="active"
                     season="auto"
                     follow
                     size={112}

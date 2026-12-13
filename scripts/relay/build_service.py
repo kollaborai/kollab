@@ -65,6 +65,9 @@ def build(
     # Read all sources before opening the artifact; a missing dependency must
     # not leave a partially constructed release that could be deployed.
     sources = {name: (root / name).read_bytes() for name in FILES}
+    sources["kollabor_paths/__init__.py"] = (
+        root / "packages/kollabor-config/src/kollabor_paths/__init__.py"
+    ).read_bytes()
     # The artifact has no .git, so carry the checkout identity as generated data.
     generated = root / "kollabor/_build_info.py"
     identity = provenance or resolve_build_provenance(
