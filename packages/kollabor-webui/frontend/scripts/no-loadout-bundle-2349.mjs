@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseExpression } from "@babel/parser";
 import { JSDOM } from "jsdom";
 
 function hasVisibleLoadoutText(text) {
@@ -10,7 +11,95 @@ function hasVisibleLoadoutText(text) {
   return /^[^a-z\d_$]*loadouts?[^a-z\d_$]*$/i.test(text);
 }
 
-function templateMayRenderLoadout(template) {
+function staticExpressionBindings(source) {
+  const declarations = [...source.matchAll(/\bconst\s+([\w$]+)\s*=\s*([^;]+);/g)];
+  const counts = new Map();
+  for (const [, name] of declarations) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const bindings = { values: new Map(), functions: new Map() };
+  for (const [, name, expression] of declarations) {
+    if (counts.get(name) !== 1) continue;
+    let initializer;
+    try {
+      initializer = parseExpression(expression);
+    } catch {
+      continue;
+    }
+    if (
+      initializer.type === "ArrowFunctionExpression"
+      && initializer.params.length === 0
+      && initializer.body.type !== "BlockStatement"
+    ) bindings.functions.set(name, initializer.body);
+    else {
+      const value = staticExpressionValue(expression, bindings);
+      if (value !== null) bindings.values.set(name, value);
+    }
+  }
+  return bindings;
+}
+
+function staticExpressionValue(expression, bindings = { values: new Map(), functions: new Map() }) {
+  let node;
+  try {
+    node = parseExpression(expression);
+  } catch {
+    return null;
+  }
+
+  const evaluate = (value) => {
+    if (value.type === "StringLiteral") return value.value;
+    if (value.type === "Identifier") return bindings.values.get(value.name) ?? null;
+    if (value.type === "ParenthesizedExpression") return evaluate(value.expression);
+    if (value.type === "TemplateLiteral") {
+      let result = value.quasis[0].value.cooked ?? value.quasis[0].value.raw;
+      for (let index = 0; index < value.expressions.length; index += 1) {
+        const part = evaluate(value.expressions[index]);
+        if (part === null) return null;
+        result += String(part) + (value.quasis[index + 1].value.cooked ?? value.quasis[index + 1].value.raw);
+      }
+      return result;
+    }
+    if (value.type === "ArrayExpression") {
+      const elements = value.elements.map((element) => element && evaluate(element));
+      return elements.some((element) => element === null) ? null : elements;
+    }
+    if (value.type === "BinaryExpression" && value.operator === "+") {
+      const left = evaluate(value.left);
+      const right = evaluate(value.right);
+      return left === null || right === null ? null : String(left) + String(right);
+    }
+    if (value.type === "CallExpression") {
+      const { callee } = value;
+      if (callee.type === "Identifier" && value.arguments.length === 0) {
+        const body = bindings.functions.get(callee.name);
+        if (body) return evaluate(body);
+      }
+      if (
+        callee.type === "MemberExpression"
+        && !callee.computed
+        && callee.property.type === "Identifier"
+        && callee.property.name === "join"
+        && value.arguments.length <= 1
+      ) {
+        const items = evaluate(callee.object);
+        const separator = value.arguments.length ? evaluate(value.arguments[0]) : ",";
+        if (!Array.isArray(items) || separator === null) return null;
+        return items.map((item) => item ?? "").join(String(separator));
+      }
+      if (
+        callee.type === "ArrowFunctionExpression"
+        && callee.params.length === 0
+        && callee.body.type !== "BlockStatement"
+        && value.arguments.length === 0
+      ) return evaluate(callee.body);
+    }
+    return null;
+  };
+
+  const result = evaluate(node);
+  return typeof result === "string" || Array.isArray(result) ? result : null;
+}
+
+function templateMayRenderLoadout(template, bindings) {
   const body = template.slice(1, -1);
   const quasis = [];
   const expressions = [];
@@ -53,10 +142,7 @@ function templateMayRenderLoadout(template) {
   if (!expressions.length) return false;
   quasis.push(body.slice(start));
 
-  const staticExpression = (expression) => {
-    const match = /^\s*(["'])(.*)\1\s*$/.exec(expression);
-    return match ? decodeJavaScriptEscapes(match[1] + match[2] + match[1]).slice(1, -1) : null;
-  };
+  const staticExpression = (expression) => staticExpressionValue(expression, bindings);
   const resolved = quasis.map((quasi, index) => quasi + (staticExpression(expressions[index] ?? "") ?? ""));
   const joined = resolved.join("");
   if (hasVisibleLoadoutText(joined)) return joined;
@@ -144,6 +230,7 @@ export function findBundleHits(directory) {
         }
       }
       const scanSource = /\.css$/i.test(entry.name) ? decodeCssEscapes(source) : source;
+      const expressionBindings = staticExpressionBindings(scanSource);
       const literals = [...scanSource.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs)];
       const values = literals.map((literal) => decodeJavaScriptEscapes(literal[0].slice(1, -1)));
       for (let index = 0; index < literals.length; index += 1) {
@@ -151,7 +238,8 @@ export function findBundleHits(directory) {
         const text = values[index];
         const isComparedValue = /^loadouts?$/i.test(text)
           && /(?:===|!==|==|!=)\s*$/.test(scanSource.slice(0, literal.index));
-        const templateHit = literal[0].startsWith("`") && templateMayRenderLoadout(literal[0]);
+        const templateHit = literal[0].startsWith("`")
+          && templateMayRenderLoadout(literal[0], expressionBindings);
         if ((hasVisibleLoadoutText(text) || templateHit) && !isComparedValue) {
           const visibleText = typeof templateHit === "string" ? templateHit : text;
           const term = /loadouts?/i.exec(visibleText);
