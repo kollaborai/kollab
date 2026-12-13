@@ -715,8 +715,20 @@ def load_history_index(path: Path) -> dict[str, Any]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema_version") != _HISTORY_SCHEMA:
         raise ValueError(f"unsupported history index schema in {path}")
-    if not isinstance(raw.get("source_to_tests"), dict):
+    source_to_tests = raw.get("source_to_tests")
+    if not isinstance(source_to_tests, dict):
         raise ValueError(f"missing source_to_tests map in {path}")
+    for source, items in source_to_tests.items():
+        if not isinstance(source, str) or not isinstance(items, list):
+            raise ValueError(f"invalid source_to_tests entry in {path}")
+        for item in items:
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("test"), str)
+                or not isinstance(item.get("score", 0), int)
+                or isinstance(item.get("score", 0), bool)
+            ):
+                raise ValueError(f"invalid test history record for {source} in {path}")
     return raw
 
 
