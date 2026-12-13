@@ -21,6 +21,8 @@ from kollabor_engine import handover
 from kollabor_engine.handover import HandoverManifestError, HandoverStore
 from kollabor_engine.hub_bridge import HubBridge
 
+_OWNER_READY_TIMEOUT_SECONDS = 60
+
 
 def _sleeping_process() -> subprocess.Popen:
     return subprocess.Popen(
@@ -125,7 +127,11 @@ signal.pause()
         start_new_session=True,
     )
     assert owner.stdout is not None
-    ready, _, _ = select.select([owner.stdout], [], [], 10)
+    ready = []
+    for _ in range(_OWNER_READY_TIMEOUT_SECONDS):
+        ready, _, _ = select.select([owner.stdout], [], [], 1)
+        if ready or owner.poll() is not None:
+            break
     if not ready:
         owner.kill()
         owner.wait(timeout=3)
