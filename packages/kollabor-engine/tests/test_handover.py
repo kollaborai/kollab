@@ -79,6 +79,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 from kollabor_engine.handover import HandoverStore
 from kollabor_engine.hub_bridge import HubBridge
 HubBridge.get_agent_by_identity = lambda *args, **kwargs: None
