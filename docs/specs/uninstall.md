@@ -60,7 +60,7 @@ installs, then data.
 | pip | `python3 -m pip uninstall -y kollab kollabor-*`; an editable install is reported and kept | `python` or `py` |
 | README venv | `~/.local/share/kollab/venv` | N/A |
 | Homebrew | `brew uninstall kollab` | N/A |
-| Desktop app | `/Applications` and `~/Applications/Kollab.app` with bundle id `ai.kollabor.kollab`; the .deb owning `/usr/share/kollab/runtime/kollab` (`dpkg -r`, sudo); `[Kk]ollab*.AppImage` in `~/Applications`, `~/.local/bin`, `~/Downloads`, `~/Desktop` | the "Kollab" entry under the HKCU/HKLM Uninstall keys, run with `/S` |
+| Desktop app | `/Applications` and `~/Applications/Kollab.app` with bundle id `ai.kollabor.kollab`; the .deb owning `/usr/share/kollab/runtime/kollab` (`dpkg -r`, sudo); local `[Kk]ollab_*.AppImage` builds and release `kollab-desktop-linux-x86_64-*.AppImage` assets in `~/Applications`, `~/.local/bin`, `~/Downloads`, `~/Desktop` | the "Kollab" entry under the HKCU/HKLM Uninstall keys, run with `/S` |
 | Data (`--purge`) | `~/.kollab`, `~/.kollab-dev`; macOS `~/Library/*/ai.kollabor.kollab*`; Linux XDG data, cache and config `ai.kollabor.kollab` | `%USERPROFILE%\.kollab`, `.kollab-dev`, `%APPDATA%` and `%LOCALAPPDATA%\ai.kollabor.kollab` |
 | Keys (`--purge`) | Keychain services `kollab`, `kollab-dev` (`security delete-generic-password`); Secret Service (`secret-tool clear service ...`) | Credential Manager targets `kollab`, `<name>@kollab` and the `-dev` pair (`cmdkey /delete`) |
 

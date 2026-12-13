@@ -699,7 +699,7 @@ def test_process_matchers_and_appimage_glob_fit_how_kollab_runs(
         for name, prefix in module_prefixes.items():
             assert module.startswith(prefix), f"{name} misses -m {module}"
 
-    appimage_glob = _found(r'"\$image"/(\S+\.AppImage)', UNINSTALL_SH)
+    appimage_globs = re.findall(r'"\$image"/(\S+\.AppImage)', UNINSTALL_SH.read_text())
     tauri = json.loads(
         (REPO_ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
     )
@@ -710,4 +710,6 @@ def test_process_matchers_and_appimage_glob_fit_how_kollab_runs(
     ]
     names.append(f"{tauri['productName']}_1.2.3_amd64.AppImage")  # a local build
     for name in names:
-        assert fnmatch(name, appimage_glob), f"uninstall.sh would not find {name}"
+        assert any(fnmatch(name, glob) for glob in appimage_globs), (
+            f"uninstall.sh would not find {name}"
+        )

@@ -205,7 +205,7 @@ find_desktop_app() {
         [[ -n "$pkg" ]] && add "desktop app package $pkg (asks for sudo)" as_root dpkg -r "$pkg"
     fi
     for image in "$HOME/Applications" "$HOME/.local/bin" "$HOME/Downloads" "$HOME/Desktop"; do
-        for app in "$image"/[Kk]ollab*.AppImage; do
+        for app in "$image"/[Kk]ollab_*.AppImage "$image"/kollab-desktop-linux-x86_64-*.AppImage; do
             add "desktop AppImage $app" rm -f "$app"
         done
     done
