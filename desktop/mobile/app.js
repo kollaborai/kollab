@@ -184,11 +184,9 @@ async function resume(directory) {
 let saved = null;
 try { saved = localStorage.getItem(DIRECTORY); } catch { /* no saved directory */ }
 const directory = launchDirectory(saved, location.search);
-const hash = new URLSearchParams(location.hash.slice(1));
 const query = new URLSearchParams(location.search);
-const pairing = query.has("relink");
 if (storeBuild && query.has("demo")) startStoreLoader();
-else if (storeBuild && pairing) linkScreen();
-else if (storeBuild && (directory || hash.has("room"))) startStoreLoader();
+else if (storeBuild && query.has("relink")) linkScreen();
+else if (storeBuild && (directory || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
 else if (directory) resume(directory);
 else startScreen();
