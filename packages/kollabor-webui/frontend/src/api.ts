@@ -608,6 +608,10 @@ export type NetworkAgent = {
   is_coordinator?: boolean;
   /** The agent bundle it runs, as its device reports it; absent from a device that does not say. */
   agent_type?: string;
+  /** The role title declared by the remote agent's bundle, when available. */
+  display_name?: string;
+  /** The role division declared by the remote agent's bundle, when available. */
+  division?: string;
   harness?: string;
   acp_waiting?: boolean;
   /** The tool it runs now (bare name and type, no arguments), from its device's directory; null between tools. */

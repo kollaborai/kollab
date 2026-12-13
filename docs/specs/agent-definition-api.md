@@ -41,7 +41,10 @@ resolution precedence, or saved settings.
 `GET /prompts` and `GET /agents/bundles` include `display_name` and `division`
 on each bundle, including the default role. The web UI uses the effective
 display name wherever a bundle is named and falls back to its existing ID
-label if metadata is unavailable. Division grouping is outside this contract.
+label if metadata is unavailable. The opt-in agent network roster carries the
+same optional fields so a remote agent row can use its role title without a
+matching bundle installed locally; an older peer or presence record falls back
+to the ID-derived label. Division grouping is outside this contract.
 
 Routes are added to the engine agents router:
 
