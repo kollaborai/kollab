@@ -4,11 +4,87 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
 function hasVisibleLoadoutText(text) {
-  for (const term of text.matchAll(/loadouts?/gi)) {
-    const index = term.index ?? 0;
-    if (/^Loadouts?$/i.test(text)
-      || /\s/.test(text[index - 1] ?? "")
-      || /\s/.test(text[index + term[0].length] ?? "")) return true;
+  if (/^\s*\/[^\s]*loadouts?[^\s]*\s*$/i.test(text)) return false;
+  if (/^Loadouts?$/i.test(text)) return true;
+  if (/(^|\s)loadouts?(?=\s|$)/i.test(text)) return true;
+  return /^[^a-z\d_$]*loadouts?[^a-z\d_$]*$/i.test(text);
+}
+
+function templateMayRenderLoadout(template) {
+  const body = template.slice(1, -1);
+  const quasis = [];
+  const expressions = [];
+  let start = 0;
+  let depth = 0;
+  let expressionStart = -1;
+  let quote = "";
+  for (let index = 0; index < body.length; index += 1) {
+    const character = body[index];
+    if (character === "\\") {
+      index += 1;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (depth > 0 && (character === "\"" || character === "'" || character === "`")) {
+      quote = character;
+      continue;
+    }
+    if (body.startsWith("${", index)) {
+      if (depth === 0) {
+        quasis.push(body.slice(start, index));
+        expressionStart = index + 2;
+        start = expressionStart;
+      }
+      depth += 1;
+      index += 1;
+      continue;
+    }
+    if (character === "}" && depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        expressions.push(body.slice(expressionStart, index));
+        start = index + 1;
+      }
+    }
+  }
+  if (!expressions.length) return false;
+  quasis.push(body.slice(start));
+
+  const staticExpression = (expression) => {
+    const match = /^\s*(["'])(.*)\1\s*$/.exec(expression);
+    return match ? decodeJavaScriptEscapes(match[1] + match[2] + match[1]).slice(1, -1) : null;
+  };
+  const resolved = quasis.map((quasi, index) => quasi + (staticExpression(expressions[index] ?? "") ?? ""));
+  const joined = resolved.join("");
+  if (hasVisibleLoadoutText(joined)) return joined;
+  if (/^\s*\/[^\s]*\s*$/.test(joined)) return false;
+
+  const terms = ["loadout", "loadouts"];
+  for (let index = 0; index < expressions.length; index += 1) {
+    if (staticExpression(expressions[index]) !== null
+      || !/^\s*[a-z_$][\w$]*\s*$/i.test(expressions[index])) continue;
+    for (const term of terms) {
+      for (const split of [4, 7]) {
+        if (split > term.length) continue;
+        const prefix = term.slice(0, split);
+        const suffix = term.slice(split);
+        const before = resolved[index];
+        const after = quasis[index + 1];
+        const endsWithPrefix = new RegExp(`(?:^|[^a-z\\d_$])${prefix}$`, "i").test(before);
+        const startsWithSuffix = !suffix
+          || new RegExp(`^${suffix}(?=$|[^a-z\\d_$])`, "i").test(after);
+        const beforeWordBoundary = !/[a-z\\d_$]$/i.test(before);
+        const startsWithStaticSuffix = suffix
+          && beforeWordBoundary
+          && new RegExp(`^${suffix}(?=$|[^a-z\\d_$])`, "i").test(after);
+        if ((endsWithPrefix && (startsWithSuffix || !after)) || startsWithStaticSuffix) {
+          return `${prefix}\${...}${suffix}`;
+        }
+      }
+    }
   }
   return false;
 }
@@ -73,10 +149,14 @@ export function findBundleHits(directory) {
         const text = values[index];
         const isComparedValue = /^loadouts?$/i.test(text)
           && /(?:===|!==|==|!=)\s*$/.test(scanSource.slice(0, literal.index));
-        if (hasVisibleLoadoutText(text) && !isComparedValue) {
-          const term = /loadouts?/i.exec(text);
+        const templateHit = literal[0].startsWith("`") && templateMayRenderLoadout(literal[0]);
+        if ((hasVisibleLoadoutText(text) || templateHit) && !isComparedValue) {
+          const visibleText = typeof templateHit === "string" ? templateHit : text;
+          const term = /loadouts?/i.exec(visibleText);
           const index = term?.index ?? -1;
-          const excerpt = text.length > 200 ? `${text.slice(Math.max(0, index - 80), index + 120)}…` : text;
+          const excerpt = visibleText.length > 200
+            ? `${visibleText.slice(Math.max(0, index - 80), index + 120)}…`
+            : visibleText;
           hits.push(`${path.relative(directory, file)}: ${excerpt}`);
         }
 
@@ -87,7 +167,7 @@ export function findBundleHits(directory) {
             literals[last].index + literals[last][0].length,
             literals[last + 1].index,
           );
-          if (!/^\s*(?:\+\s*|,\s*)$/.test(gap)) break;
+          if (!/^\s*(?:\+\s*|,\s*|\.concat\s*\(\s*\[?\s*|\]\s*\.concat\s*\(\s*\[\s*)$/.test(gap)) break;
           last += 1;
           combined += values[last];
           const compared = /^loadouts?$/i.test(combined)
