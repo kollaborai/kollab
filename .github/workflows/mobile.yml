@@ -60,7 +60,8 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('mobile-rehearsal-ios-{0}', github.run_id) || 'mobile-store-ios' }}
       cancel-in-progress: false
-    runs-on: macos-15
+    # Xcode 26 or later: App Store Connect refuses builds made with an older iOS SDK.
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       IOS_SIGNING_AVAILABLE: ${{ secrets.IOS_DIST_CERTIFICATE != '' && secrets.IOS_DIST_CERTIFICATE_PASSWORD != '' && secrets.IOS_APPSTORE_PROFILE != '' }}
@@ -91,9 +92,10 @@ jobs:
             ~/.cargo/git
             desktop/src-tauri/target
             ~/.npm
-          key: ${{ runner.os }}-mobile-ios-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'packages/kollabor-webui/frontend/package-lock.json') }}
+          # The image name keeps a target dir built against another image's Xcode out.
+          key: ${{ runner.os }}-macos-26-mobile-ios-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'packages/kollabor-webui/frontend/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-mobile-ios-
+            ${{ runner.os }}-macos-26-mobile-ios-
 
       - name: Check release version parity
         run: python scripts/check_version_parity.py
@@ -120,7 +122,9 @@ jobs:
           IOS_CERTIFICATE: ${{ secrets.IOS_DIST_CERTIFICATE }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DIST_CERTIFICATE_PASSWORD }}
           IOS_MOBILE_PROVISION: ${{ secrets.IOS_APPSTORE_PROFILE }}
-        run: cargo tauri ios build --target aarch64 --export-method app-store-connect --build-number "$KOLLAB_BUILD_NUMBER"
+        run: >-
+          cargo tauri ios build --target aarch64 --export-method app-store-connect
+          --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$KOLLAB_BUILD_NUMBER\"}}}"
 
       # --no-sign still archives and emits an unsigned device IPA with this
       # locked Tauri CLI; it proves the iOS device target compiles on PRs.
@@ -131,7 +135,9 @@ jobs:
         working-directory: desktop
         env:
           CI: "true"
-        run: cargo tauri ios build --target aarch64 --no-sign --build-number "$KOLLAB_BUILD_NUMBER"
+        run: >-
+          cargo tauri ios build --target aarch64 --no-sign
+          --config "{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$KOLLAB_BUILD_NUMBER\"}}}"
 
       - name: Collect iOS IPA and verify release version
         run: |
@@ -164,6 +170,15 @@ jobs:
           if actual_version != release_version:
               raise SystemExit(
                   f"iOS bundle version {actual_version!r} does not match release {release_version!r}"
+              )
+          sdk = app_info.get("DTPlatformVersion", "0")
+          if int(sdk.split(".")[0]) < 26:
+              raise SystemExit(f"iOS SDK {sdk} is older than 26; App Store Connect refuses it")
+          # App Store Connect takes at most three integers here; the build number is one.
+          bundle_version = app_info.get("CFBundleVersion")
+          if bundle_version != os.environ["KOLLAB_BUILD_NUMBER"]:
+              raise SystemExit(
+                  f"iOS CFBundleVersion {bundle_version!r} is not the build number {os.environ['KOLLAB_BUILD_NUMBER']!r}"
               )
           artifact_dir = Path(os.environ["RUNNER_TEMP"]) / "mobile-ios"
           artifact_dir.mkdir(parents=True, exist_ok=True)
