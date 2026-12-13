@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import time
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -111,3 +112,33 @@ async def test_remote_directory_rejects_malformed_role_metadata(bridges, field, 
     await left._rpc_directory({"peer": right.commands.client.public_key})
 
     assert [row for row in await left.remote_agents() if row["address"] == address(right)] == []
+
+
+@pytest.mark.asyncio
+async def test_directory_role_metadata_is_opt_in_for_legacy_requesters(bridges):
+    members, _ = bridges
+    (left, _, _, _), (right, _, _, _) = members
+    right.directory.rows[0] = replace(
+        right.directory.rows[0],
+        agent_type="claims-agent",
+        display_name="Claims Specialist",
+        division="Claims",
+    )
+
+    opted_in = await right._receive(
+        left.commands.client.public_key,
+        "directory",
+        {"agent_type": True},
+        _secure=True,
+    )
+    legacy = await right._receive(
+        left.commands.client.public_key,
+        "directory",
+        {},
+        _secure=True,
+    )
+
+    assert opted_in["agents"][0]["display_name"] == "Claims Specialist"
+    assert opted_in["agents"][0]["division"] == "Claims"
+    assert "display_name" not in legacy["agents"][0]
+    assert "division" not in legacy["agents"][0]
