@@ -1,7 +1,16 @@
 // The browser loader fetches and verifies the signed app from the computer.
 // Store builds replace that path at compile time with the app bundled in Tauri.
 import { AppRefused, verifyFile, verifyManifest, type AppManifest } from "../app-verify";
+import { copyText } from "../copy-link";
 import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
+import {
+  HOST_UPDATE_COMMAND,
+  appTooOldMessage,
+  detectStorePlatform,
+  hostTooOldMessage,
+  storeUpdateUrl,
+  type VersionGateResult,
+} from "../version-gate";
 import { appRelink } from "./app-shell";
 
 const DB = "kollab-phonelink-app";
@@ -16,7 +25,17 @@ const text = (tag: string, value: string, style = "") => {
   return el;
 };
 
-function screen(message: string, extra: { code?: string; fingerprint?: string; retry?: boolean; alert?: boolean } = {}) {
+function screen(
+  message: string,
+  extra: {
+    code?: string;
+    fingerprint?: string;
+    retry?: boolean;
+    alert?: boolean;
+    command?: string;
+    actionUrl?: string;
+  } = {},
+) {
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
   box.append(text("h1", "Kollab", "font-size:18px;margin:0"));
   const p = text("p", message, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
@@ -30,6 +49,35 @@ function screen(message: string, extra: { code?: string; fingerprint?: string; r
     box.append(text("small", "Your Computer's Fingerprint", "color:#aab0b8"));
     box.append(text("strong", extra.fingerprint, "font:600 15px ui-monospace,monospace;letter-spacing:.05em"));
     box.append(text("small", "Both screens should show the same code and fingerprint.", "color:#aab0b8;max-width:300px"));
+  }
+  if (extra.command) {
+    const command = text(
+      "code",
+      extra.command,
+      "font:14px ui-monospace,monospace;user-select:all;-webkit-user-select:all",
+    );
+    box.append(command);
+    const copy = text(
+      "button",
+      "Copy Command",
+      "min-height:44px;padding:10px 18px;border-radius:8px;border:1px solid #8a9099;background:none;color:inherit;font-size:14px",
+    );
+    copy.onclick = async () => {
+      copy.textContent = (await copyText(navigator.clipboard, extra.command!))
+        ? "Copied"
+        : "Select the command to copy";
+    };
+    box.append(copy);
+  }
+  if (extra.actionUrl) {
+    const action = document.createElement("a");
+    action.textContent = "Update Kollab";
+    action.href = extra.actionUrl;
+    action.target = "_blank";
+    action.rel = "noopener noreferrer";
+    action.style.cssText =
+      "display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border-radius:8px;background:#e8eaed;color:#101215;font-weight:600;font-size:14px;text-decoration:none";
+    box.append(action);
   }
   if (extra.retry) {
     const relink = appRelink();
@@ -464,8 +512,25 @@ async function storeMain() {
   try {
     const identity = await phoneIdentity();
     const fingerprint = await hostFingerprint(identity.host);
-    const phoneTransport = new PhoneTransport(identity, (state, code) => {
+    const platform = detectStorePlatform(navigator.userAgent);
+    const phoneTransport = new PhoneTransport(identity, (state, code, gate) => {
       connectionState = state;
+      if (state === "version-gate" && gate) {
+        failed = true;
+        if (root) root.hidden = true;
+        if (gate.outcome === "host-too-old") {
+          screen(hostTooOldMessage(gate.kollabVersion), {
+            command: HOST_UPDATE_COMMAND,
+            alert: true,
+          });
+        } else {
+          screen(appTooOldMessage, {
+            actionUrl: storeUpdateUrl(platform),
+            alert: true,
+          });
+        }
+        return;
+      }
       if (failed) return;
       if (state === "approval") {
         if (root) root.hidden = true;

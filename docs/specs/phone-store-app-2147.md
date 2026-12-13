@@ -82,6 +82,16 @@ Store-mode startup does not fetch executable app or plugin code from the paired
 computer or relay. Normal authenticated PhoneLink data requests continue over
 the existing transport.
 
+The native phone shell keeps top-level WebView navigation on its bundled app
+origin (`tauri://localhost` on iOS and `http://tauri.localhost` on Android),
+including the relink path and query. HTTPS and `mailto:` links open in the
+phone's external browser; other schemes and hosts are blocked, and new windows
+are denied. The bundled app uses the same strict Content Security Policy on
+iOS and Android: scripts run only from the app origin, network access is
+limited to the app and secure relay/IPC endpoints, and objects, base changes,
+forms, and frames are disabled. Runtime style injection remains available for
+the bundled app's terminal and component styles.
+
 ## Scenarios
 
 - If a store build boots with a paired computer available, then it runs the
