@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Frontier model registry for kollab",
-    "updated": "2026-12-11",
+    "updated": "2026-12-12",
     "notes": "User overrides: ~/.kollab/models.json (merged on top). Lookup is longest-prefix match on the model string, so keep an explicit entry for every point release whose window differs from its family (e.g. grok-4.5 vs grok-4). supports_sampling=false means the model rejects temperature/top_p/top_k with a 400 -- providers omit them; absent means allowed. supports_vision=true/false declares whether the model accepts image input; unknown models are treated as unsupported."
   },
   "models": {
@@ -1614,9 +1614,9 @@
       "supports_vision": false,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.2804,
-      "pricing_out": 1.5579,
-      "pricing_cached_in": 0.24,
+      "pricing_in": 0.89,
+      "pricing_out": 1.5069,
+      "pricing_cached_in": 0.2,
       "released": "2026-04-24",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -1640,9 +1640,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.05,
-      "pricing_out": 0.48,
-      "pricing_cached_in": 0.018,
+      "pricing_in": 0.15,
+      "pricing_out": 0.2,
+      "pricing_cached_in": 0.02,
       "released": "2026-09-10",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -3116,9 +3116,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.15,
-      "pricing_out": 0.6,
-      "pricing_cached_in": 0.015,
+      "pricing_in": 0.075,
+      "pricing_out": 0.3,
+      "pricing_cached_in": 0.0075,
       "released": "2026-10-19",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -3485,9 +3485,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.192,
-      "pricing_out": 15.9,
-      "pricing_cached_in": 0.182,
+      "pricing_in": 1.5,
+      "pricing_out": 7.5,
+      "pricing_cached_in": 0.15,
       "released": "2026-07-16",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -4237,9 +4237,9 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 5.5,
-      "pricing_out": 33.0,
-      "pricing_cached_in": 0.55,
+      "pricing_in": 5.0,
+      "pricing_out": 30.0,
+      "pricing_cached_in": 0.5,
       "released": "2026-07-09",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -5099,8 +5099,8 @@
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.116,
-      "pricing_out": 0.872,
+      "pricing_in": 0.117,
+      "pricing_out": 0.878,
       "pricing_cached_in": 0.105,
       "released": "2026-04-27",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
@@ -5184,13 +5184,13 @@
     "qwen/qwen3.8-27b": {
       "provider": "openrouter",
       "context_window": 1024000,
-      "max_output": 65536,
+      "max_output": 235929,
       "supports_vision": true,
       "supports_tools": true,
       "supports_thinking": true,
-      "pricing_in": 0.04,
-      "pricing_out": 1.35,
-      "pricing_cached_in": 0.018,
+      "pricing_in": 0.06,
+      "pricing_out": 1.96,
+      "pricing_cached_in": 0.059,
       "released": "2026-08-14",
       "notes": "Auto-generated from OpenRouter on 2026-11-14; review capability and pricing before relying on them."
     },
@@ -6953,6 +6953,39 @@
       "pricing_cached_in": 0.4,
       "released": "2026-12-11",
       "notes": "Auto-generated from OpenRouter on 2026-12-11; review capability and pricing before relying on them."
+    },
+    "gpt-6-luna-healthcare": {
+      "provider": "openai",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "supports_sampling": true,
+      "released": "2026-12-11",
+      "notes": "Auto-generated from models.dev on 2026-12-12; review capability and pricing before relying on them."
+    },
+    "gpt-6.1-terra-healthcare": {
+      "provider": "openai",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "supports_sampling": true,
+      "released": "2026-12-11",
+      "notes": "Auto-generated from models.dev on 2026-12-12; review capability and pricing before relying on them."
+    },
+    "gpt-6.3-astra-healthcare": {
+      "provider": "openai",
+      "context_window": 1050000,
+      "max_output": 128000,
+      "supports_vision": true,
+      "supports_tools": true,
+      "supports_thinking": true,
+      "supports_sampling": false,
+      "released": "2026-12-11",
+      "notes": "Auto-generated from models.dev on 2026-12-12; review capability and pricing before relying on them."
     }
   },
   "provider_defaults": {
