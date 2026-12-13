@@ -68,11 +68,12 @@ import {
 } from "./panel-model";
 import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
+import { BiometricSettingsPanel } from "./BiometricSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
+import { isPhoneSecuritySettingsVisible } from "@/phonelink/biometric";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
-  APP_SETTINGS_TABS,
   SETTINGS_TABS,
   parseExpiry,
   pickerControlNeedsApply,
@@ -353,6 +354,7 @@ export function PanelHost({
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
+      tab !== "security" &&
       tab !== "cron" &&
       tab !== "goals" &&
       tab !== "plugins" &&
@@ -569,6 +571,7 @@ export function PanelHost({
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
+    tab === "security" ||
     tab === "plugins" ||
     tab === "cron" ||
     tab === "goals"
@@ -584,6 +587,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -620,6 +624,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -659,6 +664,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -925,11 +931,16 @@ export function PanelHost({
     </SettingsShell>
   );
 
+  const showPhoneSecurity = isPhoneSecuritySettingsVisible(__KOLLAB_STORE_BUILD__, window.location.pathname);
   const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
-  const appAreas = APP_SETTINGS_TABS.filter((item) =>
-    sessionId ||
-    sessionlessTabs(!!session.workspace).includes(item.id) ||
-    (storePhoneApp && item.id === "phonelink"),
+  const appAreas = SETTINGS_TABS.filter((item) =>
+    item.id === "security"
+      ? showPhoneSecurity
+      : item.id !== "session" && (
+        sessionId ||
+        sessionlessTabs(!!session.workspace).includes(item.id) ||
+        (storePhoneApp && item.id === "phonelink")
+      ),
   ).map((item) => ({
     ...item,
     ...(storePhoneApp && item.id === "phonelink"
@@ -939,7 +950,9 @@ export function PanelHost({
   }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
   const selectedAppAreaLabel = appAreas.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea;
-  const appContent = selectedAppArea === "agent-types" ? (
+  const appContent = selectedAppArea === "security" ? (
+    <BiometricSettingsPanel />
+  ) : selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
     <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} addProviderRequest={intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
