@@ -2741,7 +2741,7 @@
       "src/components/shell/SessionContextMeter.tsx:406:9:p",
       "src/components/shell/SessionContextMeter.tsx:573:7:ContextCard",
       "src/components/shell/SessionContextMeter.tsx:591:7:Button",
-      "src/components/shell/SessionContextMeter.tsx:607:9:SpeedometerFilled",
+      "src/components/shell/SessionContextMeter.tsx:608:9:SpeedometerFilled",
       "src/components/shell/SessionPanel.tsx:204:7:aside",
       "src/components/shell/SessionPanel.tsx:550:11:TooltipProvider",
       "src/components/shell/SessionPanel.tsx:551:13:HoverHelp",
