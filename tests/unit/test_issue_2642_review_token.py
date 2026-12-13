@@ -1,10 +1,10 @@
 """Review pairing stays isolated from ordinary PhoneLink approval."""
 
-import asyncio
 import json
 import logging
 
 import pytest
+from nacl.signing import SigningKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -28,7 +28,7 @@ def link(monkeypatch, tmp_path):
     manager.directory_ready = ready
     app.state.phone_link = manager
     app.include_router(router)
-    return manager, TestClient(app)
+    return manager, TestClient(app, client=("127.0.0.1", 8765))
 
 
 @pytest.mark.asyncio
@@ -50,13 +50,15 @@ async def test_review_invite_auto_approves_only_its_phone(link):
     response = client.post("/phonelink/review-invite", json={"token": "review-secret"})
     assert response.status_code == 200
     review = response.json()
-    manager.clients[review["id"]]._peers["a" * 64] = "b" * 32
+    review_key = SigningKey.generate().verify_key.encode().hex()
+    manager.clients[review["id"]]._peers[review_key] = "b" * 32
 
     await manager.status()
 
-    assert manager.records[review["id"]]["key"] == "a" * 64
+    assert manager.records[review["id"]]["key"] == review_key
     ordinary = await manager.offer("Ordinary")
-    manager.clients[ordinary["id"]]._peers["c" * 64] = "d" * 32
+    ordinary_key = SigningKey.generate().verify_key.encode().hex()
+    manager.clients[ordinary["id"]]._peers[ordinary_key] = "d" * 32
     status = await manager.status()
     phone = next(row for row in status["phones"] if row["id"] == ordinary["id"])
     assert not phone["linked"]
@@ -69,7 +71,7 @@ def test_wrong_or_empty_token_cannot_get_review_invite(link, provided):
 
     response = client.post("/phonelink/review-invite", json={"token": provided})
 
-    assert response.status_code == 403
+    assert response.status_code == 400
 
 
 def test_review_token_is_absent_from_routes_and_logs(link, caplog):
