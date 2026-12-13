@@ -177,7 +177,7 @@ the plugin.
   not trigger at four minutes and does trigger at five; Security is hidden
   outside store-phone builds; store defaults are enabled.
 - Capture Security and lock-screen screenshots at 390×844 and 820×1180 in
-  `/home/almazan/backups/claude-work/store-2146/2152-biometric-shots/`.
+  a scratch folder outside the repo.
 - Run frontend typecheck and the new Vitest file.
 - Run `cargo check --manifest-path desktop/src-tauri/Cargo.toml` on the desktop
   target. Physical iOS/Android prompt and app-switcher validation are not
