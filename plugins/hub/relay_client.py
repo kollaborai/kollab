@@ -99,6 +99,7 @@ APPLICATION_METHODS = frozenset(
         "phone_session",
         "phone_http",
         "phone_diagnostic",
+        "phone_unpair",
     }
 )
 MAX_APPLICATION_PAYLOAD = 24 * 1024
