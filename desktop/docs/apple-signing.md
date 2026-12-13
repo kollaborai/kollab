@@ -111,6 +111,8 @@ the version overlay and the additional hardened-runtime setting together.
 
 ```bash
 # Optional early gate; omitted mode uses APPLE_SIGNING_MODE, then unsigned.
+# Developer ID mode also runs notarytool history, so a notarization login
+# Apple rejects stops here, before the build.
 bash scripts/sign-macos.sh preflight
 
 # APP_PATH must be absolute, end in /Kollab.app, and not already exist.

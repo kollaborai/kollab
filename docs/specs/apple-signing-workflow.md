@@ -69,8 +69,9 @@ Windows packaging, or contacting Apple services in fixture tests.
 - Missing signing input: use unsigned mode.
 - Unknown signing mode: fail at the mode guard.
 - Developer ID selected off `main`: fail before signing.
-- Incomplete or invalid notarization credentials: fail before successful
-  notarization or stapling is reported.
+- Incomplete notarization credentials: fail at preflight.
+- Notarization credentials Apple rejects: preflight runs `notarytool history`
+  and fails before the build starts (#2602).
 - Notary service returns a non-Accepted result: fail the signing command.
 - Dmg stapling fails: fail the signing command and clean its temporary state.
 - Temporary signing-state cleanup first fails: the workflow cleanup retry runs
