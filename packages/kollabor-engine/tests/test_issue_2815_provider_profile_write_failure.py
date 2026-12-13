@@ -62,6 +62,25 @@ async def test_update_write_failure_returns_safe_error_and_preserves_profile(
 
 
 @pytest.mark.asyncio
+async def test_provisioned_profile_rename_returns_client_error(monkeypatch):
+    import kollabor_engine.routes.profiles as routes
+
+    manager = _manager()
+    manager.get_profile("work").is_provisioned = True
+    monkeypatch.setattr(routes, "_get_profile_manager", lambda: manager)
+
+    with pytest.raises(HTTPException) as error:
+        await routes.update_profile(
+            "work", routes.UpdateProfileRequest(new_name="renamed")
+        )
+
+    assert error.value.status_code == 400
+    assert error.value.detail == "Provisioned profile identity and authentication are fixed"
+    assert manager.get_profile("work").name == "work"
+    assert manager.get_profile("renamed") is None
+
+
+@pytest.mark.asyncio
 async def test_successful_update_still_persists_and_returns_success(monkeypatch):
     import kollabor_engine.routes.profiles as routes
 
