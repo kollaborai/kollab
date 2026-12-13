@@ -201,15 +201,20 @@ async def update_loadout(name: str, body: Any = Body(...)) -> dict[str, Any]:
         target = new_name.strip()
     if target != name:
         if target in manager._raw_explicit_dict():
-            raise HTTPException(status_code=409, detail={"new_name": f"Profile {target!r} already exists"})
-        if not manager.rename(name, target):
             raise HTTPException(
-                status_code=500, detail=_config_save_error(config, "Could not rename Profile")
+                status_code=409,
+                detail={"new_name": f"Profile {target!r} already exists"},
+            )
+        if not manager.rename_and_update(name, target, **fields):
+            raise HTTPException(
+                status_code=500,
+                detail=_config_save_error(config, "Could not rename Profile"),
             )
         name = target
-    if not manager.update(name, **fields):
+    elif not manager.update(name, **fields):
         raise HTTPException(
-            status_code=500, detail=_config_save_error(config, "Could not save Profile")
+            status_code=500,
+            detail=_config_save_error(config, "Could not save Profile"),
         )
     updated = manager.get(name)
     if updated is None:
