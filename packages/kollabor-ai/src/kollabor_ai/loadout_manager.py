@@ -594,6 +594,22 @@ class LoadoutManager:
             logger.error(f"Loadout not found (or not explicit): {name}")
             return False
 
+        if self.config is None:
+            logger.error("No config available to persist loadout")
+            return False
+
+        updated = self._updated_loadout_dict(existing, fields)
+        if updated is None:
+            return False
+
+        raw = self._raw_explicit_dict()
+        raw[name] = updated
+        return bool(self.config.save_key(self.CONFIG_KEY, raw))
+
+    def _updated_loadout_dict(
+        self, existing: Loadout, fields: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Build an updated explicit record, rejecting unknown fields."""
         allowed = {
             "provider_profile",
             "model",
@@ -606,21 +622,16 @@ class LoadoutManager:
         unknown = set(fields) - allowed
         if unknown:
             logger.error(f"Unknown loadout field(s): {', '.join(sorted(unknown))}")
-            return False
+            return None
 
         provider_profile = fields.get("provider_profile", existing.provider_profile)
         if "provider_profile" in fields and (
             self.profile_manager.get_profile(provider_profile) is None
         ):
             logger.error(f"Unknown provider profile: {provider_profile}")
-            return False
+            return None
 
-        if self.config is None:
-            logger.error("No config available to persist loadout")
-            return False
-
-        raw = self._raw_explicit_dict()
-        raw[name] = self._build_loadout_dict(
+        return self._build_loadout_dict(
             provider_profile,
             fields.get("model", existing.model),
             fields.get("temperature", existing.temperature),
@@ -629,7 +640,6 @@ class LoadoutManager:
             fields.get("description", existing.description),
             fields.get("compaction_threshold_k", existing.compaction_threshold_k),
         )
-        return bool(self.config.save_key(self.CONFIG_KEY, raw))
 
     def delete(self, name: str) -> bool:
         """Delete an explicit loadout. Refuses implicit/unknown names."""
@@ -700,6 +710,55 @@ class LoadoutManager:
             return bool(save_keys(changes))
         if len(changes) > 1:
             logger.error("Cannot atomically repoint jobs while renaming Profile %s", old)
+            return False
+        return bool(self.config.save_key(self.CONFIG_KEY, raw))
+
+    def rename_and_update(self, old: str, new: str, **fields: Any) -> bool:
+        """Rename and edit an explicit loadout, repointing jobs in one save."""
+        existing = self._explicit_loadouts().get(old)
+        if existing is None:
+            logger.error(f"Loadout not found (or not explicit): {old}")
+            return False
+
+        new = (new or "").strip()
+        if not new:
+            logger.error("Loadout name cannot be empty")
+            return False
+
+        raw = self._raw_explicit_dict()
+        if new != old and new in raw:
+            logger.error(f"Loadout already exists: {new}")
+            return False
+
+        if self.config is None:
+            logger.error("No config available to persist loadout")
+            return False
+
+        updated = self._updated_loadout_dict(existing, fields)
+        if updated is None:
+            return False
+
+        if new != old:
+            raw.pop(old)
+        raw[new] = updated
+
+        changes: Dict[str, Any] = {self.CONFIG_KEY: raw}
+        if new != old:
+            from kollabor_ai.jobs import JOBS, get_jobs
+
+            jobs = get_jobs(self.config)
+            for job in JOBS:
+                for field in ("use", "fallback"):
+                    if getattr(jobs[job], field) == old:
+                        changes[f"kollabor.llm.jobs.{job}.{field}"] = new
+
+        save_keys = getattr(self.config, "save_keys", None)
+        if callable(save_keys):
+            return bool(save_keys(changes))
+        if len(changes) > 1:
+            logger.error(
+                "Cannot atomically repoint jobs while renaming Profile %s", old
+            )
             return False
         return bool(self.config.save_key(self.CONFIG_KEY, raw))
 
