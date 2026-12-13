@@ -137,7 +137,6 @@ import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
 import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
-  buildRelease,
   decideWhatsNew,
   recordWhatsNewSeen,
   readWhatsNewSeenRaw,
@@ -619,10 +618,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const handleSetupGuideOpenChange = useCallback((open: boolean) => {
     setSetupGuideOpen(open);
     if (open || !firstRun) return;
-    void loadCanonicalWhatsNew().then((result) => {
-      const release = buildRelease(result);
-      if (release) recordWhatsNewSeen(release.version);
-    });
+    recordWhatsNewSeen(__APP_VERSION__);
   }, [firstRun]);
   const openWelcomeGuide = useCallback(() => {
     setWelcomeGuideNotice(false);
