@@ -50,6 +50,36 @@ class SmokeFailure(Exception):
         self.body = body
 
 
+def _smoke_tools():
+    """The Windows smokes' shared runtime-channel helpers (#2697)."""
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from scripts import windows_halt_smoke
+
+    return windows_halt_smoke
+
+
+def _engine_env(home: str) -> dict[str, str]:
+    """The engine's environment, on the channel kollab picks for this checkout.
+
+    The engine starts its session daemons through kollab itself, which runs a source
+    checkout on the dev channel; an engine left on stable never sees their presence.
+    """
+    return _smoke_tools().smoke_env(
+        HOME=home,
+        USERPROFILE=home,
+        KOLLAB_HUB_SOLO="1",
+        KOLLAB_WEBUI_NO_BROWSER="1",
+    )
+
+
+def _state_dir(home: Path) -> Path:
+    """Where the engine and its daemons keep state for this scratch home."""
+    tools = _smoke_tools()
+    return tools.kollab_state_dir(home, tools.smoke_env()["KOLLAB_RUNTIME_CHANNEL"])
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Engine smoke for Windows CI.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -60,7 +90,7 @@ def _parse_args() -> argparse.Namespace:
 
 
 def _write_config(home: Path) -> None:
-    kollab_dir = home / ".kollab"
+    kollab_dir = _state_dir(home)
     kollab_dir.mkdir(parents=True)
     config = {"application": {"setup_completed": True}}
     (kollab_dir / "config.json").write_text(json.dumps(config), encoding="utf-8")
@@ -88,7 +118,7 @@ def _wait_ready(lines: queue.Queue[str | None], port: int) -> None:
 
 
 def _read_token(home: Path) -> str:
-    token_file = home / ".kollab" / "engine.token"
+    token_file = _state_dir(home) / "engine.token"
     try:
         return token_file.read_text(encoding="utf-8").strip()
     except OSError as exc:
@@ -184,7 +214,9 @@ def _homed_pids(home: str, skip: set[int]) -> list[int]:
             env = proc.environ()
         except psutil.Error:
             continue
-        if env.get("HOME") == home or env.get("USERPROFILE") == home:
+        # A dev-channel daemon moves HOME (and USERPROFILE on Windows) into the dev
+        # home and keeps the scratch home as KOLLAB_RUNTIME_ORIGINAL_HOME.
+        if home in (env.get("HOME"), env.get("USERPROFILE"), env.get("KOLLAB_RUNTIME_ORIGINAL_HOME")):
             pids.append(proc.pid)
     return pids
 
@@ -213,7 +245,7 @@ def _describe(pids: list[int]) -> str:
 def _daemon_pids(home: Path) -> list[int]:
     """Live pids the session daemons wrote to their hub presence files."""
     pids: list[int] = []
-    for record in (home / ".kollab").rglob("*.json"):
+    for record in _state_dir(home).rglob("*.json"):
         if "presence" not in record.parts:
             continue
         try:
@@ -243,7 +275,7 @@ def _engine_pids(engine: subprocess.Popen[str]) -> set[int]:
 
 
 def _log_has(home: Path, text: str) -> bool:
-    for log in (home / ".kollab").rglob("*.log"):
+    for log in _state_dir(home).rglob("*.log"):
         try:
             if text in log.read_text(encoding="utf-8", errors="replace"):
                 return True
@@ -312,7 +344,7 @@ def _report(failure: SmokeFailure, home: Path, stderr_path: Path) -> None:
         print(f"body: {failure.body[:BODY_CHARS]}")
     print(f"--- last {REPORT_LINES} lines of engine-stderr.txt ---")
     print("\n".join(_tail(stderr_path)))
-    for log in sorted((home / ".kollab").rglob("*.log")):
+    for log in sorted(_state_dir(home).rglob("*.log")):
         print(f"--- {log.name}: last {REPORT_LINES} ERROR/CRITICAL/Traceback lines ---")
         print("\n".join(_tail(log, LOG_PATTERN)))
 
@@ -331,14 +363,7 @@ def main() -> int:
     try:
         project.mkdir(parents=True)
         _write_config(home)
-        env = {
-            **os.environ,
-            "HOME": home_str,
-            "USERPROFILE": home_str,
-            "KOLLAB_NO_KEYRING": "1",
-            "KOLLAB_HUB_SOLO": "1",
-            "KOLLAB_WEBUI_NO_BROWSER": "1",
-        }
+        env = _engine_env(home_str)
         stderr_file = stderr_path.open("w", encoding="utf-8")
         engine = subprocess.Popen(
             [

@@ -4,7 +4,8 @@
   "tools": ["*"],
   "skills": [
     "explore-agent-system",
-    "repository-coordinator"
+    "repository-coordinator",
+    "mascot-creation"
   ],
   "vault_enabled": true
 }
