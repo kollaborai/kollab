@@ -1190,12 +1190,27 @@ async def update_profile(name: str, body: UpdateProfileRequest):
 
     # Handle rename
     if body.new_name:
+        if not body.new_name.isprintable():
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot rename: a profile name cannot contain control characters",
+            )
         if body.new_name != name and pm.get_profile(body.new_name) is not None:
             raise HTTPException(
                 status_code=400,
                 detail=f"Cannot rename: profile '{body.new_name}' already exists",
             )
         kwargs["new_name"] = body.new_name
+
+    if profile.is_provisioned and (
+        (body.new_name and body.new_name != name)
+        or (body.provider is not None and body.provider != profile.provider)
+        or (body.api_key is not None and profile.auth_type == "oauth")
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Provisioned profile identity and authentication are fixed",
+        )
 
     # Update (include save_to_config)
     kwargs["save_to_config"] = True
