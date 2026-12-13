@@ -177,6 +177,9 @@ export class DemoTransport {
     const signal = requestSignal(input, init);
     if (signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
 
+    // The mascot saves its rendered headshot in the background (#2628). The demo keeps
+    // nothing, and this is not something the person did, so it is accepted quietly.
+    if (method === "PUT" && path === "/agents/headshot") return new Response(null, { status: 204 });
     if (method !== "GET" && method !== "HEAD") {
       this.writes.push(`${method} ${path}`);
       try { this.onWriteAttempt(); } catch { /* a notice must never make an attempted write throw */ }
