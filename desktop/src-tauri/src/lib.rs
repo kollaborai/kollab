@@ -1,7 +1,13 @@
 //! Kollab app: the desktop menu bar app, or the phone app shell (#369).
 
+#[cfg(mobile)]
+use tauri_plugin_opener::OpenerExt;
+
 #[cfg(desktop)]
 mod desktop;
+
+#[cfg(any(mobile, test))]
+mod phone_nav;
 
 // The updater reaches these through `crate::`, as it did when it lived in main.rs.
 #[cfg(desktop)]
@@ -19,10 +25,38 @@ pub fn run() {
     desktop::run();
     #[cfg(mobile)]
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            let navigation_handle = app.handle().clone();
+            let new_window_handle = app.handle().clone();
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                .on_navigation(move |url| match phone_nav::classify_navigation(url) {
+                    phone_nav::NavigationDecision::Stay => true,
+                    phone_nav::NavigationDecision::OpenOutside => {
+                        if let Err(error) = navigation_handle
+                            .opener()
+                            .open_url(url.as_str(), None::<&str>)
+                        {
+                            eprintln!("kollab-phone: could not open {url} externally: {error}");
+                        }
+                        false
+                    }
+                    phone_nav::NavigationDecision::Block => false,
+                })
+                .on_new_window(move |url, _features| {
+                    if phone_nav::classify_navigation(&url)
+                        == phone_nav::NavigationDecision::OpenOutside
+                    {
+                        if let Err(error) = new_window_handle
+                            .opener()
+                            .open_url(url.as_str(), None::<&str>)
+                        {
+                            eprintln!("kollab-phone: could not open {url} externally: {error}");
+                        }
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
                 .initialization_script(format!(
                     "window.__KOLLAB_APP__ = {{ relink() {{ location.replace({RELINK:?}); }} }};"
                 ))
