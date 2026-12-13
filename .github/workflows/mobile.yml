@@ -92,9 +92,10 @@ jobs:
             ~/.cargo/git
             desktop/src-tauri/target
             ~/.npm
-          key: ${{ runner.os }}-mobile-ios-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'packages/kollabor-webui/frontend/package-lock.json') }}
+          # The image name keeps a target dir built against another image's Xcode out.
+          key: ${{ runner.os }}-macos-26-mobile-ios-${{ hashFiles('desktop/src-tauri/Cargo.lock', 'packages/kollabor-webui/frontend/package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-mobile-ios-
+            ${{ runner.os }}-macos-26-mobile-ios-
 
       - name: Check release version parity
         run: python scripts/check_version_parity.py
