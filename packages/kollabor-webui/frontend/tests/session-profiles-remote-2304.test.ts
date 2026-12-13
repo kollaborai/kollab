@@ -20,5 +20,10 @@ test("listProfiles asks a session's own daemon with session=", async () => {
 test("App gives Agent Settings of a remote agent that agent's own profiles", () => {
   const src = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/App.tsx"), "utf8");
   expect(src).toMatch(/api\.listProfiles\("", remoteSettingsId\)/);
-  expect(src).toMatch(/profiles=\{settingsProfiles\}/);
+  const profileSelection = src.match(/const settingsProfiles = ([\s\S]*?);/);
+  expect(profileSelection).not.toBeNull();
+  expect(profileSelection?.[1]).toContain('settingsMode === "agent" && settingsSession?.device');
+  expect(profileSelection?.[1]).toContain("remoteProfiles.session === settingsSession.session_id ? remoteProfiles.profiles : []");
+  expect(profileSelection?.[1]).toMatch(/:\s*profiles$/);
+  expect(src).toMatch(/<PanelHost\s+key=\{host\.key\}[\s\S]*?profiles=\{settingsProfiles\}/);
 });
