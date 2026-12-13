@@ -11,7 +11,9 @@ Version managed centrally in `pyproject.toml`:
 Files reading version: `kollabor/application.py`, `kollabor/cli.py`, `kollabor_config.loader`
 
 To prepare a release version, update the root and workspace metadata, frontend
-and desktop versions together, then run `scripts/check_version_parity.py`.
+and desktop versions together (`desktop/src-tauri/tauri.conf.json` and the iOS
+`gen/apple/project.yml` and `gen/apple/kollab-desktop_iOS/Info.plist`), then run
+`scripts/check_version_parity.py`.
 
 ### PhoneLink API compatibility
 
