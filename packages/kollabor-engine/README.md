@@ -64,10 +64,6 @@ directory. Source checkouts use the isolated dev runtime, so the token is at
 `~/.kollab-dev/.kollab/engine.token`; installed stable builds use
 `~/.kollab/engine.token`:
 
-```text
-~/.kollab/engine.token
-```
-
 Use that token for protected endpoints:
 
 ```bash
