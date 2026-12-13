@@ -268,7 +268,7 @@ def run_one(
     model: str,
     api_key: str,
 ) -> str | None:
-    scratch = Path(tempfile.mkdtemp(prefix="kollab-role-eval-"))
+    scratch = Path(tempfile.mkdtemp(prefix="kollab-role-eval-")).resolve()
     home, project = scratch / "home", scratch / "project"
     env = run_environment(home, project, api_key)
     reply_file = output / role / task["id"] / f"{run}.txt"

@@ -234,8 +234,11 @@ submission remain a manual owner action after review.
 
 Both platform build numbers are the seconds since 2026-01-01 UTC, taken when the
 job starts, so a direct mobile run and a `publish.yml` run never reuse a number.
-Each platform's store builds queue one at a time. iOS passes the number through
-Tauri's `--build-number` option, and Android sets it as Gradle `versionCode`.
+Each platform's store builds queue one at a time. iOS sets the number as
+`CFBundleVersion` through Tauri's `bundle > iOS > bundleVersion` config, and
+Android sets it as Gradle `versionCode`. iOS does not use Tauri's
+`--build-number`: that appends the number to the app version, and App Store
+Connect rejects a four-part `CFBundleVersion` such as `0.32.0.29921487`.
 The iOS short version and Android `versionName` come from the release version
 in `pyproject.toml`, checked with `scripts/check_version_parity.py`. Android
 Gradle keeps its existing Tauri-property fallbacks for local builds that do not
@@ -291,9 +294,11 @@ plist and verifies `CFBundleShortVersionString` against the release version.
    the same workflow; absent version inputs use `pyproject.toml`, while a
    supplied tag must match it. macOS and Linux desktop asset names therefore
    use the same source version in every workflow context.
-   Unsigned macOS users must use Finder's Control-click > Open flow on first
-   launch (see `desktop/README.md`). Apple signing/notarization preparation
-   remains available without changing the unsigned release default.
+   A release builds the macOS apps with `apple_signing_mode: developer-id`:
+   each `.app` is Developer ID signed, notarized and stapled, and so is each
+   `.dmg` (#2602). The Apple repository secrets in
+   `desktop/docs/apple-signing.md` must be set first; a missing or partial set
+   fails the build before it starts. Nightly builds stay unsigned.
    Windows is built by the `desktop-windows` job for every publishing run: a
    native runtime, an NSIS installer and its `.sha256`, unsigned (SmartScreen:
    More info, then Run anyway; the release notes say so). The installer ships

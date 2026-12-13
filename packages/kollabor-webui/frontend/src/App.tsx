@@ -470,7 +470,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount />}
+                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -499,7 +499,7 @@ function RuntimeShell({
               <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
                 <Suspense fallback={<ViewLoading />}>
                   <TerminalView
-                    key={`${session.device ?? ""}:${workspace}`}
+                    key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}

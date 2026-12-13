@@ -50,5 +50,27 @@ both 6.9-inch and 6.5-inch classes for broad compatibility. See Apple's
 5. **Voice or session control:** include only if the final demo can show it
    reliably and the UI is legible in the screenshot.
 
-Do not include the real App Review pairing code in store screenshots. Store
-screenshots have not been captured in this documentation lane.
+Do not include the real App Review pairing code in store screenshots.
+
+## Captured set
+
+The images in [`screenshots/`](screenshots/) come from the store build's demo
+mode, so they hold only the sample workspace. Each size has the same four
+screens, in upload order: chat, terminal, files, start.
+
+| Store slot | Files | Pixels |
+|---|---|---:|
+| App Store iPhone 6.9-inch | `iphone-6.9-*.png` | 1320 × 2868 |
+| App Store iPhone 6.5-inch | `iphone-6.5-*.png` | 1284 × 2778 |
+| Google Play phone | `play-phone-*.png` | 1080 × 1920 |
+
+Re-shoot them after a visible change to the phone app:
+
+```bash
+cd packages/kollabor-webui/frontend
+KOLLAB_STORE_BUILD=1 npm run build:store
+node scripts/store-screenshots.mjs ../../../docs/store/screenshots
+```
+
+The script pins the page clock to a date with no seasonal gem hat, so the
+images do not date. The Play feature graphic (1024 × 500) is not made yet.

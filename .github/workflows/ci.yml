@@ -653,6 +653,11 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Check hook payloads and tmux assertions
+        run: |
+          python scripts/verification/check_hook_results.py
+          python scripts/verification/tmux_map.py > /dev/null
+
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
         with:
