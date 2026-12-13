@@ -32,3 +32,12 @@ def test_ipa_check_rejects_an_sdk_older_than_ios_26():
     )
     assert 'app_info.get("DTPlatformVersion"' in collect["run"]
     assert "< 26" in collect["run"]
+
+
+def test_ios_build_cache_is_keyed_to_the_runner_image():
+    # A target dir cached on another image keeps that image's Xcode paths and fails to link.
+    job = _ios_job()
+    cache = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/cache@"))
+    image = job["runs-on"]
+    assert f"-{image}-" in cache["with"]["key"]
+    assert all(f"-{image}-" in line for line in cache["with"]["restore-keys"].split())
