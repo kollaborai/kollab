@@ -1,7 +1,7 @@
 """#2345: OpenCode and Antigravity CLI run their own ACP server (`opencode acp`, `agy acp`)."""
 
-from kollabor_engine.routes.profiles import _acp_install_command, _safe_acp_adapter
 from kollabor_engine.routes import profiles
+from kollabor_engine.routes.profiles import _acp_install_command, _safe_acp_adapter
 
 
 def test_opencode_and_antigravity_report_a_fixed_label():
