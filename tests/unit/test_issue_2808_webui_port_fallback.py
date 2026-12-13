@@ -25,7 +25,9 @@ def test_busy_port_is_skipped_unless_fixed():
 def test_launcher_retries_only_a_lost_bind(monkeypatch, channel, first, exit_code):
     monkeypatch.delenv("KOLLAB_WEBUI_PORT", raising=False)
     monkeypatch.setenv("KOLLAB_DESKTOP_CHANNEL", channel)
-    monkeypatch.setattr("urllib.request.urlopen", Mock(side_effect=ConnectionRefusedError))
+    monkeypatch.setattr(
+        "urllib.request.urlopen", Mock(side_effect=ConnectionRefusedError)
+    )
     monkeypatch.setattr(cli, "_pick_engine_port", lambda *a, **k: (7433, True))
     monkeypatch.setattr(cli, "_terminate_child", lambda *a: None)
 

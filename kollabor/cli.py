@@ -3634,7 +3634,7 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
                     info.get("title") == "Kollab WebUI"
                     and info.get("x-kollab-channel") == desktop_channel
                 )
-        except (http.client.HTTPException, OSError, ValueError, AttributeError):
+        except http.client.HTTPException, OSError, ValueError, AttributeError:
             return False
 
     webui_port = requested_webui_port
@@ -3675,7 +3675,10 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
                 file=sys.stderr,
             )
         else:
-            print(f"Error: no free WebUI port in {requested_webui_port}-{requested_webui_port + 19}", file=sys.stderr)
+            print(
+                f"Error: no free WebUI port in {requested_webui_port}-{requested_webui_port + 19}",
+                file=sys.stderr,
+            )
         sys.exit(1)
     webui_port = webui_ports.pop(0)
 
@@ -3784,7 +3787,9 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
                     print(f"  Kollab Web UI already running on {webui_port}")
                     break
                 if not webui_ports:
-                    sys.exit(f"Web UI port {webui_port} is busy. Choose another KOLLAB_WEBUI_PORT.")
+                    sys.exit(
+                        f"Web UI port {webui_port} is busy. Choose another KOLLAB_WEBUI_PORT."
+                    )
                 webui_port = webui_ports.pop(0)
                 env["KOLLAB_WEBUI_PORT"] = str(webui_port)
                 print(f"  retrying Web UI at http://127.0.0.1:{webui_port}", flush=True)
