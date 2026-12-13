@@ -1,4 +1,5 @@
 import type { EngineApi } from "./api.ts";
+import { requireApprovalAuthentication } from "./phonelink/biometric.ts";
 import {
   isChatStreamContentPreviewMarker,
   isChatStreamPartPreviewMarker,
@@ -103,6 +104,7 @@ export async function respondToPermission({
   answer,
   rows,
   recoveredPrompts,
+  authorizeApproval = requireApprovalAuthentication,
 }: {
   api: Pick<EngineApi, "getPermissions" | "request">;
   sessionId: string;
@@ -111,6 +113,8 @@ export async function respondToPermission({
   answer: PermissionAnswer;
   rows: () => readonly ChatRow[];
   recoveredPrompts?: () => readonly RecoveredPermissionPrompt[];
+  /** A test seam for an authenticator; production uses the store-phone policy. */
+  authorizeApproval?: () => Promise<void>;
 }): Promise<"answered" | "stale"> {
   const findPrompt = () => {
     const currentRows = rows();
@@ -171,6 +175,15 @@ export async function respondToPermission({
       return owner ? [owner] : [];
     });
     if (!isCurrent() || !samePermissionResponseOwner(expected, owners)) return "stale";
+    if (answer.decision === "approve") {
+      await authorizeApproval();
+      const afterAuthentication = await api.getPermissions(sessionId);
+      const currentOwners = afterAuthentication.pending_prompts.flatMap((prompt) => {
+        const owner = permissionResponseOwner(prompt);
+        return owner ? [owner] : [];
+      });
+      if (!isCurrent() || !samePermissionResponseOwner(expected, currentOwners)) return "stale";
+    }
     await api.request(`/sessions/${encodeURIComponent(sessionId)}/permission`, {
       method: "POST",
       body: JSON.stringify({
