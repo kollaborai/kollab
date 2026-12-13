@@ -56,6 +56,7 @@ jobs:
   ios:
     name: iOS archive
     runs-on: macos-15
+    timeout-minutes: 60
     env:
       IOS_SIGNING_AVAILABLE: ${{ secrets.IOS_DIST_CERTIFICATE != '' && secrets.IOS_DIST_CERTIFICATE_PASSWORD != '' && secrets.IOS_APPSTORE_PROFILE != '' }}
       APPLE_UPLOAD_AVAILABLE: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_PRIVATE_KEY != '' }}
@@ -194,6 +195,7 @@ jobs:
   android:
     name: Android app bundle
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       ANDROID_NDK_VERSION: 29.0.14206865
       ANDROID_SIGNING_AVAILABLE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE != '' && secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD != '' && secrets.ANDROID_UPLOAD_KEY_ALIAS != '' && secrets.ANDROID_UPLOAD_KEY_PASSWORD != '' }}
