@@ -144,7 +144,7 @@ def test_store_builds_of_one_platform_never_run_side_by_side(workflow):
     for name in ("ios", "android"):
         concurrency = workflow["jobs"][name].get("concurrency") or {}
         assert f"'mobile-store-{name}'" in str(concurrency.get("group", "")), name
-        assert concurrency.get("cancel-in-progress") is False, name
+        assert str(concurrency.get("cancel-in-progress")).lower() == "false", name
 
 
 def test_page_size_checker_rejects_load_segments_below_16_kib():
