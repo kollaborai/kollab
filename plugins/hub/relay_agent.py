@@ -3201,14 +3201,14 @@ class RelayAgentBridge:
                                 **{
                                     key: value
                                     for key, value in row.items()
-                                        if key in fields | optional_fields
-                                        and (
-                                            key != "machine_id"
-                                            or (
-                                                isinstance(value, str)
-                                                and ID.fullmatch(value)
-                                            )
+                                    if key in fields | optional_fields
+                                    and (
+                                        key != "machine_id"
+                                        or (
+                                            isinstance(value, str)
+                                            and ID.fullmatch(value)
                                         )
+                                    )
                                 },
                                 **self._honored_computer(
                                     row, peer_key, client.state, client.public_key
