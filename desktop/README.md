@@ -114,7 +114,7 @@ manifest. CI extracts both packages, compares the bundled
 CLI byte for byte, and runs its `--version`. The generated, ignored `tauri.release.json`
 uses the source version; a supplied release tag must agree with that source.
 The Debian package also declares `xdg-utils` for external links; AppImage hosts
-need `xdg-open` available. CI uses the pinned prebuilt npm Tauri 2.12.0 CLI;
+need `xdg-open` available. CI uses the pinned prebuilt npm Tauri 2.13.0 CLI;
 the equivalent Cargo CLI invocation above works for source builds.
 
 Public Linux assets are:
@@ -154,7 +154,7 @@ python scripts/build_binary.py --out dist/bin          # on Windows: kollab-wind
 python scripts/build_binary.py --agent-smoke dist/bin/kollab-windows-x86_64.exe
 python scripts/desktop_release.py stage --platform windows-x86_64 --source dist/bin/kollab-windows-x86_64.exe
 cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
-cd desktop && npx @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles nsis
+cd desktop && npx @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles nsis
 cd .. && python scripts/desktop_release.py collect --platform windows-x86_64
 ```
 
@@ -209,7 +209,7 @@ Build and run it in the iPhone simulator (Xcode with an iOS simulator runtime,
 and `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`):
 
 ```bash
-cargo install tauri-cli --version 2.12.0 --locked   # the release workflow's version
+cargo install tauri-cli --version 2.13.0 --locked   # the release workflow's version
 cd desktop/src-tauri
 cargo tauri ios build --target aarch64-sim --debug
 xcrun simctl boot "iPhone 18 Pro"
