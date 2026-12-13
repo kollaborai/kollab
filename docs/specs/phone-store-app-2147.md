@@ -22,11 +22,13 @@ N/A: store approval is a go-live blocker in issue #2147.
 
 ## User experience
 
-The store loader connects to the paired computer before mounting the bundled
-interface. While connecting it shows a connection screen; when the computer is
-offline it shows one offline screen with retry and relink actions. Once
-connected, it loads the app stylesheet before the app script. Browser Home
-Screen users continue to see the existing verified-download flow.
+The store app first offers **Pair a Computer** and **Try the Demo**. Pairing
+keeps the existing scan and paste flow. The store loader connects to the paired
+computer before mounting the bundled interface. While connecting it shows a
+connection screen; when the computer is offline it shows one offline screen
+with retry and relink actions. Once connected, it loads the app stylesheet
+before the app script. Browser Home Screen users continue to see the existing
+verified-download flow.
 
 ## Surfaces
 
@@ -37,7 +39,8 @@ Screen users continue to see the existing verified-download flow.
 - Desktop and iOS/Android wrappers: iOS and Android `frontendDist` contain the
   loader plus `dist/phonelink/app` assets.
 - Agents and hub: N/A.
-- Engine routes and hooks: existing PhoneLink transport only.
+- Engine routes and hooks: the paired flow uses existing PhoneLink transport;
+  demo mode serves a fixed fixture locally.
 
 ## What people see
 
@@ -54,6 +57,12 @@ The build writes the raw phone app JavaScript and CSS under
 `desktop/mobile/`. The loader waits for that stylesheet before it starts the app.
 Store builds do not check for app updates or render the update notice. The
 default browser build keeps its signed app download and update checks.
+
+The store loader's demo branch starts the same bundled phone app with a
+fixture-backed read-only transport. Its fetch and WebSocket shims never forward
+to the engine or relay, and writes return a visible read-only response while
+the demo banner keeps the pairing action available. This branch and its fixture
+are tree-shaken from the normal WebUI build.
 
 ## Configuration
 
@@ -83,6 +92,11 @@ the existing transport.
   notice.
 - If a browser Home Screen loader boots, then it continues to fetch and verify
   the signed app from the paired computer.
+- If a store user chooses Try the Demo, then the bundled phone UI renders its
+  sample chat, records, files, and terminal transcript without a computer or
+  relay connection.
+- If a demo user attempts a write, then the fixture transport blocks it and the
+  demo banner still offers Pair a Computer.
 
 ## Failure modes
 
@@ -116,6 +130,8 @@ the existing transport.
   session mark, update-check policy, and the offline store state.
 - The browser proof captures the offline screen at desktop, 820px, and 390px in
   dark and light color schemes.
+- The store demo regression renders each fixture-backed view and verifies that
+  no fixture miss or relay WebSocket occurs.
 - Run `npx vitest run`, `node --test $(node scripts/node-test-files.mjs)`, and
   `npx tsc --noEmit` in the frontend package.
 - Build store assets and inspect that the app and loader are present. A physical

@@ -40,6 +40,16 @@ function linkScreen() {
   );
 }
 
+function startScreen() {
+  if (!storeBuild) return linkScreen();
+  show(
+    node("h1", "Kollab"),
+    node("p", "Pair a computer to run real agents, or try a sample workspace."),
+    button("Pair a Computer", "fill", linkScreen),
+    button("Try the Demo", "link", () => location.replace("./index.html?demo=1"))
+  );
+}
+
 function pasteScreen(value = "", error = "") {
   const field = document.createElement("textarea");
   field.id = "link";
@@ -174,6 +184,11 @@ async function resume(directory) {
 let saved = null;
 try { saved = localStorage.getItem(DIRECTORY); } catch { /* no saved directory */ }
 const directory = launchDirectory(saved, location.search);
-if (storeBuild && (directory || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
+const hash = new URLSearchParams(location.hash.slice(1));
+const query = new URLSearchParams(location.search);
+const pairing = query.has("relink");
+if (storeBuild && query.has("demo")) startStoreLoader();
+else if (storeBuild && pairing) linkScreen();
+else if (storeBuild && (directory || hash.has("room"))) startStoreLoader();
 else if (directory) resume(directory);
-else linkScreen();
+else startScreen();
