@@ -10,7 +10,7 @@ Priority score: 6 | Blocks go-live: no
 
 ## Problem
 
-Marco clarified that agents need a harness operations guide: how Kollab runs,
+The request is for an agent-facing harness operations guide: how Kollab runs,
 where its global and project state lives, how agent work is scheduled, and how
 machines join and operate a network. The bundled `kollabor-harness` skill
 already covers extensibility and internals, but its current description does

@@ -76,7 +76,7 @@ where the command should run before recommending one:
    `to="agent@device"` only when another agent should receive it:
 
    ```xml
-   <hub_cron_add to="ops@home-server" interval="1h">check the backup job and report its last run</hub_cron_add>
+   <hub_cron_add to="agent@device" interval="1h">check the backup job and report its last run</hub_cron_add>
    ```
 
    Use `hub_cron_list` before adding a duplicate and delete finished jobs with
@@ -88,7 +88,7 @@ where the command should run before recommending one:
    folder. For example, after replacing the folder, executable, and agent:
 
    ```cron
-   0 9 * * * cd /path/to/joined-folder && /absolute/path/to/kollab --hub msg ops@home-server "check the tunnel"
+   0 9 * * * cd /path/to/joined-folder && /absolute/path/to/kollab --hub msg agent@device "check the tunnel"
    ```
 
    Edit the host schedule with `crontab -e`. This is a host job, not a Kollab
