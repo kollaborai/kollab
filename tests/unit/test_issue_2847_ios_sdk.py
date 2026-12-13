@@ -40,4 +40,5 @@ def test_ios_build_cache_is_keyed_to_the_runner_image():
     cache = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/cache@"))
     image = job["runs-on"]
     assert f"-{image}-" in cache["with"]["key"]
-    assert all(f"-{image}-" in line for line in cache["with"]["restore-keys"].split())
+    restore_keys = [line for line in cache["with"]["restore-keys"].splitlines() if line.strip()]
+    assert restore_keys and all(f"-{image}-" in line for line in restore_keys)
