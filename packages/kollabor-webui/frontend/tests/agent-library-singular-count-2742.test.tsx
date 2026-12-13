@@ -86,4 +86,54 @@ describe("Agent library count labels (#2742)", () => {
     expect(document.body.textContent).toContain("Bundled · 1 Agent · Folder Default");
     expect(document.body.textContent).not.toContain("1 Agents");
   });
+
+  it("uses a singular label for a team containing one member", async () => {
+    const api = {
+      listRosters: vi.fn(async () => ({
+        workspace: "/work",
+        default: "crew",
+        rosters: [],
+        problems: [],
+      })),
+      listTeams: vi.fn(async () => ({
+        teams: [{
+          name: "solo",
+          description: "",
+          roster: "crew",
+          lead: "coder",
+          source: "bundled" as const,
+          path: "",
+          members: [{
+            persona: onePersona,
+            role: "Writes code",
+            agent: "",
+            profile: "",
+            prompt: "",
+            reports_to: null,
+          }],
+        }],
+        problems: [],
+      })),
+      listWorkspaces: vi.fn(async () => ({ home: { path: "/work" } })),
+    };
+
+    await act(async () => {
+      root.render(
+        <AgentLibrary
+          api={api as unknown as EngineApi}
+          open
+          onOpenChange={() => {}}
+          workspace="/work"
+          profile=""
+          loadouts={[]}
+          onLaunched={() => {}}
+          initialTab="teams"
+        />,
+      );
+    });
+    await act(async () => {});
+
+    expect(document.body.textContent).toContain("Bundled · 1 Agent");
+    expect(document.body.textContent).not.toContain("1 Agents");
+  });
 });
