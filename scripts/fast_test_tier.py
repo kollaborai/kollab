@@ -108,7 +108,9 @@ def _diff_paths(output: str) -> set[str]:
     return paths
 
 
-def changed_files_from_git(root: Path, base: str) -> list[str]:
+def changed_files_from_git(
+    root: Path, base: str, *, deadline: float | None = None
+) -> list[str]:
     """Collect committed, staged, unstaged, and untracked paths without fetching."""
     root = root.resolve()
     commands = [
@@ -118,20 +120,30 @@ def changed_files_from_git(root: Path, base: str) -> list[str]:
     ]
     paths: set[str] = set()
     for command in commands:
+        blast._check_deadline(deadline)
         result = subprocess.run(
             command,
             cwd=root,
             check=True,
             capture_output=True,
             text=True,
+            timeout=(
+                None
+                if deadline is None
+                else max(0.0, deadline - time.perf_counter())
+            ),
         )
         paths.update(_diff_paths(result.stdout))
+    blast._check_deadline(deadline)
     untracked = subprocess.run(
         ["git", "ls-files", "--others", "--exclude-standard"],
         cwd=root,
         check=True,
         capture_output=True,
         text=True,
+        timeout=(
+            None if deadline is None else max(0.0, deadline - time.perf_counter())
+        ),
     )
     paths.update(untracked.stdout.splitlines())
     return sorted(_repo_path(root, path) for path in paths)
@@ -205,12 +217,13 @@ def _atomic_write_text(path: Path, content: str) -> None:
 
 
 def _source_fingerprint(
-    root: Path, paths: set[Path]
+    root: Path, paths: set[Path], *, deadline: float | None = None
 ) -> tuple[str, dict[str, bytes], list[str]]:
     digest = hashlib.sha256()
     contents: dict[str, bytes] = {}
     errors: list[str] = []
     for config_name in ("pyproject.toml", "pytest.ini", "setup.cfg"):
+        blast._check_deadline(deadline)
         config = root / config_name
         digest.update(f"config:{config_name}".encode("utf-8"))
         if config.is_file():
@@ -221,6 +234,7 @@ def _source_fingerprint(
         else:
             digest.update(b"<missing>")
     for path in sorted(paths):
+        blast._check_deadline(deadline)
         relative = path.relative_to(root).as_posix()
         try:
             path.resolve().relative_to(root)
@@ -380,12 +394,19 @@ def _is_ast_walk_call(
     )
 
 
-def build_import_graph(root: Path) -> ImportGraph:
+def build_import_graph(
+    root: Path, *, deadline: float | None = None
+) -> ImportGraph:
     """Build a focused, content-cached graph without repo-wide path expansion."""
     started = time.perf_counter()
     root = root.resolve()
     try:
-        python_paths, package_src_roots = blast._python_sources(root)
+        if deadline is None:
+            python_paths, package_src_roots = blast._python_sources(root)
+        else:
+            python_paths, package_src_roots = blast._python_sources(
+                root, deadline=deadline
+            )
         python_paths.update(root.glob("*.py"))
     except OSError as exc:
         return ImportGraph(
@@ -399,7 +420,9 @@ def build_import_graph(root: Path) -> ImportGraph:
             time.perf_counter() - started,
         )
 
-    fingerprint, source_bytes, errors = _source_fingerprint(root, python_paths)
+    fingerprint, source_bytes, errors = _source_fingerprint(
+        root, python_paths, deadline=deadline
+    )
     cache_path = _graph_cache_path(root)
     if not errors:
         cached = _graph_from_cache(cache_path, fingerprint, set(source_bytes), started)
@@ -410,6 +433,7 @@ def build_import_graph(root: Path) -> ImportGraph:
     module_names: dict[str, str] = {}
     module_info: dict[str, tuple[str, bool]] = {}
     for path in sorted(python_paths):
+        blast._check_deadline(deadline)
         relative = path.relative_to(root).as_posix()
         if relative not in source_bytes:
             continue
@@ -436,6 +460,7 @@ def build_import_graph(root: Path) -> ImportGraph:
     directory_scans: set[str] = set()
     unresolved_imports: dict[str, set[str]] = {}
     for path in sorted(python_paths):
+        blast._check_deadline(deadline)
         relative = path.relative_to(root).as_posix()
         module = module_info.get(relative)
         content = source_bytes.get(relative)
@@ -455,9 +480,12 @@ def build_import_graph(root: Path) -> ImportGraph:
             unresolved=unresolved_imports.setdefault(relative, set()),
             include_dynamic_package_ancestors=True,
         )
+        blast._check_deadline(deadline)
         aliases = blast._dynamic_import_aliases(tree)
         ast_walk_aliases, ast_module_aliases = _ast_walk_aliases(tree)
-        for node in ast.walk(tree):
+        for node_index, node in enumerate(ast.walk(tree)):
+            if node_index % 256 == 0:
+                blast._check_deadline(deadline)
             if not isinstance(node, ast.Call):
                 continue
             name = blast._call_name(node, aliases) or ""
@@ -784,6 +812,7 @@ def select_tests(
     tier: str,
     history: dict[str, Any],
     local_limit: int = _LOCAL_DEFAULT_LIMIT,
+    deadline: float | None = None,
 ) -> Selection:
     """Build separate graph/history signals and a conservative test-file set."""
     if tier not in {"local", "pre-push", "full"}:
@@ -796,7 +825,9 @@ def select_tests(
     if not normalized and tier != "full":
         raise ValueError("no changed files were supplied or found")
 
+    blast._check_deadline(deadline)
     tests = set(unit_test_files(root))
+    blast._check_deadline(deadline)
     if tier == "full":
         return Selection(
             tier,
@@ -826,7 +857,12 @@ def select_tests(
             time.perf_counter() - started,
         )
 
-    graph = build_import_graph(root)
+    graph = (
+        build_import_graph(root)
+        if deadline is None
+        else build_import_graph(root, deadline=deadline)
+    )
+    blast._check_deadline(deadline)
     fallback: str | None = None
     if graph.errors:
         fallback = "import graph could not be trusted: " + "; ".join(graph.errors[:3])
@@ -1252,6 +1288,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.tier == "local" and not 0 < args.budget_seconds < 30:
         parser.error("--budget-seconds must be greater than zero and below 30")
     command_started = time.perf_counter()
+    deadline = (
+        command_started + args.budget_seconds
+        if args.tier == "local" and args.run
+        else None
+    )
     root = args.root.resolve()
     history_path = (
         args.history_index
@@ -1285,8 +1326,14 @@ def main(argv: list[str] | None = None) -> int:
             changed = (
                 [_repo_path(root, filename) for filename in args.files]
                 if args.files
-                else changed_files_from_git(root, args.base)
+                else changed_files_from_git(root, args.base, deadline=deadline)
             )
+    except (TimeoutError, subprocess.TimeoutExpired):
+        print(
+            f"Local tier incomplete: changed-file selection exceeded its total "
+            f"{args.budget_seconds:.2f}s budget."
+        )
+        return 124
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"Could not determine changed files: {exc}", file=sys.stderr)
         return 2
@@ -1307,13 +1354,21 @@ def main(argv: list[str] | None = None) -> int:
             force_full_reason = "historical issue index is missing or invalid"
 
     try:
+        blast._check_deadline(deadline)
         selection = select_tests(
             root,
             changed,
             tier=args.tier,
             history=history,
             local_limit=args.local_limit,
+            deadline=deadline,
         )
+    except TimeoutError:
+        print(
+            f"Local tier incomplete: test selection exceeded its total "
+            f"{args.budget_seconds:.2f}s budget."
+        )
+        return 124
     except (OSError, ValueError) as exc:
         print(f"Test selection failed: {exc}", file=sys.stderr)
         return 2
