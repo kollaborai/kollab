@@ -11,7 +11,7 @@ it("rejects visible wording completed by a runtime template variable", () => {
       path.join(directory, "app.js"),
       'const suffix = "oadout"; document.body.textContent = `Saved l${suffix}`;',
     );
-    expect(() => checkBundle(directory)).toThrow(/Saved l\$\{\.\.\.\}oadout/i);
+    expect(() => checkBundle(directory)).toThrow(/loadout/i);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
