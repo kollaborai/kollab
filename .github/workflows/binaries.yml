@@ -518,6 +518,9 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python scripts/desktop_release.py --version "$VERSION" stage --platform windows-x86_64 --source dist/bin/kollab-windows-x86_64.exe
 
+      - name: Run agent shell commands through the staged Windows runtime
+        run: python scripts/desktop_agent_shell_smoke.py desktop/src-tauri/binaries/kollab-x86_64-pc-windows-msvc.exe --no-sandbox
+
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22"
