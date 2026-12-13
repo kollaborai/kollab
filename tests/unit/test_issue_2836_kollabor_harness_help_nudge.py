@@ -16,8 +16,10 @@ from plugins.hub.plugin import HubPlugin
     ("message", "harness", "mascot"),
     [
         ("Build me a custom plugin", True, False),
+        ("Build me a custom plugin for my Minecraft server", False, False),
         ("Create a new Kollab plugin", True, False),
         ("How do I set up my own network without kollabor.ai?", True, False),
+        ("How do I use an independent network?", True, False),
         ("How do I schedule an agent job?", True, False),
         ("Create a custom mascot", False, True),
         ("How do I make a hat for my agent?", False, True),
