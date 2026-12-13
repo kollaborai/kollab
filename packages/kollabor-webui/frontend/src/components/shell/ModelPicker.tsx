@@ -3,7 +3,7 @@ import { ArrowDownFilled, SearchNormal1Filled, Star1Filled, TickCircleFilled } f
 import type { EngineApi, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { marks } from "@/components/shell/CliBadge";
+import { ProviderMark, hasMark, profileMarkKey } from "@/components/icons/ProviderMark";
 import { choiceLabel, matchesChoice, sameChoice, withoutBuiltinDuplicates } from "@/components/shell/model-choice";
 import { loadModelChoices, rowsForProfiles, useModelChoices } from "@/components/shell/model-choices";
 import { cliHarness } from "@/utils/cli-harness";
@@ -28,13 +28,20 @@ function ChoiceLabel({ parts }: { parts: string[] }) {
   );
 }
 
-const brandOf = (profile: string, provider: string) =>
-  provider === "acp" ? cliHarness({ provider, profile, harness: undefined })?.brand ?? null : null;
+/** A profile's mark key: the one the Providers list draws, else a built-in harness name such as codex-cli (#2766). */
+const markKeyOf = (profiles: readonly Profile[], profile: string, provider: string) => {
+  const saved = profiles.find((item) => item.name === profile);
+  const key = saved ? profileMarkKey(saved) : undefined;
+  if (hasMark(key)) return key;
+  // An adapter the engine reports is the answer, as in the Providers list; only a Profile without one is guessed by name.
+  if (saved?.acp_adapter) return null;
+  return provider === "acp" ? cliHarness({ provider, profile, harness: undefined })?.brand ?? null : null;
+};
 
-/** A profile's mark: the harness logo for Codex, Claude Code and Antigravity, else its first letter. */
-function ProfileMark({ profile, provider, className }: { profile: string; provider: string; className?: string }) {
-  const brand = brandOf(profile, provider);
-  if (brand) return <img src={marks[brand]} alt="" className={cn("shrink-0", className)} />;
+/** A profile's mark: its brand logo when it has one, else its first letter. */
+function ProfileMark({ profiles, profile, provider, className }: { profiles: readonly Profile[]; profile: string; provider: string; className?: string }) {
+  const key = markKeyOf(profiles, profile, provider);
+  if (key) return <ProviderMark id={key} decorative className={className} />;
   return (
     <span aria-hidden="true" className={cn("bg-foreground/10 grid shrink-0 place-items-center rounded font-semibold uppercase", className)}>
       {profile.slice(0, 1)}
@@ -220,9 +227,9 @@ export function ModelPicker({
   };
   const current = profiles.find((profile) => profile.name === value.profile);
   const label = <ChoiceLabel parts={choiceLabel(value, current)} />;
-  const brand = brandOf(value.profile, current?.provider || "");
+  const markKey = markKeyOf(profiles, value.profile, current?.provider || "");
   // The chip wears the brand mark its rows do; the caller's glyph stays for providers without one.
-  const mark = brand ? <img src={marks[brand]} alt="" className="size-3.5 shrink-0" /> : null;
+  const mark = markKey ? <ProviderMark id={markKey} decorative className="size-3.5" /> : null;
 
   const railButton = (key: string, name: string, mark: ReactNode) => (
     <button
@@ -292,7 +299,7 @@ export function ModelPicker({
           {railButton(FAVORITES, "Favorites", <Star1Filled className="size-4" />)}
           <span aria-hidden="true" className="h-1.5 shrink-0" />
           {railProfiles.map(([profile, provider]) =>
-            railButton(profile, profile, <ProfileMark profile={profile} provider={provider} className="size-5 text-[11px]" />),
+            railButton(profile, profile, <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
           )}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -387,7 +394,7 @@ export function ModelPicker({
                           </button>
                         </span>
                         <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
-                          <ProfileMark profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
+                          <ProfileMark profiles={profiles} profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
                           <span className="truncate">{choice.profile}</span>
                         </span>
                       </span>
