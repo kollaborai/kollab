@@ -99,16 +99,23 @@ function screen(
 
 function banner(message: string, relink: (() => void) | null = null) {
   if (!message) return shell.replaceChildren();
-  const bar = text("div", "", "position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 16px max(8px,env(safe-area-inset-bottom));font-size:13px;background:#5a4300;color:#fff;z-index:2147483647");
+  const bar = text("div", "", "position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;padding:8px 16px max(8px,env(safe-area-inset-bottom));font-size:13px;background:#5a4300;color:#fff;z-index:2147483647;box-sizing:border-box");
+  bar.className = "kollab-phone-banner";
   const status = text("span", message, relink ? "" : "text-align:center");
   status.setAttribute("role", "status");
+  status.className = "kollab-phone-banner-message";
   bar.append(status);
   if (relink) {
-    const scan = text("button", "Scan QR Code", "flex:none;min-height:44px;padding:8px 16px;border-radius:8px;border:0;background:#fff;color:#101215;font-weight:600;font-size:13px");
+    const scan = text("button", relink === demoPairAction ? "Pair a Computer" : "Scan QR Code", "flex:none;min-height:44px;padding:8px 16px;border-radius:8px;border:0;background:#fff;color:#101215;font-weight:600;font-size:13px");
     scan.onclick = relink;
+    if (relink === demoPairAction) scan.setAttribute("aria-label", "Pair a Computer");
     bar.append(scan);
   }
   shell.replaceChildren(bar);
+}
+
+function demoPairAction() {
+  location.replace("./index.html?relink=1");
 }
 
 // The computer is not answering. That is also all a phone sees after its link was
@@ -329,6 +336,32 @@ async function run(stored: Stored, transport: PhoneTransport) {
   }
 }
 
+async function loadBundledPhoneApp(root: HTMLElement | null): Promise<void> {
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = "./dist/phonelink/app/phone-app.css";
+  await new Promise<void>((resolve, reject) => {
+    style.onload = () => resolve();
+    style.onerror = () => reject(new Error("Kollab's bundled phone app styles could not load. Refresh and retry."));
+    document.head.append(style);
+  });
+
+  const script = document.createElement("script");
+  script.type = "module";
+  await new Promise<void>((resolve, reject) => {
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Kollab's bundled phone app could not start. Refresh and retry."));
+    script.src = "./dist/phonelink/app/phone-app.js";
+    document.head.append(script);
+  });
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+  if (!root?.querySelector(":scope > *")) {
+    throw new Error("Kollab's bundled phone app did not render. Refresh and retry.");
+  }
+}
+
 async function main() {
   let activeTransport: PhoneTransport | null = null;
   let failureEvent: "load_failure" | "render_failure" = "load_failure";
@@ -456,33 +489,10 @@ async function storeMain() {
       transport.installFetch();
       (window as Window & { __KOLLAB_PHONE_CALL__?: typeof transport.callPacket }).__KOLLAB_PHONE_CALL__ =
         transport.callPacket.bind(transport);
-
-      const style = document.createElement("link");
-      style.rel = "stylesheet";
-      style.href = "./dist/phonelink/app/phone-app.css";
-      await new Promise<void>((resolve, reject) => {
-        style.onload = () => resolve();
-        style.onerror = () => reject(new Error("Kollab's bundled phone app styles could not load. Refresh and retry."));
-        document.head.append(style);
-      });
-
-      const script = document.createElement("script");
-      script.type = "module";
-      await new Promise<void>((resolve, reject) => {
-        script.onload = () => resolve();
-        script.onerror = () => reject(new Error("Kollab's bundled phone app could not start. Refresh and retry."));
-        script.src = "./dist/phonelink/app/phone-app.js";
-        document.head.append(script);
-      });
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
-      if (!root?.querySelector(":scope > *")) {
-        throw new Error("Kollab's bundled phone app did not render. Refresh and retry.");
-      }
+      await loadBundledPhoneApp(root);
       appLoaded = true;
       if (connectionState === "connected" || connectionState === "temporary") {
-        root.hidden = false;
+        if (root) root.hidden = false;
         shell.replaceChildren();
         if (connectionState === "temporary")
           banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
@@ -580,5 +590,51 @@ async function storeMain() {
   }
 }
 
-if (__KOLLAB_STORE_BUILD__) void storeMain();
+async function demoMain() {
+  document.getElementById("app")?.replaceChildren();
+  const root = document.getElementById("root");
+  if (root) root.hidden = true;
+  shell.replaceChildren();
+  document.documentElement.classList.add("kollab-phone-demo");
+  const layout = document.createElement("style");
+  layout.textContent = `
+    .kollab-phone-demo #root > div { height: calc(100dvh - var(--kollab-demo-banner, 72px)); }
+    .kollab-phone-demo .kollab-phone-banner { padding-left: 16px; padding-right: 16px; }
+    .kollab-phone-demo .kollab-phone-banner-message { max-width: 100%; text-align: center; }
+    @media (max-width: 520px) {
+      .kollab-phone-demo .kollab-phone-banner { flex-direction: column; gap: 4px; }
+    }
+  `;
+  document.head.append(layout);
+
+  try {
+    const { DEMO_BANNER_TEXT, DemoTransport } = await import("../demo/transport");
+    // The app ends where the banner starts, whatever height the banner wraps to.
+    // Its height changes when the app's fonts load or the phone rotates.
+    const fit = new ResizeObserver(([entry]) => {
+      const height = entry.target.getBoundingClientRect().height;
+      document.documentElement.style.setProperty("--kollab-demo-banner", `${height}px`);
+    });
+    const showDemoBanner = () => {
+      banner(DEMO_BANNER_TEXT, demoPairAction);
+      fit.disconnect();
+      const bar = document.querySelector(".kollab-phone-banner");
+      if (bar) fit.observe(bar);
+    };
+    const transport = new DemoTransport(location.origin, showDemoBanner);
+    transport.install(window);
+    showDemoBanner();
+    await loadBundledPhoneApp(root);
+    if (root) root.hidden = false;
+  } catch (error) {
+    if (root) root.hidden = true;
+    screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true });
+    banner("Demo — pair your computer to run real agents.", demoPairAction);
+  }
+}
+
+if (__KOLLAB_STORE_BUILD__) {
+  if (new URLSearchParams(location.search).has("demo")) void demoMain();
+  else void storeMain();
+}
 else void main();
