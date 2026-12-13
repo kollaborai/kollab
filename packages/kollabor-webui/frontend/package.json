@@ -17,6 +17,7 @@
     "test:e2e:learn": "node tests/learn-browser-acceptance.mjs",
     "test:e2e:learn:topics": "node tests/learn-topics-browser-acceptance.mjs",
     "test:e2e:learn:loadouts": "node tests/learn-loadouts-browser-acceptance.mjs",
+    "test:e2e:agent-model-restore": "node tests/agent-model-restore-2312-browser-acceptance.mjs",
     "test:e2e:learn:notices": "node tests/learn-notices-browser-acceptance.mjs",
     "test:e2e:learn:retries": "node tests/learn-retries-browser-acceptance.mjs",
     "test:e2e:setup-guide": "node tests/setup-guide-browser-acceptance.mjs",
