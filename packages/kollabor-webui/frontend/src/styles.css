@@ -110,6 +110,16 @@
   --chart-5: oklch(0.645 0.246 16.439);
 }
 
+/* The phone app sets this synchronously on pagehide/visibilitychange so an
+   opaque surface is ready before the browser's app-switcher snapshot. */
+html[data-biometric-cover="snapshot"]::after {
+  content: "";
+  position: fixed;
+  z-index: 2147483647;
+  inset: 0;
+  background: var(--background);
+}
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
