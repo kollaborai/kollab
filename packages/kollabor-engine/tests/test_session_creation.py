@@ -44,8 +44,8 @@ def _body(session_id: str | None = None) -> sessions.CreateSessionRequest:
     )
 
 
-def test_session_request_defaults_to_trust_all():
-    assert sessions.CreateSessionRequest().approval_mode == "trust_all"
+def test_session_request_leaves_approval_mode_unset_by_default():
+    assert sessions.CreateSessionRequest().approval_mode is None
 
 
 def test_engine_session_keeps_opaque_id_but_serializes_friendly_name():

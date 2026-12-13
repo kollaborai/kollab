@@ -102,9 +102,14 @@ from .phonelink_events import (
     normalize_phone_diagnostic,
     safe_event_label,
 )
+from .runtime_version import get_engine_runtime_version
 from .session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
 
 PHONE_PROTOCOL = "kollab-phonelink/1"
+PHONE_APP_API_VERSION = 1
+PHONE_MIN_CLIENT_API = 1
+PHONE_APP_TOO_OLD = "app_too_old"
+PHONE_FEATURES: tuple[str, ...] = ()
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
@@ -137,6 +142,16 @@ APP_PROTOCOL = "kollab-phonelink-app/1"
 PHONE_REQUEST_LANES = {"normal": 4, "stream": 12}
 APP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
 SEEN_SAVE_SECONDS = 60
+
+
+def _phone_version_hello() -> dict:
+    """Version fields shared by the successful and version-refusal replies."""
+    return {
+        "api_version": PHONE_APP_API_VERSION,
+        "min_client_api": PHONE_MIN_CLIENT_API,
+        "kollab_version": get_engine_runtime_version().split("+", 1)[0],
+        "features": list(PHONE_FEATURES),
+    }
 
 
 def encode_phone_frame(raw: bytes) -> bytes:
@@ -1260,6 +1275,14 @@ class PhoneLink:
         phone_session = next((p["session"] for p in client.peers() if p["key"] == peer), "")
         host_session = client.status()["session"]
         if method == "phone_session":
+            client_api_version = payload.get("api_version", PHONE_APP_API_VERSION)
+            if type(client_api_version) is not int or client_api_version < 0:
+                raise RelayError("invalid phone API version")
+            if client_api_version < PHONE_MIN_CLIENT_API:
+                return {
+                    "error_code": PHONE_APP_TOO_OLD,
+                    **_phone_version_hello(),
+                }
             if not isinstance(payload.get("public_key"), str) or not KEY.fullmatch(payload["public_key"]):
                 raise RelayError("invalid phone session key")
             phone_x25519_bytes = bytes.fromhex(payload["public_key"])
@@ -1387,6 +1410,7 @@ class PhoneLink:
                 "zero_body_autorun": zero_body_autorun,
                 "one_message": one_message,
                 "request_lanes": dict(PHONE_REQUEST_LANES),
+                **_phone_version_hello(),
             }
             if pq_kem is not None and pq_ciphertext_b64 is not None:
                 reply["pq_kem"] = pq_kem
