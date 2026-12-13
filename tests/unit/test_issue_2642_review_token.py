@@ -50,6 +50,9 @@ async def test_review_invite_auto_approves_only_its_phone(link):
     response = client.post("/phonelink/review-invite", json={"token": "review-secret"})
     assert response.status_code == 200
     review = response.json()
+    again = client.post("/phonelink/review-invite", json={"token": "review-secret"})
+    assert again.json()["id"] == review["id"]
+    assert review["expires_at"] > 4_000_000_000
     review_key = SigningKey.generate().verify_key.encode().hex()
     manager.clients[review["id"]]._peers[review_key] = "b" * 32
 
