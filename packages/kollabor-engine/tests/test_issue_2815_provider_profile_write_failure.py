@@ -1,0 +1,70 @@
+"""Provider profile updates report persistence failures and preserve state (#2815)."""
+
+import copy
+
+import pytest
+from fastapi import HTTPException
+
+from kollabor_ai import LLMProfile, ProfileManager
+
+
+def _manager():
+    manager = ProfileManager.__new__(ProfileManager)
+    manager._profiles = {
+        "work": LLMProfile(
+            name="work", provider="openai", model="gpt-4", description="before"
+        )
+    }
+    manager._invalid_profile_errors = {}
+    manager._active_profile_name = "default"
+    manager._pending_active_profile = None
+    return manager
+
+
+@pytest.mark.asyncio
+async def test_update_write_failure_returns_safe_error_and_preserves_profile(
+    monkeypatch,
+):
+    import kollabor_engine.routes.profiles as routes
+
+    manager = _manager()
+    original = copy.deepcopy(manager.get_profile("work"))
+    saved = {"work": copy.deepcopy(original)}
+    monkeypatch.setattr(routes, "_get_profile_manager", lambda: manager)
+    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile: False)
+
+    with pytest.raises(HTTPException) as error:
+        await routes.update_profile(
+            "work",
+            routes.UpdateProfileRequest(new_name="renamed", description="after"),
+        )
+
+    assert error.value.status_code == 500
+    assert error.value.detail == "Profile 'work' could not be saved to config"
+    assert manager.get_profile("work") == original
+    assert manager.get_profile("renamed") is None
+    assert saved == {"work": original}
+
+
+@pytest.mark.asyncio
+async def test_successful_update_still_persists_and_returns_success(monkeypatch):
+    import kollabor_engine.routes.profiles as routes
+
+    manager = _manager()
+    saved = []
+
+    def save(profile):
+        saved.append(copy.deepcopy(profile))
+        return True
+
+    monkeypatch.setattr(routes, "_get_profile_manager", lambda: manager)
+    monkeypatch.setattr(manager, "save_profile_values_to_config", save)
+
+    response = await routes.update_profile(
+        "work", routes.UpdateProfileRequest(description="after")
+    )
+
+    assert response["updated"] is True
+    assert manager.get_profile("work").description == "after"
+    assert len(saved) == 1
+    assert saved[0].description == "after"
