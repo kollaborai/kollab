@@ -38,9 +38,9 @@ agent tools and project work run on the computer.
 - Reset/revoke contact: **[ADD OWNER CONTACT]**
 
 The review invite is persistent during the review window. Resetting the
-container clears its workspace and creates a fresh invite. Do not put the
-review token in this file or in public metadata. Provide pairing details through
-App Store Connect.
+container clears its workspace and pairings; request a fresh invite after it
+restarts. Do not put the review token in this file or in public metadata.
+Provide pairing details through App Store Connect.
 
 ## Privacy, account, and support
 
