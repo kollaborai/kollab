@@ -21,6 +21,21 @@ def _manager():
     return manager
 
 
+def test_update_without_active_profile_name_still_succeeds():
+    manager = ProfileManager.__new__(ProfileManager)
+    manager._profiles = {
+        "work": LLMProfile(
+            name="work", provider="openai", model="gpt-4", description="before"
+        )
+    }
+
+    assert (
+        manager.update_profile("work", description="after", save_to_config=False)
+        is True
+    )
+    assert manager._profiles["work"].description == "after"
+
+
 @pytest.mark.asyncio
 async def test_update_write_failure_returns_safe_error_and_preserves_profile(
     monkeypatch,
