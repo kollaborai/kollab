@@ -44,6 +44,14 @@ try {
   for (const asset of app.assets) cpSync(path.join(scratch, asset), path.join(appDir, asset), { recursive: true });
 
   const shell = await bundle("phone-loader");
+  for (const marker of [
+    "Demo — pair your computer to run real agents.",
+    "Please check the config reload path and run its focused tests.",
+  ]) {
+    if (!shell.js.includes(Buffer.from(marker))) {
+      throw new Error(`Store phone loader is missing bundled demo content: ${marker}`);
+    }
+  }
   writeFileSync(path.join(mobile, "loader.js"), shell.js);
   copyFileSync(path.join(root, "src/phonelink/loader/manifest.webmanifest"), path.join(mobile, "manifest.webmanifest"));
   for (const name of ["apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"])
