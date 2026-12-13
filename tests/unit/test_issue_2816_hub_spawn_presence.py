@@ -57,6 +57,28 @@ class _EventBus:
 
 
 class TestHubSpawnPresence(IsolatedAsyncioTestCase):
+    async def test_spawn_tool_marks_missing_roster_identity_as_failure(self):
+        plugin = HubPlugin(event_bus=_EventBus())
+        plugin._identity = SimpleNamespace(identity="koordinator", profile="openai-oauth")
+        plugin._presence = _Presence()
+        plugin._change_feed = _ChangeFeed()
+        persona = SimpleNamespace(name="beryl", agent="coder")
+
+        with (
+            patch("plugins.hub.plugin.find_persona", return_value=None),
+            patch("plugins.hub.plugin.roster_personas", return_value=[persona]),
+        ):
+            result = await plugin._handle_hub_spawn_tool(
+                {
+                    "id": "spawn-1",
+                    "type": "hub_spawn",
+                    "input": {"name": "coder", "type": "coder", "task": "inspect"},
+                }
+            )
+
+        self.assertFalse(result.success)
+        self.assertIn("beryl", result.error)
+
     async def test_spawn_reports_failure_and_releases_reservation_when_child_never_joins(self):
         plugin = HubPlugin(event_bus=_EventBus())
         plugin._identity = SimpleNamespace(identity="koordinator", profile="openai-oauth")
