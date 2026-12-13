@@ -14,6 +14,28 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val androidVersionCode = System.getenv("KOLLAB_ANDROID_VERSION_CODE")?.let { value ->
+    value.toIntOrNull() ?: error("KOLLAB_ANDROID_VERSION_CODE must be an integer.")
+} ?: tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+val androidVersionName = System.getenv("KOLLAB_ANDROID_VERSION_NAME")
+    ?.takeIf { it.isNotBlank() }
+    ?: tauriProperties.getProperty("tauri.android.versionName", "1.0")
+
+val uploadKeystorePath = System.getenv("KOLLAB_ANDROID_UPLOAD_KEYSTORE_PATH")
+val uploadKeystorePassword = System.getenv("KOLLAB_ANDROID_UPLOAD_KEYSTORE_PASSWORD")
+val uploadKeyAlias = System.getenv("KOLLAB_ANDROID_UPLOAD_KEY_ALIAS")
+val uploadKeyPassword = System.getenv("KOLLAB_ANDROID_UPLOAD_KEY_PASSWORD")
+val uploadSigningValues = listOf(
+    uploadKeystorePath,
+    uploadKeystorePassword,
+    uploadKeyAlias,
+    uploadKeyPassword,
+)
+val hasUploadSigning = uploadSigningValues.all { !it.isNullOrBlank() }
+check(uploadSigningValues.none { !it.isNullOrBlank() } || hasUploadSigning) {
+    "All four KOLLAB_ANDROID_UPLOAD_* values are required to sign a release build."
+}
+
 android {
     compileSdk = 37
     namespace = "ai.kollabor.kollab"
@@ -22,8 +44,18 @@ android {
         applicationId = "ai.kollabor.kollab"
         minSdk = 24
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionCode = androidVersionCode
+        versionName = androidVersionName
+    }
+    signingConfigs {
+        if (hasUploadSigning) {
+            create("upload") {
+                storeFile = file(requireNotNull(uploadKeystorePath))
+                storePassword = requireNotNull(uploadKeystorePassword)
+                keyAlias = requireNotNull(uploadKeyAlias)
+                keyPassword = requireNotNull(uploadKeyPassword)
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,6 +71,9 @@ android {
             }
         }
         getByName("release") {
+            if (hasUploadSigning) {
+                signingConfig = signingConfigs.getByName("upload")
+            }
             optimization {
                enable = true
             }
