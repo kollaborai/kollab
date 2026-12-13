@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EngineApi } from "@/api";
 import { AgentLibrary } from "@/components/agents/AgentLibrary";
+
+vi.mock("@/components/agents/Avatar", () => ({ Avatar: () => null }));
+vi.mock("@/components/ui/dialog", () => {
+  const renderChildren = ({ children }: { children: ReactNode }) => children;
+  return {
+    Dialog: ({ children, open }: { children: ReactNode; open: boolean }) => (open ? children : null),
+    DialogContent: renderChildren,
+    DialogDescription: renderChildren,
+    DialogHeader: renderChildren,
+    DialogTitle: renderChildren,
+  };
+});
 
 const onePersona = {
   name: "coder",
@@ -24,6 +36,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
