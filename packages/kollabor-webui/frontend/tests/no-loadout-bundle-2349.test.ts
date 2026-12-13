@@ -61,3 +61,9 @@ it("rejects visible wording assembled from adjacent JavaScript literals", () => 
   writeFileSync(path.join(directory, "app.js"), 'document.title="Saved Load"+"out";');
   expect(() => checkBundle(directory)).toThrow(/Saved Loadout/);
 });
+
+it("decodes CSS escapes in generated visible content", () => {
+  const directory = bundleDirectory();
+  writeFileSync(path.join(directory, "app.css"), String.raw`.label::after{content:"Saved \6c oadout"}`);
+  expect(() => checkBundle(directory)).toThrow(/Saved loadout/);
+});
