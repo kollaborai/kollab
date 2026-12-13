@@ -61,6 +61,8 @@ function characterStageActivities(character: Record<string, unknown>) {
   const visual = character.visual;
   if (!isRecord(visual) || !isRecord(visual.activities)) return [];
   const activities = visual.activities;
+  // Working plays only as the fallback for an unmapped typing, reading, searching, messaging or tasking. With all
+  // five mapped no agent state reaches it, so the preview gets no Working button either.
   const workingValue = [...WORKING_ACTIVITIES].find((activity) => activities[activity] === undefined);
   return (["idle", "thinking", "working", ...WORKING_ACTIVITIES, "speaking", "dance", "error", "dreaming", "waiting", "booting", "offline"] as const)
     .flatMap((option) => {

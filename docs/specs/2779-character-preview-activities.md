@@ -62,7 +62,9 @@ The row is labelled “Preview activity”. It presents manifest-supported
 activities in a fixed order: Idle, Thinking, Working, any directly mapped
 working aliases, Speaking, Dance, Error, Dreaming, Waiting, Booting and Offline.
 Working uses a preview activity that resolves to the character's `working`
-animation. Unmapped activities are omitted. Characters with only Idle show no
+animation. A character that maps all five working aliases gets no Working
+choice, because no agent state reaches that animation in the app either.
+Unmapped activities are omitted. Characters with only Idle show no
 row. Flat avatars continue to show none.
 
 ## Contract
@@ -116,6 +118,10 @@ network request or persisted state.
 - Use the existing working activity resolver and keep preview selection
   transient rather than adding persisted state.
 - Preserve gem controls and Random Look behavior.
+- Leave out Working when typing, reading, searching, messaging and tasking are
+  all mapped. `resolveActivity` reaches `working` only as their fallback, so the
+  app never plays it; a preview button for it would show something an agent
+  cannot do.
 
 ## Build plan
 - Web UI lane: use the existing Appearance preview, read activities from the
