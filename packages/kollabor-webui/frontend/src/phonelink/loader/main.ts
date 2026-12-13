@@ -11,7 +11,11 @@ import {
   storeUpdateUrl,
   type VersionGateResult,
 } from "../version-gate";
-import { appRelink } from "./app-shell";
+import {
+  appRelink,
+  notifyPhoneAppLinkState,
+  setPhoneAppLinkBridge,
+} from "./app-shell";
 
 const DB = "kollab-phonelink-app";
 const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";
@@ -446,8 +450,13 @@ async function storeMain() {
     screen("Connecting to your Kollab computer…", { code, fingerprint });
   };
   const showOffline = () => {
-    if (root) root.hidden = true;
-    screen(STORE_OFFLINE_MESSAGE, { retry: true });
+    if (appLoaded) {
+      if (root) root.hidden = false;
+      banner(STORE_OFFLINE_MESSAGE);
+    } else {
+      if (root) root.hidden = true;
+      screen(STORE_OFFLINE_MESSAGE, { retry: true });
+    }
   };
   const loadApp = async () => {
     if (appLoading || appLoaded || failed || !transport) return;
@@ -505,6 +514,7 @@ async function storeMain() {
     const platform = detectStorePlatform(navigator.userAgent);
     const phoneTransport = new PhoneTransport(identity, (state, code, gate) => {
       connectionState = state;
+      notifyPhoneAppLinkState();
       if (state === "version-gate" && gate) {
         failed = true;
         if (root) root.hidden = true;
@@ -537,6 +547,7 @@ async function storeMain() {
       }
       if (state === "offline") {
         showOffline();
+        if (!appLoaded) void loadApp();
         return;
       }
       if (state === "connected" || state === "temporary") {
@@ -551,6 +562,17 @@ async function storeMain() {
       }
     });
     transport = phoneTransport;
+    setPhoneAppLinkBridge({
+      getState: () => ({
+        online: connectionState === "connected" || connectionState === "temporary",
+        computer: {
+          name: identity.computerName ?? null,
+          lastSeen: Number.isSafeInteger(identity.lastSeen) ? identity.lastSeen! : null,
+        },
+      }),
+      unpair: () => phoneTransport.unpair(),
+      closeTransport: () => phoneTransport.close(),
+    });
     window.addEventListener("pagehide", () => phoneTransport.reportDiagnostic("pagehide"), { once: true });
     document.addEventListener("freeze", () => phoneTransport.reportDiagnostic("freeze"));
     document.addEventListener("visibilitychange", () => {
@@ -570,7 +592,10 @@ async function storeMain() {
 
     showConnecting();
     void phoneTransport.connect().catch(() => {
-      if (!failed) showOffline();
+      if (!failed) {
+        showOffline();
+        if (!appLoaded) void loadApp();
+      }
     });
   } catch (error) {
     failed = true;

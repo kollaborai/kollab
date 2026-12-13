@@ -5,8 +5,24 @@ import { ApiError, errorText } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HoverHelp } from "@/components/ui/hover-help";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { copyText } from "@/phonelink/copy-link";
+import {
+  PHONE_LINK_STATE_EVENT,
+  phoneAppLinkBridge,
+} from "@/phonelink/loader/app-shell";
+import { erasePhoneData } from "@/phonelink/erase";
 import { responsiveQrSvg } from "@/utils/qr-svg";
+import { inPhoneApp } from "@/utils/page-route";
 
 type PhoneLinkPanelProps = {
   api: EngineApi;
@@ -28,9 +44,113 @@ function ManagedOnComputer() {
 }
 
 export function PhoneLinkPanel(props: PhoneLinkPanelProps) {
-  if (window.location.pathname.startsWith("/relay/v1/phone/"))
-    return <ManagedOnComputer />;
+  if (inPhoneApp(window.location.pathname))
+    return phoneAppLinkBridge() ? <PhoneComputersPanel /> : <ManagedOnComputer />;
   return <DesktopPhoneLinkPanel {...props} />;
+}
+
+function lastSeenLabel(lastSeen: number | null, online: boolean): string {
+  if (online) return "Last seen just now";
+  if (!lastSeen || !Number.isSafeInteger(lastSeen)) return "Last seen unavailable";
+  const minutes = Math.max(0, Math.round((Date.now() - lastSeen) / 60_000));
+  if (minutes < 1) return "Last seen just now";
+  if (minutes < 60) return `Last seen ${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `Last seen ${hours} h ago`;
+  return `Last seen ${Math.round(hours / 24)} days ago`;
+}
+
+function PhoneComputersPanel() {
+  const bridge = phoneAppLinkBridge();
+  const [state, setState] = useState(() => bridge?.getState() ?? {
+    online: false,
+    computer: { name: null, lastSeen: null },
+  });
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!bridge) return;
+    const refresh = () => setState(bridge.getState());
+    window.addEventListener(PHONE_LINK_STATE_EVENT, refresh);
+    return () => window.removeEventListener(PHONE_LINK_STATE_EVENT, refresh);
+  }, [bridge]);
+
+  const computerName = state.computer.name?.trim() || "your computer";
+  const confirmation = state.online
+    ? `Unpair from ${computerName}? This phone loses access and its saved data is erased.`
+    : "Your computer is offline. This phone's saved data is erased now, but the computer keeps this phone in its list until you remove it there (Settings > PhoneLink).";
+
+  const confirmUnpair = async (online: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      await erasePhoneData(online);
+    } catch (reason) {
+      setError(errorText(reason));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4 sm:px-6">
+      <section aria-label="Computers" className="grid w-full min-w-0 gap-5 pb-3">
+        <div className="min-w-0">
+          <h3 className="text-lg font-semibold">Paired Computer</h3>
+          <p className="text-muted-foreground mt-1 text-sm">
+            This phone is linked to one computer.
+          </p>
+        </div>
+        <div className="grid min-w-0 gap-1">
+          <p className="text-sm font-medium break-words">{computerName}</p>
+          <p className="text-muted-foreground text-xs">
+            {state.online ? "Online" : "Offline"} · {lastSeenLabel(state.computer.lastSeen, state.online)}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          className="min-h-11 w-full justify-start"
+          disabled={busy || !bridge}
+          onClick={() => {
+            setError("");
+            setState(bridge?.getState() ?? state);
+            setConfirmOpen(true);
+          }}
+        >
+          Unpair This Phone
+        </Button>
+        {error ? <p role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
+      </section>
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Unpair This Phone?</AlertDialogTitle>
+            <AlertDialogDescription>{confirmation}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy || !bridge}
+              onClick={(event) => {
+                const current = bridge?.getState() ?? state;
+                if (current.online !== state.online) {
+                  event.preventDefault();
+                  setState(current);
+                  return;
+                }
+                void confirmUnpair(state.online);
+              }}
+            >
+              {state.online ? "Erase Data and Unpair" : "Erase Saved Data"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
 }
 
 function lastSeen(seconds: number, now: number) {
