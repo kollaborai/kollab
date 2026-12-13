@@ -28,7 +28,9 @@ Select **Add Provider** to open the three steps:
    endpoint. Harnesses include Claude Code, Codex, OpenCode, Antigravity CLI,
    and Local ACP Command. OpenCode and Antigravity CLI start their own ACP
    server (`opencode acp`, `agy acp`), so install the app and sign in to it
-   first (`opencode auth login`, `agy login`). Direct
+   first (`opencode auth login`, `agy login`). Check Connection suggests
+   OpenCode's npm install on macOS and Linux; Windows package managers are
+   unsupported, so install its standalone CLI binary there. Direct
    Connections include Anthropic API, OpenAI API, ChatGPT, OpenRouter, Gemini
    API, Azure OpenAI, and Custom Endpoint.
 2. **Name**: set the name used in the Provider list, model pickers, config, and

@@ -88,7 +88,7 @@ def _acp_install_command(command: list[str]) -> Optional[str]:
     if executable_name.endswith((".exe", ".cmd", ".bat")):
         executable_name = executable_name.rsplit(".", 1)[0]
     if executable_name == "opencode":
-        return "npm install -g @opencode/cli"
+        return None if os.name == "nt" else "npm install -g @opencode/cli"
     for adapter in ACPProfile.BUILTIN_PROFILES.values():
         configured = adapter.get("command", ())
         install = adapter.get("install")
