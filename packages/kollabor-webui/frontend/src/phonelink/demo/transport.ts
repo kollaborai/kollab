@@ -257,6 +257,8 @@ export class DemoTransport {
     if (path === "/agents" || path === "/agents/bundles")
       return jsonResponse(path.endsWith("/bundles") ? demoFixture.agentBundles : demoFixture.agentPool);
     if (path === "/agents/appearance") return jsonResponse(demoFixture.boot.agentAppearance);
+    // No installed mascot library in the sample workspace (#2628 added the route).
+    if (path === "/agents/mascots") return jsonResponse({ catalogRevision: "demo", items: [], errors: [] });
     if (path === "/rosters") return jsonResponse(demoFixture.boot.rosters);
     if (path === "/profiles") return jsonResponse(demoFixture.profiles);
     if (path === "/profiles/choices") return jsonResponse(demoFixture.boot.profileChoices);
