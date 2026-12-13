@@ -69,6 +69,14 @@ jobs:
       version: ${{ needs.validate.outputs.version }}
       source_ref: ${{ needs.validate.outputs.source_sha }}
 
+  mobile:
+    needs: [validate, source-validation]
+    uses: ./.github/workflows/mobile.yml
+    with:
+      upload: true
+      source_ref: ${{ needs.validate.outputs.source_sha }}
+    secrets: inherit
+
   build-packages:
     needs: [validate, binaries]
     runs-on: ubuntu-latest
