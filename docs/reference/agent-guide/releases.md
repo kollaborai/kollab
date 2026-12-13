@@ -20,7 +20,10 @@ engine's `api_version` when a phone route change is breaking, then set
 `min_client_api` to the oldest API still supported (for API `N`,
 `max(1, N - 2)`). The phone app sets its own `api_version` and
 `min_host_api`; optional behavior is available only when the computer lists it
-in `features`.
+in `features`. `MIN_HOST_VERSION` in
+`packages/kollabor-webui/frontend/src/phonelink/version-gate.ts` names the first
+release whose computer sends that API (0.33.0 for API 1): when raising
+`min_host_api`, or if the handshake ships in a different release, update it too.
 
 Build provenance is separate from the release version. Python wheel/binary
 builds embed the exact source branch and full HEAD SHA in `kollabor._build_info`;
