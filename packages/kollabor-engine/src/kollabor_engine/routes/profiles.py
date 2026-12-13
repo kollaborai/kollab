@@ -79,7 +79,7 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
 
 
 def _acp_install_command(command: list[str]) -> Optional[str]:
-    """Return an install command only for bundled adapters with known installs."""
+    """Return an install command for a bundled adapter with a known install, or for OpenCode (not bundled)."""
     from kollabor.llm.acp_bridge import ACPProfile
 
     executable = command[0] if command else ""
