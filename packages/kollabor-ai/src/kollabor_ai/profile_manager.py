@@ -3033,7 +3033,10 @@ class ProfileManager:
         logger.info(f"Created profile: {name}")
 
         if save_to_config:
-            self.save_profile_values_to_config(profile)
+            if not self.save_profile_values_to_config(profile):
+                self._profiles.pop(name, None)
+                logger.error("Failed to persist profile: %s", name)
+                return None
 
         return profile
 
@@ -3376,6 +3379,9 @@ class ProfileManager:
         if original_name not in self._profiles:
             logger.error(f"Profile not found: {original_name}")
             return False
+        if new_name and new_name != original_name and new_name in self._profiles:
+            logger.error("Cannot rename: profile '%s' already exists", new_name)
+            return False
 
         profile = self._profiles[original_name]
         target_provider = provider if provider is not None else profile.provider
@@ -3395,7 +3401,8 @@ class ProfileManager:
         ):
             logger.error("Provisioned profile identity and authentication are fixed")
             return False
-        original_profile = copy.deepcopy(profile) if profile.is_provisioned else None
+        original_profile = copy.deepcopy(profile)
+        original_active_profile_name = self._active_profile_name
 
         # A level the resulting provider never sends is refused before anything
         # changes, so a launch flag or API write cannot store it.
@@ -3487,9 +3494,6 @@ class ProfileManager:
 
         # Handle rename
         if new_name and new_name != original_name:
-            if new_name in self._profiles:
-                logger.error(f"Cannot rename: profile '{new_name}' already exists")
-                return False
             profile.name = new_name
             self._profiles[new_name] = profile
             del self._profiles[original_name]
@@ -3510,11 +3514,17 @@ class ProfileManager:
                     ),
                 )
                 if not saved:
-                    assert original_profile is not None
                     self._profiles[original_name] = original_profile
                     return False
             else:
-                self.save_profile_values_to_config(profile)
+                if not self.save_profile_values_to_config(profile):
+                    if new_name and new_name != original_name:
+                        self._profiles.pop(new_name, None)
+                    profile.__dict__.clear()
+                    profile.__dict__.update(copy.deepcopy(original_profile.__dict__))
+                    self._profiles[original_name] = profile
+                    self._active_profile_name = original_active_profile_name
+                    return False
 
         logger.info(f"Updated profile: {profile.name}")
         return True

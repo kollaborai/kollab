@@ -1190,6 +1190,11 @@ async def update_profile(name: str, body: UpdateProfileRequest):
 
     # Handle rename
     if body.new_name:
+        if body.new_name != name and pm.get_profile(body.new_name) is not None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot rename: profile '{body.new_name}' already exists",
+            )
         kwargs["new_name"] = body.new_name
 
     # Update (include save_to_config)
@@ -1200,13 +1205,10 @@ async def update_profile(name: str, body: UpdateProfileRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if not ok:
-        # Likely a rename collision
-        if body.new_name:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Cannot rename: profile '{body.new_name}' already exists",
-            )
-        raise HTTPException(status_code=400, detail="Update failed")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Profile '{name}' could not be updated",
+        )
 
     # Get updated profile (name may have changed)
     updated_name = body.new_name or name

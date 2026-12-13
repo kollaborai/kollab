@@ -40,7 +40,7 @@ async def test_update_write_failure_returns_safe_error_and_preserves_profile(
         )
 
     assert error.value.status_code == 500
-    assert error.value.detail == "Profile 'work' could not be saved to config"
+    assert error.value.detail == "Profile 'work' could not be updated"
     assert manager.get_profile("work") == original
     assert manager.get_profile("renamed") is None
     assert saved == {"work": original}
@@ -68,3 +68,15 @@ async def test_successful_update_still_persists_and_returns_success(monkeypatch)
     assert manager.get_profile("work").description == "after"
     assert len(saved) == 1
     assert saved[0].description == "after"
+
+
+def test_manager_create_failure_does_not_leave_unsaved_profile(monkeypatch):
+    manager = _manager()
+    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile: False)
+
+    profile = manager.create_profile(
+        "unsaved", provider="openai", model="gpt-4", save_to_config=True
+    )
+
+    assert profile is None
+    assert manager.get_profile("unsaved") is None
