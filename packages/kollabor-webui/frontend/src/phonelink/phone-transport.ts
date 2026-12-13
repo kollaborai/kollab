@@ -157,6 +157,8 @@ export type PhoneIdentity = {
   /** Only where the browser cannot keep sealed WebCrypto keys. */
   seed?: string;
   approved: boolean;
+  computerName?: string;
+  lastSeen?: number;
 };
 type PhoneKeys = { sign: CryptoKey; box: CryptoKey };
 type Pending = {
@@ -1035,6 +1037,7 @@ export class PhoneTransport {
   private waking: Promise<void> | null = null;
   private lastWakeProbeAt = Number.NEGATIVE_INFINITY;
   private reconnectCount = 0;
+  private lastSeenSavedAt = 0;
   private diagnosticQueue: PhoneDiagnostic[] = [];
   private flushingDiagnostics: Promise<void> | null = null;
   private onState: (state: string, code?: string, gate?: VersionGateResult) => void;
@@ -1066,6 +1069,24 @@ export class PhoneTransport {
 
   hostHas(feature: string): boolean {
     return hasHostFeature(this.hostFeatures, feature);
+  }
+
+  /** Ask the paired computer to remove the phone identified by this session. */
+  async unpair(): Promise<void> {
+    const result = await this.request("phone_unpair", {}, undefined, 10_000);
+    if (result.revoked !== true) throw lost();
+  }
+
+  private noteHostSeen(): void {
+    const now = Date.now();
+    this.identity.lastSeen = now;
+    if (now - this.lastSeenSavedAt < 60_000) return;
+    this.lastSeenSavedAt = now;
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify(this.identity));
+    } catch {
+      // Keep the current timestamp in memory; a later response can persist it.
+    }
   }
 
   private syncPhoneWsFlag(enabled: boolean): void {
@@ -1782,6 +1803,9 @@ export class PhoneTransport {
       this.syncPhoneWsFlag(false);
     }
     this.identity.approved = true;
+    if (typeof response.computer_name === "string" && response.computer_name.trim())
+      this.identity.computerName = response.computer_name.trim().slice(0, 80);
+    this.identity.lastSeen = Date.now();
     this.reconnectCount = 0;
     this.reportDiagnostic("relay_socket_opened");
     let saved = true;
@@ -1853,6 +1877,7 @@ export class PhoneTransport {
     if (body.kind !== "response" || !payload) throw lost();
     const pending = this.pending.get(payload.reply_to);
     if (!pending || payload.method !== pending.method) return;
+    this.noteHostSeen();
     if (payload.error) {
       pending.reject(
         new Error(
