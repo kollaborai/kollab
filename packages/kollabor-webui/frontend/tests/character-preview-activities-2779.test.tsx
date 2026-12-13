@@ -48,6 +48,7 @@ beforeEach(() => {
   items.items.push({ ...structuredClone(walker), id: "local.idle-only", label: "Idle Only", visual: { ...walker.visual, activities: { idle: walker.visual.activities.idle } } } as typeof walker);
   const clip = walker.visual.activities.idle;
   const examples = {
+    "local.working-only": { idle: clip, working: clip },
     "local.working-typing": { idle: clip, working: clip, typing: clip },
     "local.reading": { idle: clip, reading: clip },
     "local.all-working": { idle: clip, working: clip, typing: clip, reading: clip, searching: clip, messaging: clip, tasking: clip },
@@ -99,6 +100,24 @@ it("returns to idle when switching from a dancing gem to Clay Walker", async () 
   await click([...document.querySelectorAll('button[aria-pressed]')].find((node) => node.textContent === "Clay Walker"));
   expect(preview.activities.at(-1)).toBe("idle");
   expect(row()?.querySelector('[aria-checked="true"]')?.textContent).toBe("Idle");
+});
+it("returns to idle when switching from a typing gem to Clay Walker", async () => {
+  await mount();
+  await click([...row()!.querySelectorAll('[role="radio"]')].find((node) => node.textContent === "Typing"));
+  const avatarTab = [...document.querySelectorAll('[role="tab"]')].find((node) => node.textContent === "Avatar");
+  await act(async () => { avatarTab!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
+  await click([...document.querySelectorAll('button[aria-pressed]')].find((node) => node.textContent === "Clay Walker"));
+  expect(row()?.querySelector('[aria-checked="true"]')?.textContent).toBe("Idle");
+  expect(preview.activities.at(-1)).toBe("idle");
+});
+it("keeps Working selected when switching to a character that also maps typing", async () => {
+  await mount(picked("local.working-only"));
+  await click([...row()!.querySelectorAll('[role="radio"]')].find((node) => node.textContent === "Working"));
+  const avatarTab = [...document.querySelectorAll('[role="tab"]')].find((node) => node.textContent === "Avatar");
+  await act(async () => { avatarTab!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
+  await click([...document.querySelectorAll('button[aria-pressed]')].find((node) => node.textContent === "local.working-typing"));
+  expect(row()?.querySelector('[aria-checked="true"]')?.textContent).toBe("Working");
+  expect(resolveActivity(manifests["local.working-typing"], preview.activities.at(-1) as MascotActivity)).toBe("working");
 });
 it("keeps the gem activity row unchanged", async () => {
   await mount();
