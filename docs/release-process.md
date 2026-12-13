@@ -234,8 +234,11 @@ submission remain a manual owner action after review.
 
 Both platform build numbers are the seconds since 2026-01-01 UTC, taken when the
 job starts, so a direct mobile run and a `publish.yml` run never reuse a number.
-Each platform's store builds queue one at a time. iOS passes the number through
-Tauri's `--build-number` option, and Android sets it as Gradle `versionCode`.
+Each platform's store builds queue one at a time. iOS sets the number as
+`CFBundleVersion` through Tauri's `bundle > iOS > bundleVersion` config, and
+Android sets it as Gradle `versionCode`. iOS does not use Tauri's
+`--build-number`: that appends the number to the app version, and App Store
+Connect rejects a four-part `CFBundleVersion` such as `0.32.0.29921487`.
 The iOS short version and Android `versionName` come from the release version
 in `pyproject.toml`, checked with `scripts/check_version_parity.py`. Android
 Gradle keeps its existing Tauri-property fallbacks for local builds that do not
