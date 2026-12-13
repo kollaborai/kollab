@@ -102,6 +102,7 @@ try {
       await page.goto(baseUrl, { waitUntil: "load" });
       await page.getByRole("button", { name: "Pair a Computer" }).waitFor();
       await page.getByRole("button", { name: "Try the Demo" }).waitFor();
+      await page.screenshot({ path: path.join(screenshotDir, `start-${viewport.name}.png`), animations: "disabled" });
       await page.getByRole("button", { name: "Pair a Computer" }).click();
       await page.getByRole("button", { name: "Scan QR Code" }).waitFor();
       await page.getByRole("button", { name: "Paste Link Instead" }).waitFor();
@@ -188,6 +189,7 @@ try {
       await page.getByTestId("trajectory-view").waitFor();
       await page.getByText("3 tool calls requested", { exact: false }).waitFor();
       await page.getByText("tests/unit/test_reload.py", { exact: false }).waitFor();
+      await page.screenshot({ path: path.join(screenshotDir, `records-${viewport.name}.png`), animations: "disabled" });
 
       await selectView("terminal");
       await page.locator("[data-terminal-view]").waitFor();
