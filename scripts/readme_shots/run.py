@@ -143,8 +143,8 @@ def script_story(
     port: int, llm_port: int, engine_port: int, engine_token: str,
     repo_root: Path, repo: Path, cli_env: dict[str, str], video_dir: Path, out: Path,
 ) -> None:
-    from playwright.sync_api import sync_playwright
     from capture import WORKSPACE_VIEWS, check_text, deny_pattern, show_workspace_view, warm_workspace_views
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -282,6 +282,7 @@ def type_story(page, composer, video_started: float) -> float:
 def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tuple[float, float]] | None = None) -> None:
     """Encode the recorded demo as browser-compatible video and a matching poster."""
     import io
+
     from PIL import Image, ImageOps
 
     if not raw.is_file() or raw.stat().st_size == 0:
@@ -313,10 +314,27 @@ def encode_story_video(raw: Path, out: Path, start: float, raw_frames: list[tupl
                 merged_intervals.append((lo, hi))
         cuts = "+".join(f"between(t,{lo:.3f},{hi:.3f})" for lo, hi in merged_intervals)
         common += ["-vf", f"select='not({cuts})',setpts=N/FRAME_RATE/TB"]
-    subprocess.run(common + ["-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", str(out / "app-demo.webm")], check=True)
-    subprocess.run(common + ["-c:v", "libx264", "-crf", "26", "-preset", "fast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out / "app-demo.mp4")], check=True)
+    subprocess.run(
+        common
+        + [
+            "-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-deadline",
+            "good", "-cpu-used", "4", str(out / "app-demo.webm"),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        common
+        + [
+            "-c:v", "libx264", "-crf", "26", "-preset", "fast", "-pix_fmt",
+            "yuv420p", "-movflags", "+faststart", str(out / "app-demo.mp4"),
+        ],
+        check=True,
+    )
     poster = out / "app-demo-poster.png"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out / "app-demo.mp4"), "-frames:v", "1", str(poster)], check=True)
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(out / "app-demo.mp4"), "-frames:v", "1", str(poster)],
+        check=True,
+    )
     with Image.open(poster) as image:
         image.save(out / "app-demo-poster.webp", "WEBP", quality=88)
 
@@ -443,11 +461,12 @@ def main() -> int:
         work = Path(tempfile.mkdtemp(prefix="readme-shots-", dir=rv))
         cleanup_work = not args.keep
     home = work / "home"
+    app_config = home / ".kollab-dev" / ".kollab"
     project = work / "project"
     logs = work / "logs"
     checkout = work / "checkout"
     frontend = checkout / "packages/kollabor-webui/frontend"
-    for directory in (home / ".kollab/acp", project, logs, frontend):
+    for directory in (app_config / "acp", project, logs, frontend):
         directory.mkdir(parents=True, exist_ok=True)
     print(f"stage workspace {work}", flush=True)
     try:
@@ -540,7 +559,8 @@ def main() -> int:
                   "plugins": {"hub": {"enabled": True, "user_name": "Alex"}},
                   "kollabor": {"permissions": {"approval_mode": "trust_all"},
                                "code": {"terminal": {"shell": "/bin/bash", "login": False,
-                                                       "env_set": {"USER": "developer", "LOGNAME": "developer", "HOSTNAME": "laptop",
+                                                       "env_set": {"USER": "developer", "LOGNAME": "developer",
+                                                                   "HOSTNAME": "laptop",
                                                                    "BASH_SILENCE_DEPRECATION_WARNING": "1"},
                                                        "start_command": "python -m unittest"}},
                                "updates": {"check_enabled": False},
@@ -555,12 +575,16 @@ def main() -> int:
                                            "claude-code": {"provider": "acp", "command": [sys.executable,
                                                str(repo_root / "scripts/readme_shots/acp_standin.py"), "claude"]},
                                            "codex-cli": {"provider": "acp", "command": [sys.executable,
-                                               str(repo_root / "scripts/readme_shots/acp_standin.py"), "codex"]}}}}}
+                                               str(repo_root / "scripts/readme_shots/acp_standin.py"), "codex"]}},
+                                       "loadouts": {
+                                           "koordinator": {"provider_profile": "koordinator",
+                                                            "model": "demo-model"},
+                                           "lapis": {"provider_profile": "lapis", "model": "demo-model"}}}}}
         used: set[int] = set()
         llm_port, engine_port, ui_port = (free_port(used) for _ in range(3))
-        (home / ".kollab/config.json").write_text(
+        (app_config / "config.json").write_text(
             json.dumps(config).replace("__LLM__", str(llm_port)), encoding="utf-8")
-        (home / ".kollab/connect-guide-seen").touch()
+        (app_config / "connect-guide-seen").touch()
         roster = json.loads((repo_root / "bundles/rosters/gems.json").read_text(encoding="utf-8"))
         identities = [persona["name"] for persona in roster["personas"]]
         identities.extend(("koordinator", "lapis", "claude", "codex"))
@@ -585,7 +609,7 @@ def main() -> int:
             executable = Path(cmd[0]).resolve()
             resolved[profile] = {"command": cmd[0], "path": str(executable),
                                  "directory": str(executable.parent), "node": ""}
-        (home / ".kollab/acp/resolved.json").write_text(json.dumps(resolved, indent=2) + "\n")
+        (app_config / "acp/resolved.json").write_text(json.dumps(resolved, indent=2) + "\n")
         repo = prepare_repo(project, home, pythonpath)
         print("stage scratch repo seeded with failing checkout test", flush=True)
 
