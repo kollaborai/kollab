@@ -67,7 +67,7 @@ function characterStageActivities(character: Record<string, unknown>) {
   return (["idle", "thinking", "working", ...WORKING_ACTIVITIES, "speaking", "dance", "error", "dreaming", "waiting", "booting", "offline"] as const)
     .flatMap((option) => {
       const value = option === "working" ? workingValue : option;
-      return activities[option] !== undefined && value ? [{ value, label: titleCase(option) }] : [];
+      return activities[option] !== undefined && value ? [{ key: option, value, label: titleCase(option) }] : [];
     });
 }
 
@@ -201,7 +201,7 @@ function StudioBody({
   const latestDraft = useRef(draft);
   useEffect(() => { latestDraft.current = draft; }, [draft]);
   const [selected, setSelected] = useState(focus?.gem ?? "");
-  const [activity, setActivity] = useState<Activity>("idle");
+  const [activity, setActivity] = useState<string>("idle");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ message: string } | null>(null);
   const { ref: headerRef, scrollable: headerScrollable } = useScrollRegion();
@@ -236,11 +236,12 @@ function StudioBody({
   const character = selection?.hostData?.character ?? null;
   const stageActivities = character
     ? characterStageActivities(character)
-    : STAGE_ACTIVITIES.map((option) => ({ value: option, label: titleCase(option) }));
-  const previewActivity = character && !stageActivities.some((option) => option.value === activity) ? "idle" : activity;
+    : STAGE_ACTIVITIES.map((option) => ({ key: option, value: option, label: titleCase(option) }));
+  const selectedActivity = stageActivities.find((option) => option.key === activity);
+  const previewActivity = selectedActivity?.value ?? "idle";
   useEffect(() => {
-    if (previewActivity !== activity) setActivity(previewActivity);
-  }, [activity, previewActivity]);
+    if (!selectedActivity) setActivity("idle");
+  }, [selectedActivity]);
   const characterId = typeof character?.id === "string" ? character.id : null;
   const characterLabel = typeof character?.label === "string" ? character.label : "";
   const characterSlots = character && isRecord(character.slots) ? Object.keys(character.slots) : [];
@@ -400,14 +401,14 @@ function StudioBody({
             {stageActivities.length > 1 && (dressGem || character) ? (
               <RadioGroup.Root
                 aria-label="Preview activity"
-                value={previewActivity}
-                onValueChange={(value) => setActivity(value as Activity)}
+                value={selectedActivity?.key ?? "idle"}
+                onValueChange={setActivity}
                 onFocus={revealFocused}
                 orientation="horizontal"
                 tabIndex={-1}
                 className="any-pointer-coarse:min-h-[44px] inline-flex min-h-9 w-full min-w-0 max-w-max items-center justify-start gap-1 overflow-x-auto text-muted-foreground"
               >
-                {stageActivities.map(({ value: option, label }) => (
+                {stageActivities.map(({ key: option, label }) => (
                   <RadioGroup.Item
                     key={option}
                     value={option}
@@ -415,7 +416,7 @@ function StudioBody({
                     className={cn(
                       SCROLL_TAB,
                       "inline-flex items-center justify-center border-b-2 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
-                      previewActivity === option ? "border-highlight text-foreground" : "border-transparent hover:text-foreground/80",
+                      (selectedActivity?.key ?? "idle") === option ? "border-highlight text-foreground" : "border-transparent hover:text-foreground/80",
                     )}
                   >
                     {label}
