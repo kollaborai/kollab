@@ -4,13 +4,15 @@ import hashlib
 import os
 from pathlib import Path
 
+from .config_utils import get_config_directory, is_dev_runtime
+
 
 def hub_socket_root() -> Path:
     """Return the common local endpoint root without creating it."""
     if os.name == "nt":
-        return Path.home() / ".kollab" / "hub-sockets"
+        return get_config_directory() / "hub-sockets"
     # Keep Unix socket paths short enough for macOS.
-    return Path("/tmp/kollabor-hub")
+    return Path("/tmp/kollabor-hub-dev" if is_dev_runtime() else "/tmp/kollabor-hub")
 
 
 def hub_project_socket_key(project_path: str | Path) -> str:

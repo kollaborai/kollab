@@ -126,6 +126,14 @@ review the description:
   [ ] are there edge cases mentioned?
   [ ] is testing strategy described?
 
+platform-specific behavior:
+  [ ] list every operating system whose implementation or behavior changed
+  [ ] verify a successful runtime result for each changed platform by running
+      the relevant tests there, or confirming that a successful platform-specific required CI job
+      ran the relevant tests on that platform for the exact reviewed head; a
+      maintainer or human reviewer may also supply evidence tied to that head
+  [ ] do not return PASS while a changed platform remains unverified
+
 check the scope:
   [ ] is the change too large?
   [ ] should it be split into smaller reviews?

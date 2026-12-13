@@ -28,7 +28,8 @@
     "oss-maintainers",
     "pr-shepherding",
     "code-review",
-    "git-workflow"
+    "git-workflow",
+    "mascot-creation"
   ],
   "default_skills": [
     "oss-maintainers",

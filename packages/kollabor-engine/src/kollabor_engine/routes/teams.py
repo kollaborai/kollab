@@ -14,7 +14,7 @@ from ..folders import agents_in_folder
 from ..hub_bridge import HubBridge
 from .loadouts import _get_config
 from .rosters import folder_of, load, persona_dict
-from .sessions import CreateSessionRequest, apply_profile_mirror, create_session
+from .sessions import CreateSessionRequest, apply_profile_loadout, create_session
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/teams", tags=["teams"])
@@ -182,18 +182,7 @@ async def launch_team(name: str, body: LaunchTeamRequest, request: Request) -> D
                 engine_session = get_session_registry().get(session_id)
                 if engine_session is None:
                     raise RuntimeError("session is not registered")
-                snapshot = await engine_session.state.set_active_profile(
-                    loadout.provider_profile,
-                    model=loadout.model,
-                    effort=loadout.effort or None,
-                )
-                apply_profile_mirror(
-                    engine_session,
-                    loadout.provider_profile,
-                    loadout.model,
-                    loadout.effort or None,
-                    snapshot=snapshot,
-                )
+                await apply_profile_loadout(engine_session, loadout)
             except Exception as exc:
                 logger.warning(
                     "team Profile %s was not applied for %s: %s",

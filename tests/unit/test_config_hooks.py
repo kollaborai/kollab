@@ -123,15 +123,16 @@ class TestResolvePriority:
 
 class TestLoadHooksConfig:
     def test_no_files_returns_none(self, loader):
-        with patch("kollabor.config_hooks.Path") as mock_path:
-            # Both paths don't exist
-            mock_path.cwd.return_value.__truediv__ = MagicMock(
-                return_value=MagicMock(exists=MagicMock(return_value=False))
-            )
-            mock_path.home.return_value.__truediv__ = MagicMock(
-                return_value=MagicMock(exists=MagicMock(return_value=False))
-            )
-            # Use real paths that don't exist
+        with (
+            patch(
+                "kollabor.config_hooks.get_local_config_directory",
+                return_value=Path("/nonexistent/project/.kollab"),
+            ),
+            patch(
+                "kollabor.config_hooks.get_config_directory",
+                return_value=Path("/nonexistent/home/.kollab"),
+            ),
+        ):
             loader._load_hooks_config()
         # With default paths that likely don't exist, should return None
         # (unless user has hooks.json, but that's fine)
@@ -153,10 +154,16 @@ class TestLoadHooksConfig:
                 )
             )
 
-            with patch("kollabor.config_hooks.Path") as mock_path:
-                mock_path.cwd.return_value = Path(tmpdir)
-                mock_path.home.return_value = Path(tmpdir) / "_nonexistent_home_"
-
+            with (
+                patch(
+                    "kollabor.config_hooks.get_local_config_directory",
+                    return_value=hooks_dir,
+                ),
+                patch(
+                    "kollabor.config_hooks.get_config_directory",
+                    return_value=Path(tmpdir) / "_nonexistent_home_" / ".kollab",
+                ),
+            ):
                 result = loader._load_hooks_config()
 
             assert result is not None
@@ -203,10 +210,16 @@ class TestLoadHooksConfig:
                 )
             )
 
-            with patch("kollabor.config_hooks.Path") as mock_path:
-                mock_path.cwd.return_value = Path(tmpdir) / "project"
-                mock_path.home.return_value = Path(tmpdir) / "global"
-
+            with (
+                patch(
+                    "kollabor.config_hooks.get_local_config_directory",
+                    return_value=project_dir,
+                ),
+                patch(
+                    "kollabor.config_hooks.get_config_directory",
+                    return_value=global_dir,
+                ),
+            ):
                 result = loader._load_hooks_config()
 
             assert result is not None
@@ -479,9 +492,16 @@ class TestBuildHookCallback:
 class TestLoadAndRegister:
     @pytest.mark.asyncio
     async def test_no_hooks_file_returns_zero(self, loader):
-        with patch("kollabor.config_hooks.Path") as mock_path:
-            mock_path.cwd.return_value = Path("/nonexistent/project")
-            mock_path.home.return_value = Path("/nonexistent/home")
+        with (
+            patch(
+                "kollabor.config_hooks.get_local_config_directory",
+                return_value=Path("/nonexistent/project/.kollab"),
+            ),
+            patch(
+                "kollabor.config_hooks.get_config_directory",
+                return_value=Path("/nonexistent/home/.kollab"),
+            ),
+        ):
             count = await loader.load_and_register()
         assert count == 0
 
@@ -516,10 +536,16 @@ class TestLoadAndRegister:
                 )
             )
 
-            with patch("kollabor.config_hooks.Path") as mock_path:
-                mock_path.cwd.return_value = Path(tmpdir)
-                mock_path.home.return_value = Path(tmpdir) / "_no_global_"
-
+            with (
+                patch(
+                    "kollabor.config_hooks.get_local_config_directory",
+                    return_value=hooks_dir,
+                ),
+                patch(
+                    "kollabor.config_hooks.get_config_directory",
+                    return_value=Path(tmpdir) / "_no_global_" / ".kollab",
+                ),
+            ):
                 count = await loader.load_and_register()
 
         assert count == 2
@@ -544,10 +570,16 @@ class TestLoadAndRegister:
                 )
             )
 
-            with patch("kollabor.config_hooks.Path") as mock_path:
-                mock_path.cwd.return_value = Path(tmpdir)
-                mock_path.home.return_value = Path(tmpdir) / "_no_global_"
-
+            with (
+                patch(
+                    "kollabor.config_hooks.get_local_config_directory",
+                    return_value=hooks_dir,
+                ),
+                patch(
+                    "kollabor.config_hooks.get_config_directory",
+                    return_value=Path(tmpdir) / "_no_global_" / ".kollab",
+                ),
+            ):
                 count = await loader.load_and_register()
 
         assert count == 0

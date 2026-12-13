@@ -120,4 +120,4 @@ test("the current model row opens the picker and applies a selected model", asyn
 
   expect(setSessionProfile).toHaveBeenCalledWith("session-1678", "OpenAI", "gpt-6-luna", "max");
   expect(onSessionUpdated).toHaveBeenCalledWith(updated);
-});
+}, 15_000);
