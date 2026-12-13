@@ -21,10 +21,12 @@ import {
   type ChatPart,
   type ChatRow,
   type ChatStore,
+  type InputInfo,
   type TurnInfo,
 } from "./chat-stream";
 import { imageAttachmentAdapter } from "./image-attachment";
 import type { ChatSnapshot, LiveStore } from "./chat-store";
+import { isWaitingRow } from "./queue-state";
 
 /** The client prefix for the input ids the web UI picks: newInputId(WEB_INPUT_PREFIX). */
 export const WEB_INPUT_PREFIX = "web";
@@ -159,12 +161,22 @@ function continuesToolRun(prev: ChatRow, next: ChatRow): boolean {
  * The repository for the rows, in row order. The daemon stores each tool call as its own row; a turn's
  * consecutive tool rows become one message (under the first row's id) so the thread groups them as one
  * set of steps. Every other row is its own message.
+ *
+ * A queued input shows in the queue box, not the thread (#2254). When a turn takes it the daemon moves
+ * its row to the end, and the thread shows it there. A page send made during a running turn waits for
+ * its stream row the same way, so it does not flash in the thread before the queue box lists it.
  */
-export function toRepository(rows: readonly ChatRow[], turns: Readonly<Record<string, TurnInfo>> = {}): ExportedMessageRepository {
+export function toRepository(
+  rows: readonly ChatRow[],
+  turns: Readonly<Record<string, TurnInfo>> = {},
+  inputs: Readonly<Record<string, InputInfo>> = {},
+  running = false,
+): ExportedMessageRepository {
   const merged: ChatRow[] = [];
   for (const row of rows) {
     // Removed from the queue before any turn took it: the daemon keeps the record, the chat drops it.
     if (row.kind === "input" && row.status === "cancelled" && row.turn_id === null) continue;
+    if (isWaitingRow(row, inputs) || (running && row.kind === "input" && row.status === "pending")) continue;
     const prev = merged.at(-1);
     if (prev && continuesToolRun(prev, row)) {
       merged[merged.length - 1] = {
@@ -219,7 +231,10 @@ export function buildAdapter(
 export function useChatRuntime(store: LiveStore): AssistantRuntime {
   const snap: ChatSnapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   // Turn transitions can change message status without changing the rows.
-  const repository = useMemo(() => toRepository(snap.rows, snap.turns), [snap.rows, snap.turns]);
+  const repository = useMemo(
+    () => toRepository(snap.rows, snap.turns, snap.inputs, snap.running),
+    [snap.rows, snap.turns, snap.inputs, snap.running],
+  );
   return useExternalStoreRuntime(
     buildAdapter(store, { running: snap.running, hasEarlier: snap.hasEarlier }, repository),
   );
