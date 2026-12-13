@@ -12591,6 +12591,7 @@ class HubPlugin(BasePlugin):
             r"project (?:folder|state)|"
             r"(?:self-hosted|private|own) relay|"
             r"(?:set up|setup) (?:a )?(?:private )?relay|relay (?:setup|server|domain)|"
+            r"(?:my|our) own (?:private )?network|"
             r"(?:my|our|own|self[- ]hosted|independent) network|"
             r"(?:my|our|own|private|self[- ]hosted) directory|"
             r"network (?:trust|setup|join)|"
