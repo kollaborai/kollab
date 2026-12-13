@@ -570,12 +570,20 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
         try:
             if handover_store is None:
-                await session.initialize(resume_conversation_id=body.resume_conversation_id)
+                if body.resume_conversation_id:
+                    await session.initialize(
+                        resume_conversation_id=body.resume_conversation_id
+                    )
+                else:
+                    await session.initialize()
             else:
-                await session.initialize(
-                    on_spawned=persist_spawned,
-                    resume_conversation_id=body.resume_conversation_id,
-                )
+                if body.resume_conversation_id:
+                    await session.initialize(
+                        on_spawned=persist_spawned,
+                        resume_conversation_id=body.resume_conversation_id,
+                    )
+                else:
+                    await session.initialize(on_spawned=persist_spawned)
             # Refresh metadata once initialization has a conversation ID and
             # the daemon has had time to publish its session-log path. The first
             # callback above remains the crash-safe early registration.
