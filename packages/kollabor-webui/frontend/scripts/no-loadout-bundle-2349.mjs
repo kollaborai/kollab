@@ -87,7 +87,7 @@ export function findBundleHits(directory) {
             literals[last].index + literals[last][0].length,
             literals[last + 1].index,
           );
-          if (!/^\s*\+\s*$/.test(gap)) break;
+          if (!/^\s*(?:\+\s*|,\s*)$/.test(gap)) break;
           last += 1;
           combined += values[last];
           const compared = /^loadouts?$/i.test(combined)
