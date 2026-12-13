@@ -43,7 +43,8 @@ The reviewer uses **Pair a Computer**, then the existing chat, terminal and file
 
 ## Configuration
 - Environment variable `KOLLAB_REVIEW_PAIRING_TOKEN`; unset by default and read at engine startup.
-- Deployment supplies it as a secret. Rotate it for each submission; never put it in App Review notes.
+- The review container sets `KOLLAB_DEMO_REVIEW_WORKSPACE=1` so its scripted model can answer short unscripted reviewer messages; README screenshot runs leave this unset and silent outside their scripted turns.
+- Deployment supplies the review pairing token as a secret. Rotate it for each submission; never put it in App Review notes.
 - The invite marker and far-future expiry are fixed protocol metadata so the current phone app can distinguish the persistent invite.
 
 ## Packaging

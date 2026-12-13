@@ -22,6 +22,11 @@ The invite command prints the QR/link response for the operator to transfer to
 App Store Connect. The token is submitted only to the local PhoneLink route and
 is not part of that response. Rotate it for every submission.
 
+The review image sets `KOLLAB_DEMO_REVIEW_WORKSPACE=1` for its local scripted
+model, which enables a short canned response to unscripted reviewer messages.
+Without that flag, the README screenshot model stays silent outside its scripted
+turns.
+
 The Dockerfile installs this healthcheck so the container runtime marks the
 review computer unhealthy and the configured deployment monitor can alert.
 
