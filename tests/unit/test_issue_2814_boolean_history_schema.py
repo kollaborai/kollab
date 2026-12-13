@@ -8,9 +8,7 @@ from pathlib import Path
 from scripts import fast_test_tier
 
 
-def test_boolean_schema_version_forces_full_suite(
-    tmp_path: Path, capsys
-) -> None:
+def test_boolean_schema_version_forces_full_suite(tmp_path: Path, capsys) -> None:
     root = tmp_path
     (root / "kollab").mkdir()
     (root / "tests/unit").mkdir(parents=True)
@@ -22,9 +20,7 @@ def test_boolean_schema_version_forces_full_suite(
         "from kollab.service import parse\ndef test_parse(): assert parse('x') == 'x'\n"
     )
     history = root / "history.json"
-    history.write_text(
-        json.dumps({"schema_version": True, "source_to_tests": {}})
-    )
+    history.write_text(json.dumps({"schema_version": True, "source_to_tests": {}}))
 
     result = fast_test_tier.main(
         [
