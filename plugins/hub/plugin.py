@@ -5832,6 +5832,18 @@ class HubPlugin(BasePlugin):
         )
         await self.event_bus.register_hook(session_state_hook)
 
+        # This help nudge is independent of the mesh and Crystal stores. Solo
+        # agents should get the same pointer when their active profile has the
+        # operations skill available.
+        harness_help_hook = Hook(
+            name="hub_kollabor_harness_help_nudge",
+            plugin_name=self.name,
+            event_type=EventType.USER_INPUT_POST,
+            callback=self._kollabor_harness_help_nudge_on_input,
+            priority=HookPriority.DISPLAY.value,
+        )
+        await self.event_bus.register_hook(harness_help_hook)
+
         # A solo agent serves its host (socket, presence, working/idle state)
         # and nothing else: no relay, roster, <hub_msg>, broadcast or nudges.
         if not self._solo:
@@ -12499,6 +12511,101 @@ class HubPlugin(BasePlugin):
                 await self._deliver_to_agent(peer, msg)
             except Exception as e:
                 logger.debug(f"deliver to {peer.identity}: {e}")
+
+        return data
+
+    @staticmethod
+    def _is_kollabor_harness_help_request(user_content: str) -> bool:
+        """Match Kollab operations questions without nudging on code tasks."""
+        text = re.sub(r"\s+", " ", user_content.casefold()).strip()
+        if not text:
+            return False
+
+        # Repository implementation and debugging questions have their own
+        # development skill and should not be routed to this operator guide.
+        if re.search(
+            r"\b(?:source code|codebase|implementation|implement(?:ed|ing)?|"
+            r"unit tests?|pytest)\b|"
+            r"\bdebug(?:ging)?\b.{0,32}\b(?:source|code|codebase|implementation)\b",
+            text,
+        ):
+            return False
+
+        asks_for_help = re.search(
+            r"\b(?:how|what|where|why|help|explain|configure|configuration|"
+            r"set up|setup|install|connect|join|schedule|cron|find|locate|run|"
+            r"start|keep|show|tell|which|compare|difference|is|are|do|does|"
+            r"can|could|use|using)\b",
+            text,
+        )
+        asks_about_kollab = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|harness)\b|"
+            r"\b(?:hub[_ -]cron(?:[_ -](?:add|list|delete))?|crontab|"
+            r"cron jobs?|agent (?:cron|schedule|schedules|job|jobs)|"
+            r"global (?:agent|agents|skill|skills|config|state|data|folder|path)|"
+            r"project (?:folder|state)|"
+            r"(?:self-hosted|private|own) relay|"
+            r"(?:set up|setup) (?:a )?(?:private )?relay|relay (?:setup|server|domain)|"
+            r"network (?:trust|setup|join)|"
+            r"connect (?:the )?(?:agents?|computers?|devices?)|"
+            r"(?:agents?|computers?|devices?)\b.{0,24}\b(?:always[- ]on|online)|"
+            r"always[- ]on\b.{0,20}\bagents?|"
+            r"(?:agents?|devices?|computers?)\b.{0,24}\bnetwork)\b|"
+            r"\bnetwork\b.{0,24}\b(?:agents?|devices?|computers?|trust|join|setup)\b|"
+            r"\.kollab|/connect",
+            text,
+        )
+        return bool(asks_for_help and asks_about_kollab)
+
+    async def _kollabor_harness_help_nudge_on_input(self, data, event=None):
+        """Point users' Kollab operations questions to the available skill."""
+        user_content = content_to_text(data.get("message") or "").strip()
+        if (
+            not user_content
+            or user_content.startswith("/")
+            or user_content.startswith("<sys_msg>")
+            or not self._is_kollabor_harness_help_request(user_content)
+        ):
+            return data
+
+        event_bus = self.event_bus
+        state_service = (
+            event_bus.get_service("state_service") if event_bus else None
+        )
+        if state_service is None or not hasattr(state_service, "list_skills"):
+            return data
+
+        try:
+            skill_snapshot = await state_service.list_skills()
+        except Exception:
+            logger.debug("Kollab harness help nudge: skill catalog unavailable")
+            return data
+
+        skills = getattr(skill_snapshot, "skills", ()) or ()
+        if not any(
+            getattr(skill, "name", "") == "kollabor-harness" for skill in skills
+        ):
+            return data
+
+        llm_service = event_bus.get_service("llm_service") if event_bus else None
+        if llm_service is None or not hasattr(llm_service, "inject_system_message"):
+            return data
+
+        nudge_text = (
+            "[Kollab operations help] The active agent has the `kollabor-harness` "
+            "skill in its available-skills catalog. Read the catalog's listed "
+            "SKILL.md path before answering this Kollab operations question; "
+            "use current runtime checks for live state. Do not activate the skill "
+            "for unrelated requests."
+        )
+        try:
+            async with self._history_lock:
+                await llm_service.inject_system_message(
+                    nudge_text,
+                    subtype="kollabor_harness_help_nudge",
+                )
+        except Exception:
+            logger.debug("Kollab harness help nudge injection failed", exc_info=True)
 
         return data
 
