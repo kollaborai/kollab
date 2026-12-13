@@ -32,6 +32,7 @@ import ast
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
@@ -247,6 +248,18 @@ def sample(mutants: list[Mutant], cap: int) -> list[Mutant]:
     return [mutants[int(i * step)] for i in range(cap)]
 
 
+def path_changed(revision: str, base: str, path: str) -> bool:
+    """Return whether ``path`` has any diff, including deletion-only changes."""
+    result = subprocess.run(
+        ["git", "diff", "--quiet", f"{base}...{revision}", "--", path],
+        cwd=ROOT,
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(result.returncode, result.args)
+    return result.returncode == 1
+
+
 def changed_lines(revision: str, base: str, path: str) -> set[int]:
     """Return added/modified line numbers for ``path`` between base and revision."""
     diff = subprocess.run(
@@ -301,6 +314,39 @@ def snapshot(revision: str, extra: list[Path] | None = None):
         yield root
 
 
+def _terminate_process_tree(process: subprocess.Popen) -> None:
+    """Stop pytest and descendants, then reap the process before returning."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        except OSError:
+            process.terminate()
+        try:
+            process.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+        return
+
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.communicate(timeout=1)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+
+
 def run(
     root: Path, targets: list[str], *, timeout: int = 300
 ) -> tuple[float, dict[str, tuple[str, str]], int]:
@@ -309,8 +355,12 @@ def run(
         report = Path(home) / "report.xml"
         config = tomllib.loads((root / "pyproject.toml").read_text())
         paths = config["tool"]["pytest"]["ini_options"]["pythonpath"]
-        env = dict(
-            os.environ,
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("KOLLAB_", "MCP_", "PYTEST_"))
+        }
+        env.update(
             HOME=home,
             USERPROFILE=home,
             KOLLAB_PROJECT_ROOT=home,
@@ -318,7 +368,6 @@ def run(
             KOLLAB_PICKER_WARM="0",
             PYTHONPATH=os.pathsep.join(str(root / p) for p in paths),
             PYTHONDONTWRITEBYTECODE="1",
-            PYTEST_ADDOPTS="",
         )
         command = [
             sys.executable,
@@ -333,16 +382,25 @@ def run(
             *targets,
         ]
         started = time.perf_counter()
+        process_options = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+            if os.name == "nt"
+            else {"start_new_session": True}
+        )
+        process = subprocess.Popen(
+            command,
+            cwd=root,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            **process_options,
+        )
         try:
-            result = subprocess.run(
-                command,
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
+            stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
+            _terminate_process_tree(process)
             return (
                 float(timeout),
                 {"<timeout>": ("error", f"timed out after {timeout}s")},
@@ -352,7 +410,7 @@ def run(
         if not report.exists():
             return (
                 duration,
-                {"<no-report>": ("error", (result.stdout + result.stderr)[-2000:])},
+                {"<no-report>": ("error", (stdout + stderr)[-2000:])},
                 0,
             )
         cases = ET.parse(report).findall(".//testcase")
@@ -374,12 +432,12 @@ def run(
             else:
                 outcomes[name] = ("passed", "")
         has_test_failures = any(kind == "failure" for kind, _ in outcomes.values())
-        if result.returncode not in (0, 1) or (
-            result.returncode == 1 and not has_test_failures
+        if process.returncode not in (0, 1) or (
+            process.returncode == 1 and not has_test_failures
         ):
             outcomes["<pytest-exit>"] = (
                 "error",
-                f"pytest exited with status {result.returncode}",
+                f"pytest exited with status {process.returncode}",
             )
         return duration, outcomes, len(cases)
 
@@ -454,6 +512,9 @@ def sweep(
 ) -> dict:
     case = CASES[name]
     module = case["module"]
+    file_changed = (
+        path_changed(revision, changed_since, module) if changed_since else False
+    )
     test_targets = [
         target
         for target in case["tests"]
@@ -499,7 +560,12 @@ def sweep(
                 "killed_assert": 0,
                 "killed_error": 0,
                 "survived": 0,
-                "invalid": 0,
+                "invalid": int(file_changed),
+                "reason": (
+                    "changed source has no eligible mutation sites"
+                    if file_changed
+                    else "no changed mutation sites"
+                ),
                 "score": 0.0,
                 "wall_seconds": 0.0,
                 "results": [],

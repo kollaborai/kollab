@@ -27,13 +27,19 @@ The pilot selects five dense, high-risk modules with their existing covering sui
 The generator considers comparison and boolean flips, condition negation, boolean constant,
 return-value and `+`/`-` changes, and removal of calls. The current candidate catalog contains **861
 mutants** across these modules (374, 91, 75, 37, and 284 respectively). Each test run uses an
-exported temporary snapshot, an isolated `HOME`/`KOLLAB_PROJECT_ROOT`, and
-`KOLLAB_NO_KEYRING=1`. No unit test makes a network call or accesses the real `~/.kollab`.
+exported temporary snapshot and temporary `HOME`/`KOLLAB_PROJECT_ROOT`. Before invoking pytest,
+the runner removes inherited `KOLLAB_*`, `MCP_*`, and `PYTEST_*` variables, then sets only the
+explicit isolated Kollab values and snapshot `PYTHONPATH`. It disables keyring access and starts
+the test process in its own process group so a timeout also terminates descendants. These are
+process/environment safeguards, **not an OS sandbox**: tests could still access explicit host
+paths or make direct network calls. The runner does not claim to block those actions.
 
-The broad deterministic pilot scored six mutants per module. The config score is a focused six
-mutants from lines 723 and 1121; the other four scores are evenly sampled across the candidate
-catalog. Separate focus-line runs re-tested newly added assertions against the specific
-survivors. These are **pilot samples, not exhaustive module scores**.
+The original pilot report recorded six mutants per module. The config score was a focused six
+mutants from lines 723 and 1121; the other four scores were evenly sampled across the candidate
+catalog. Separate focus-line runs re-tested newly added assertions against specific survivors.
+The original per-mutant JSON/logs were not committed, so its **26/30 (86.7%)** result is a
+historical pilot claim, not independently reproducible from this branch. These are **pilot
+samples, not exhaustive module scores**.
 
 ## Measured scores
 
@@ -46,11 +52,29 @@ survivors. These are **pilot samples, not exhaustive module scores**.
 | permission bridge | 6 | 5 | 1 | 0 | 6/6 (100%) |
 | **total** | **30** | **24** | **2** | **4** | **26/30 (86.7%)** |
 
-A test failure counts as a killed mutant, including two that fail through an exception rather
-than an assertion. The 24 assertion kills are the stronger evidence. Invalid mutants and
-collection/skip-state changes are not scored as kills. The suite also found and removed an
-equivalent candidate (`loader.py:204`, `return None` changed to the same `return None`) from the
-current catalog.
+## Reproducible sample rerun
+
+After merging current `main`, I reran an even six-mutant sample for each module. It scored
+**25/30 (83.3%)**: 23 assertion kills, 2 error kills, and 5 survivors. The config sample scored
+4/6; hook executor 5/6; hook registry 5/6; hub delivery 5/6; and permission bridge 6/6. No
+mutants were invalid. This is a different sample from the historical 26/30 result above; the
+config sample in particular is no longer the focused-line sample.
+
+The raw JSON is [`mutation-pilot-rerun.json`](mutation-pilot-rerun.json). It records the source
+revision, SHA-256 hashes for the dirty source/test overlays, baseline counts/timing, and each
+mutant result. Reproduce with one command per module:
+
+`python scripts/verification/mutation_gate.py sweep --module <module> --cap 6 --min-score 0 --json-out <output.json>`
+
+`discover` reports 861 catalog candidates; this rerun executes 30, leaving 831 candidates
+unscored. The full catalog was **not** run. The earlier 26/30 result is retained as a reported
+historical sample, not substituted for this reproducible rerun.
+
+In the historical sample, a test failure counted as a killed mutant, including two that failed
+through an exception rather than an assertion. Its 24 assertion kills are stronger evidence than
+the error kills. Invalid mutants and collection/skip-state changes are not scored as kills. The
+suite also found and removed an equivalent candidate (`loader.py:204`, `return None` changed to
+the same `return None`) from the current catalog.
 
 ## Gate contract
 
@@ -58,18 +82,20 @@ current catalog.
   the command exit nonzero; a healthy module cannot offset a weak one.
 - `--changed-since` requires `--cap 0` and cannot be combined with `--focus-lines`, so the
   changed-line gate cannot silently score a sample or filter away eligible changes.
-- No eligible mutant sites are an accepted no-op only when `--changed-since` is supplied; a
-  focused or whole-module sweep that scores nothing fails closed.
+- A changed-line run is an accepted no-op only when the selected source file has no diff.
+  Any changed file with zero eligible mutation sites—including deletion-only changes—fails
+  closed as unmeasured.
 - For exploratory score collection where survivors are expected, pass `--min-score 0`. Invalid
   setup or collection outcomes still fail.
 
 This was verified against a real surviving hub mutant: the runner printed 0/1 and exited 1 at
-the default threshold. An empty changed-line set exits 0. Changed-line runs with a nonzero cap
-or focused-line filter are rejected before testing.
+the default threshold. An unchanged selected module is a no-op; a changed source file with an
+empty eligible set is rejected as unmeasured. Changed-line runs with a nonzero cap or focused-line
+filter are rejected before testing.
 
-## Survivors and disposition
+## Historical pilot survivors and disposition
 
-The four survivors from the measured sample are:
+The original report recorded four survivors in its 26/30 sample:
 
 - `packages/kollabor-events/src/kollabor_events/executor.py:261` — `call:remove` deletes the
   cancellation `logger.info(...)`; this is a diagnostic-only behavior and has no assertion yet.
@@ -121,9 +147,12 @@ Running all 861 mutants serially is projected at about **80 minutes**, using the
 per-module mutant times. That is too slow for a per-PR required check. Recommendation:
 
 1. Run `--changed-since origin/main --cap 0` in CI for changed lines in these five modules.
-2. Skip modules with no changed mutant sites (the runner returns immediately).
+2. Modules with no source-file diff are no-ops; changed files with no eligible mutant sites
+   fail closed and need explicit follow-up.
 3. Run full module sweeps as a scheduled/nightly or on-demand job, sharded by module.
 4. Keep the concise slop scan as a separate check; it does not substitute for mutation testing.
+
+These are recommendations only; this PR does not add or wire a hosted CI workflow.
 
 Example PR command:
 
@@ -137,14 +166,12 @@ For a targeted regression replay, pass `sweep --module <name> --focus-lines <com
 
 ## Validation and limitations
 
-- `tests/unit/test_issue_2814_mutation_regressions.py` and
-  `tests/unit/test_issue_2814_mutation_gate.py`: 17 tests passed, repeated 20 times together.
-- Config, hook, registry, hub, and permission focused mutation replays completed with no invalid
-  mutants. The full five-module rescore was attempted but stopped at `ENOSPC` while writing a
-  temporary config-loader snapshot. The data-volume scan showed 7.7 GiB available but 100%
-  reported capacity and found no automatically stageable cache/worktree candidates; I left
-  unrelated user caches, active UV MCP environments, and worktrees untouched.
-- The 26/30 figures are the successfully completed module samples plus the focused config
-  sample, not a claim that all 861 mutations were run. Exploratory score runs use `--min-score 0`;
-  the CI invocation uses the default 100% threshold. Full catalog execution is explicitly
-  projected, not measured end-to-end.
+- Red-first regression tests for the three review findings failed before their fixes (3 failed,
+  1 passed). After the fixes, both issue test files passed 22 tests, repeated 20 times together
+  (440 passing test executions). Command: `python -m pytest tests/unit/test_issue_2814_mutation_gate.py tests/unit/test_issue_2814_mutation_regressions.py -q -p no:cacheprovider`.
+- The reproducible rerun covered 30 of the 861 discovered candidates. The earlier full-rescore
+  attempt was reported to stop at `ENOSPC`; no raw log for that attempt is available, so the
+  failure and its reported free-space figure are not independently verifiable here. This update
+  did not retry the full sweep.
+- Exploratory score runs use `--min-score 0`; the documented CI invocation uses the default
+  100% threshold. Full catalog execution remains projected, not measured end-to-end.
