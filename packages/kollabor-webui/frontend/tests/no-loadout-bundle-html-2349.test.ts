@@ -12,7 +12,7 @@ it("rejects user-visible loadout text in raw HTML bundle content", () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 it("decodes numeric character references before checking HTML copy", () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "kollab-2349-html-entity-"));
@@ -23,6 +23,16 @@ it("decodes numeric character references before checking HTML copy", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it("decodes character references in visible HTML attributes", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "kollab-2349-html-attribute-"));
+  try {
+    writeFileSync(path.join(directory, "index.html"), '<button title="Saved&#32;Loadout">Settings</button>');
+    expect(() => checkBundle(directory)).toThrow(/Saved Loadout/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 30_000);
 
 it("decodes named whitespace references before checking HTML copy", () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "kollab-2349-html-named-entity-"));

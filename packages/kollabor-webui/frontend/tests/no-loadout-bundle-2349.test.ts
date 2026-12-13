@@ -55,3 +55,9 @@ it("decodes escaped whitespace before checking built JavaScript copy", () => {
   writeFileSync(path.join(directory, "app.js"), String.raw`const label="Saved\x20loadouts";`);
   expect(() => checkBundle(directory)).toThrow(/Saved.*loadouts/);
 });
+
+it("rejects visible wording assembled from adjacent JavaScript literals", () => {
+  const directory = bundleDirectory();
+  writeFileSync(path.join(directory, "app.js"), 'document.title="Saved Load"+"out";');
+  expect(() => checkBundle(directory)).toThrow(/Saved Loadout/);
+});
