@@ -216,7 +216,9 @@ default `upload=false` only builds and stores the artifacts; setting it to
 `true` enables uploads when all required upload secrets are also present.
 
 The release controller calls the mobile workflow from the immutable release
-tag source with uploads enabled. After preparing and tagging a release as
+tag source with uploads enabled. It runs beside the package and GitHub
+release jobs and does not hold them: a failed phone build leaves the run red
+without blocking the CLI release. After preparing and tagging a release as
 described above, start it from reviewed `main`:
 
 ```bash
