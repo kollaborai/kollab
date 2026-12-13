@@ -109,6 +109,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, {str(ROOT)!r})
 pid_file = Path(os.environ["RUNNER_PROBE_PID_FILE"])
 stop_file = Path(os.environ["RUNNER_PROBE_STOP_FILE"])
 pid_file.write_text(str(os.getpid()), encoding="utf-8")
