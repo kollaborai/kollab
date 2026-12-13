@@ -342,6 +342,9 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
     owner = None
     daemon_pid = 0
     second = None
+    previous_sigint_handler = None
+    if shutdown_signal == signal.SIGINT:
+        previous_sigint_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         owner, daemon_pid = _spawn_manifest_owner(
             tmp_path / "config", tmp_path, socket_path, marker_path, 7433
@@ -382,6 +385,8 @@ async def test_same_daemon_survives_engine_signal_and_is_reowned(
         # still available for an explicit WebUI Delete or /quit.
         assert psutil.Process(daemon_pid).is_running()
     finally:
+        if previous_sigint_handler is not None:
+            signal.signal(signal.SIGINT, previous_sigint_handler)
         if owner is not None and owner.poll() is None:
             owner.kill()
             owner.wait(timeout=10)
