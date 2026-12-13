@@ -6,10 +6,9 @@ import logging
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from nacl.signing import SigningKey
-
 from kollabor_engine.phone_link import PhoneLink
 from kollabor_engine.routes.phonelink import router
+from nacl.signing import SigningKey
 
 
 @pytest.fixture
