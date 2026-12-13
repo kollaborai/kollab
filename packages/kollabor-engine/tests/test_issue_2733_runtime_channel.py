@@ -34,3 +34,7 @@ async def test_spawned_session_daemon_inherits_engine_runtime_channel(monkeypatc
         await pool.spawn("sess_runtime", workspace="/tmp")
 
     assert popen.call_args.kwargs["env"]["KOLLAB_RUNTIME_CHANNEL"] == "dev"
+
+
+def test_engine_tests_start_with_the_stable_runtime_channel():
+    assert os.environ["KOLLAB_RUNTIME_CHANNEL"] == "stable"
