@@ -40,6 +40,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
+import { inPhoneApp } from "@/utils/page-route";
+import { phoneAppLinkBridge } from "@/phonelink/loader/app-shell";
 import { SESSIONLESS_PANELS } from "@/api";
 import { confirmedPayload } from "./confirm";
 import { serializeDraft, type Draft } from "./FieldRenderer";
@@ -66,11 +68,12 @@ import {
 } from "./panel-model";
 import { GoalsSettings } from "./GoalsSettings";
 import { PhoneLinkPanel } from "./PhoneLinkPanel";
+import { BiometricSettingsPanel } from "./BiometricSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
+import { isPhoneSecuritySettingsVisible } from "@/phonelink/biometric";
 import { WizardSteps, wizardValues } from "./WizardSteps";
 import {
   PANEL_NAME,
-  APP_SETTINGS_TABS,
   SETTINGS_TABS,
   parseExpiry,
   pickerControlNeedsApply,
@@ -353,6 +356,7 @@ export function PanelHost({
       tab !== "session" &&
       tab !== "prompts" &&
       tab !== "phonelink" &&
+      tab !== "security" &&
       tab !== "cron" &&
       tab !== "goals" &&
       tab !== "plugins" &&
@@ -569,6 +573,7 @@ export function PanelHost({
     tab === "session" ||
     tab === "prompts" ||
     tab === "phonelink" ||
+    tab === "security" ||
     tab === "plugins" ||
     tab === "cron" ||
     tab === "goals"
@@ -584,6 +589,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -620,6 +626,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -659,6 +666,7 @@ export function PanelHost({
       tab === "session" ||
       tab === "prompts" ||
       tab === "phonelink" ||
+      tab === "security" ||
       tab === "plugins" ||
       tab === "cron" ||
       tab === "goals"
@@ -930,10 +938,28 @@ export function PanelHost({
     </SettingsShell>
   );
 
-  const appAreas = APP_SETTINGS_TABS.filter((item) => sessionId || sessionlessTabs(!!session.workspace).includes(item.id))
-    .map((item) => ({ ...item, icon: SETTINGS_ICONS[item.icon] }));
+  const showPhoneSecurity = isPhoneSecuritySettingsVisible(__KOLLAB_STORE_BUILD__, window.location.pathname);
+  const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
+  const appAreas = SETTINGS_TABS.filter((item) =>
+    item.id === "security"
+      ? showPhoneSecurity
+      : item.id !== "session" && (
+        sessionId ||
+        sessionlessTabs(!!session.workspace).includes(item.id) ||
+        (storePhoneApp && item.id === "phonelink")
+      ),
+  ).map((item) => ({
+    ...item,
+    ...(storePhoneApp && item.id === "phonelink"
+      ? { label: "Computers", scope: "Computers paired with this phone" }
+      : {}),
+    icon: SETTINGS_ICONS[item.icon],
+  }));
   const selectedAppArea = appAreas.some((item) => item.id === tab) ? tab : appAreas[0]?.id ?? "configuration";
-  const appContent = selectedAppArea === "agent-types" ? (
+  const selectedAppAreaLabel = appAreas.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea;
+  const appContent = selectedAppArea === "security" ? (
+    <BiometricSettingsPanel />
+  ) : selectedAppArea === "agent-types" ? (
     <AgentTypes api={api} workspace={session.workspace ?? ""} />
   ) : selectedAppArea === "providers" ? (
     <Suspense fallback={null}><Providers api={api} onProfilesChanged={onProfilesChanged} addProviderRequest={intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
@@ -958,7 +984,7 @@ export function PanelHost({
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}>
-      <div role="tabpanel" aria-label={SETTINGS_TABS.find((item) => item.id === selectedAppArea)?.label ?? selectedAppArea} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div role="tabpanel" aria-label={selectedAppAreaLabel} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {appContent}
       </div>
     </SettingsShell>
