@@ -12547,6 +12547,12 @@ class HubPlugin(BasePlugin):
                     r"(?:[\w.-]+\s+)?(?:server|site|website|game|editor|bot|platform|app)\b",
                     text,
                 )
+                or re.search(
+                    r"\b(?:for|in|on)\s+(?:(?:my|the|our|your|a|an)\s+)?"
+                    r"(?!kollab(?:or)?\b|agent\b|project\b|workflow\b|"
+                    r"plugin\b|me\b|us\b|you\b|them\b)[a-z][\w.-]*\b",
+                    text,
+                )
             )
             if has_kollab_context or not has_other_product_target:
                 return True
