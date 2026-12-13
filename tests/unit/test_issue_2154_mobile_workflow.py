@@ -127,6 +127,17 @@ def test_store_upload_steps_are_guarded_from_pull_requests(workflow):
                 assert "inputs.upload == true" in condition
 
 
+def test_store_build_numbers_share_one_clock_across_entry_points(workflow):
+    # github.run_number counts per workflow: a direct dispatch and a publish.yml call
+    # would hand out overlapping numbers, and the stores reject a repeated or lower one.
+    text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "run_number" not in text
+    assert "GITHUB_RUN_NUMBER" not in text
+    for name in ("ios", "android"):
+        runs = [step.get("run", "") for step in workflow["jobs"][name]["steps"]]
+        assert any("KOLLAB_BUILD_NUMBER=" in run and "GITHUB_ENV" in run for run in runs), name
+
+
 def test_page_size_checker_rejects_load_segments_below_16_kib():
     output = """\
   Type Offset VirtAddr PhysAddr FileSiz MemSiz Flg Align
