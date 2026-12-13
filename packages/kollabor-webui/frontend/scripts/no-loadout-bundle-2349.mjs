@@ -64,8 +64,7 @@ function templateMayRenderLoadout(template) {
 
   const terms = ["loadout", "loadouts"];
   for (let index = 0; index < expressions.length; index += 1) {
-    if (staticExpression(expressions[index]) !== null
-      || !/^\s*[a-z_$][\w$]*\s*$/i.test(expressions[index])) continue;
+    if (staticExpression(expressions[index]) !== null) continue;
     for (const term of terms) {
       for (let split = 1; split < term.length; split += 1) {
         const prefix = term.slice(0, split);
@@ -78,7 +77,9 @@ function templateMayRenderLoadout(template) {
         const beforeWordBoundary = !/[a-z\\d_$]$/i.test(before);
         const hasVisibleContext = before.length === 0 || /[a-z]/i.test(before);
         const startsWithStaticSuffix = suffix
+          && suffix.length >= 2
           && beforeWordBoundary
+          && before.length > 0
           && hasVisibleContext
           && new RegExp(`^${suffix}(?=$|[^a-z\\d_$])`, "i").test(after);
         if ((endsWithPrefix && (startsWithSuffix || !after)) || startsWithStaticSuffix) {
