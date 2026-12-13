@@ -741,7 +741,14 @@ def refresh_history_index(root: Path, destination: Path) -> dict[str, Any]:
 
 def load_history_index(path: Path) -> dict[str, Any]:
     raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or raw.get("schema_version") != _HISTORY_SCHEMA:
+    if not isinstance(raw, dict):
+        raise ValueError(f"unsupported history index schema in {path}")
+    schema_version = raw.get("schema_version")
+    if (
+        not isinstance(schema_version, int)
+        or isinstance(schema_version, bool)
+        or schema_version != _HISTORY_SCHEMA
+    ):
         raise ValueError(f"unsupported history index schema in {path}")
     source_to_tests = raw.get("source_to_tests")
     if not isinstance(source_to_tests, dict):
