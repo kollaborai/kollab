@@ -76,6 +76,7 @@ def total(subtotal, discount_percent=0):
 EOF
 
 cd "$project"
+export KOLLAB_DEMO_REVIEW_WORKSPACE=1
 python /opt/kollab/scripts/readme_shots/demo_model.py 8765 &
 model_pid=$!
 python -m kollabor_engine serve --port 7433 &
