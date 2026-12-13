@@ -636,8 +636,11 @@ export function SessionContextMeter({
             </span>
           </>
         ) : (
-          <span className="text-muted-foreground ml-auto truncate">
-            {reason ?? "Loading…"}
+          <span
+            className="text-muted-foreground ml-auto truncate"
+            title={reason ?? undefined}
+          >
+            {reason ? "Unavailable" : "Loading…"}
           </span>
         )}
       </Button>

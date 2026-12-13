@@ -389,7 +389,7 @@ const ThreadRoot: FC<{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-bg" as string]:
           "color-mix(in oklab, var(--color-muted) 30%, var(--color-background))",
-        ["--composer-radius" as string]: "1.75rem",
+        ["--composer-radius" as string]: "var(--radius-md)",
         ["--composer-padding" as string]: "8px",
       }}
     >
@@ -2253,7 +2253,7 @@ export const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-xl px-4 py-2 whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
+        <div className="aui-user-message-content peer bg-muted text-foreground rounded-md px-4 py-2 whitespace-pre-wrap wrap-break-word empty:hidden pointer-fine:text-sm">
           <MessagePrimitive.Parts
             components={{ Text: UserText, Image: AuthenticatedMessageImage }}
           />
