@@ -83,7 +83,7 @@ const api = {
     threshold_source: "automatic",
     estimated: false,
     status: "unavailable",
-    source: "daemon",
+    source: "acp",
   } as SessionContext)),
 } as unknown as EngineApi;
 
