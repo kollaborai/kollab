@@ -66,6 +66,15 @@ def _field_error(field: str, message: str) -> HTTPException:
     return HTTPException(status_code=400, detail={field: message})
 
 
+def _config_save_error(config: Any, fallback: str) -> str:
+    get_config_error = getattr(config, "get_config_error", None)
+    if callable(get_config_error):
+        error = get_config_error()
+        if isinstance(error, str) and error.strip():
+            return error
+    return fallback
+
+
 def _validate_profile(manager: LoadoutManager, field: str, value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise _field_error(field, "A Profile is required")
@@ -109,7 +118,7 @@ async def list_loadouts() -> dict[str, Any]:
 @router.post("/loadouts", status_code=201)
 async def create_loadout(body: Any = Body(...)) -> dict[str, Any]:
     data = _body_object(body)
-    _config, profile_manager, manager = _services()
+    config, profile_manager, manager = _services()
     raw_name = data.get("name")
     if not isinstance(raw_name, str) or not raw_name.strip():
         raise _field_error("name", "Name cannot be empty")
@@ -145,7 +154,9 @@ async def create_loadout(body: Any = Body(...)) -> dict[str, Any]:
     except HTTPException:
         raise
     if not created:
-        raise HTTPException(status_code=500, detail="Could not save Profile")
+        raise HTTPException(
+            status_code=500, detail=_config_save_error(config, "Could not save Profile")
+        )
     loadout = manager.get(name)
     return _view(loadout) if loadout is not None else {
         "name": name,
@@ -162,7 +173,7 @@ async def create_loadout(body: Any = Body(...)) -> dict[str, Any]:
 @router.put("/loadouts/{name}")
 async def update_loadout(name: str, body: Any = Body(...)) -> dict[str, Any]:
     data = _body_object(body)
-    _config, profile_manager, manager = _services()
+    config, profile_manager, manager = _services()
     if name not in manager._explicit_loadouts():
         raise HTTPException(status_code=404, detail=f"Profile {name!r} not found")
     unknown = set(data) - set(_LOADOUT_FIELDS) - {"new_name"}
@@ -190,12 +201,21 @@ async def update_loadout(name: str, body: Any = Body(...)) -> dict[str, Any]:
         target = new_name.strip()
     if target != name:
         if target in manager._raw_explicit_dict():
-            raise HTTPException(status_code=409, detail={"new_name": f"Profile {target!r} already exists"})
-        if not manager.rename(name, target):
-            raise HTTPException(status_code=500, detail="Could not rename Profile")
+            raise HTTPException(
+                status_code=409,
+                detail={"new_name": f"Profile {target!r} already exists"},
+            )
+        if not manager.rename_and_update(name, target, **fields):
+            raise HTTPException(
+                status_code=500,
+                detail=_config_save_error(config, "Could not rename Profile"),
+            )
         name = target
-    if not manager.update(name, **fields):
-        raise HTTPException(status_code=500, detail="Could not save Profile")
+    elif not manager.update(name, **fields):
+        raise HTTPException(
+            status_code=500,
+            detail=_config_save_error(config, "Could not save Profile"),
+        )
     updated = manager.get(name)
     if updated is None:
         raise HTTPException(status_code=404, detail=f"Profile {name!r} not found")
@@ -204,7 +224,7 @@ async def update_loadout(name: str, body: Any = Body(...)) -> dict[str, Any]:
 
 @router.delete("/loadouts/{name}")
 async def delete_loadout(name: str) -> dict[str, Any]:
-    _config, _profile_manager, manager = _services()
+    config, _profile_manager, manager = _services()
     if name not in manager._explicit_loadouts():
         raise HTTPException(status_code=404, detail=f"Profile {name!r} not found")
     config = manager.config
@@ -216,7 +236,9 @@ async def delete_loadout(name: str) -> dict[str, Any]:
         if getattr(jobs[job], field) == name
     ]
     if not manager.delete(name):
-        raise HTTPException(status_code=500, detail="Could not delete Profile")
+        raise HTTPException(
+            status_code=500, detail=_config_save_error(config, "Could not delete Profile")
+        )
     return {"deleted": name, "cleared": cleared}
 
 
