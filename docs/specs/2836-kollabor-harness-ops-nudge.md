@@ -1,8 +1,8 @@
-# Kollab operations guidance nudge
+# Contextual skill nudges for Kollab help
 
 Issue: #2836
 
-Status: Implemented
+Status: In progress
 
 Owner: Agents and Hub
 
@@ -10,24 +10,23 @@ Priority score: 6 | Blocks go-live: no
 
 ## Problem
 
-The request is for an agent-facing harness operations guide: how Kollab runs,
-where its global and project state lives, how agent work is scheduled, and how
-machines join and operate a network. The bundled `kollabor-harness` skill
-already covers extensibility and internals, but its current description does
-not explicitly cover these operator questions. The existing Crystal nudge
-retrieves prior-session memories and requires a Crystal store; it does not
-point to the installed skill. These facts were confirmed in the current
-`kollabor-harness` skill and `HubPlugin` hook registration.
+Agents need to point users to the right Kollab guide when they ask how the
+harness works, where its global and project state lives, how agent work is
+scheduled, how to connect a network, or how to run a self-hosted relay without
+kollabor.ai. Creation requests need separate guidance: `kollabor-harness`
+covers Kollab plugins, while `mascot-creation` covers agent mascots and hats.
+The Crystal nudge recalls prior-session memories and requires a Crystal store;
+it does not select an available skill for the current request.
 
 ## Goal and non-goals
 
-Goal: when a user asks a Kollab operations or harness how-to question, the
-agent notices that its available skill catalog contains `kollabor-harness`
-and reads its listed file before answering.
+Goal: classify matching Kollab operations and creation requests, check the
+active agent's skill catalog, and tell the model to read only the relevant
+available skill files before answering.
 
-Non-goals: auto-activating the skill, assigning it to additional profiles,
-replacing `kollab-development`, changing user-facing help, or building a new
-skill library or discovery service.
+Non-goals: auto-activating a skill, changing profile assignments, replacing
+`kollab-development`, changing user-facing help, or adding a skill discovery
+service.
 
 ## Value and priority
 
@@ -43,16 +42,17 @@ Priority score = 3 x 2 x 3 / (2 + 1) = 6. Does not block go-live.
 
 ## User experience
 
-1. The user asks a Kollab operations question, such as how the app routes a
-   turn, where global state lives, how to schedule an agent, or how to join a
-   network.
-2. Before the model answers, the Hub plugin checks that the current input is
-   not a slash command or system message, matches the operations-help scope,
-   and the active agent's skill catalog includes `kollabor-harness`.
-3. The model receives a short system-context nudge to read the catalog's
-   listed `SKILL.md` path and verify live state.
-4. Unrelated requests, code implementation/debugging questions, and agents
-   without the skill receive no nudge.
+1. The user asks how Kollab works, where its state lives, how to schedule an
+   agent, connect or self-host a network, or create a Kollab plugin.
+2. A mascot, character, avatar, or agent-hat request selects
+   `mascot-creation`. A compound request may select both skills.
+3. Before the model answers, the Hub hook checks the active agent's skill
+   catalog for each exact skill name, then adds a static system-context nudge
+   naming only those skills that are present.
+4. The model is told to read each available skill's listed `SKILL.md` path.
+   The nudge does not activate a skill or claim that a missing skill exists.
+5. Unrelated requests, slash commands, system messages, and requests whose
+   relevant skill is absent receive no nudge.
 
 Loading/empty/failure: the hook injects nothing when its catalog or LLM service
 is unavailable, when the skill is absent, or when the input does not match.
@@ -82,17 +82,18 @@ the existing skill file when the gate matches.
 
 ## Contract
 
-- `HubPlugin.register_hooks()` registers
-  `hub_kollabor_harness_help_nudge` for `EventType.USER_INPUT_POST` at
-  `HookPriority.DISPLAY` so solo agents also receive it.
-- The callback reads the input via `content_to_text`, checks the current
-  `state_service.list_skills()` snapshot for the exact skill name, then uses
-  `llm_service.inject_system_message(...,
-  subtype="kollabor_harness_help_nudge")` under `_history_lock`.
-- The matcher rejects slash/system messages, unrelated requests, and explicit
-  source-code implementation/debugging terms. It does not log user text.
-- The existing `kollabor-harness` skill is extended in place; no profile
-  assignments change.
+- `HubPlugin.register_hooks()` registers `hub_contextual_skill_nudge` for
+  `EventType.USER_INPUT_POST` at `HookPriority.DISPLAY`, including in solo mode.
+- The callback reads input via `content_to_text`, selects
+  `kollabor-harness` and/or `mascot-creation`, and checks the current
+  `state_service.list_skills()` snapshot for each exact name. It injects one
+  static system message with subtype `kollabor_skill_nudge` under
+  `_history_lock`.
+- The callback skips missing services, failed catalog reads, and unavailable
+  skills. It rejects slash commands, system messages, and unrelated requests.
+  It does not log user text or exception details.
+- `kollabor-harness` is extended in place and `mascot-creation` remains the
+  mascot workflow source; no skill assignments change.
 
 ## Configuration
 
@@ -101,20 +102,27 @@ catalog and existing profile assignments.
 
 ## Packaging
 
-The operations content belongs in the bundled `kollabor-harness` skill. The
-small contextual nudge belongs in the Hub plugin because it already owns the
-user-input hooks and state-service integration.
+Operations and plugin guidance belongs in `kollabor-harness`; mascot
+instructions stay in `mascot-creation`. The small contextual nudge belongs in
+the Hub plugin because it owns the user-input hooks and state-service
+integration.
 
 ## Security and privacy
 
-The hook checks a parsed in-process skill catalog and adds only a static
-system message. It does not send user input over the network, persist it, or
-log its contents. It does not activate a skill or change permissions.
+The hook checks an in-process skill catalog and adds only a static system
+message. It does not send user input over the network, persist it, or log it.
+Failure logs contain no exception details. It does not activate a skill or
+change permissions.
 
 ## Scenarios
 
+- If a user asks how to create a custom Kollab plugin and the active profile
+  has `kollabor-harness`, then the model is told to read that skill's catalog
+  path.
+- If a user asks to create an agent mascot or hat and the active profile has
+  `mascot-creation`, then the model is told to read that skill's catalog path.
 - If a user asks where Kollab keeps global state and the active profile has
-  the skill, then the model is told to read its catalog path.
+  `kollabor-harness`, then the model is told to read that skill's catalog path.
 - If a user asks how to schedule a persistent agent job, then the model is
   directed to the guide that distinguishes Kollab Schedules, in-memory hub
   cron, and OS crontab.
@@ -122,34 +130,34 @@ log its contents. It does not activate a skill or change permissions.
   the guide and its canonical network documentation.
 - If a user asks about an unrelated app or a source-code implementation task,
   then the matcher does not inject the operations pointer.
-- If the active agent lacks `kollabor-harness`, then the callback injects
-  nothing and makes no availability claim.
+- If the active agent lacks one or both skills, then the callback names only
+  relevant available skill(s), or injects nothing when neither is present.
 - If Crystal stores are missing, then this independent hook can still inject.
 - If the agent is solo, then the general Hub hook registration still installs
   the callback.
 
 ## Failure modes
 
-1. State service missing: skip without interrupting the user's turn.
-2. Skill listing raises or is unavailable: skip; do not guess availability.
-3. Skill absent from the current catalog: skip.
-4. LLM service missing: skip.
-5. Injection fails: log a generic debug message without user text; preserve the
-   original input.
-6. Matcher false negative: the agent answers without the operations guide;
+1. State or LLM service missing: skip without interrupting the user's turn.
+2. Skill listing raises or is unavailable: skip; do not guess availability or
+   log exception details.
+3. A skill is absent from the current catalog: omit it; skip if none remain.
+4. Injection fails: log a generic debug message without user text or exception
+   details; preserve the original input.
+5. Matcher false negative: the agent answers without the relevant guide;
    refine the narrow matcher from observed examples.
-7. Matcher false positive: unrelated requests receive a pointer; keep source
-   request exclusions and review trigger examples.
+6. Matcher false positive: an unrelated request receives a pointer; review
+   trigger examples and exclusions.
 
 ## Decisions
 
-- Extend `kollabor-harness` rather than create a duplicate skill: current
-  profiles already expose it and its scope already covers the running harness.
+- Keep separate workflows: `kollabor-harness` covers operations and plugin
+  creation, while `mascot-creation` owns mascot instructions.
 - Keep existing profile assignments: availability is checked at runtime, so
-  profiles without the skill are not told they have it.
+  profiles without a relevant skill are not told they have it.
 - Do not auto-activate: the system prompt already exposes each available
   skill's file path and tells the agent to read relevant skills.
-- Register outside mesh-only hooks: solo agents also receive operational help.
+- Register outside mesh-only hooks: solo agents also receive matching help.
 - Distinguish the three scheduler types because they have different
   persistence and execution ownership.
 
@@ -165,18 +173,18 @@ log its contents. It does not activate a skill or change permissions.
 
 ## Test plan
 
-Planned focused cases in
-`tests/unit/test_issue_2836_kollabor_harness_help_nudge.py`: matching Kollab
-operations questions; excluding unrelated questions, slash commands, system
-messages, and source-code implementation/debugging; skill present/absent;
-missing state/LLM services; Crystal stores absent; and solo registration.
-No test file was added or run for this issue in this pass.
+Focused cases in
+`tests/unit/test_issue_2836_kollabor_harness_help_nudge.py`: plugin, mascot,
+network, and schedule routing; unrelated and negative requests; slash and
+system-message exclusions; skill present/absent; missing services; catalog and
+injection failures; privacy-safe logging; compound requests; and solo hook
+registration.
 
 ## Measuring success
 
-Success means one nudge for each matching case with the skill present and zero
-for negative cases or missing skills. Validate with focused tests and an
-observed injection. The implementation emits no user-content telemetry.
+Success means each matching request names only relevant skills present in the
+active catalog, while negative cases and failures inject nothing. Focused tests
+are the behavioral evidence; the hook emits no user-content telemetry.
 
 ## Docs, site and changelog
 

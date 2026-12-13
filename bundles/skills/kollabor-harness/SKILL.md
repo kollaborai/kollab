@@ -119,9 +119,9 @@ agent or host is currently reachable.
 - A joined computer must keep Kollab running to receive work. In the joined
   folder, `kollab service install` installs the platform service so it can
   restart after a crash or reboot; `kollab --detached` runs only until reboot.
-- For a self-hosted directory, start with
-  `kollab relay serve --domain <domain>` and follow the DNS/TLS and state
-  backup instructions in `docs/guides/connect.md` and
+- To keep your agent network independent of kollabor.ai, host your own
+  directory with `kollab relay serve --domain <domain>` and follow the
+  DNS/TLS and state backup instructions in `docs/guides/connect.md` and
   `docs/operations/kollabor-ai-discovery-publication.md`. Do not invent DNS,
   firewall, proxy, or service state; verify it on the host.
 
