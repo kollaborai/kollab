@@ -268,7 +268,9 @@ const openStudio = async (page, label) => {
       const studioDialog = page.getByRole("dialog", { name: "Gem Studio" });
       const gems = studioDialog.getByRole("navigation", { name: "Gems" }).getByRole("button");
       await gems.first().waitFor({ state: "visible", timeout: 12000 });
-      if (await gems.count() !== 3) throw new Error(`all-gems list has ${await gems.count()} entries, expected 3`);
+      const expectedGems = pool.agents.filter((agent) => agent.avatar?.kind === "gem").length;
+      if (await gems.count() !== expectedGems)
+        throw new Error(`all-gems list has ${await gems.count()} entries, expected ${expectedGems}`);
       await studioDialog.getByText("Season · All Gems", { exact: true }).waitFor({ state: "visible", timeout: 12000 });
       return true;
     } catch (error) {
