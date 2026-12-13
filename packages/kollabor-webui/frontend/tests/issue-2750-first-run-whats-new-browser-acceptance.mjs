@@ -62,6 +62,7 @@ try {
     }
     if (url.origin !== origin) return route.abort();
     if (/kollab-changelog[^/]*\.js$/.test(url.pathname)) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
       return route.fulfill({ contentType: "text/javascript", body: `export default ${JSON.stringify(markdown)};` });
     }
     const relative = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
@@ -78,13 +79,10 @@ try {
   await page.getByRole("dialog", { name: "Welcome to Kollab", exact: true }).waitFor();
   assert.equal(await page.getByRole("dialog", { name: `What’s New in ${version}`, exact: true }).count(), 0);
   await page.getByRole("button", { name: "Skip setup", exact: true }).click();
-  await page.getByRole("dialog", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "hidden" });
-  await page.waitForFunction(({ seenKey, version }) => {
-    return localStorage.getItem(seenKey) === JSON.stringify({ seenVersion: version });
-  }, { seenKey, version });
   await page.reload({ waitUntil: "networkidle" });
   await page.getByRole("dialog", { name: "Welcome to Kollab", exact: true }).waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("dialog", { name: `What’s New in ${version}`, exact: true }).count(), 0);
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), seenKey), JSON.stringify({ seenVersion: version }));
   assert.deepEqual(errors, []);
   await page.screenshot({ path: path.join(output, "first-run-whats-new-suppressed.png") });
   console.log(`Issue #2750 built-App proof passed: first-run close records ${version}; reload keeps What's New closed. Screenshot: first-run-whats-new-suppressed.png`);
