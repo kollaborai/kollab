@@ -86,9 +86,9 @@ workspace = Path(sys.argv[3])
 socket_path = sys.argv[4]
 agent_program = sys.argv[5]
 marker_path = sys.argv[6]
-time.sleep(float(sys.argv[7]))
 store = HandoverStore(port, config_dir=config_dir)
 store.acquire()
+time.sleep(float(sys.argv[7]))
 daemon = subprocess.Popen(
     [sys.executable, "-c", agent_program, socket_path, marker_path],
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -129,7 +129,7 @@ signal.pause()
         start_new_session=True,
     )
     assert owner.stdout is not None
-    ready, _, _ = select.select([owner.stdout], [], [], 10)
+    ready, _, _ = select.select([owner.stdout], [], [], 30)
     if not ready:
         owner.kill()
         owner.wait(timeout=3)
@@ -147,7 +147,7 @@ def test_fake_owner_registration_wait_allows_slow_startup(tmp_path: Path) -> Non
         owner, daemon_pid = _spawn_manifest_owner(
             tmp_path / "config",
             tmp_path,
-            tmp_path / "slow-owner.sock",
+            Path("/tmp") / f"k2870-{uuid.uuid4().hex[:8]}.sock",
             tmp_path / "detached.txt",
             7433,
             startup_delay=10.1,
