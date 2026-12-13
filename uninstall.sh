@@ -74,8 +74,11 @@ remove_launchd() {
 }
 
 remove_systemd() {
-    as_root systemctl disable --now "$1" >/dev/null 2>&1
-    as_root rm -f "$2" && as_root systemctl daemon-reload
+    local failed=0
+    as_root systemctl disable --now "$1" >/dev/null 2>&1 || failed=1
+    as_root rm -f "$2" || failed=1
+    as_root systemctl daemon-reload || failed=1
+    return "$failed"
 }
 
 # SIGTERM first: a daemon can take 30 to 60 s to close its sessions.
