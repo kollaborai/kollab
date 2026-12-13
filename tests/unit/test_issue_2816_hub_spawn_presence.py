@@ -65,6 +65,7 @@ class TestHubSpawnPresence(IsolatedAsyncioTestCase):
         persona = SimpleNamespace(name="beryl", agent="coder")
 
         with (
+            patch.object(HubPlugin, "SPAWN_PRESENCE_TIMEOUT_SECONDS", 0.01),
             patch("plugins.hub.plugin.find_persona", return_value=None),
             patch("plugins.hub.plugin.roster_personas", return_value=[persona]),
         ):
@@ -87,6 +88,7 @@ class TestHubSpawnPresence(IsolatedAsyncioTestCase):
         persona = SimpleNamespace(name="beryl", agent="coder")
 
         with (
+            patch.object(HubPlugin, "SPAWN_PRESENCE_TIMEOUT_SECONDS", 0.01),
             patch("plugins.hub.plugin.find_persona", return_value=None),
             patch("plugins.hub.plugin.roster_personas", return_value=[persona]),
         ):
