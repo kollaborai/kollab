@@ -63,7 +63,7 @@ function screen(
     box.append(command);
     const copy = text(
       "button",
-      "Copy command",
+      "Copy Command",
       "min-height:44px;padding:10px 18px;border-radius:8px;border:1px solid #8a9099;background:none;color:inherit;font-size:14px",
     );
     copy.onclick = async () => {
