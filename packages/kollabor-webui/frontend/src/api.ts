@@ -307,6 +307,8 @@ export type Profile = {
   acp_adapter?: string;
   /** Names of configured ACP environment variables; values remain engine-side. */
   env_keys?: string[];
+  /** Current sign-in state when proven by a harness check or local OAuth state. */
+  sign_in_status?: "signed_in" | "not_signed_in";
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
@@ -321,6 +323,8 @@ export type Profile = {
     completed_at: string;
   } | null;
   unavailable_models?: string[];
+  /** Models switched off in Providers; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 /** One provider profile x model x effort a session can run on (`GET /profiles/choices`). */
@@ -368,6 +372,8 @@ export type ProfileWrite = {
   streaming?: boolean;
   supports_tools?: boolean;
   extra_headers?: Record<string, string>;
+  /** Models switched off; the model pickers leave them out (#2343). */
+  hidden_models?: string[];
 };
 
 export type ProfileUpdate = Partial<Omit<ProfileWrite, "name" | "copy_from">> & {
