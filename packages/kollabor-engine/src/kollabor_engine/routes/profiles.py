@@ -362,7 +362,7 @@ def _safe_acp_adapter(command: Any) -> Optional[str]:
     if harness_executable.endswith((".exe", ".cmd", ".bat")):
         harness_executable = harness_executable.rsplit(".", 1)[0]
     # CLIs that run their own ACP server through an `acp` subcommand (#2345).
-    if harness_executable in ("opencode", "agy") and "acp" in command[1:]:
+    if harness_executable in ("opencode", "agy") and len(command) > 1 and command[1] == "acp":
         return harness_executable
     for label in known_packages.values():
         if executable == label:
