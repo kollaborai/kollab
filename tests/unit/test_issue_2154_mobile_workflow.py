@@ -138,6 +138,15 @@ def test_store_build_numbers_share_one_clock_across_entry_points(workflow):
         assert any("KOLLAB_BUILD_NUMBER=" in run and "GITHUB_ENV" in run for run in runs), name
 
 
+def test_store_builds_of_one_platform_never_run_side_by_side(workflow):
+    # Build numbers come from the clock in whole seconds: two runs that reach that step in the
+    # same second would get the same number. One queue per platform keeps store builds apart.
+    for name in ("ios", "android"):
+        concurrency = workflow["jobs"][name].get("concurrency") or {}
+        assert f"'mobile-store-{name}'" in str(concurrency.get("group", "")), name
+        assert concurrency.get("cancel-in-progress") is False, name
+
+
 def test_page_size_checker_rejects_load_segments_below_16_kib():
     output = """\
   Type Offset VirtAddr PhysAddr FileSiz MemSiz Flg Align
