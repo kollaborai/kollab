@@ -64,6 +64,7 @@ _PROFILE_OVERRIDE_FIELDS = frozenset(
         "timeout",
         "description",
         "extra_headers",
+        "hidden_models",
         "base_url",
         "top_p",
         "effort",
@@ -424,6 +425,13 @@ def _validate_profile_overrides(overrides: dict[str, Any]) -> None:
         for key, value in headers.items():
             if not _valid_text(key, 128) or not _valid_text(value, 2048):
                 raise ProvisionedStateError("provisioned profile headers are invalid")
+    hidden = overrides.get("hidden_models")
+    if hidden is not None and (
+        not isinstance(hidden, list)
+        or len(hidden) > 1000
+        or not all(_valid_text(model, 128) for model in hidden)
+    ):
+        raise ProvisionedStateError("provisioned profile hidden models are invalid")
 
 
 def _validate_oauth_tokens(tokens: Any) -> None:

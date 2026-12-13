@@ -775,8 +775,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const loadProfiles = useCallback(async () => {
     try {
-      const p = await api.listProfiles(workspacePathRef.current.trim());
+      const folder = workspacePathRef.current.trim();
+      const p = await api.listProfiles(folder);
       setProfiles((current) => reuseIfEqual(current, p.profiles || []));
+      // A Default picked in Settings is what New Session starts on next, unless a model was picked by hand (#2743).
+      if (!pickedByHandRef.current) {
+        const start = startingChoice(p.profiles || [], p.active, p.default_loadout);
+        setSelectedProfile(start.profile);
+        setSelectedPick({ provider: start.provider, model: start.model, effort: start.effort });
+        setStartedFor(folder);
+      }
     } catch {
       // Keep last known profiles if unavailable.
     }
@@ -1336,7 +1344,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
-        approval_mode: "trust_all",
         workspace: folder || undefined,
       });
       if (start.model || start.effort) {
