@@ -1345,7 +1345,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
-        approval_mode: "trust_all",
         workspace: folder || undefined,
       });
       if (start.model || start.effort) {
