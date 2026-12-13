@@ -72,6 +72,7 @@ import {
 } from "@/voice-mode";
 import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
+import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
 import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
@@ -1108,8 +1109,10 @@ const Composer: FC<{
         ...(args.permission_id ? { permission_id: args.permission_id } : {}),
       });
       if (outcome !== "answered") setBusySubmitError("The approval changed before it could be answered. Try again.");
-    } catch {
-      setBusySubmitError("Could not answer the pending approval. Try again.");
+    } catch (reason) {
+      setBusySubmitError(isBiometricApprovalRequiredError(reason)
+        ? reason.message
+        : "Could not answer the pending approval. Try again.");
     }
   };
   const queuedMessageHasContent = aui.composer.getState().text.trim().length > 0 ||

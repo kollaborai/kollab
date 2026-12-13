@@ -1,6 +1,7 @@
 """Configuration service providing high-level configuration operations."""
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -352,10 +353,25 @@ class ConfigService:
                 )
             return True
         except Exception as e:
-            self._config_error = self.config_loader.config_load_error or (
-                "The configuration could not be saved. Check permissions and retry."
+            storage_errnos = {errno.ENOSPC}
+            quota_errno = getattr(errno, "EDQUOT", None)
+            if quota_errno is not None:
+                storage_errnos.add(quota_errno)
+            if isinstance(e, OSError) and e.errno in storage_errnos:
+                self._config_error = (
+                    "Not enough disk space or storage quota to save configuration. "
+                    "Free space or increase the quota, then retry."
+                )
+            else:
+                self._config_error = self.config_loader.config_load_error or (
+                    "The configuration could not be saved. Check permissions and retry."
+                )
+            error_number = e.errno if isinstance(e, OSError) else None
+            logger.error(
+                "Failed to save config keys (%s, errno=%s)",
+                type(e).__name__,
+                error_number,
             )
-            logger.error("Failed to save config keys (%s)", type(e).__name__)
             return False
 
     def reload(self) -> bool:
