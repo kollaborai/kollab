@@ -85,3 +85,29 @@ async def test_remote_network_rows_keep_role_metadata_through_sidebar_aggregatio
 
     [agent] = blocks[0]["devices"][0]["workspaces"][0]["agents"]
     assert (agent["display_name"], agent["division"]) == ("Claims Specialist", "Claims")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("display_name", None),
+        ("display_name", "x" * 129),
+        ("division", None),
+        ("division", "Claims\nOps"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_remote_directory_rejects_malformed_role_metadata(bridges, field, value):
+    members, _ = bridges
+    (left, _, _, _), (right, _, _, _) = members
+    left.secure_transport.request = AsyncMock(
+        return_value=_directory_reply(
+            right,
+            agent_type="claims-agent",
+            **{field: value},
+        )
+    )
+
+    await left._rpc_directory({"peer": right.commands.client.public_key})
+
+    assert [row for row in await left.remote_agents() if row["address"] == address(right)] == []
