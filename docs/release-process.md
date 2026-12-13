@@ -232,7 +232,9 @@ secrets are absent; build artifacts are still produced and are unsigned when
 the platform's signing secrets are absent. The production track and App Store
 submission remain a manual owner action after review.
 
-Both platform build numbers use `github.run_number`: iOS passes it through
+Both platform build numbers are the seconds since 2026-01-01 UTC, taken when the
+job starts, so a direct mobile run and a `publish.yml` run never reuse a number.
+Each platform's store builds queue one at a time. iOS passes the number through
 Tauri's `--build-number` option, and Android sets it as Gradle `versionCode`.
 The iOS short version and Android `versionName` come from the release version
 in `pyproject.toml`, checked with `scripts/check_version_parity.py`. Android

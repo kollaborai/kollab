@@ -55,6 +55,11 @@ permissions:
 jobs:
   ios:
     name: iOS archive
+    # Store build numbers come from the clock, so this platform's store builds queue one at a
+    # time; pull request rehearsals upload nothing and keep their own group.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('mobile-rehearsal-ios-{0}', github.run_id) || 'mobile-store-ios' }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -198,6 +203,11 @@ jobs:
 
   android:
     name: Android app bundle
+    # Store build numbers come from the clock, so this platform's store builds queue one at a
+    # time; pull request rehearsals upload nothing and keep their own group.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('mobile-rehearsal-android-{0}', github.run_id) || 'mobile-store-android' }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
