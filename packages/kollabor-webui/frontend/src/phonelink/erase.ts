@@ -2,6 +2,10 @@ import { appRelink, phoneAppLinkBridge } from "./loader/app-shell";
 
 const IDENTITY = "kollab.phonelink.identity.v1";
 const PENDING = "kollab.phonelink.pending.v1";
+
+/** Shown before an offline unpair: the computer keeps its record of this phone. */
+export const OFFLINE_UNPAIR_MESSAGE =
+  "Your computer is offline. This phone's saved data is erased now, but the computer keeps this phone in its list until you remove it there (Settings > PhoneLink).";
 const KOLLAB_DATABASES = [
   "kollab-phonelink-keys",
   "kollab-phonelink-app",

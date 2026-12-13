@@ -16,6 +16,7 @@ import {
   notifyPhoneAppLinkState,
   setPhoneAppLinkBridge,
 } from "./app-shell";
+import { erasePhoneData, OFFLINE_UNPAIR_MESSAGE } from "../erase";
 
 const DB = "kollab-phonelink-app";
 const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";
@@ -38,6 +39,7 @@ function screen(
     alert?: boolean;
     command?: string;
     actionUrl?: string;
+    unpair?: boolean;
   } = {},
 ) {
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
@@ -98,6 +100,32 @@ function screen(
     button.onclick = () => location.reload();
     box.append(button);
   }
+  if (extra.unpair) {
+    const unpair = text("button", "Unpair This Phone", "min-height:44px;padding:10px 18px;border-radius:8px;border:0;background:none;color:oklch(0.704 0.191 22.2);font-size:14px");
+    unpair.onclick = () => confirmOfflineUnpair(() => screen(message, extra));
+    box.append(unpair);
+  }
+  shell.replaceChildren(box);
+}
+
+// Offline at launch the app stays unmounted (#2147), so unpair (#2156) lives on this screen.
+function confirmOfflineUnpair(back: () => void) {
+  const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
+  box.append(text("h1", "Unpair This Phone?", "font-size:18px;margin:0"));
+  const note = text("p", OFFLINE_UNPAIR_MESSAGE, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
+  note.setAttribute("role", "alert");
+  const erase = text("button", "Unpair This Phone", "min-height:44px;padding:10px 18px;border-radius:8px;border:0;background:oklch(0.704 0.191 22.2);color:#101215;font-weight:600;font-size:14px") as HTMLButtonElement;
+  const cancel = text("button", "Cancel", "min-height:44px;padding:10px 18px;border-radius:8px;border:1px solid #8a9099;background:none;color:inherit;font-size:14px") as HTMLButtonElement;
+  erase.onclick = async () => {
+    erase.disabled = cancel.disabled = true;
+    try {
+      await erasePhoneData(false);
+    } catch (error) {
+      screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true, unpair: true });
+    }
+  };
+  cancel.onclick = back;
+  box.append(note, erase, cancel);
   shell.replaceChildren(box);
 }
 
@@ -455,7 +483,7 @@ async function storeMain() {
       banner(STORE_OFFLINE_MESSAGE);
     } else {
       if (root) root.hidden = true;
-      screen(STORE_OFFLINE_MESSAGE, { retry: true });
+      screen(STORE_OFFLINE_MESSAGE, { retry: true, unpair: true });
     }
   };
   const loadApp = async () => {
@@ -547,7 +575,6 @@ async function storeMain() {
       }
       if (state === "offline") {
         showOffline();
-        if (!appLoaded) void loadApp();
         return;
       }
       if (state === "connected" || state === "temporary") {
@@ -594,7 +621,6 @@ async function storeMain() {
     void phoneTransport.connect().catch(() => {
       if (!failed) {
         showOffline();
-        if (!appLoaded) void loadApp();
       }
     });
   } catch (error) {

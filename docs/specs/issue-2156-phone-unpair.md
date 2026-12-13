@@ -53,6 +53,9 @@ Priority score = 3 × 3 × 2 / (5 + 1) = 3.0.
   acknowledgement under 1 KiB. Offline path: no network request. Settings and
   confirmation copy render from the bundled app and local identity, so they
   remain available without the computer.
+- If the app starts while the computer is offline, it stays on its offline
+  screen and never mounts the session UI with no data behind it (#2147).
+  That screen offers **Unpair This Phone** with the same offline confirmation.
 - Buttons use the app's existing alert dialog, have touch-sized controls, and
   preserve screen-reader labels.
 

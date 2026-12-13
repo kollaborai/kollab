@@ -20,7 +20,7 @@ import {
   PHONE_LINK_STATE_EVENT,
   phoneAppLinkBridge,
 } from "@/phonelink/loader/app-shell";
-import { erasePhoneData } from "@/phonelink/erase";
+import { erasePhoneData, OFFLINE_UNPAIR_MESSAGE } from "@/phonelink/erase";
 import { responsiveQrSvg } from "@/utils/qr-svg";
 import { inPhoneApp } from "@/utils/page-route";
 
@@ -80,7 +80,7 @@ function PhoneComputersPanel() {
   const computerName = state.computer.name?.trim() || "your computer";
   const confirmation = state.online
     ? `Unpair from ${computerName}? This phone loses access and its saved data is erased.`
-    : "Your computer is offline. This phone's saved data is erased now, but the computer keeps this phone in its list until you remove it there (Settings > PhoneLink).";
+    : OFFLINE_UNPAIR_MESSAGE;
 
   const confirmUnpair = async (online: boolean) => {
     setBusy(true);
