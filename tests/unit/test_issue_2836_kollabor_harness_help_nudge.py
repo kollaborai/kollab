@@ -183,7 +183,7 @@ async def test_unavailable_skill_catalog_skips_without_logging_input(caplog):
 
 @pytest.mark.asyncio
 async def test_injection_failure_does_not_log_user_input(caplog):
-    message = "Please check private network node 9472"
+    message = "Please check my own network node 9472"
     plugin, _, _, llm_service = _plugin_with_catalog(["kollabor-harness"])
     llm_service.inject_system_message.side_effect = RuntimeError(message)
     data = {"message": message}
