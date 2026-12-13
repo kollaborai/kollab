@@ -26,13 +26,21 @@ agent tools and project work run on the computer.
 
 ## Hosted review computer
 
-- Pairing code / QR: **[ADD A FRESH, TIME-LIMITED REVIEW CODE OR QR]**
+- Open Kollab.
+- Tap **Pair a Computer**.
+- Type the pairing code below, or scan the QR code below.
+- Wait for the computer to connect. The review pairing is approved automatically.
+- Open the chat and send a short message. Then open **Terminal** and **Files** to try the workspace.
+- Pairing code: **[ADD THE REVIEW PAIRING CODE]**
+- QR code: **[ADD THE REVIEW QR CODE]**
 - Host/build: **[ADD REVIEW HOST NAME AND BUILD SHA]**
-- Available until: **[ADD EXPIRY DATE AND TIME WITH TIME ZONE]**
+- Available until: **[ADD REVIEW WINDOW END DATE AND TIME WITH TIME ZONE]**
 - Reset/revoke contact: **[ADD OWNER CONTACT]**
 
-Do not put a reusable production pairing code in this file or in public
-metadata. Provide a fresh reviewer-specific code through App Store Connect.
+The review invite is persistent during the review window. Resetting the
+container clears its workspace and pairings; request a fresh invite after it
+restarts. Do not put the review token in this file or in public metadata.
+Provide pairing details through App Store Connect.
 
 ## Privacy, account, and support
 
