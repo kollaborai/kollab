@@ -287,7 +287,7 @@ export function AddProviderDialog({
   const save = async (): Promise<string | null> => {
     if (!validateName()) { setStep("name"); return null; }
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
-    if (choice.kind === "key" && (!editing || profile?.api_key_env) && !readKeyFromEnv && !apiKey.trim()) { setError("Enter an API key."); return null; }
+    if ((morePick || (choice.kind === "key" && (!editing || profile?.api_key_env) && !readKeyFromEnv)) && !apiKey.trim()) { setError("Enter an API key."); return null; }
     const executable = command.trim();
     if (choice.kind === "harness" && !executable) { setError("Enter an ACP command."); return null; }
     const parsedArgs = parseArguments(args);
