@@ -51,8 +51,8 @@ describe("ChatGPT Add Provider naming (#2653)", () => {
     await click("ChatGPT");
     await click("Next");
 
-    expect(host.querySelector("[data-step='connect']")).toBeTruthy();
     expect(host.querySelector("input[aria-label='Name']")).toBeFalsy();
-    expect(host.querySelector("[data-step='connect']")?.textContent).toContain("ChatGPT");
+    expect(host.textContent).toContain("Sign in with the ChatGPT account");
+    expect(host.querySelector("[aria-label='Add Provider steps']")?.textContent).not.toContain("Name");
   });
 });
