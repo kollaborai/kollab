@@ -134,11 +134,16 @@ class RunGuard:
             raise RunEnded("This plugin agent run reached its token limit")
         return left
 
-    def add(self, input_tokens: int, output_tokens: int, model: str = "", provider: str = "") -> None:
+    def add(self, input_tokens: int, output_tokens: int, model: str = "", provider: str = "",
+            cached: int = 0) -> None:
+        """`input_tokens` is the provider's prompt count; its `cached` cache reads don't count toward limits (#2637)."""
+        cached = min(max(0, int(cached or 0)), max(0, int(input_tokens)))
+
         def change(rows):
             for row in rows:
                 if row["run_id"] == self.run_id:  # tokens spent count even after a cancel
-                    row["input"] += max(0, int(input_tokens))
+                    row["input"] += max(0, int(input_tokens)) - cached
+                    row["cached"] = row.get("cached", 0) + cached
                     row["output"] += max(0, int(output_tokens))
                     if "result" in row:
                         row["result"]["usage"] = {"input": row["input"], "output": row["output"]}
