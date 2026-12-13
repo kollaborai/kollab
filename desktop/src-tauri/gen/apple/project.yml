@@ -56,8 +56,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.29.1
-        CFBundleVersion: "0.29.1"
+        CFBundleShortVersionString: 0.32.0
+        CFBundleVersion: "0.32.0"
     entitlements:
       path: kollab-desktop_iOS/kollab-desktop_iOS.entitlements
     scheme:
