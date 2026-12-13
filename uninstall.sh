@@ -106,9 +106,11 @@ purge_keychain() {
 }
 
 purge_secret_service() {
-    secret-tool clear service kollab 2>/dev/null
-    secret-tool clear service kollab-dev 2>/dev/null
-    return 0
+    local service failed=0
+    for service in "$@"; do
+        secret-tool clear service "$service" 2>/dev/null || failed=1
+    done
+    return "$failed"
 }
 
 # --- find what is installed -----------------------------------------------
@@ -210,7 +212,7 @@ find_desktop_app() {
 }
 
 find_data() {
-    local dir found=()
+    local dir service found=() keyring_services=()
     for dir in "$HOME/.kollab" "$HOME/.kollab-dev"; do
         [[ -e "$dir" ]] && found+=("$dir")
     done
@@ -235,8 +237,14 @@ find_data() {
             add "API keys in the login keychain (services kollab, kollab-dev)" purge_keychain
         fi
     elif has secret-tool; then
-        if [[ -n "$(secret-tool search --all service kollab 2>/dev/null)$(secret-tool search --all service kollab-dev 2>/dev/null)" ]]; then
-            add "API keys in the keyring (services kollab, kollab-dev)" purge_secret_service
+        if [[ -n "$(secret-tool search --all service kollab 2>/dev/null)" ]]; then
+            keyring_services+=(kollab)
+        fi
+        if [[ -n "$(secret-tool search --all service kollab-dev 2>/dev/null)" ]]; then
+            keyring_services+=(kollab-dev)
+        fi
+        if [[ "${#keyring_services[@]}" -gt 0 ]]; then
+            add "API keys in the keyring (services kollab, kollab-dev)" purge_secret_service "${keyring_services[@]}"
         fi
     fi
 }
