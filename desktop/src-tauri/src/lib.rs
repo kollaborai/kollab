@@ -26,6 +26,7 @@ pub fn run() {
     #[cfg(mobile)]
     tauri::Builder::default()
         .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(tauri_plugin_biometric::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let navigation_handle = app.handle().clone();
