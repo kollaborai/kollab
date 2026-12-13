@@ -4,6 +4,7 @@ import {
   APP_STORE_ID,
   HOST_UPDATE_COMMAND,
   MIN_HOST_API,
+  MIN_HOST_VERSION,
   appTooOldMessage,
   detectStorePlatform,
   evaluateVersionGate,
@@ -36,7 +37,7 @@ describe("PhoneLink version gate (#2150)", () => {
     expect(result.outcome).toBe("host-too-old");
     expect(HOST_UPDATE_COMMAND).toBe("/upgrade");
     expect(hostTooOldMessage(result.kollabVersion)).toBe(
-      "Your computer runs Kollab 0.27.0. Update it to use this app.",
+      "Your computer runs Kollab 0.27.0. Update it to 0.33.0 or later to use this app.",
     );
   });
 
@@ -46,9 +47,11 @@ describe("PhoneLink version gate (#2150)", () => {
     const result = evaluateVersionGate({});
     expect(result.outcome).toBe("host-too-old");
     expect(hostTooOldMessage(result.kollabVersion)).toBe(
-      "Your computer runs an older version of Kollab. Update it to use this app.",
+      "Your computer runs an older version of Kollab. Update it to 0.33.0 or later to use this app.",
     );
     expect(evaluateVersionGate({ api_version: 1 }).outcome).toBe("compatible");
+    // 0.33.0 is the first release whose computer sends api_version 1.
+    expect(MIN_HOST_VERSION).toBe("0.33.0");
   });
 
   it("reports an app below the host's minimum API", () => {
