@@ -244,6 +244,35 @@ def test_second_live_engine_cannot_claim_same_port_manifest(
         second.close()
 
 
+def test_manifest_owner_registration_retries_after_readiness_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_select = select.select
+    select_calls = 0
+
+    def delayed_select(readers, writers, exceptional, timeout=None):
+        nonlocal select_calls
+        select_calls += 1
+        if select_calls == 1:
+            return [], [], []
+        return real_select(readers, writers, exceptional, timeout)
+
+    monkeypatch.setattr(select, "select", delayed_select)
+    socket_path = Path("/tmp") / f"k2868-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"
+    owner, daemon_pid = _spawn_manifest_owner(
+        tmp_path / "config", tmp_path, socket_path, tmp_path / "marker.txt", 7433
+    )
+    try:
+        assert daemon_pid > 0
+        assert select_calls >= 2
+    finally:
+        if owner.poll() is None:
+            owner.kill()
+            owner.wait(timeout=3)
+        _stop_pid(daemon_pid)
+        socket_path.unlink(missing_ok=True)
+
+
 @pytest.mark.parametrize(
     "shutdown_signal",
     [signal.SIGINT, signal.SIGTERM, signal.SIGKILL],
