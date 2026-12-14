@@ -1551,7 +1551,7 @@ Platform: {version_info['platform']}"""
         if not command_def:
             return CommandResult(
                 success=False,
-                message=f"Unknown command: /{command_name}",
+                message=f"Unknown command /{command_name}",
                 display_type="error",
             )
 

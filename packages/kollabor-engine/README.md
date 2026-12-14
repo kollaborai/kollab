@@ -59,11 +59,10 @@ Start the local service on its own:
 python -m kollabor_engine serve --host 127.0.0.1 --port 7433
 ```
 
-On startup, the service writes a bearer token to:
-
-```text
-~/.kollab/engine.token
-```
+On startup, the service writes a bearer token to the active runtime's config
+directory. Source checkouts use the isolated dev runtime, so the token is at
+`~/.kollab-dev/.kollab/engine.token`; installed stable builds use
+`~/.kollab/engine.token`:
 
 Use that token for protected endpoints:
 

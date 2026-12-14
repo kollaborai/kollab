@@ -29,12 +29,19 @@ Select **Add Provider** to open the three steps:
    Connections include Anthropic API, OpenAI API, ChatGPT, OpenRouter, Gemini
    API, Azure OpenAI, and Custom Endpoint.
 2. **Name**: set the name used in the Provider list, model pickers, config, and
-   terminal.
+   terminal. ChatGPT skips this step and uses the fixed **ChatGPT** label in the
+   Web UI because its sign-in and token refresh use a fixed profile identity.
 3. **Connect**: provide the connection details. Depending on the choice, this
    can be an API key, sign-in, server address, custom endpoint details, or an
    ACP command and environment variables. Use **Check Connection** where
    available, then select **Add Provider**. For an API key connection, you can
    read the key from a named environment variable instead of pasting it.
+
+After **Check Connection** finds a Provider's models, each model has an on and
+off switch, with **All On** and **All Off** for the models the search shows.
+Only the models left on show in the model pickers, in the web UI and the
+terminal. The Provider's default model always shows. A Provider's details in
+**Settings > Providers** have the same switches, and each change saves at once.
 
 The **Profiles** table lists saved model choices. Its **Default**, **Voice**,
 and **Utility** columns show each Profile's job assignment. A job cell cycles

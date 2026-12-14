@@ -8,6 +8,7 @@ import { choiceLabel, matchesChoice, sameChoice, withoutUnaddedBuiltins } from "
 import { loadModelChoices, rowsForProfiles, useModelChoices } from "@/components/shell/model-choices";
 import { cliHarness } from "@/utils/cli-harness";
 import { cn } from "@/lib/utils";
+import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 /**
  * "gpt-6-luna · max · codex-cli": the parts after the first in muted text. The level never shrinks: a
@@ -76,6 +77,7 @@ export function ModelPicker({
   disabled,
   className,
   folder,
+  session = "",
   row,
   icon,
   wrapTrigger,
@@ -90,6 +92,8 @@ export function ModelPicker({
   className?: string;
   /** The workspace the picker lists for; empty is the engine's own folder. */
   folder?: string;
+  /** An agent on another computer: its own daemon lists the choices, and `folder` (a path there) is not sent. */
+  session?: string;
   /** Opened from a menu row (icon and label, no chevron) instead of a field. */
   row?: boolean;
   /** Row only: the row's icon. */
@@ -106,8 +110,8 @@ export function ModelPicker({
   // The page keeps one list per workspace (model-choices.ts): the engine folder's was asked for when the shell
   // loaded, so it is usually complete before this opens. Each opening asks again, quietly; the list held stays
   // up until the answer lands, and another folder's answer never lands in this one.
-  const workspace = folder?.trim() || "";
-  const { choices: loaded, discovering, incomplete, failed } = useModelChoices(api, workspace);
+  const workspace = session ? "" : folder?.trim() || "";
+  const { choices: loaded, discovering, incomplete, failed } = useModelChoices(api, workspace, session);
   const addedProfiles = new Set(profiles.filter((profile) => !profile.is_builtin).map((profile) => profile.name));
   const addedDiscovering = discovering.filter((profile) => addedProfiles.has(profile));
   const addedIncomplete = incomplete.filter((profile) => addedProfiles.has(profile));
@@ -116,11 +120,11 @@ export function ModelPicker({
   const listId = useId();
 
   useEffect(() => {
-    if (open) void loadModelChoices(api, { workspace });
-  }, [open, api, workspace]);
+    if (open) void loadModelChoices(api, { workspace, session });
+  }, [open, api, workspace, session]);
 
   const retry = () => {
-    void loadModelChoices(api, { retry: true, workspace });
+    void loadModelChoices(api, { retry: true, workspace, session });
     search.current?.focus();
   };
 
@@ -229,7 +233,8 @@ export function ModelPicker({
     }
   };
   const current = profiles.find((profile) => profile.name === value.profile);
-  const label = <ChoiceLabel parts={choiceLabel(value, current)} />;
+  const displayValue = { ...value, profile: providerProfileLabel(value.profile) };
+  const label = <ChoiceLabel parts={choiceLabel(displayValue, current)} />;
   const markKey = markKeyOf(profiles, value.profile, current?.provider || "");
   // The chip wears the brand mark its rows do; the caller's glyph stays for providers without one.
   const mark = markKey ? <ProviderMark id={markKey} decorative className="size-3.5" /> : null;
@@ -266,7 +271,7 @@ export function ModelPicker({
             size="sm"
             disabled={disabled}
             aria-label="Model"
-            aria-description={choiceLabel(value, current).filter(Boolean).join(" · ")}
+            aria-description={choiceLabel(displayValue, current).filter(Boolean).join(" · ")}
             className={cn("w-full min-w-0 justify-start font-normal", className, open && "bg-accent text-accent-foreground")}
           >
             {mark ?? icon}
@@ -302,7 +307,7 @@ export function ModelPicker({
           {railButton(FAVORITES, "Favorites", <Star1Filled className="size-4" />)}
           <span aria-hidden="true" className="h-1.5 shrink-0" />
           {railProfiles.map(([profile, provider]) =>
-            railButton(profile, profile, <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
+            railButton(profile, providerProfileLabel(profile), <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
           )}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -353,7 +358,7 @@ export function ModelPicker({
           ) : null}
           <div ref={list} id={listId} role="listbox" aria-label="Models" className="max-h-80 min-h-24 overflow-y-auto px-1.5 pb-1.5">
             {shownGroups.map(([profile, entries]) => (
-              <div key={profile} role="group" aria-label={profile}>
+              <div key={profile} role="group" aria-label={providerProfileLabel(profile)}>
                 {entries.map(({ choice, index }) => {
                   const isCurrent = sameChoice(choice, value);
                   const isFavorite = favorites.has(keyOf(choice));
@@ -398,7 +403,7 @@ export function ModelPicker({
                         </span>
                         <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
                           <ProfileMark profiles={profiles} profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
-                          <span className="truncate">{choice.profile}</span>
+                          <span className="truncate">{providerProfileLabel(choice.profile)}</span>
                         </span>
                       </span>
                       {isCurrent ? (
