@@ -375,17 +375,39 @@ export function findBundleHits(directory) {
       }
       const scanSource = /\.css$/i.test(entry.name) ? decodeCssEscapes(source) : source;
       const expressionBindings = staticExpressionBindings(scanSource);
+      const declarationCounts = new Map();
+      for (const [, name] of scanSource.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=/g)) {
+        declarationCounts.set(name, (declarationCounts.get(name) ?? 0) + 1);
+      }
+      const visibleVariableSinks = new Set();
+      const visibleSinkReferences = /\b(?:textContent|innerText|title)\s*=\s*([\w$]+)\b|\.(?:append|prepend|replaceChildren|appendChild|insertAdjacentText)\s*\(\s*([\w$]+)\b|\.setAttribute\s*\(\s*[\"'](?:title|aria-label|placeholder|alt)[\"']\s*,\s*([\w$]+)\b/g;
+      for (const match of scanSource.matchAll(visibleSinkReferences)) {
+        const name = match[1] ?? match[2] ?? match[3];
+        if (name) visibleVariableSinks.add(name);
+      }
       const literals = [...scanSource.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs)];
       const values = literals.map((literal) => decodeJavaScriptEscapes(literal[0].slice(1, -1)));
       for (let index = 0; index < literals.length; index += 1) {
         const literal = literals[index];
         const text = values[index];
+        const sourceBefore = scanSource.slice(Math.max(0, literal.index - 120), literal.index);
+        const templateSourceBefore = literal[0].startsWith("`")
+          && !/(?:textContent|innerText)\s*=\s*$/.test(sourceBefore)
+          ? sourceBefore.match(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*$/)
+          : null;
+        const variableName = templateSourceBefore?.[1];
+        const variableReachesVisibleSink = variableName
+          && declarationCounts.get(variableName) === 1
+          && visibleVariableSinks.has(variableName);
         const isComparedValue = /^loadouts?$/i.test(text)
           && /(?:===|!==|==|!=)\s*$/.test(scanSource.slice(0, literal.index));
-        const templateHit = literal[0].startsWith("`")
-          && templateMayRenderLoadout(
-            literal[0], expressionBindings, scanSource.slice(0, literal.index),
+        let templateHit = literal[0].startsWith("`")
+          && templateMayRenderLoadout(literal[0], expressionBindings, sourceBefore);
+        if (!templateHit && variableReachesVisibleSink) {
+          templateHit = templateMayRenderLoadout(
+            literal[0], expressionBindings, "document.body.textContent = ",
           );
+        }
         if ((hasVisibleLoadoutText(text) || templateHit) && !isComparedValue) {
           const visibleText = typeof templateHit === "string" ? templateHit : text;
           const term = /loadouts?/i.exec(visibleText);
