@@ -7,6 +7,8 @@ import { checkBundle } from "../scripts/no-loadout-bundle-2349.mjs";
 it.each([
   ["append expression", 'const prefix = "Saved load"; const suffix = "out"; document.body.append(prefix + suffix);'],
   ["combined text fragments", 'const prefix = "Saved load"; const suffix = "out"; document.body.append(prefix, suffix);'],
+  ["spread bound text fragments", 'const prefix = "Saved load"; const suffix = "out"; document.body.append(...[prefix, suffix]);'],
+  ["runtime gap across text fragments", 'document.body.append("Saved l", window.value, "out");'],
   ["insertAdjacentText", 'const suffix = "oadout"; document.body.insertAdjacentText("beforeend", `Saved l${suffix}`);'],
   ["aria-label expression", 'const prefix = "load"; const suffix = "out"; button.setAttribute("aria-label", prefix + suffix);'],
 ])("rejects loadout wording passed to DOM %s", (_name, source) => {
