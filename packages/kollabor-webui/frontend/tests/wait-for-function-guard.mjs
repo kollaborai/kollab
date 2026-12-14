@@ -33,7 +33,13 @@ function isPromise(node) {
   }
   if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
     const callee = node.callee;
+    if (name(callee) === "fetch") return true;
     if (callee.type !== "MemberExpression" && callee.type !== "OptionalMemberExpression") return false;
+    if (
+      !callee.computed &&
+      name(callee.property) === "fetch" &&
+      ["window", "globalThis", "self"].includes(name(callee.object))
+    ) return true;
     return name(callee.object) === "Promise" || (!callee.computed && CHAIN.has(name(callee.property)));
   }
   return false;
