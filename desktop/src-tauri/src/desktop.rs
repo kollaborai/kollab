@@ -29,7 +29,7 @@ use tauri::{
 #[cfg(target_os = "macos")]
 use tauri::ActivationPolicy;
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 #[cfg(target_os = "macos")]
 use objc2::{rc::Retained, runtime::{AnyObject, ClassBuilder, Sel}, class, msg_send, sel};
 use tauri_plugin_window_state::StateFlags;
@@ -386,6 +386,71 @@ fn hidden(command: Command) -> Command {
     command
 }
 
+/// A command for kollab, or for the shell that finds it, without the AppImage's
+/// environment. The AppImage's AppRun points PYTHONHOME, PYTHONPATH and
+/// LD_LIBRARY_PATH into the mounted image; a kollab runtime started with them
+/// looks for its standard library there and dies with "No module named
+/// 'encodings'", so neither the bundled nor an installed kollab ever started.
+fn child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    without_appimage_env(hidden(Command::new(program)))
+}
+
+/// `command` without what AppRun added to this process's environment; unchanged
+/// outside an AppImage. The browser opener needs this too: a browser started
+/// with the image's LD_LIBRARY_PATH loads the image's libraries.
+fn without_appimage_env(mut command: Command) -> Command {
+    if let Some(appdir) = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty()) {
+        let vars = std::env::vars_os();
+        for (name, value) in appimage_env_changes(&appdir, vars) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+    }
+    command
+}
+
+/// What a child must not inherit from the AppImage mounted at `appdir`: a path
+/// list keeps its entries outside the image, any other value pointing into the
+/// image is dropped, and so is APPIMAGE, which tells a program it runs from one.
+/// `None` removes the variable.
+fn appimage_env_changes(
+    appdir: impl AsRef<std::ffi::OsStr>,
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let appdir = Path::new(appdir.as_ref());
+    vars.filter_map(|(name, value)| {
+        if name == std::ffi::OsStr::new("APPIMAGE") {
+            return Some((name, None));
+        }
+
+        let mut found_image_path = false;
+        let kept: Vec<_> = std::env::split_paths(&value)
+            .filter(|entry| !entry.as_os_str().is_empty())
+            .filter(|entry| {
+                if entry.starts_with(appdir) {
+                    found_image_path = true;
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect();
+        if !found_image_path {
+            return None;
+        }
+
+        let changed = if kept.is_empty() {
+            None
+        } else {
+            std::env::join_paths(kept).ok()
+        };
+        Some((name, changed))
+    })
+    .collect()
+}
+
 /// The user's home folder, where a spawned runtime starts.
 fn home_dir() -> String {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".into())
@@ -394,7 +459,7 @@ fn home_dir() -> String {
 /// The version `kollab --version` prints ("<name> X.Y.Z"), or None if it doesn't run.
 /// A runtime that fails is logged, so "no kollab found" beside a bundled runtime says why.
 fn kollab_version(bin: &Path) -> Option<Vec<u32>> {
-    let out = match hidden(Command::new(bin)).arg("--version").stdin(Stdio::null()).output() {
+    let out = match child_command(bin).arg("--version").stdin(Stdio::null()).output() {
         Ok(out) => out,
         Err(error) => {
             eprintln!("kollab-desktop: {} --version did not start: {error}", bin.display());
@@ -421,7 +486,7 @@ fn kollab_version(bin: &Path) -> Option<Vec<u32>> {
 }
 
 fn kollab_is_nightly(bin: &Path) -> bool {
-    let out = match hidden(Command::new(bin)).arg("--version").stdin(Stdio::null()).output() {
+    let out = match child_command(bin).arg("--version").stdin(Stdio::null()).output() {
         Ok(out) => out,
         Err(_) => return false,
     };
@@ -493,7 +558,7 @@ fn installed_kollab() -> Option<PathBuf> {
 fn installed_kollab() -> Option<PathBuf> {
     let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
     let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell.into());
-    let from_shell = Command::new(shell)
+    let from_shell = child_command(shell)
         .args(["-lc", "command -v kollab"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -597,7 +662,7 @@ fn webui_command(
     channel: DesktopChannel,
 ) -> std::io::Result<Command> {
     let out = std::fs::File::create(log)?;
-    let mut command = Command::new(kollab);
+    let mut command = child_command(kollab);
     command
         .arg("--web-ui")
         .env("KOLLAB_WEBUI_NO_BROWSER", "1") // no browser tab: this window is the browser
@@ -941,8 +1006,118 @@ fn show_window(app: &AppHandle) {
     }
 }
 
-/// Quit from the tray, Cmd+Q or the Dock. Stopping a runtime the app
-/// started stops its agents, so that asks first; an attached one is left alone.
+/// What quitting does with running agents (`application.quit_agents`, #2674).
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum QuitAgents {
+    Ask,
+    Keep,
+    Stop,
+}
+
+/// What the quit does once the setting and the running agents are known.
+#[derive(Debug, PartialEq)]
+enum QuitPlan {
+    /// No agents are running (or none can be reached): quit without asking.
+    Exit,
+    Keep,
+    Stop,
+    Ask(usize),
+}
+
+/// The user's answer to the Quit dialog.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum QuitChoice {
+    Keep,
+    Stop,
+    Cancel,
+}
+
+const KEEP_LABEL: &str = "Keep Agents Running";
+const STOP_LABEL: &str = "Stop Agents";
+const CANCEL_LABEL: &str = "Cancel";
+
+/// `application.quit_agents` from config.json text; anything else means Ask.
+fn parse_quit_agents(config: Option<&str>) -> QuitAgents {
+    let value = config.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    match value.as_ref().and_then(|v| v["application"]["quit_agents"].as_str()) {
+        Some("keep") => QuitAgents::Keep,
+        Some("stop") => QuitAgents::Stop,
+        _ => QuitAgents::Ask,
+    }
+}
+
+fn quit_plan(setting: QuitAgents, running: usize) -> QuitPlan {
+    match (running, setting) {
+        (0, _) => QuitPlan::Exit,
+        (_, QuitAgents::Keep) => QuitPlan::Keep,
+        (_, QuitAgents::Stop) => QuitPlan::Stop,
+        (n, QuitAgents::Ask) => QuitPlan::Ask(n),
+    }
+}
+
+/// The dialog button that was pressed. Closing the dialog is Cancel.
+fn quit_choice(button: Option<&str>) -> QuitChoice {
+    match button {
+        Some(KEEP_LABEL) => QuitChoice::Keep,
+        Some(STOP_LABEL) => QuitChoice::Stop,
+        _ => QuitChoice::Cancel,
+    }
+}
+
+fn quit_message(running: usize) -> String {
+    let noun = if running == 1 { "agent is" } else { "agents are" };
+    format!("{running} {noun} running. Keep them running after Kollab quits?")
+}
+
+fn kollab_home() -> std::path::PathBuf {
+    std::env::var_os("KOLLAB_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(home_dir()).join(".kollab"))
+}
+
+/// A small authenticated request to this app's engine on loopback; the body of a 200 reply.
+fn engine_request(method: &str, path: &str) -> Option<String> {
+    let token = std::fs::read_to_string(kollab_home().join("engine.token")).ok()?;
+    let port = desktop_channel().engine_port();
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(1)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let request = format!(
+        "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\n\r\n",
+        token.trim()
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).ok()?;
+    let response = String::from_utf8_lossy(&response).into_owned();
+    let (head, body) = response.split_once("\r\n\r\n")?;
+    head.split_whitespace().nth(1).filter(|code| code.starts_with('2'))?;
+    Some(body.to_string())
+}
+
+/// The ids of agents this app's engine owns. Empty when the engine cannot be reached.
+fn running_agents() -> Vec<String> {
+    let Some(body) = engine_request("GET", "/sessions") else { return Vec::new(); };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else { return Vec::new(); };
+    value["sessions"].as_array().map(|rows| {
+        rows.iter()
+            .filter(|row| row["external"].as_bool() == Some(false))
+            .filter_map(|row| row["session_id"].as_str().map(str::to_string))
+            .collect()
+    }).unwrap_or_default()
+}
+
+/// Stops the agents through the engine's own stop API, before the runtime stops.
+fn stop_agents(ids: &[String]) {
+    for id in ids {
+        if engine_request("DELETE", &format!("/sessions/{id}")).is_none() {
+            eprintln!("kollab-desktop: could not stop agent {id}");
+        }
+    }
+}
+
+/// Quit from the tray, Cmd+Q or the Dock. Asks whether the running agents
+/// should keep running (default) or stop; an attached runtime is left alone.
 fn request_quit(app: &AppHandle) {
     let action = app.state::<Spawned>().0.lock().unwrap().request_quit();
     let prompt = match action {
@@ -951,17 +1126,38 @@ fn request_quit(app: &AppHandle) {
         Quit::Confirm(prompt) => prompt,
     };
     let handle = app.clone();
-    app.dialog()
-        .message("Quit Kollab and stop the agents it started?")
-        .title("Quit Kollab")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Cancel".into()))
-        .show(move |quit| {
+    // The engine is asked over the network: keep that off the event loop.
+    std::thread::spawn(move || {
+        let setting = parse_quit_agents(std::fs::read_to_string(kollab_home().join("config.json")).ok().as_deref());
+        let agents = running_agents();
+        let plan = quit_plan(setting, agents.len());
+        let finish = move |choice: QuitChoice, handle: AppHandle| {
+            let quit = choice != QuitChoice::Cancel;
             let accepted = handle.state::<Spawned>().0.lock().unwrap().confirm_quit(prompt, quit);
-            if accepted {
-                exit_now(&handle);
+            if !accepted { return; }
+            if choice == QuitChoice::Stop { stop_agents(&agents); }
+            exit_now(&handle);
+        };
+        match plan {
+            QuitPlan::Exit | QuitPlan::Keep => finish(QuitChoice::Keep, handle),
+            QuitPlan::Stop => finish(QuitChoice::Stop, handle),
+            QuitPlan::Ask(running) => {
+                let dialog_handle = handle.clone();
+                dialog_handle.dialog()
+                    .message(quit_message(running))
+                    .title("Quit Kollab")
+                    .kind(MessageDialogKind::Info)
+                    .buttons(MessageDialogButtons::YesNoCancelCustom(KEEP_LABEL.into(), STOP_LABEL.into(), CANCEL_LABEL.into()))
+                    .show_with_result(move |result| {
+                        let label = match &result {
+                            MessageDialogResult::Custom(label) => Some(label.as_str()),
+                            _ => None,
+                        };
+                        finish(quit_choice(label), handle);
+                    });
             }
-        });
+        }
+    });
 }
 
 fn exit_now(app: &AppHandle) {
@@ -1116,7 +1312,7 @@ pub(crate) fn open_external(url: &Url) {
         let opener = "xdg-open";
         #[cfg(target_os = "windows")]
         let opener = "explorer.exe";
-        std::thread::spawn(move || Command::new(opener).arg(url).status());
+        std::thread::spawn(move || without_appimage_env(Command::new(opener)).arg(url).status());
     }
 }
 
@@ -1406,6 +1602,229 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    static ENGINE_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    // #2674: quitting asks about running agents; keeping them is the default.
+    fn quit_agents_setting(value: &str) -> QuitAgents {
+        parse_quit_agents(Some(&format!(r#"{{"application":{{"quit_agents":{value}}}}}"#)))
+    }
+
+    #[test]
+    fn quit_agents_setting_is_parsed_and_anything_else_asks() {
+        assert_eq!(quit_agents_setting(r#""keep""#), QuitAgents::Keep);
+        assert_eq!(quit_agents_setting(r#""stop""#), QuitAgents::Stop);
+        assert_eq!(quit_agents_setting(r#""ask""#), QuitAgents::Ask);
+        assert_eq!(quit_agents_setting(r#""bogus""#), QuitAgents::Ask);
+        assert_eq!(quit_agents_setting("7"), QuitAgents::Ask);
+        assert_eq!(parse_quit_agents(Some("{}")), QuitAgents::Ask);
+        assert_eq!(parse_quit_agents(Some("not json")), QuitAgents::Ask);
+        assert_eq!(parse_quit_agents(None), QuitAgents::Ask);
+    }
+
+    #[test]
+    fn quit_agents_plan_follows_the_setting_and_skips_the_prompt_with_no_agents() {
+        for setting in [QuitAgents::Ask, QuitAgents::Keep, QuitAgents::Stop] {
+            assert_eq!(quit_plan(setting, 0), QuitPlan::Exit);
+        }
+        assert_eq!(quit_plan(QuitAgents::Keep, 3), QuitPlan::Keep);
+        assert_eq!(quit_plan(QuitAgents::Stop, 3), QuitPlan::Stop);
+        assert_eq!(quit_plan(QuitAgents::Ask, 3), QuitPlan::Ask(3));
+    }
+
+    #[test]
+    fn quit_agents_dialog_buttons_map_to_keep_stop_cancel() {
+        assert_eq!(quit_choice(Some(KEEP_LABEL)), QuitChoice::Keep);
+        assert_eq!(quit_choice(Some(STOP_LABEL)), QuitChoice::Stop);
+        assert_eq!(quit_choice(Some(CANCEL_LABEL)), QuitChoice::Cancel);
+        assert_eq!(quit_choice(None), QuitChoice::Cancel);
+    }
+
+    #[test]
+    fn quit_agents_message_names_how_many_are_running() {
+        assert_eq!(quit_message(1), "1 agent is running. Keep them running after Kollab quits?");
+        assert_eq!(quit_message(4), "4 agents are running. Keep them running after Kollab quits?");
+    }
+
+    #[test]
+    fn quit_agents_count_only_engine_owned_sessions() {
+        let _env_lock = ENGINE_ENV_LOCK.lock().unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let home = std::env::temp_dir().join(format!("kollab-quit-agents-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("engine.token"), "test-token").unwrap();
+        let old_port = std::env::var_os("KOLLAB_ENGINE_PORT");
+        let old_config_dir = std::env::var_os("KOLLAB_CONFIG_DIR");
+        std::env::set_var("KOLLAB_ENGINE_PORT", port.to_string());
+        std::env::set_var("KOLLAB_CONFIG_DIR", &home);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let body = r#"{"sessions":[{"session_id":"owned","external":false},{"session_id":"other-engine","external":true,"discovered":true}]}"#;
+            write!(stream, "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let agents = running_agents();
+        server.join().unwrap();
+        match old_port {
+            Some(value) => std::env::set_var("KOLLAB_ENGINE_PORT", value),
+            None => std::env::remove_var("KOLLAB_ENGINE_PORT"),
+        }
+        match old_config_dir {
+            Some(value) => std::env::set_var("KOLLAB_CONFIG_DIR", value),
+            None => std::env::remove_var("KOLLAB_CONFIG_DIR"),
+        }
+        std::fs::remove_dir_all(home).unwrap();
+        assert_eq!(agents, vec!["owned"]);
+    }
+
+    #[cfg(unix)]
+    fn appimage_env(vars: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+        let vars = vars.iter().map(|(name, value)| {
+            (
+                std::ffi::OsString::from(*name),
+                std::ffi::OsString::from(*value),
+            )
+        });
+        let mut changes: Vec<_> = appimage_env_changes("/tmp/.mount_kollabX", vars)
+            .into_iter()
+            .map(|(name, value)| {
+                (
+                    name.into_string().expect("environment name is UTF-8"),
+                    value.map(|value| value.into_string().expect("test value is UTF-8")),
+                )
+            })
+            .collect();
+        changes.sort();
+        changes
+    }
+
+    // The AppImage's AppRun pointed PYTHONHOME into the image, so kollab died with
+    // "No module named 'encodings'" and the app showed its install page.
+    #[cfg(unix)]
+    #[test]
+    fn a_kollab_started_from_the_appimage_drops_the_images_python_and_libraries() {
+        let changes = appimage_env(&[
+            ("PYTHONHOME", "/tmp/.mount_kollabX/usr/"),
+            ("PYTHONPATH", "/tmp/.mount_kollabX/usr/share/pyshared/:"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_kollabX/usr/lib/:/opt/mine/lib:/tmp/.mount_kollabX/lib64/:"),
+            ("PATH", "/tmp/.mount_kollabX/usr/bin/:/home/me/.local/bin:/usr/bin"),
+            ("APPDIR", "/tmp/.mount_kollabX"),
+            ("APPIMAGE", "/opt/kollab-desktop/kollab.AppImage"),
+            ("HOME", "/home/me"),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+        ]);
+        assert_eq!(
+            changes,
+            vec![
+                ("APPDIR".into(), None),
+                ("APPIMAGE".into(), None),
+                ("LD_LIBRARY_PATH".into(), Some("/opt/mine/lib".into())),
+                ("PATH".into(), Some("/home/me/.local/bin:/usr/bin".into())),
+                ("PYTHONHOME".into(), None),
+                ("PYTHONPATH".into(), None),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_only_shares_the_images_prefix_is_kept() {
+        let changes = appimage_env(&[("PATH", "/tmp/.mount_kollabXY/bin:/tmp/.mount_kollabX/usr/bin")]);
+        assert_eq!(changes, vec![("PATH".into(), Some("/tmp/.mount_kollabXY/bin".into()))]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_path_still_drops_appimage_entries() {
+        use std::os::unix::ffi::OsStringExt;
+
+        const CHILD_MARKER: &str = "KOLLAB_APPIMAGE_ENV_TEST_CHILD";
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let mut command = Command::new("/usr/bin/env");
+            command.arg("-0");
+            let output = without_appimage_env(command)
+                .output()
+                .expect("read the child environment");
+            assert!(output.status.success());
+            let path = output
+                .stdout
+                .split(|byte| *byte == 0)
+                .find_map(|entry| entry.strip_prefix(b"PATH="))
+                .expect("child PATH is present");
+            assert_eq!(path, b"/usr/bin:\xff");
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("a_non_utf8_path_still_drops_appimage_entries")
+            .arg("--nocapture")
+            .env(CHILD_MARKER, "1")
+            .env("APPDIR", "/tmp/.mount_kollabX")
+            .env(
+                "PATH",
+                std::ffi::OsString::from_vec(
+                    b"/tmp/.mount_kollabX/usr/bin:/usr/bin:\xff".to_vec(),
+                ),
+            )
+            .output()
+            .expect("run the isolated child test");
+        assert!(
+            output.status.success(),
+            "subprocess failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_appdir_still_drops_appimage_entries() {
+        use std::os::unix::ffi::OsStringExt;
+
+        const CHILD_MARKER: &str = "KOLLAB_APPIMAGE_ENV_TEST_CHILD";
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let mut command = Command::new("/usr/bin/env");
+            command.arg("-0");
+            let output = without_appimage_env(command)
+                .output()
+                .expect("read the child environment");
+            assert!(output.status.success());
+            let path = output
+                .stdout
+                .split(|byte| *byte == 0)
+                .find_map(|entry| entry.strip_prefix(b"PATH="))
+                .expect("child PATH is present");
+            assert_eq!(path, b"/usr/bin:\xff");
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("a_non_utf8_appdir_still_drops_appimage_entries")
+            .arg("--nocapture")
+            .env(CHILD_MARKER, "1")
+            .env(
+                "APPDIR",
+                std::ffi::OsString::from_vec(b"/tmp/.mount_kollab\xff".to_vec()),
+            )
+            .env(
+                "PATH",
+                std::ffi::OsString::from_vec(
+                    b"/tmp/.mount_kollab\xff/usr/bin:/usr/bin:\xff".to_vec(),
+                ),
+            )
+            .output()
+            .expect("run the isolated child test");
+        assert!(
+            output.status.success(),
+            "subprocess failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     // #1123: the runtime died after launch and the window kept a dead page until Kollab was reopened.
     #[test]
     fn a_web_ui_that_never_came_up_is_left_to_the_boot_pages() {
@@ -1549,6 +1968,7 @@ mod tests {
 
     #[test]
     fn spawned_kollab_receives_the_web_ui_hosts_flag() {
+        let _env_lock = ENGINE_ENV_LOCK.lock().unwrap();
         let old_webui_port = std::env::var_os("KOLLAB_WEBUI_PORT");
         let old_engine_port = std::env::var_os("KOLLAB_ENGINE_PORT");
         std::env::set_var("KOLLAB_WEBUI_PORT", "8080");

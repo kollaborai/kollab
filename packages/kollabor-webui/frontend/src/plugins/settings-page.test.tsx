@@ -595,7 +595,8 @@ describe("plugin settings page", () => {
     const root = createRoot(host);
     try {
       await act(async () => root.render(<PluginsSettings api={{
-        json: async () => {
+        json: async (path: string) => {
+          if (path.endsWith("/secrets")) return [];
           entries.splice(0, entries.length, voice);
           await loader.refresh();
           return {};
