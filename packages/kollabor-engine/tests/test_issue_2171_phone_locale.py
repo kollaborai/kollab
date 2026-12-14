@@ -50,6 +50,7 @@ def test_computer_typed_turn_has_no_phone_locale_context_line():
     ("timezone", "language", "expected"),
     [
         ("../../etc/passwd", "en-US", (None, "en-US")),
+        ("Not/AZone", "en-US", (None, "en-US")),
         ("America/Denver", "not a language", ("America/Denver", None)),
         ("x" * 129, "en-US", (None, "en-US")),
         ("America/Denver", "x" * 65, ("America/Denver", None)),
