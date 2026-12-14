@@ -104,6 +104,10 @@ foreground, use `<hub_spawn>` to start peers, and use `/hub stop all` to stop
 agents owned by the current caller. The `kollab` CLI applies the same setting
 to agent launches started from a tool shell.
 
+`<hub_spawn>` reports success only after the child appears in Hub presence. It
+waits up to five seconds for startup; if the child does not join, the tool
+returns an error with the identity, agent type, and captured startup output.
+
 When this setting is enabled, the terminal tool's shell-text guard scans
 commands before quote context is lost. Quoted command and process-substitution
 examples are treated as literal text; shell-executed substitutions remain

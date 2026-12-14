@@ -15,6 +15,11 @@ export function inPhoneApp(pathname: string): boolean {
   return pathname === PHONE_APP_PREFIX || pathname.startsWith(`${PHONE_APP_PREFIX}/`);
 }
 
+/** The store app's Try the Demo workspace (#2148): sample data, not the person's computer. */
+export function inStoreDemo(search: string): boolean {
+  return __KOLLAB_STORE_BUILD__ && new URLSearchParams(search).has("demo");
+}
+
 export function pagePath(path: string, currentPath: string): string {
   return inPhoneApp(currentPath) ? `${PHONE_APP_PREFIX}${path}` : path;
 }

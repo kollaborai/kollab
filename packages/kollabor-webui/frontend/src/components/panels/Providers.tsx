@@ -14,6 +14,7 @@ import { AddProviderDialog, DEFAULTS } from "./AddProviderDialog";
 import { ModelVisibilityList } from "./ModelVisibilityList";
 import { isCustom, isDefaultAnthropicBaseUrl, isHarness } from "./provider-url";
 import { AdapterInstall } from "@/components/panels/AdapterInstall";
+import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 type JobState = "Use" | "Fallback" | "off";
 type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
@@ -71,6 +72,9 @@ function harnessCommand(profile: Profile): string {
   const first = profile.acp_command?.[0] ?? "";
   return profile.acp_adapter || (first === bullets ? "" : first);
 }
+
+// Sign-in state proved by a harness check or the local OAuth login (#2342).
+const SIGN_IN_LABEL: Record<string, string> = { signed_in: "Signed In", not_signed_in: "Not Signed In" };
 
 export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRequest }: { api: EngineApi; onAddProvider?: () => void; onProfilesChanged?: () => void; addProviderRequest?: number }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -274,6 +278,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     try {
       setInstallable("");
       const result = await api.testProfile(selected.name);
+      // The check can change a harness's sign-in status, so the rows read it again.
+      setProfiles((await api.listProfiles()).profiles.filter((profile) => !profile.is_builtin));
       if (result.success) {
         setNotice(result.message || "Connection checked.");
         setChoices(listOf((await api.listModelChoices("", true))?.choices));
@@ -292,12 +298,13 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     const kind = providerLabel(profile);
     const markKey = profileMarkKey(profile);
     const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
+    const signIn = SIGN_IN_LABEL[profile.sign_in_status ?? ""] ?? "";
     return (
       <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
-        aria-label={profile.name}
+        aria-label={providerProfileLabel(profile.name)}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
-        <span className="flex w-full min-w-0 items-center gap-2"><ProviderMark id={markKey} /><span className="truncate text-sm font-semibold">{profile.name}</span><ArrowRight2Filled aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground md:hidden" /></span>
+        <span className="flex w-full min-w-0 items-center gap-2"><ProviderMark id={markKey} /><span className="truncate text-sm font-semibold">{providerProfileLabel(profile.name)}</span>{signIn ? <span className="text-muted-foreground ml-auto shrink-0 text-xs">{signIn}</span> : null}<ArrowRight2Filled aria-hidden="true" className={`${signIn ? "" : "ml-auto "}size-4 shrink-0 text-muted-foreground md:hidden`} /></span>
         <span className={`text-muted-foreground truncate text-xs ${isHarness(profile) ? "font-mono" : ""}`}>{subtitle}{count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}</span>
       </button>
     );
@@ -337,13 +344,13 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
           {direct.length ? <div className="flex flex-col gap-1.5"><h3 className="text-muted-foreground text-xs font-semibold">Direct Connections</h3>{providerRows(direct)}</div> : null}
         </div>
         {selected ? (
-          <section className={`bg-muted/50 min-w-0 flex-col overflow-hidden rounded-xl p-4 sm:p-5 max-md:h-[calc(100dvh-3.5rem)] max-md:min-h-0 max-md:rounded-none max-md:bg-background max-md:p-0 ${mobileDetailOpen ? "flex" : "hidden md:flex"}`} aria-label={`${selected.name} Provider Details`}>
+          <section className={`bg-muted/50 min-w-0 flex-col overflow-hidden rounded-xl p-4 sm:p-5 max-md:h-[calc(100dvh-3.5rem)] max-md:min-h-0 max-md:rounded-none max-md:bg-background max-md:p-0 ${mobileDetailOpen ? "flex" : "hidden md:flex"}`} aria-label={`${providerProfileLabel(selected.name)} Provider Details`}>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto max-md:pt-2 max-md:pb-4">
             <div className="-mt-2 md:hidden"><Button type="button" size="sm" variant="ghost" className="min-h-11 px-1" onClick={() => setMobileDetailOpen(false)}>‹ Providers</Button></div>
             <div className="flex items-start justify-between gap-3 md:flex-col md:items-stretch">
               <div className="min-w-0 flex-1">
-                <h2 className="text-sm font-semibold">{selected.name}</h2>
-                <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${selected.description || "Agent app started over ACP. It brings its own tools and sign-in."}` : isCustom(selected) ? `Custom Endpoint · ${selected.description || "Any server that speaks the OpenAI or Anthropic API."}` : `Direct Connection · ${selected.description || "Kollab runs the model on its own engine."}`}</p>
+                <h2 className="text-sm font-semibold">{providerProfileLabel(selected.name)}</h2>
+                <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Agent app started over ACP. It brings its own tools and sign-in."].filter(Boolean).join(" · ")}` : isCustom(selected) ? `Custom Endpoint · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Any server that speaks the OpenAI or Anthropic API."].filter(Boolean).join(" · ")}` : `Direct Connection · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Kollab runs the model on its own engine."].filter(Boolean).join(" · ")}`}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2 md:self-end">
                 <Button type="button" size="sm" variant="secondary" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" onClick={() => { setEditingProvider(selected); setProviderInitialStep("name"); setProviderDialogOpen(true); }}>Edit</Button>
@@ -433,7 +440,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
               <div className="flex flex-col gap-1">
                 {loadouts.map((loadout) => (
                   <div key={loadout.name} data-testid="profile-job-row" className="bg-muted/50 grid grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px] items-center gap-1 rounded-xl px-3 py-2.5">
-                    <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{providerFor(loadout.provider_profile)?.name ?? loadout.provider_profile} · {loadout.model}{loadout.effort ? ` · ${loadout.effort}` : ""}</p></div>
+                    <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{providerProfileLabel(providerFor(loadout.provider_profile)?.name ?? loadout.provider_profile)} · {loadout.model}{loadout.effort ? ` · ${loadout.effort}` : ""}</p></div>
                     {JOBS.map((job) => {
                       const state = jobState(jobs, job.id, loadout.name);
                       const label = state === "off" ? "—" : state;
@@ -453,7 +460,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         <DialogContent className="max-h-[calc(100dvh-2*var(--safe-top))] w-full max-w-2xl overflow-y-auto">
           <DialogHeader><DialogTitle>{editingName ? "Edit Profile" : "New Profile"}</DialogTitle></DialogHeader>
             <label className="grid gap-1.5 text-sm font-medium">Profile Name<Input aria-label="Profile Name" className="pointer-coarse:min-h-11" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
-            <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value, model: "" })}><SelectTrigger aria-label="Provider" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem className="pointer-coarse:min-h-11" key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}</SelectContent></Select></label>
+            <label className="grid gap-1.5 text-sm font-medium">Provider<Select value={draft.provider_profile} onValueChange={(value) => setDraft({ ...draft, provider_profile: value, model: "" })}><SelectTrigger aria-label="Provider" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose Provider" /></SelectTrigger><SelectContent>{profiles.map((profile) => <SelectItem className="pointer-coarse:min-h-11" key={profile.name} value={profile.name}>{providerProfileLabel(profile.name)}</SelectItem>)}</SelectContent></Select></label>
             <div className="grid gap-1.5"><label className="grid gap-1.5 text-sm font-medium">Model<Select value={draft.model} onValueChange={(value) => setDraft({ ...draft, model: value })}><SelectTrigger aria-label="Model" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue placeholder="Choose a model" /></SelectTrigger><SelectContent>{draftModels.map((model) => <SelectItem className="pointer-coarse:min-h-11" key={model} value={model}>{model}</SelectItem>)}</SelectContent></Select></label>{draftProvider && isHarness(draftProvider) && draftModels.length === 0 ? <p className="text-muted-foreground text-sm">This harness may need sign-in before it lists models.</p> : null}</div>
             <label className="grid gap-1.5 text-sm font-medium">Effort<Select value={draft.effort || "none"} onValueChange={(value) => setDraft({ ...draft, effort: value === "none" ? "" : value })}><SelectTrigger aria-label="Effort" className="w-full font-normal pointer-coarse:min-h-11"><SelectValue /></SelectTrigger><SelectContent><SelectItem className="pointer-coarse:min-h-11" value="none">None</SelectItem>{["minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => <SelectItem className="pointer-coarse:min-h-11" key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</SelectItem>)}</SelectContent></Select></label>
             {error ? <p role="alert" className="text-destructive text-sm">{error}</p> : null}
