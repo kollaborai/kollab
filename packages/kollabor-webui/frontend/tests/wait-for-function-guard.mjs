@@ -48,9 +48,42 @@ function isPromise(node) {
 function returnsPromise(fn) {
   if (fn.async) return true;
   if (fn.body.type !== "BlockStatement") return isPromise(fn.body);
-  let found = false;
-  walk(fn.body, (node) => { if (node.type === "ReturnStatement" && isPromise(node.argument)) found = true; }, false);
-  return found;
+  const parents = new Map([[fn.body, null]]);
+  const bindings = new Map();
+  const returns = [];
+  let direct = false;
+  const collect = (node, scope = fn.body, declarationKind = null) => {
+    if (!node || typeof node.type !== "string") return;
+    if (node !== fn.body && FUNCTIONS.has(node.type)) return;
+    if (node.type === "BlockStatement" && node !== fn.body) {
+      parents.set(node, scope);
+      scope = node;
+    }
+    if (node.type === "VariableDeclarator" && name(node.id)) {
+      const target = declarationKind === "var" ? fn.body : scope;
+      let names = bindings.get(target);
+      if (!names) bindings.set(target, (names = new Map()));
+      names.set(node.id.name, isPromise(node.init));
+    }
+    if (node.type === "ReturnStatement") {
+      if (isPromise(node.argument)) direct = true;
+      if (name(node.argument)) returns.push({ scope, name: name(node.argument) });
+    }
+    for (const key of Object.keys(node)) {
+      if (SKIP.has(key)) continue;
+      for (const child of [node[key]].flat()) {
+        if (!child || typeof child.type !== "string") continue;
+        collect(child, scope, node.type === "VariableDeclaration" ? node.kind : null);
+      }
+    }
+  };
+  collect(fn.body);
+  return direct || returns.some(({ scope, name: returned }) => {
+    for (let current = scope; current; current = parents.get(current)) {
+      if (bindings.get(current)?.has(returned)) return bindings.get(current).get(returned);
+    }
+    return false;
+  });
 }
 
 function plugins(filename) {
@@ -99,7 +132,11 @@ export function asyncWaitForFunctionLines(source, filename = "snippet.mjs") {
     }
     if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
       const callee = node.callee;
-      const method = callee.type === "Identifier" ? callee.name : !callee.computed ? name(callee.property) : undefined;
+      const method = callee.type === "Identifier"
+        ? callee.name
+        : callee.computed && callee.property.type === "StringLiteral"
+          ? callee.property.value
+          : name(callee.property);
       if (method === "waitForFunction") calls.push({ node, scope: lexicalScope });
     }
     const childVarScope = FUNCTIONS.has(node.type) && node.body?.type === "BlockStatement" ? node.body : varScope;
