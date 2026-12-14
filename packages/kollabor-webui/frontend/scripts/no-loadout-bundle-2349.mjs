@@ -137,10 +137,49 @@ function staticExpressionCandidatesFromNode(node, bindings, depth) {
       ...staticExpressionCandidatesFromNode(node.alternate, bindings, depth + 1),
     ];
   }
+  if (node.type === "LogicalExpression") {
+    return [
+      ...staticExpressionCandidatesFromNode(node.left, bindings, depth + 1),
+      ...staticExpressionCandidatesFromNode(node.right, bindings, depth + 1),
+    ];
+  }
   if (node.type === "BinaryExpression" && node.operator === "+") {
     const left = staticExpressionCandidatesFromNode(node.left, bindings, depth + 1);
     const right = staticExpressionCandidatesFromNode(node.right, bindings, depth + 1);
     return left.flatMap((prefix) => right.map((suffix) => prefix + suffix));
+  }
+  if (node.type === "CallExpression") {
+    if (node.callee.type === "Identifier" && node.arguments.length === 0) {
+      const body = bindings.functions.get(node.callee.name);
+      if (body) return staticExpressionCandidatesFromNode(body, bindings, depth + 1);
+    }
+    if (
+      node.callee.type === "ArrowFunctionExpression"
+      && node.callee.params.length === 0
+      && node.callee.body.type !== "BlockStatement"
+      && node.arguments.length === 0
+    ) return staticExpressionCandidatesFromNode(node.callee.body, bindings, depth + 1);
+    if (
+      node.callee.type === "MemberExpression"
+      && !node.callee.computed
+      && node.callee.property.type === "Identifier"
+      && node.callee.property.name === "join"
+      && node.callee.object.type === "ArrayExpression"
+      && node.arguments.length <= 1
+    ) {
+      const elements = node.callee.object.elements.map((element) => element
+        ? staticExpressionCandidatesFromNode(element, bindings, depth + 1)
+        : [""]);
+      if (elements.some((choices) => !choices.length)) return [];
+      const separators = node.arguments.length
+        ? staticExpressionCandidatesFromNode(node.arguments[0], bindings, depth + 1)
+        : [","];
+      let arrays = [[]];
+      for (const choices of elements) {
+        arrays = arrays.flatMap((prefix) => choices.map((choice) => [...prefix, choice]));
+      }
+      return arrays.flatMap((items) => separators.map((separator) => items.join(separator)));
+    }
   }
   if (node.type === "TemplateLiteral") {
     let results = [node.quasis[0].value.cooked ?? node.quasis[0].value.raw];
@@ -207,13 +246,11 @@ function templateMayRenderLoadout(template, bindings) {
       renderings = renderings.flatMap((prefix) => expressionCandidates[index].map(
         (choice) => prefix + quasis[index] + choice,
       ));
-      if (renderings.length > 256) break;
+      if (renderings.length > 256) return "loadout (too many template alternatives to check)";
     }
-    if (renderings.length <= 256) {
-      renderings = renderings.map((rendering) => rendering + quasis.at(-1));
-      const hit = renderings.find(hasVisibleLoadoutText);
-      if (hit) return hit;
-    }
+    renderings = renderings.map((rendering) => rendering + quasis.at(-1));
+    const hit = renderings.find(hasVisibleLoadoutText);
+    if (hit) return hit;
   }
   const resolved = quasis.map((quasi, index) => quasi + (staticExpression(expressions[index] ?? "") ?? ""));
   const joined = resolved.join("");
