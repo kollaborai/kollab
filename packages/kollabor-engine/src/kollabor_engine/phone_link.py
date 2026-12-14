@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
+from zoneinfo import available_timezones
 
 import aiohttp
 import dns.asyncresolver
@@ -114,6 +115,7 @@ PHONE_APP_TOO_OLD = "app_too_old"
 PHONE_FEATURES: tuple[str, ...] = ()
 _TIMEZONE_SHAPE = re.compile(r"^[A-Za-z][A-Za-z0-9._+-]*(?:/[A-Za-z0-9._+-]+)*$")
 _LANGUAGE_SHAPE = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
+_IANA_TIMEZONES = available_timezones()
 MAX_PHONES = 8
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
@@ -165,6 +167,7 @@ def normalize_phone_locale(payload: dict) -> tuple[str | None, str | None]:
         not isinstance(timezone, str)
         or len(timezone) > 128
         or not _TIMEZONE_SHAPE.fullmatch(timezone)
+        or timezone not in _IANA_TIMEZONES
     ):
         timezone = None
     language = payload.get("language")
