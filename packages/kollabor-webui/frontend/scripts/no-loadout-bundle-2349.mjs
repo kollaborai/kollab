@@ -21,7 +21,7 @@ function staticExpressionBindings(source) {
     const name = match[1] ?? match[2];
     writes.set(name, (writes.get(name) ?? 0) + 1);
   }
-  const bindings = { values: new Map(), choices: new Map(), functions: new Map() };
+  const bindings = { values: new Map(), choices: new Map(), expressions: new Map(), functions: new Map() };
   for (const [, kind, name, expression] of declarations) {
     if (counts.get(name) !== 1) continue;
     if (kind !== "const" && writes.get(name) !== 1) continue;
@@ -42,6 +42,7 @@ function staticExpressionBindings(source) {
       else {
         const choices = staticExpressionCandidates(expression, bindings);
         if (choices.length) bindings.choices.set(name, choices);
+        else bindings.expressions.set(name, initializer);
       }
     }
   }
@@ -199,6 +200,112 @@ function staticExpressionCandidatesFromNode(node, bindings, depth) {
     return results;
   }
   return [];
+}
+
+function expressionAlternatives(node, bindings, depth = 0) {
+  if (depth > 12) return [[null]];
+  if (node.type === "StringLiteral") return [[node.value]];
+  if (node.type === "NumericLiteral" || node.type === "BooleanLiteral") return [[String(node.value)]];
+  if (node.type === "NullLiteral") return [["null"]];
+  if (node.type === "Identifier") {
+    const value = bindings.values.get(node.name);
+    if (typeof value === "string") return [[value]];
+    const expression = bindings.expressions?.get(node.name);
+    return expression ? expressionAlternatives(expression, bindings, depth + 1) : [[null]];
+  }
+  if (node.type === "ParenthesizedExpression") {
+    return expressionAlternatives(node.expression, bindings, depth + 1);
+  }
+  if (node.type === "BinaryExpression" && node.operator === "+") {
+    const left = expressionAlternatives(node.left, bindings, depth + 1);
+    const right = expressionAlternatives(node.right, bindings, depth + 1);
+    return left.flatMap((prefix) => right.map((suffix) => {
+      const combined = [...prefix];
+      if (typeof combined.at(-1) === "string" && typeof suffix[0] === "string") {
+        combined[combined.length - 1] += suffix[0];
+        combined.push(...suffix.slice(1));
+      } else combined.push(...suffix);
+      return combined;
+    }));
+  }
+  if (node.type === "ConditionalExpression" || node.type === "LogicalExpression") {
+    return [
+      ...expressionAlternatives(node.type === "ConditionalExpression" ? node.consequent : node.left, bindings, depth + 1),
+      ...expressionAlternatives(node.type === "ConditionalExpression" ? node.alternate : node.right, bindings, depth + 1),
+    ];
+  }
+  if (node.type === "TemplateLiteral") {
+    let alternatives = [[node.quasis[0].value.cooked ?? node.quasis[0].value.raw]];
+    for (let index = 0; index < node.expressions.length; index += 1) {
+      const expressions = expressionAlternatives(node.expressions[index], bindings, depth + 1);
+      const quasi = node.quasis[index + 1].value.cooked ?? node.quasis[index + 1].value.raw;
+      alternatives = alternatives.flatMap((prefix) => expressions.map((parts) => {
+        const combined = [...prefix];
+        if (typeof combined.at(-1) === "string" && typeof parts[0] === "string") {
+          combined[combined.length - 1] += parts[0];
+          combined.push(...parts.slice(1));
+        } else combined.push(...parts);
+        if (typeof combined.at(-1) === "string") combined[combined.length - 1] += quasi;
+        else combined.push(quasi);
+        return combined;
+      }));
+    }
+    return alternatives;
+  }
+  return [[null]];
+}
+
+function visibleSinkExpressionHit(expression, bindings) {
+  const resolved = staticExpressionValue(expression, bindings);
+  if (resolved !== null) {
+    const text = String(resolved);
+    if (hasVisibleLoadoutText(text)) return text;
+  }
+  let node;
+  try {
+    node = parseExpression(expression);
+  } catch {
+    return false;
+  }
+  const alternatives = expressionAlternatives(node, bindings);
+  for (const parts of alternatives) {
+    if (!parts.includes(null)) {
+      const text = parts.join("");
+      if (hasVisibleLoadoutText(text)) return text;
+      continue;
+    }
+    const unknowns = parts.flatMap((part, index) => part === null ? [index] : []);
+    const canCompleteTerm = (before, after, term) => {
+      for (let leftLength = 0; leftLength < term.length; leftLength += 1) {
+        const prefix = term.slice(0, leftLength);
+        if (prefix && !before.toLowerCase().endsWith(prefix)) continue;
+        const preceding = before.slice(0, before.length - prefix.length);
+        if (/[a-z\d_$]$/i.test(preceding)) continue;
+        for (let rightLength = 0; rightLength <= term.length - leftLength; rightLength += 1) {
+          if (leftLength + rightLength < 1) continue;
+          const suffix = rightLength ? term.slice(-rightLength) : "";
+          if (suffix && !after.toLowerCase().startsWith(suffix)) continue;
+          const following = after.slice(suffix.length);
+          if (/[a-z\d_$]/i.test(following[0] ?? "")) continue;
+          return `${prefix}\${...}${suffix}`;
+        }
+      }
+      return false;
+    };
+    for (let start = 0; start < unknowns.length; start += 1) {
+      const previousUnknown = unknowns[start - 1] ?? -1;
+      const before = parts.slice(previousUnknown + 1, unknowns[start]).join("");
+      for (let end = start; end < unknowns.length; end += 1) {
+        const nextUnknown = unknowns[end + 1] ?? parts.length;
+        const after = parts.slice(unknowns[end] + 1, nextUnknown).join("");
+        for (const term of ["loadout", "loadouts"]) {
+          const hit = canCompleteTerm(before, after, term);
+          if (hit) return hit;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function templateMayRenderLoadout(template, bindings, sourceBefore = "") {
@@ -382,6 +489,10 @@ export function findBundleHits(directory) {
       }
       const scanSource = /\.css$/i.test(entry.name) ? decodeCssEscapes(source) : source;
       const expressionBindings = staticExpressionBindings(scanSource);
+      for (const match of scanSource.matchAll(/\b(?:textContent|innerText|title)\s*=\s*([^;\n]+)/g)) {
+        const hit = visibleSinkExpressionHit(match[1].trim(), expressionBindings);
+        if (hit) hits.push(`${path.relative(directory, file)}: ${hit}`);
+      }
       const declarationCounts = new Map();
       for (const [, name] of scanSource.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=/g)) {
         declarationCounts.set(name, (declarationCounts.get(name) ?? 0) + 1);
