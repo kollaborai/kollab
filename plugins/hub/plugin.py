@@ -1378,12 +1378,15 @@ class HubPlugin(BasePlugin):
         model = self._active_model_details()[2]
 
         # Create identity (AgentRuntime is the unified superset)
+        active_agent_name = (
+            getattr(agent_mgr, "active_agent_name", None) if agent_mgr else None
+        ) or "default"
+        get_active_agent = getattr(agent_mgr, "get_agent", None) if agent_mgr else None
+        active_agent = get_active_agent(active_agent_name) if callable(get_active_agent) else None
         self._identity = AgentRuntime(
-            name=(
-                (getattr(agent_mgr, "active_agent_name", None) or "default")
-                if agent_mgr
-                else "default"
-            ),
+            name=active_agent_name,
+            display_name=getattr(active_agent, "display_name", ""),
+            division=getattr(active_agent, "division", ""),
             profile=(
                 getattr(profile_mgr, "active_profile_name", "") if profile_mgr else ""
             )

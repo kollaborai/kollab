@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResizeHandle } from "@/components/ui/ResizeHandle";
-import { bundleName } from "@/components/panels/panel-model";
+import { roleDisplayName } from "@/components/panels/panel-model";
 import { cn, onOffIcon } from "@/lib/utils";
 import { formatTokens } from "@/components/trajectory/trajectory-format";
 import type {
@@ -97,6 +97,7 @@ const tok = (n: number) => `${formatTokens(n)} tok`;
 export function PromptsPage({ api }: { api: PromptsApi }) {
   const [libraries, setLibraries] = useState<PromptLibrary[] | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
+  const [roleNames, setRoleNames] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [target, setTarget] = useState<PromptTarget>({ kind: "role", name: "default" });
   const [roleSections, setRoleSections] = useState<PromptSection[]>([]);
@@ -123,6 +124,17 @@ export function PromptsPage({ api }: { api: PromptsApi }) {
   useEffect(() => {
     refreshLibraries().catch((reason) => setLoadError(errorText(reason)));
   }, [refreshLibraries]);
+
+  useEffect(() => {
+    let live = true;
+    api.listPrompts().then(
+      ({ prompts }) => {
+        if (live) setRoleNames(Object.fromEntries(prompts.map((role) => [role.bundle, role.display_name || ""])));
+      },
+      () => { if (live) setRoleNames({}); },
+    );
+    return () => { live = false; };
+  }, [api]);
 
   const retryLibraries = async () => {
     if (retryingLibrariesRef.current) return;
@@ -303,6 +315,7 @@ export function PromptsPage({ api }: { api: PromptsApi }) {
     <PromptsView
       libraries={libraries}
       roles={roles}
+      roleNames={roleNames}
       loadError={loadError}
       retryingLibraries={retryingLibraries}
       target={target}
@@ -448,6 +461,7 @@ function UnderlineTab({
 export function PromptsView(props: {
   libraries: PromptLibrary[] | null;
   roles: string[];
+  roleNames?: Record<string, string>;
   loadError: string | null;
   retryingLibraries?: boolean;
   target: PromptTarget;
@@ -478,6 +492,7 @@ export function PromptsView(props: {
   onCloseEditor: () => void;
 }) {
   const { libraries, roles, target, groups, selected, busy } = props;
+  const roleName = (id: string) => roleDisplayName(id, props.roleNames?.[id]);
   const retryingLibraries = props.retryingLibraries ?? false;
   const [filter, setFilter] = useState("");
   const [targetSearch, setTargetSearch] = useState("");
@@ -546,7 +561,7 @@ export function PromptsView(props: {
   } as CSSProperties;
   const targets = [
     ...(libraries ?? []).map((item) => ({ value: `library:${item.name}`, label: libraryLabel(item.name) })),
-    ...roles.map((role) => ({ value: `role:${role}`, label: bundleName(role) })),
+    ...roles.map((role) => ({ value: `role:${role}`, label: roleName(role) })),
   ];
   const openTargetValue = (value: string) => {
     const [kind, ...name] = value.split(":");
@@ -655,7 +670,7 @@ export function PromptsView(props: {
                     current && "text-foreground bg-foreground/[0.1] font-medium hover:bg-foreground/[0.1]",
                   )}
                 >
-                  {bundleName(r)}
+                  {roleName(r)}
                 </button>
               );
             })}
@@ -687,7 +702,7 @@ export function PromptsView(props: {
           )}
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-lg font-semibold" data-testid="target-title">
-              {isRole ? bundleName(target.name) : libraryLabel(target.name)}
+              {isRole ? roleName(target.name) : libraryLabel(target.name)}
             </h3>
             {!props.loadError && (
               <span className="text-muted-foreground text-xs whitespace-nowrap" data-testid="target-total">
@@ -861,6 +876,7 @@ function SectionEditor(
   },
 ) {
   const { target, selected, stored, draft, tab, busy, message } = props;
+  const roleName = roleDisplayName(target.name, props.roleNames?.[target.name]);
   const [confirmReset, setConfirmReset] = useState(false);
   const isRole = target.kind === "role";
   const perTurn = selected?.origin === "per-turn";
@@ -873,12 +889,12 @@ function SectionEditor(
   if (selected && !message) {
     if (perTurn) status = "Read-only: rendered each turn and sent ahead of your newest message.";
     else if (isRole && selected.origin === "role") {
-      status = dirty ? `Saves to ${bundleName(target.name)} only.` : `This role only.`;
+      status = dirty ? `Saves to ${roleName} only.` : `This role only.`;
     } else if (isRole && shared === DEFAULTS_LIBRARY) {
-      saveLabel = `Save for ${bundleName(target.name)}`;
+      saveLabel = `Save for ${roleName}`;
       status = stored?.changed
-        ? `${bundleName(target.name)} uses its own copy. Reset to go back to the library text.`
-        : `From Defaults. Saving makes a copy for ${bundleName(target.name)} only.`;
+        ? `${roleName} uses its own copy. Reset to go back to the library text.`
+        : `From Defaults. Saving makes a copy for ${roleName} only.`;
     } else if (shared === DEFAULTS_LIBRARY) {
       saveLabel = "Save to Library";
       status = `Shared. Reaches the ${selected.usedBy ?? 0} roles that send it.`;
@@ -923,7 +939,7 @@ function SectionEditor(
           </h3>
           {selected && (
             <p className={cn("text-xs font-medium", shared ? "text-highlight" : "text-muted-foreground")}>
-              {shared ? `${libraryLabel(shared)} · Used by ${selected.usedBy ?? 0} Roles` : perTurn ? "Per-Turn Context" : `${bundleName(target.name)} Only`}
+              {shared ? `${libraryLabel(shared)} · Used by ${selected.usedBy ?? 0} Roles` : perTurn ? "Per-Turn Context" : `${roleName} Only`}
               {" · "}
               {tok(selected.tokens)}
             </p>
