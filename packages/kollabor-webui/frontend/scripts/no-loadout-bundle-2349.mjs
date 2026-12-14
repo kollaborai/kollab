@@ -272,6 +272,22 @@ function expressionAlternatives(node, bindings, depth = 0) {
     });
     return alternatives;
   }
+  if (
+    node.type === "NewExpression"
+    && (
+      (node.callee.type === "Identifier" && node.callee.name === "Text")
+      || (
+        node.callee.type === "MemberExpression"
+        && !node.callee.computed
+        && node.callee.property.name === "Text"
+        && ["window", "globalThis", "self"].includes(node.callee.object.name)
+      )
+    )
+  ) {
+    return node.arguments.length
+      ? expressionAlternatives(node.arguments[0], bindings, depth + 1)
+      : [[""]];
+  }
   return [[null]];
 }
 
@@ -568,8 +584,10 @@ function visibleSinkCallHits(source, bindings) {
       const { callee, arguments: args } = node;
       const method = callee.computed ? callee.property?.value : callee.property?.name;
       let textArguments = [];
-      if (["append", "prepend", "replaceChildren", "appendChild"].includes(method)) {
+      if (["append", "prepend", "replaceChildren", "appendChild", "before", "after", "replaceWith"].includes(method)) {
         textArguments = args;
+      } else if (["insertBefore", "replaceChild"].includes(method)) {
+        textArguments = args.slice(0, 1);
       } else if (method === "insertAdjacentText") {
         textArguments = args.slice(1, 2);
       } else if (method === "insertAdjacentHTML") {
