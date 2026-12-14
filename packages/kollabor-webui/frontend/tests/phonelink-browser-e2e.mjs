@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { until } from "./learn-browser-acceptance.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../../..");
@@ -173,21 +174,10 @@ try {
     };
   }));
   const waitForSignedPhoneAppChunk = async (fragment) => {
-    await page.waitForFunction((namePart) => new Promise((resolve, reject) => {
-      const open = indexedDB.open("kollab-phonelink-app", 1);
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const db = open.result;
-        const get = db.transaction("app").objectStore("app").get("current");
-        get.onerror = () => reject(get.error);
-        get.onsuccess = () => {
-          const found = Object.keys(get.result?.files ?? {}).some((file) => file.includes(namePart));
-          db.close();
-          resolve(found);
-        };
-      };
-    }), fragment, { timeout: 30000 });
-    const cache = await readPhoneAppCache();
+    const cache = await until(async () => {
+      const current = await readPhoneAppCache();
+      return current.cachedFiles.some((file) => file.includes(fragment)) && current;
+    }, `opening the ${fragment} view must cache its signed chunk`, 30_000);
     const name = cache.cachedFiles.find((file) => file.includes(fragment));
     assert.ok(name, `opening the ${fragment} view must cache its signed chunk`);
     assert.ok(cache.manifestFiles.includes(name), `${name} must be listed in the verified manifest`);
