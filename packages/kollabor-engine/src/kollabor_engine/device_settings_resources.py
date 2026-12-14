@@ -82,7 +82,16 @@ async def call_device_resource(data: dict, *, workspace: str, writable: bool) ->
     if route.path.startswith("/prompts") and method == "PUT":
         from .agent_settings_operations import allow_prompt_templates
 
-        allow_prompt_templates(body)
+        previous = ""
+        if route.path == "/prompts/{bundle}/sections/{key}":
+            from .routes.prompts import read_section
+
+            previous = read_section(params["bundle"], params["key"], _remote_prompt_walker(workspace))["content"]
+        elif route.path == "/prompts/libraries/{library}/sections/{key}":
+            from .routes.prompts import get_library_section
+
+            previous = (await get_library_section(params["library"], params["key"]))["content"]
+        allow_prompt_templates(body, previous=previous)
     try:
         query = parse_qs(url.query, keep_blank_values=True, max_num_fields=20)
     except ValueError:

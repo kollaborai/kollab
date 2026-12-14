@@ -29,10 +29,10 @@ def allow_prompt_templates(body: object, previous: str = "") -> None:
             raise HTTPException(403, "Change dynamic prompt directives on the target device")
     elif isinstance(body, dict):
         for value in body.values():
-            allow_prompt_templates(value)
+            allow_prompt_templates(value, previous=previous)
     elif isinstance(body, list):
         for value in body:
-            allow_prompt_templates(value)
+            allow_prompt_templates(value, previous=previous)
 
 
 async def run_operation(
