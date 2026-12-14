@@ -481,8 +481,20 @@ try {
   assert.equal(await damaged(), false, "online launch replaced the damaged copy with the computer's signed app");
 
   // Damaged and the computer unreachable: nothing runs.
-  await tamper();
-  await page.addInitScript(() => { window.WebSocket = class { constructor() { throw new Error("computer out of reach"); } }; });
+  // The page from the online launch above stays open and saves lazily loaded chunks, and each
+  // save writes its verified copy back (#2894). Damage the copy as the next launch starts instead.
+  await page.addInitScript(() => {
+    window.WebSocket = class { constructor() { throw new Error("computer out of reach"); } };
+    const open = indexedDB.open("kollab-phonelink-app", 1);
+    open.onsuccess = () => {
+      const store = open.result.transaction("app", "readwrite").objectStore("app");
+      const get = store.get("current");
+      get.onsuccess = () => {
+        get.result.files["phone-app.js.gz"][10] ^= 1;
+        store.put(get.result, "current");
+      };
+    };
+  });
   await page.goto(`${origin}/relay/v1/phone/`);
   await page.getByText("did not match its signature").waitFor({ timeout: 20000 });
   assert.equal(await page.locator("#root > *").count(), 0, "tampered copy did not run");
@@ -518,7 +530,11 @@ try {
   await phone.goto(`${origin}/relay/v1/phone/#${again.fragment}`);
   await phone.getByText("Your Computer's Fingerprint").waitFor();
   await control("POST", "/approve");
-  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout });
+  await phone.locator("#root > *").first().waitFor({ timeout: launchTimeout }).catch(async (error) => {
+    console.error("RELINK BODY:", (await phone.locator("body").innerText()).slice(0, 1500));
+    console.error("RELINK STATUS:", JSON.stringify(await control("GET", "/status")));
+    throw error;
+  });
   await scan.waitFor({ state: "detached", timeout: launchTimeout });
   const relinked = (await control("GET", "/status")).phones;
   assert.equal(relinked.length, 1, "the computer has one linked phone again");
