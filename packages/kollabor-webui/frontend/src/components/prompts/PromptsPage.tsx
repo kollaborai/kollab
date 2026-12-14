@@ -908,7 +908,7 @@ function SectionEditor(
         props.editorExpanded
           ? "lg:static lg:flex lg:w-auto lg:flex-1"
           : props.editorOpen
-            ? "absolute inset-0 z-10 md:left-auto md:w-[36rem]"
+            ? "absolute inset-0 z-10 bg-background md:left-auto md:w-[36rem]"
             : "hidden lg:flex",
       )}
     >
