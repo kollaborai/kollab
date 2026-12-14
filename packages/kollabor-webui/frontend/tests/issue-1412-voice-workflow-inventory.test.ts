@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { inventoryControls } from "../scripts/inventory-webui-controls.mjs";
+import { controlCandidateKeys, inventoryControls } from "../scripts/inventory-webui-controls.mjs";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const inventoryPath = path.join(frontendRoot, "tests/webui-workflow-inventory.json");
@@ -32,9 +32,10 @@ test("voice room static candidates match the maintained control audit", async ()
   const recorded = inventory.staticControlCandidates.candidates.filter((candidate) =>
     candidate.startsWith(`${voiceRoomFile}:`),
   );
-  const discovered = (await inventoryControls(frontendRoot)).candidates
-    .filter(({ file }) => file === voiceRoomFile)
-    .map(({ file, line, column, tag }) => `${file}:${line}:${column}:${tag}`);
+  const candidates = (await inventoryControls(frontendRoot)).candidates;
+  const discovered = controlCandidateKeys(candidates)
+    .filter((_, index) => candidates[index].file === voiceRoomFile)
+    .sort();
 
   assert.deepEqual(recorded, discovered, "voice room candidates need explicit inventory dispositions");
 });

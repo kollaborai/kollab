@@ -1,4 +1,4 @@
-import type { AvatarSpec, GemAppearance, GemLook, LookColor } from "@/api";
+import { isAppearanceConflictError, type AvatarSpec, type EngineApi, type GemAppearance, type GemLook, type LookColor } from "../../api.ts";
 
 /**
  * The ids a saved look may use (gem-face.ts's eye, hat and season styles), and
@@ -58,6 +58,156 @@ export type ResolvedGemLook = {
   auraColor?: LookColor;
 };
 
+type AppearancePath =
+  | { kind: "season" }
+  | { kind: "look"; key: string; field: string }
+  | { kind: "part"; key: string; character: string; slot: string };
+
+function ownValue<T = unknown>(record: object | undefined, key: string): T | undefined {
+  const values = record as Record<string, T> | undefined;
+  return values && Object.hasOwn(values, key) ? values[key] : undefined;
+}
+
+function ownOrCreate<T extends object>(record: Record<string, T>, key: string): T {
+  const existing = ownValue<T>(record, key);
+  if (existing) return existing;
+  const value = {} as T;
+  Object.defineProperty(record, key, { value, enumerable: true, configurable: true, writable: true });
+  return value;
+}
+
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, i) => sameJsonValue(value, right[i]));
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = Object.keys(leftRecord);
+  return keys.length === Object.keys(rightRecord).length && keys.every((key) => Object.hasOwn(rightRecord, key) && sameJsonValue(leftRecord[key], rightRecord[key]));
+}
+
+function valueAt(appearance: GemAppearance, path: AppearancePath): unknown {
+  if (path.kind === "season") return appearance.season;
+  const look = ownValue<GemLook>(appearance.gems, path.key);
+  if (path.kind === "look") return ownValue(look, path.field as keyof GemLook);
+  return ownValue(ownValue<Record<string, string | null>>(look?.partsByCharacter, path.character), path.slot);
+}
+
+function writeValue(appearance: GemAppearance, path: AppearancePath, value: unknown): void {
+  if (path.kind === "season") {
+    if (value === undefined) delete appearance.season;
+    else appearance.season = value as string;
+    return;
+  }
+  const gems = (appearance.gems ??= {});
+  const look = ownOrCreate(gems, path.key);
+  if (path.kind === "look") {
+    if (value === undefined) delete look[path.field as keyof GemLook];
+    else Object.defineProperty(look, path.field, { value, enumerable: true, configurable: true, writable: true });
+    return;
+  }
+  const parts = (look.partsByCharacter ??= {});
+  const characterParts = ownOrCreate(parts, path.character);
+  if (value === undefined) delete characterParts[path.slot];
+  else characterParts[path.slot] = value as string | null;
+  if (!Object.keys(characterParts).length) delete parts[path.character];
+  if (!Object.keys(parts).length) delete look.partsByCharacter;
+}
+
+function appearancePaths(base: GemAppearance, draft: GemAppearance): AppearancePath[] {
+  const paths: AppearancePath[] = [{ kind: "season" }];
+  const keys = new Set([...Object.keys(base.gems ?? {}), ...Object.keys(draft.gems ?? {})]);
+  for (const key of keys) {
+    const before = ownValue<GemLook>(base.gems, key);
+    const after = ownValue<GemLook>(draft.gems, key);
+    const fields = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})].filter((field) => field !== "partsByCharacter"));
+    for (const field of fields) paths.push({ kind: "look", key, field });
+    const characters = new Set([
+      ...Object.keys(before?.partsByCharacter ?? {}),
+      ...Object.keys(after?.partsByCharacter ?? {}),
+    ]);
+    for (const character of characters) {
+      const slots = new Set([
+        ...Object.keys(ownValue<Record<string, string | null>>(before?.partsByCharacter, character) ?? {}),
+        ...Object.keys(ownValue<Record<string, string | null>>(after?.partsByCharacter, character) ?? {}),
+      ]);
+      for (const slot of slots) paths.push({ kind: "part", key, character, slot });
+    }
+  }
+  return paths;
+}
+
+/**
+ * Reapply the fields the editor changed since its `base` snapshot onto `current`, the newer saved copy. Fields the
+ * editor did not touch keep `current`'s value; a field both changed takes the editor's, the one the user is saving.
+ */
+export function rebaseGemAppearanceDraft(
+  base: GemAppearance,
+  draft: GemAppearance,
+  current: GemAppearance,
+): GemAppearance {
+  const paths = appearancePaths(base, draft).filter((path) => !sameJsonValue(valueAt(base, path), valueAt(draft, path)));
+  const appearance: GemAppearance = {
+    ...current,
+    gems: current.gems ? structuredClone(current.gems) : undefined,
+  };
+  for (const path of paths) writeValue(appearance, path, valueAt(draft, path));
+  for (const [key, look] of Object.entries(appearance.gems ?? {})) {
+    if (!Object.keys(look).length) delete appearance.gems?.[key];
+  }
+  if (appearance.gems && !Object.keys(appearance.gems).length) delete appearance.gems;
+  return appearance;
+}
+
+/** The editor's draft after a save conflict: the conflict's draft plus any pick made while the save was in flight. */
+export function draftAfterConflict(sent: GemAppearance, now: GemAppearance, conflict: GemAppearance): GemAppearance {
+  return rebaseGemAppearanceDraft(sent, now, conflict);
+}
+
+/** Save once, rebasing disjoint edits; overlapping edits require an explicit second Save. */
+/**
+ * The editor's draft after a successful save: null when nothing changed while the save was in flight (the editor
+ * closes), otherwise those newer picks on top of what was saved, for another Save.
+ */
+export function draftAfterSave(sent: GemAppearance, now: GemAppearance, saved: GemAppearance): GemAppearance | null {
+  const edited = appearancePaths(sent, now).some((path) => !sameJsonValue(valueAt(sent, path), valueAt(now, path)));
+  return edited ? rebaseGemAppearanceDraft(sent, now, saved) : null;
+}
+
+export async function saveGemAppearanceDraft(
+  api: Pick<EngineApi, "saveGemAppearance" | "getGemAppearance">,
+  base: GemAppearance,
+  draft: GemAppearance,
+  invalidateRevision: () => void = () => {},
+): Promise<{ conflict: false; saved: GemAppearance } | { conflict: true; base: GemAppearance; draft: GemAppearance }> {
+  if (draft.revision) {
+    try {
+      return { conflict: false, saved: await api.saveGemAppearance(draft) };
+    } catch (error) {
+      if (!isAppearanceConflictError(error)) throw error;
+      invalidateRevision();
+    }
+  }
+  const current = await api.getGemAppearance();
+  const rebased = rebaseGemAppearanceDraft(base, draft, current);
+  const overlaps = appearancePaths(base, draft).some((path) =>
+    !sameJsonValue(valueAt(base, path), valueAt(draft, path)) &&
+    !sameJsonValue(valueAt(base, path), valueAt(current, path)) &&
+    !sameJsonValue(valueAt(draft, path), valueAt(current, path)),
+  );
+  if (overlaps) return { conflict: true, base: current, draft: rebased };
+  try {
+    return { conflict: false, saved: await api.saveGemAppearance(rebased) };
+  } catch (error) {
+    if (!isAppearanceConflictError(error)) throw error;
+    invalidateRevision();
+    const latest = await api.getGemAppearance();
+    return { conflict: true, base: latest, draft: rebaseGemAppearanceDraft(current, rebased, latest) };
+  }
+}
+
 /**
  * Whose look it is. A name repeats across folders and computers (a
  * koordinator per project), and each of those agents dresses on its own. The
@@ -69,7 +219,7 @@ export function lookKey(name: string, where: string | null | undefined, home: st
   return name && where && where !== home ? `${name}@${where}` : name;
 }
 
-function fnv(text: string): number {
+export function fnv(text: string): number {
   let hash = 2166136261;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);
@@ -268,6 +418,17 @@ export function resolveGemLook(
  * A copy of `appearance` with `patch` applied to one gem's picks. An undefined
  * value removes that pick, and a gem left with no picks drops out.
  */
+/** A gem hat pick (#2632): a built-in hat in `patch`, or an installed hat's id, which clears the other. */
+export function gemHatPick(look: GemLook, patch: Partial<GemLook>, installed: string | null): Partial<GemLook> {
+  const parts = { ...look.partsByCharacter };
+  const own = { ...parts["kollab.gem"] };
+  if (installed) own.headwear = installed;
+  else delete own.headwear;
+  if (Object.keys(own).length) parts["kollab.gem"] = own;
+  else delete parts["kollab.gem"];
+  return { ...(installed ? { hat: undefined } : patch), partsByCharacter: Object.keys(parts).length ? parts : undefined };
+}
+
 export function withLook(appearance: GemAppearance, name: string, patch: Partial<GemLook>): GemAppearance {
   const next: Record<string, unknown> = { ...appearance.gems?.[name] };
   for (const [key, value] of Object.entries(patch)) {

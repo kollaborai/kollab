@@ -12,6 +12,8 @@
     "barcode-scanner:allow-check-permissions",
     "barcode-scanner:allow-request-permissions",
     "barcode-scanner:allow-scan",
-    "barcode-scanner:allow-cancel"
+    "barcode-scanner:allow-cancel",
+    "biometric:allow-status",
+    "biometric:allow-authenticate"
   ]
 }
