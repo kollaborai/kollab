@@ -364,6 +364,33 @@ function visibleSinkExpressionHit(expression, bindings) {
   return false;
 }
 
+function visibleHtmlSinkExpressionHit(expression, bindings) {
+  let node;
+  try {
+    node = parseExpression(expression);
+  } catch {
+    return false;
+  }
+  const dynamicMarker = "__KOLLAB_DYNAMIC_2349__";
+  for (const parts of expressionAlternatives(node, bindings)) {
+    const html = parts.map((part) => part ?? dynamicMarker).join("");
+    for (const text of htmlVisibleTexts(html)) {
+      if (!text.includes(dynamicMarker)) {
+        if (hasVisibleLoadoutText(text)) return text;
+        continue;
+      }
+      const escaped = text
+        .replaceAll("\\", "\\\\")
+        .replaceAll("`", "\\`")
+        .replaceAll("${", "\\${")
+        .replaceAll(dynamicMarker, "${__kollab_dynamic__}");
+      const hit = visibleSinkExpressionHit(`\`${escaped}\``, bindings);
+      if (hit) return hit;
+    }
+  }
+  return false;
+}
+
 function templateMayRenderLoadout(template, bindings, sourceBefore = "") {
   const body = template.slice(1, -1);
   const quasis = [];
@@ -545,6 +572,8 @@ function visibleSinkCallHits(source, bindings) {
         textArguments = args;
       } else if (method === "insertAdjacentText") {
         textArguments = args.slice(1, 2);
+      } else if (method === "insertAdjacentHTML") {
+        textArguments = args.slice(1, 2);
       } else if (method === "setAttribute") {
         const attribute = args[0]?.type === "StringLiteral" ? args[0].value.toLowerCase() : "";
         if (["title", "aria-label", "placeholder", "alt"].includes(attribute)) {
@@ -569,7 +598,9 @@ function visibleSinkCallHits(source, bindings) {
       });
       if (expressions.length) {
         const expression = expressions.map((part) => `(${part})`).join(" + ");
-        const hit = visibleSinkExpressionHit(expression, bindings);
+        const hit = method === "insertAdjacentHTML"
+          ? visibleHtmlSinkExpressionHit(expression, bindings)
+          : visibleSinkExpressionHit(expression, bindings);
         if (hit) hits.push(hit);
       }
     }
@@ -607,8 +638,11 @@ export function findBundleHits(directory) {
           hits.push(`${path.relative(directory, file)}: ${hit}`);
         }
       }
-      for (const match of scanSource.matchAll(/\b(?:textContent|innerText|title)\s*=\s*([^;\n]+)/g)) {
-        const hit = visibleSinkExpressionHit(match[1].trim(), expressionBindings);
+      for (const match of scanSource.matchAll(/\b(?:textContent|innerText|title|innerHTML|outerHTML)\s*=\s*([^;\n]+)/g)) {
+        const isHtmlSink = /\b(?:innerHTML|outerHTML)\s*=/.test(match[0]);
+        const hit = isHtmlSink
+          ? visibleHtmlSinkExpressionHit(match[1].trim(), expressionBindings)
+          : visibleSinkExpressionHit(match[1].trim(), expressionBindings);
         if (hit) hits.push(`${path.relative(directory, file)}: ${hit}`);
       }
       const declarationCounts = new Map();
@@ -619,6 +653,11 @@ export function findBundleHits(directory) {
       const visibleSinkReferences = /\b(?:textContent|innerText|title)\s*=\s*([\w$]+)\b|\.(?:append|prepend|replaceChildren|appendChild|insertAdjacentText)\s*\(\s*([\w$]+)\b|\.setAttribute\s*\(\s*[\"'](?:title|aria-label|placeholder|alt)[\"']\s*,\s*([\w$]+)\b/g;
       for (const match of scanSource.matchAll(visibleSinkReferences)) {
         const name = match[1] ?? match[2] ?? match[3];
+        if (name) visibleVariableSinks.add(name);
+      }
+      const htmlSinkReferences = /\b(?:innerHTML|outerHTML)\s*=\s*([\w$]+)\b|\.insertAdjacentHTML\s*\(\s*([\w$]+)\b/g;
+      for (const match of scanSource.matchAll(htmlSinkReferences)) {
+        const name = match[1] ?? match[2];
         if (name) visibleVariableSinks.add(name);
       }
       const literals = [...scanSource.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gs)];
