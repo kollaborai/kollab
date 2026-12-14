@@ -13,6 +13,10 @@ const flagged = [
   ["a function that returns a then chain", "await page.waitForFunction(function () { return fetch('/x').then((r) => r.ok); });"],
   ["an async function passed by name", "const ready = async () => true;\nawait page.waitForFunction(ready);"],
   ["a Promise-returning function passed by name", "function ready() { return Promise.resolve(true); }\nawait page.waitForFunction(ready);"],
+  [
+    "a Promise-returning function when a safe binding shadows its name later",
+    "const ready = async () => true;\nawait page.waitForFunction(ready);\nfunction other() {\n  const ready = () => window.ready;\n  return ready();\n}",
+  ],
 ];
 
 const allowed = [
