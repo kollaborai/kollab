@@ -6,6 +6,11 @@ const flagged = [
   ["an async arrow", "await page.waitForFunction(async () => true);"],
   ["an arrow to new Promise", "await page.waitForFunction(() => new Promise((resolve) => resolve(true)));"],
   ["a direct fetch call", "await page.waitForFunction(() => fetch('/status'));"],
+  ["a computed waitForFunction property", "await page['waitForFunction'](async () => true);"],
+  [
+    "a block-bodied arrow returning a stored Promise",
+    "await page.waitForFunction(() => { const request = fetch('/status'); return request; });",
+  ],
   [
     "a block-bodied arrow that returns a Promise",
     "await page.waitForFunction(() => {\n  const open = indexedDB.open('db');\n  return new Promise((resolve) => resolve(open));\n});",
