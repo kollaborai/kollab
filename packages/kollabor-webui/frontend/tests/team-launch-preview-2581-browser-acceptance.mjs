@@ -130,7 +130,7 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     const teamSection = page.locator('section[aria-label="Preview Team"]');
     const aliceRow = teamSection.locator("li").filter({ hasText: "Alice" });
-    const aliceButton = aliceRow.getByRole("button");
+    const aliceButton = aliceRow.getByRole("button", { name: /^Alice/ });
     await aliceButton.waitFor({ state: "visible" });
     assert.equal((await aliceButton.innerText()).match(/Lead/g)?.length, 1, "lead role should appear once on Alice's roster row");
     await page.evaluate(() => {
