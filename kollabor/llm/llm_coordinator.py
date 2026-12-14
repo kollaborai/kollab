@@ -2979,6 +2979,13 @@ class LLMService:
             batch_serial = self.claim_turn_serial()
         if self._pending_agent_hud:
             voice_inputs = [m for m in messages if isinstance(m, QueuedInput)]
+            prompt_contexts = [
+                item.prompt_context
+                for item in messages
+                if isinstance(item, QueuedInput)
+                and isinstance(item.prompt_context, str)
+                and item.prompt_context
+            ]
             operator_inputs = tuple(
                 record
                 for item in messages
@@ -2993,11 +3000,14 @@ class LLMService:
             # before this merge, so HUD wrappers stay context and never become
             # the text part of a user's input row.
             combined = self.merge_pending_agent_hud(combined)
-            if voice_inputs:
+            if voice_inputs or prompt_contexts:
                 merged_input = QueuedInput(
                     combined,
-                    voice_inputs[-1].voice,
+                    voice_inputs[-1].voice if voice_inputs else {},
                     merged_origin_context,
+                    prompt_context="\n\n---\n\n".join(dict.fromkeys(prompt_contexts))
+                    if prompt_contexts
+                    else None,
                     parent_uuid=admission_parent,
                     admission_serial=batch_serial,
                     operator_inputs=operator_inputs,
@@ -3297,6 +3307,7 @@ class LLMService:
         pre_displayed: bool = False,
         voice: dict | None = None,
         origin_context: dict | None = None,
+        prompt_context: str | None = None,
         may_answer: bool = False,
         native_only: bool = False,
         request_id: str | None = None,
@@ -3463,6 +3474,8 @@ class LLMService:
         trusted_origin_context = (
             dict(origin_context) if claims_voice_origin else None
         )
+        if not isinstance(prompt_context, str) or len(prompt_context) > 256:
+            prompt_context = None
         if (voice or trusted_origin_context) and self._queue_processor.processing_queue.full():
             return {"status": "rejected", "reason": "Agent input queue is full"}
 
@@ -3569,13 +3582,14 @@ class LLMService:
                 normalized_message,
                 voice or {},
                 trusted_origin_context,
+                prompt_context=prompt_context,
                 parent_uuid=admitted_parent_uuid,
                 admission_serial=turn_serial,
                 operator_inputs=operator_inputs,
                 history_row_uuid=history_row_uuid,
                 request_ids=(request_id,) if request_id else (),
             )
-            if voice or trusted_origin_context
+            if voice or trusted_origin_context or prompt_context
             else TaggedInput(
                 normalized_message,
                 (request_id,) if request_id else (),
@@ -3827,6 +3841,7 @@ class LLMService:
         request_id: str | None = None,
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
+        prompt_context: str | None = None,
         queue_handoff: Any = None,
         _force_acp_batch_token: object | None = None,
         force_next_turn: bool = False,
@@ -3914,6 +3929,7 @@ class LLMService:
                     "request_id": request_id,
                     "thread_id": thread_id,
                     "origin_context": dict(origin_context or {}),
+                    "prompt_context": prompt_context,
                     "queue_handoff": queue_handoff,
                     "queue_handoff_batch": _force_acp_batch_token,
                     "force_next_turn": force_next_turn,

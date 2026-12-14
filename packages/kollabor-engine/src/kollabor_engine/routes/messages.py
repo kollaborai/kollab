@@ -64,6 +64,18 @@ def _request_read_context(request: Request | None) -> SessionReadContext | None:
     return context if isinstance(context, SessionReadContext) else None
 
 
+def phone_locale_context_line(context: SessionReadContext | None) -> str | None:
+    """Build model-only context from the authenticated phone's saved locale."""
+    if context is None or (not context.timezone and not context.language):
+        return None
+    details = []
+    if context.timezone:
+        details.append(f"time zone {context.timezone}")
+    if context.language:
+        details.append(f"language {context.language}")
+    return "The user is on their phone: " + ", ".join(details) + "."
+
+
 def _subscribe(session, context: SessionReadContext | None):
     if context is None:
         return session.subscribe()
@@ -514,6 +526,9 @@ async def send_message(
             "thread_id": body.thread_id,
             "origin_context": body.origin_context,
         }
+        prompt_context = phone_locale_context_line(read_context)
+        if prompt_context is not None:
+            kwargs["prompt_context"] = prompt_context
         if request is not None:
             kwargs["input_source"] = UserInputSource.WEBUI.value
         if private_goal:

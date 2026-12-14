@@ -3916,6 +3916,7 @@ class LocalStateService(StateService):
         thread_id: str | None = None,
         origin_context: dict[str, Any] | None = None,
         input_source: str | None = None,
+        prompt_context: str | None = None,
         private_goal_reply: bool = False,
         private_goal_reply_id: str | None = None,
         goal_conversation_uid: str | None = None,
@@ -4068,6 +4069,8 @@ class LocalStateService(StateService):
                 submit_kwargs["thread_id"] = thread_id or metadata["thread_id"]
             if input_context is not None:
                 submit_kwargs["origin_context"] = dict(input_context)
+            if isinstance(prompt_context, str) and len(prompt_context) <= 256:
+                submit_kwargs["prompt_context"] = prompt_context
             if force_next_turn:
                 submit_kwargs["force_next_turn"] = True
                 if _force_gate_held:
