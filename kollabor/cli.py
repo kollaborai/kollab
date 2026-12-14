@@ -742,7 +742,10 @@ Telegram bridge setup (run inside interactive mode):
         "--web-ui",
         action="store_true",
         default=False,
-        help="Open kollab in your browser (http://127.0.0.1:8080)",
+        help=(
+            "Open kollab in your browser (default http://127.0.0.1:8080; "
+            "selects another free port if needed)"
+        ),
     )
     parser.add_argument(
         "--web-ui-hosts",
@@ -3532,6 +3535,26 @@ def _pick_engine_port(
     raise RuntimeError(f"no free engine port in {port}-{port + tries - 1}")
 
 
+def _webui_port_candidates(port: int, *, fixed: bool, tries: int = 20) -> list[int]:
+    """Return free WebUI ports, preserving an explicitly requested fixed port.
+
+    Availability is only a hint because another process can bind after this
+    check. The launcher retries the next candidate if that race happens.
+    """
+    import socket
+
+    candidates = [port] if fixed else range(port, port + tries)
+    free = []
+    for candidate in candidates:
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", candidate))
+            except OSError:
+                continue
+        free.append(candidate)
+    return free
+
+
 # launchd's PATH: what Kollab.app gets when it is opened from the Dock or Finder.
 GUI_PATH = {"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin"}
 LOGIN_PATH_MARK = "KOLLAB_LOGIN_PATH"
@@ -3579,8 +3602,11 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
     import urllib.error
     import urllib.request
 
-    webui_port = int(os.environ.get("KOLLAB_WEBUI_PORT", "8080"))
+    configured_webui_port = os.environ.get("KOLLAB_WEBUI_PORT")
     desktop_channel = os.environ.get("KOLLAB_DESKTOP_CHANNEL", "stable")
+    default_webui_port = 8081 if desktop_channel == "nightly" else 8080
+    requested_webui_port = int(configured_webui_port or default_webui_port)
+    fixed_webui_port = configured_webui_port is not None
     engine_port_start = int(os.environ.get("KOLLAB_ENGINE_PORT", "7433"))
 
     def engine_version(port: int) -> Optional[str]:
@@ -3609,6 +3635,14 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
         except (urllib.error.URLError, OSError, ValueError, AttributeError):
             return False
 
+    webui_port = requested_webui_port
+    for existing_port in range(
+        requested_webui_port,
+        requested_webui_port + (1 if fixed_webui_port else 20),
+    ):
+        if webui_running(existing_port):
+            webui_port = existing_port
+            break
     if restart and webui_running(webui_port):
         if not _request_webui_handover(webui_port):
             # This flush is advisory only. Each WebUI session is durably
@@ -3628,13 +3662,22 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
         print(f"\n  kollab web ui already running\n  ui:     http://127.0.0.1:{webui_port}\n")
         rebuild_stale_bundle()
         return
-    with socket.socket() as probe:
-        if probe.connect_ex(("127.0.0.1", webui_port)) == 0:
+    webui_ports = _webui_port_candidates(requested_webui_port, fixed=fixed_webui_port)
+    if not webui_ports:
+        if fixed_webui_port:
             print(
-                f"Error: port {webui_port} is in use by another program; set KOLLAB_WEBUI_PORT to a free port",
+                f"Error: requested WebUI port {requested_webui_port} is unavailable; "
+                "stop its owner or choose another KOLLAB_WEBUI_PORT",
                 file=sys.stderr,
             )
-            sys.exit(1)
+        else:
+            print(
+                f"Error: no free WebUI port in "
+                f"{requested_webui_port}-{requested_webui_port + 19}",
+                file=sys.stderr,
+            )
+        sys.exit(1)
+    webui_port = webui_ports.pop(0)
 
     try:
         engine_port, reuse = _pick_engine_port(
@@ -3650,7 +3693,6 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
 
     print("\n  starting kollab web ui...")
     print(f"  engine: {engine_url}")
-    print(f"  ui:     http://127.0.0.1:{webui_port}\n")
     _adopt_login_path()  # before the engine starts: every agent and voice inherits it
 
     # Kollab.app's runtime runs isolated (-I -B, see scripts/desktop_release.py);
@@ -3708,9 +3750,38 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
         # explicitly EMPTY value means "localhost only": it must override the
         # shell's KOLLAB_WEBUI_HOSTS, so absence and empty stay distinct.
         env["KOLLAB_WEBUI_HOSTS"] = hosts
-    webui_proc = subprocess.Popen(
-        [*py, "-c", "from kollabor_webui import main; main()"], env=env, **group_flags
-    )
+    webui_command = [*py, "-c", "from kollabor_webui import main; main()"]
+    webui_proc = subprocess.Popen(webui_command, env=env, **group_flags)
+    # A concurrent launcher can win the bind after our availability check.
+    # Retry the remaining default candidates; fixed overrides stay fixed.
+    if not fixed_webui_port:
+        for _ in range(len(webui_ports) + 1):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and webui_proc.poll() is None:
+                if webui_running(webui_port):
+                    break
+                time.sleep(0.1)
+            if webui_proc.poll() is None and webui_running(webui_port):
+                break
+            if webui_proc.poll() is None:
+                break
+            if not webui_ports:
+                break
+            webui_port = webui_ports.pop(0)
+            env["KOLLAB_WEBUI_PORT"] = str(webui_port)
+            print(f"  (port was claimed during startup; trying {webui_port})")
+            webui_proc = subprocess.Popen(webui_command, env=env, **group_flags)
+
+    if webui_proc.poll() is not None:
+        _terminate_child(engine_proc)
+        print(
+            f"Error: the WebUI could not bind an available port in "
+            f"{requested_webui_port}-{requested_webui_port if fixed_webui_port else requested_webui_port + 19}; "
+            "check the WebUI startup output",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    print(f"  ui:     http://127.0.0.1:{webui_port}\n")
 
     import signal as signal_module
 

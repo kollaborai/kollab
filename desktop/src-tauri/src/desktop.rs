@@ -16,6 +16,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU16, Ordering};
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -75,9 +76,6 @@ impl DesktopChannel {
     }
 
     fn webui_port(self) -> u16 {
-        if self == Self::Nightly {
-            return self.default_webui_port();
-        }
         std::env::var("KOLLAB_WEBUI_PORT")
             .ok()
             .and_then(|port| port.parse::<u16>().ok())
@@ -303,7 +301,6 @@ impl Watch {
 /// that web UI answers again.
 fn watch_runtime(app: AppHandle) {
     let channel = desktop_channel();
-    let url = ui_url();
     let mut watch = Watch::default();
     let mut error_shown = false;
     loop {
@@ -319,7 +316,12 @@ fn watch_runtime(app: AppHandle) {
         if came_up {
             watch.observe(true, Instant::now());
         }
-        let up = webui_running(&url, channel);
+        let found_url = running_webui_url(channel);
+        let up = found_url.is_some();
+        let url = found_url.unwrap_or_else(ui_url);
+        if up {
+            ACTIVE_WEBUI_PORT.store(url.port().unwrap_or(channel.webui_port()), Ordering::Relaxed);
+        }
         if up && error_shown {
             error_shown = false;
             if let Some(win) = app.get_webview_window("main") {
@@ -344,8 +346,30 @@ fn watch_runtime(app: AppHandle) {
 struct LoginItem(CheckMenuItem<Wry>);
 
 fn ui_url() -> Url {
-    let port = desktop_channel().webui_port();
+    let channel = desktop_channel();
+    let port = ACTIVE_WEBUI_PORT.load(Ordering::Relaxed);
+    let port = if port == 0 { channel.webui_port() } else { port };
     format!("http://127.0.0.1:{port}/").parse().expect("valid url")
+}
+
+static ACTIVE_WEBUI_PORT: AtomicU16 = AtomicU16::new(0);
+
+fn webui_urls(channel: DesktopChannel) -> Vec<Url> {
+    let first = channel.webui_port();
+    let count = if std::env::var_os("KOLLAB_WEBUI_PORT").is_some() {
+        1
+    } else {
+        20
+    };
+    (first..first.saturating_add(count))
+        .filter_map(|port| format!("http://127.0.0.1:{port}/").parse().ok())
+        .collect()
+}
+
+fn running_webui_url(channel: DesktopChannel) -> Option<Url> {
+    webui_urls(channel)
+        .into_iter()
+        .find(|url| webui_running(url, channel))
 }
 
 /// True when a Kollab web UI answers at `url`: its /openapi.json is titled
@@ -668,12 +692,14 @@ fn webui_command(
         .env("KOLLAB_WEBUI_NO_BROWSER", "1") // no browser tab: this window is the browser
         .env("PYTHONUNBUFFERED", "1") // so the error page shows the latest output
         .env("KOLLAB_DESKTOP_CHANNEL", channel.name())
-        .env("KOLLAB_WEBUI_PORT", channel.webui_port().to_string())
         .env("KOLLAB_ENGINE_PORT", channel.engine_port().to_string())
         .current_dir(home_dir())
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
+    if std::env::var_os("KOLLAB_WEBUI_PORT").is_some() {
+        command.env("KOLLAB_WEBUI_PORT", channel.webui_port().to_string());
+    }
     if let Some(hosts) = hosts {
         command.arg("--web-ui-hosts").arg(hosts);
     }
@@ -751,8 +777,8 @@ fn boot(app: &AppHandle, operation: u64) {
         return;
     };
     let channel = desktop_channel();
-    let url = ui_url();
-    if webui_running(&url, channel) {
+    if let Some(url) = running_webui_url(channel) {
+        ACTIVE_WEBUI_PORT.store(url.port().unwrap_or(channel.webui_port()), Ordering::Relaxed);
         eprintln!("kollab-desktop: attaching to the web UI at {url}");
         app.state::<Spawned>().0.lock().unwrap().mark_up();
         while_current(app, operation, || { let _ = win.navigate(url); });
@@ -790,7 +816,8 @@ fn boot(app: &AppHandle, operation: u64) {
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         if !while_current(app, operation, || {}) { return; }
-        if webui_running(&url, channel) {
+        if let Some(url) = running_webui_url(channel) {
+            ACTIVE_WEBUI_PORT.store(url.port().unwrap_or(channel.webui_port()), Ordering::Relaxed);
             eprintln!("kollab-desktop: web UI is up at {url}");
             app.state::<Spawned>().0.lock().unwrap().mark_up();
             if notice.is_some() {
@@ -1997,7 +2024,7 @@ mod tests {
         }
         assert!(envs.contains(&("KOLLAB_WEBUI_NO_BROWSER".into(), "1".into())));
         assert!(envs.contains(&("KOLLAB_DESKTOP_CHANNEL".into(), "nightly".into())));
-        assert!(envs.contains(&("KOLLAB_WEBUI_PORT".into(), "8081".into())));
+        assert!(envs.contains(&("KOLLAB_WEBUI_PORT".into(), "8080".into())));
         assert!(envs.contains(&("KOLLAB_ENGINE_PORT".into(), "7443".into())));
     }
 
