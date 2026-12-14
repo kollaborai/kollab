@@ -27,6 +27,7 @@ async function main() {
     await releaseView.page.getByRole("menuitem", { name: "What’s New", exact: true }).click();
     await releaseView.page.waitForFunction(() => location.pathname === "/whats-new");
     await releaseView.page.getByRole("heading", { level: 1, name: "What’s New", exact: true }).waitFor();
+    assert.equal(await releaseView.page.getByRole("button", { name: "Help", exact: true }).getAttribute("aria-current"), "page");
     // The first release section: "Unreleased" between releases, "Kollab X.Y.Z" right after one (#887).
     await releaseView.page.getByRole("heading", { level: 2 }).first().waitFor({ state: "visible" });
     await releaseView.page.getByRole("button", { name: "Close What’s New", exact: true }).click();

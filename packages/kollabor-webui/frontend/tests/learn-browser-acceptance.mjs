@@ -673,6 +673,7 @@ async function main() {
     // Learn lives in the footer's Help menu; contextual help stays in its related controls.
     await openLearn(shell.page);
     await shell.page.waitForFunction(() => location.pathname === "/learn");
+    assert.equal(await shell.page.getByRole("button", { name: "Help", exact: true }).getAttribute("aria-current"), "page");
     await waitForLesson(shell.page, "Connect");
     await shell.page.keyboard.press("Escape");
     await shell.page.waitForFunction(() => location.pathname === "/" && document.activeElement?.id === "app-main-pane");
