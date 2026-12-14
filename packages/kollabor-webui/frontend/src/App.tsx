@@ -2041,7 +2041,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     disabled={busy}
                   >
                     <Routing2Filled className="size-4" />
-                    Guided setup
+                    Guided Setup
                   </Button>
                 </div>
               </div>
