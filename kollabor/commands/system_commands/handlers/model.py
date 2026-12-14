@@ -283,8 +283,12 @@ class ModelCommandHandler(BaseCommandHandler):
             aliases=["mod", "m"],
             icon="[MODEL]",
             subcommands=[
-                SubcommandInfo("list", "[query]", "Show model selection modal"),
-                SubcommandInfo("search", "<query>", "Search provider model catalog"),
+                SubcommandInfo(
+                    "list", "[query]", "Show model selection modal", terminal_only=True
+                ),
+                SubcommandInfo(
+                    "search", "<query>", "Search provider model catalog", terminal_only=True
+                ),
                 SubcommandInfo(
                     "set", "<name>", "Switch to profile with specified model"
                 ),

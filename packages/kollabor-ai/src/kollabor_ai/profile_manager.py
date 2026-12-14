@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from kollabor_ai.model_registry import declares_vision
+from kollabor_ai.model_registry import declares_vision, openai_default_model
 from kollabor_config.atomic_write import write_text_atomic
 from kollabor_config.config_utils import (
     get_existing_global_config_path,
@@ -31,6 +31,7 @@ from kollabor_config.config_utils import (
     get_global_config_path_candidates,
     get_local_config_path,
     get_local_config_path_candidates,
+    get_provider_env_value,
 )
 from kollabor_config.file_lock import locked_file
 
@@ -397,7 +398,7 @@ def _keyring_get(key_name: str) -> Optional[str]:
         from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
 
         if keyring_enabled():
-            found = keyring.get_password(APIKeyManager.SERVICE_NAME, key_name)
+            found = keyring.get_password(APIKeyManager.service_name(), key_name)
             if found:
                 return str(found)
     except Exception:
@@ -426,7 +427,7 @@ def _keyring_set(key_name: str, value: str) -> bool:
         from kollabor_ai.providers.security import APIKeyManager, keyring_enabled
 
         if keyring_enabled():
-            keyring.set_password(APIKeyManager.SERVICE_NAME, key_name, value)
+            keyring.set_password(APIKeyManager.service_name(), key_name, value)
             if _vault_call(key_name, delete=True) is None:
                 logger.warning(
                     "The vault holds a copy this process cannot open; "
@@ -449,7 +450,7 @@ def _delete_keyring_entry(key_name: str) -> None:
 
         if keyring_enabled():
             try:
-                keyring.delete_password(APIKeyManager.SERVICE_NAME, key_name)
+                keyring.delete_password(APIKeyManager.service_name(), key_name)
             except keyring.errors.PasswordDeleteError:
                 pass
     except Exception as exc:
@@ -710,7 +711,9 @@ class LLMProfile:
     timeout: int = 0
     description: str = ""
     extra_headers: Dict[str, str] = field(default_factory=dict)
+    hidden_models: tuple[str, ...] = ()  # switched off in Providers: pickers leave them out (#2343)
     api_key: str = field(default="", repr=False)
+    api_key_env: str = ""
     base_url: str = ""  # For custom providers
     top_p: Optional[float] = None  # Nucleus sampling (0.0-1.0)
     effort: str = ""  # Reasoning effort: low|medium|high|xhigh|max|ultra
@@ -767,7 +770,11 @@ class LLMProfile:
             Note: "0" is a valid value and will be returned (not treated as falsy).
         """
         env_key = self._get_env_key(field)
-        env_val = os.environ.get(env_key)
+        env_val = (
+            get_provider_env_value(env_key)
+            if field.endswith(("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "REFRESH_TOKEN", "CLIENT_SECRET"))
+            else os.environ.get(env_key)
+        )
         # Check for None (unset) or empty/whitespace-only
         if env_val is None or not env_val.strip():
             return None
@@ -788,7 +795,11 @@ class LLMProfile:
             The env var value if set and non-empty, None otherwise.
         """
         env_key = f"KOLLAB_{field}"
-        env_val = os.environ.get(env_key)
+        env_val = (
+            get_provider_env_value(env_key)
+            if field.endswith(("API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "REFRESH_TOKEN", "CLIENT_SECRET"))
+            else os.environ.get(env_key)
+        )
         if env_val is None or not env_val.strip():
             return None
         return env_val
@@ -924,6 +935,10 @@ class LLMProfile:
         5. Keyring lookup by profile name (auto-migration path)
         6. Plaintext from config (backwards compat fallback)
         """
+        # An explicitly selected variable is the sole source of truth.
+        if self.api_key_env:
+            return os.environ.get(self.api_key_env, "").strip()
+
         # 1-2. Environment variables (highest priority)
         env_val = (
             None if self.api_key_invalidated else self._get_env_value("API_KEY")
@@ -1176,9 +1191,13 @@ class LLMProfile:
 
         if self.extra_headers:
             result["extra_headers"] = self.extra_headers
+        if self.hidden_models:
+            result["hidden_models"] = list(self.hidden_models)
 
         if self.api_key_invalidated:
             result["api_key_invalidated"] = True
+        if self.api_key_env:
+            result["api_key_env"] = self.api_key_env
 
         for field_name in (
             "context_window",
@@ -1259,12 +1278,18 @@ class LLMProfile:
             env={str(key): str(value) for key, value in (data.get("env") or {}).items()} if provider == "acp" else {},
             install_guidance=data.get("install_guidance", "") if provider == "acp" else "",
             api_key=data.get("api_key", ""),
+            api_key_env=data.get("api_key_env", ""),
             model=data.get("model", ""),
             temperature=data.get("temperature", 0.7),
             max_tokens=data.get("max_tokens"),
             timeout=data.get("timeout", 0),
             description=data.get("description", ""),
             extra_headers=data.get("extra_headers", {}),
+            hidden_models=(
+                tuple(m for m in data["hidden_models"] if isinstance(m, str) and m)
+                if isinstance(data.get("hidden_models"), (list, tuple))
+                else ()
+            ),
             base_url=data.get("base_url", ""),
             top_p=data.get("top_p"),
             effort=data.get("effort", ""),
@@ -1316,7 +1341,7 @@ class ProfileManager:
             "env_var": "OPENAI_API_KEY",
             "model_env": "OPENAI_MODEL",
             "provider": "openai",
-            "model": "gpt-5.6-luna",
+            "model": openai_default_model(),
             "profile_name": "openai-auto",
             "description": "Auto-detected from OPENAI_API_KEY",
         },
@@ -1939,7 +1964,7 @@ class ProfileManager:
                     provider="openai_responses",
                     # Must be a slug the codex backend actually serves (see
                     # query_codex_model_details); bare "gpt-5.6" is not one.
-                    model="gpt-5.6-luna",
+                    model=openai_default_model(),
                     api_key=tokens.access_token,
                     base_url=CODEX_API_BASE_URL,
                     extra_headers=extra_headers,
@@ -2255,6 +2280,7 @@ class ProfileManager:
             "timeout": profile.timeout,
             "description": profile.description,
             "extra_headers": dict(profile.extra_headers),
+            "hidden_models": list(profile.hidden_models),
             "base_url": profile.base_url or None,
             "top_p": profile.top_p,
             "effort": profile.effort or None,
@@ -2421,7 +2447,7 @@ class ProfileManager:
         base_url = os.environ.get(f"{prefix}BASE_URL", "").strip()
         if base_url:
             set_fields["base_url"] = base_url
-        api_key = os.environ.get(f"{prefix}API_KEY", "").strip()
+        api_key = (get_provider_env_value(f"{prefix}API_KEY") or "").strip()
         if api_key:
             set_fields["api_key"] = api_key
         provider_env = os.environ.get(f"{prefix}PROVIDER", "").strip()
@@ -2620,6 +2646,8 @@ class ProfileManager:
                     "timeout": profile.timeout,
                     "description": profile.description,
                 }
+                if profile.api_key_env:
+                    profile_dict["api_key_env"] = profile.api_key_env
                 if profile.api_key_invalidated:
                     profile_dict["api_key_invalidated"] = True
                 if profile.max_tokens is not None:
@@ -2640,7 +2668,7 @@ class ProfileManager:
                 resolved_key = profile.get_api_key()
                 if getattr(profile, "auth_type", None) == "oauth":
                     pass  # OAuth tokens refreshed from token storage
-                elif profile.api_key_from_env:
+                elif profile.api_key_from_env or profile.api_key_env:
                     pass  # Environment-backed credentials stay in the environment
                 elif auto_info:
                     # Auto-profile from a provider env var -- never persist the key.
@@ -2681,6 +2709,12 @@ class ProfileManager:
                         logger.warning(
                             f"Profile '{profile.name}': keyring and vault unavailable, API key saved in plaintext"
                         )
+                if profile.api_key_env:
+                    _delete_keyring_entry(secret_name)
+                    if raw_stored.startswith(KEYRING_SENTINEL_PREFIX):
+                        _delete_keyring_entry(
+                            raw_stored[len(KEYRING_SENTINEL_PREFIX) :]
+                        )
                 if profile.top_p is not None:
                     profile_dict["top_p"] = profile.top_p
                 if profile.effort:
@@ -2691,6 +2725,8 @@ class ProfileManager:
                     profile_dict["supports_tools"] = profile.supports_tools
                 if profile.extra_headers:
                     profile_dict["extra_headers"] = profile.extra_headers
+                if profile.hidden_models:
+                    profile_dict["hidden_models"] = list(profile.hidden_models)
                 for field_name in (
                     "context_window",
                     "organization",
@@ -2948,6 +2984,7 @@ class ProfileManager:
         timeout: int = 0,
         streaming: bool = True,
         save_to_config: bool = False,
+        api_key_env: str = "",
     ) -> Optional[LLMProfile]:
         """
         Create and add a new profile.
@@ -2965,6 +3002,7 @@ class ProfileManager:
             timeout: Request timeout in seconds (0 = provider default)
             streaming: Enable streaming responses (default True)
             save_to_config: Whether to save to config file
+            api_key_env: Name of the environment variable holding the API key
 
         Returns:
             Created LLMProfile if successful, None if name already exists
@@ -2984,6 +3022,7 @@ class ProfileManager:
             max_tokens=max_tokens,
             description=description,
             api_key=api_key or "",
+            api_key_env=api_key_env,
             base_url=base_url,
             supports_tools=supports_tools,
             timeout=timeout,
@@ -2994,7 +3033,10 @@ class ProfileManager:
         logger.info(f"Created profile: {name}")
 
         if save_to_config:
-            self.save_profile_values_to_config(profile)
+            if not self.save_profile_values_to_config(profile):
+                self._profiles.pop(name, None)
+                logger.error("Failed to persist profile: %s", name)
+                return None
 
         return profile
 
@@ -3301,6 +3343,8 @@ class ProfileManager:
         top_p: Optional[float] = None,
         streaming: Optional[bool] = None,
         extra_headers: Optional[Dict[str, str]] = None,
+        api_key_env: Optional[str] = None,
+        hidden_models: Optional[List[str]] = None,
     ) -> bool:
         """
         Update an existing profile.
@@ -3324,6 +3368,7 @@ class ProfileManager:
             top_p: Nucleus sampling
             streaming: Enable streaming responses
             extra_headers: Additional HTTP headers
+            hidden_models: Models switched off; pickers leave them out ([] shows every model)
 
         Returns:
             True if updated successfully, False otherwise
@@ -3333,6 +3378,9 @@ class ProfileManager:
             return False
         if original_name not in self._profiles:
             logger.error(f"Profile not found: {original_name}")
+            return False
+        if new_name and new_name != original_name and new_name in self._profiles:
+            logger.error("Cannot rename: profile '%s' already exists", new_name)
             return False
 
         profile = self._profiles[original_name]
@@ -3353,7 +3401,12 @@ class ProfileManager:
         ):
             logger.error("Provisioned profile identity and authentication are fixed")
             return False
-        original_profile = copy.deepcopy(profile) if profile.is_provisioned else None
+        original_profile = copy.deepcopy(profile)
+        original_active_profile_name = (
+            self._active_profile_name
+            if new_name and new_name != original_name
+            else None
+        )
 
         # A level the resulting provider never sends is refused before anything
         # changes, so a launch flag or API write cannot store it.
@@ -3409,7 +3462,12 @@ class ProfileManager:
         if api_key is not None:
             profile.api_key = api_key
             if api_key.strip():
+                profile.api_key_env = ""
                 profile.api_key_invalidated = False
+        if api_key_env is not None:
+            profile.api_key_env = api_key_env
+            if api_key_env:
+                profile.api_key = ""
         if temperature is not None:
             profile.temperature = temperature
         if max_tokens is not None:
@@ -3430,6 +3488,8 @@ class ProfileManager:
             profile.streaming = streaming
         if extra_headers is not None:
             profile.extra_headers = extra_headers
+        if hidden_models is not None:
+            profile.hidden_models = tuple(hidden_models)
         if command is not None:
             profile.command = tuple(command)
         if env is not None:
@@ -3438,9 +3498,6 @@ class ProfileManager:
 
         # Handle rename
         if new_name and new_name != original_name:
-            if new_name in self._profiles:
-                logger.error(f"Cannot rename: profile '{new_name}' already exists")
-                return False
             profile.name = new_name
             self._profiles[new_name] = profile
             del self._profiles[original_name]
@@ -3461,11 +3518,18 @@ class ProfileManager:
                     ),
                 )
                 if not saved:
-                    assert original_profile is not None
                     self._profiles[original_name] = original_profile
                     return False
             else:
-                self.save_profile_values_to_config(profile)
+                if not self.save_profile_values_to_config(profile):
+                    if new_name and new_name != original_name:
+                        self._profiles.pop(new_name, None)
+                    profile.__dict__.clear()
+                    profile.__dict__.update(copy.deepcopy(original_profile.__dict__))
+                    self._profiles[original_name] = profile
+                    if original_active_profile_name is not None:
+                        self._active_profile_name = original_active_profile_name
+                    return False
 
         logger.info(f"Updated profile: {profile.name}")
         return True

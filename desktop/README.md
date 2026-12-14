@@ -42,7 +42,8 @@ Mach-O in it, then the app, and `codesign --verify --deep --strict` must pass.
 The app updates whole: a kollab running from it never runs `/upgrade` in place.
 Details in [macOS signing and notarization](docs/apple-signing.md).
 
-Release builds publish one unsigned `.app.zip` and one `.dmg` for each supported
+Release builds publish one Developer ID signed and notarized `.app.zip` and
+one `.dmg` for each supported
 macOS architecture (`aarch64` and `x86_64`), targeting macOS 11 or newer to
 match the bundled CLI, with a sibling `.sha256` file for
 each archive. The archives are attached to the GitHub Release alongside the
@@ -57,10 +58,11 @@ Tauri config is not rewritten during builds.
 The packaged macOS CLI and app metadata must report that version before the
 `.app.zip` and `.dmg` archives are collected.
 
-The app is not signed with an Apple Developer ID, so Gatekeeper blocks its
-first launch with "Apple could not verify Kollab is free of malware".
-Control-click **Open** no longer gets past this on macOS 15 and newer. To allow
-it once:
+Release builds are signed with an Apple Developer ID and notarized, so they
+open with no warning (#2602). Nightly builds are signed ad hoc, so Gatekeeper
+blocks their first launch with "Apple could not verify Kollab is free of
+malware". Control-click **Open** no longer gets past this on macOS 15 and
+newer. To allow a nightly build once:
 
 1. Drag `Kollab.app` to Applications and open it. Click **Done** on the warning.
 2. Open **System Settings > Privacy & Security**, scroll to the Security
@@ -114,7 +116,7 @@ manifest. CI extracts both packages, compares the bundled
 CLI byte for byte, and runs its `--version`. The generated, ignored `tauri.release.json`
 uses the source version; a supplied release tag must agree with that source.
 The Debian package also declares `xdg-utils` for external links; AppImage hosts
-need `xdg-open` available. CI uses the pinned prebuilt npm Tauri 2.12.0 CLI;
+need `xdg-open` available. CI uses the pinned prebuilt npm Tauri 2.13.0 CLI;
 the equivalent Cargo CLI invocation above works for source builds.
 
 Public Linux assets are:
@@ -154,7 +156,7 @@ python scripts/build_binary.py --out dist/bin          # on Windows: kollab-wind
 python scripts/build_binary.py --agent-smoke dist/bin/kollab-windows-x86_64.exe
 python scripts/desktop_release.py stage --platform windows-x86_64 --source dist/bin/kollab-windows-x86_64.exe
 cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
-cd desktop && npx @tauri-apps/cli@2.12.0 build --config src-tauri/tauri.release.json --bundles nsis
+cd desktop && npx @tauri-apps/cli@2.13.0 build --config src-tauri/tauri.release.json --bundles nsis
 cd .. && python scripts/desktop_release.py collect --platform windows-x86_64
 ```
 
@@ -209,7 +211,7 @@ Build and run it in the iPhone simulator (Xcode with an iOS simulator runtime,
 and `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`):
 
 ```bash
-cargo install tauri-cli --version 2.12.0 --locked   # the release workflow's version
+cargo install tauri-cli --version 2.13.0 --locked   # the release workflow's version
 cd desktop/src-tauri
 cargo tauri ios build --target aarch64-sim --debug
 xcrun simctl boot "iPhone 18 Pro"
@@ -320,8 +322,9 @@ does it stop the runtime it started (as Quit does), swap the bundles in one
 installed app again (rolling back on failure) and reopen the new app once this
 one has exited. Any failure leaves the old app running and names the release
 page. A folder Kollab cannot write to (or a translocated app) gets the same
-message. The app is signed ad hoc, so the release checksum is the integrity
-check, as for the CLI binary's `/upgrade`.
+message. The update also checks the release checksum, as for the CLI binary's
+`/upgrade`; for nightly builds, which are signed ad hoc, that checksum is the
+only integrity check.
 
 The web UI's update banner asks the running kollab to update; inside Kollab.app
 that answers method `app`, and in the app's window the banner then opens

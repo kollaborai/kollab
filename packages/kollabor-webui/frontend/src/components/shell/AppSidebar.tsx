@@ -243,7 +243,7 @@ export function AppSidebar({
   /** Opens an agent on another computer, first starting an agent here to carry the network if none is on it. */
   onSelectRemote: (handle: string) => Promise<boolean>;
   /** Starts an offline agent as itself; resolves true once its chat is open. */
-  onStartOffline: (identity: string, workspace: string) => Promise<boolean>;
+  onStartOffline: (identity: string, workspace: string, conversationId?: string) => Promise<boolean>;
   onCreate: () => Promise<boolean>;
   onDelete: (id: string) => void;
   /** A session's Agent Settings: its row menu or a right-click (long press) for Session, a double-click on its gem for Appearance. */
@@ -437,6 +437,7 @@ export function AppSidebar({
                               color={look?.color}
                               state={agent ? agent.state : live ? "idle" : "offline"}
                               live={live}
+                              animationPriority={live && session.session_id === activeId ? "active" : "still"}
                               activity={session.session_id === activeId ? activeActivity : presenceActivity(agent?.current_tool)}
                               season="auto"
                               follow
@@ -486,7 +487,7 @@ export function AppSidebar({
                     <SidebarMenuButton
                       disabled={busy}
                       onClick={async () => {
-                        if (await onStartOffline(agent.identity, agent.workspace)) setOpenMobile(false);
+                        if (await onStartOffline(agent.identity, agent.workspace, agent.conversation_id)) setOpenMobile(false);
                       }}
                       title={`Start ${offlineName(agent)} in ${agent.workspace}`}
                       className={ROW_CLASS}
@@ -803,6 +804,7 @@ export function AppSidebar({
                                 color={poolByName.get(agent.name)?.color}
                                 state={up ? agent.state || "idle" : "offline"}
                                 live={up}
+                                animationPriority={up && Boolean(id) && id === activeId ? "active" : "still"}
                                 activity={id && id === activeId ? activeActivity : up ? presenceActivity(agent.current_tool) : null}
                                 season="auto"
                                 follow
