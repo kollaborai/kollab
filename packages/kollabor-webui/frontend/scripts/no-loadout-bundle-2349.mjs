@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseExpression } from "@babel/parser";
+import { parse, parseExpression } from "@babel/parser";
 import { JSDOM } from "jsdom";
 
 function hasVisibleLoadoutText(text) {
@@ -525,6 +525,63 @@ function decodeCssEscapes(text) {
   );
 }
 
+function visibleSinkCallHits(source, bindings) {
+  const ast = parse(source, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+    errorRecovery: true,
+  });
+  const hits = [];
+  const visit = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (
+      (node.type === "CallExpression" || node.type === "OptionalCallExpression")
+      && node.callee?.type === "MemberExpression"
+    ) {
+      const { callee, arguments: args } = node;
+      const method = callee.computed ? callee.property?.value : callee.property?.name;
+      let textArguments = [];
+      if (["append", "prepend", "replaceChildren", "appendChild"].includes(method)) {
+        textArguments = args;
+      } else if (method === "insertAdjacentText") {
+        textArguments = args.slice(1, 2);
+      } else if (method === "setAttribute") {
+        const attribute = args[0]?.type === "StringLiteral" ? args[0].value.toLowerCase() : "";
+        if (["title", "aria-label", "placeholder", "alt"].includes(attribute)) {
+          textArguments = args.slice(1, 2);
+        }
+      }
+      const expressions = textArguments.flatMap((argument) => {
+        if (
+          argument.type === "CallExpression"
+          && argument.callee?.type === "MemberExpression"
+          && argument.callee.property?.name === "createTextNode"
+        ) return argument.arguments.map((text) => source.slice(text.start, text.end));
+        if (argument.type === "SpreadElement") {
+          const spread = source.slice(argument.argument.start, argument.argument.end);
+          const resolved = staticExpressionValue(spread, bindings);
+          if (Array.isArray(resolved)) {
+            return resolved.map((value) => JSON.stringify(String(value ?? "")));
+          }
+          return ["__kollab_dynamic_spread__"];
+        }
+        return [source.slice(argument.start, argument.end)];
+      });
+      if (expressions.length) {
+        const expression = expressions.map((part) => `(${part})`).join(" + ");
+        const hit = visibleSinkExpressionHit(expression, bindings);
+        if (hit) hits.push(hit);
+      }
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (value && typeof value === "object") visit(value);
+    }
+  };
+  visit(ast.program);
+  return hits;
+}
+
 export function findBundleHits(directory) {
   const hits = [];
   const visit = (current) => {
@@ -545,6 +602,11 @@ export function findBundleHits(directory) {
       }
       const scanSource = /\.css$/i.test(entry.name) ? decodeCssEscapes(source) : source;
       const expressionBindings = staticExpressionBindings(scanSource);
+      if (/\.js$/i.test(entry.name)) {
+        for (const hit of visibleSinkCallHits(scanSource, expressionBindings)) {
+          hits.push(`${path.relative(directory, file)}: ${hit}`);
+        }
+      }
       for (const match of scanSource.matchAll(/\b(?:textContent|innerText|title)\s*=\s*([^;\n]+)/g)) {
         const hit = visibleSinkExpressionHit(match[1].trim(), expressionBindings);
         if (hit) hits.push(`${path.relative(directory, file)}: ${hit}`);
