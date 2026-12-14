@@ -38,6 +38,7 @@ def _spawn_manifest_owner(
     socket_path: Path,
     marker_path: Path,
     port: int,
+    startup_delay: float = 0,
 ) -> tuple[subprocess.Popen, int]:
     """Run the real store API in a throwaway owner and socket-serving daemon."""
     agent_program = r"""
@@ -72,6 +73,7 @@ import json
 import signal
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -86,6 +88,7 @@ agent_program = sys.argv[5]
 marker_path = sys.argv[6]
 store = HandoverStore(port, config_dir=config_dir)
 store.acquire()
+time.sleep(float(sys.argv[7]))
 daemon = subprocess.Popen(
     [sys.executable, "-c", agent_program, socket_path, marker_path],
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -117,6 +120,7 @@ signal.pause()
             str(socket_path),
             agent_program,
             str(marker_path),
+            str(startup_delay),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -125,7 +129,7 @@ signal.pause()
         start_new_session=True,
     )
     assert owner.stdout is not None
-    ready, _, _ = select.select([owner.stdout], [], [], 10)
+    ready, _, _ = select.select([owner.stdout], [], [], 30)
     if not ready:
         owner.kill()
         owner.wait(timeout=3)
@@ -133,6 +137,28 @@ signal.pause()
     record = json.loads(owner.stdout.readline())
     owner.stdout.close()
     return owner, int(record["daemon_pid"])
+
+
+def test_fake_owner_registration_wait_allows_slow_startup(tmp_path: Path) -> None:
+    """Owner startup under load may take longer than the former 10s wait."""
+    owner = None
+    daemon_pid = 0
+    socket_path = Path("/tmp") / f"k2870-{uuid.uuid4().hex[:8]}.sock"
+    try:
+        owner, daemon_pid = _spawn_manifest_owner(
+            tmp_path / "config",
+            tmp_path,
+            socket_path,
+            tmp_path / "detached.txt",
+            7433,
+            startup_delay=10.1,
+        )
+    finally:
+        if owner is not None:
+            _stop_process(owner)
+        if daemon_pid:
+            _stop_pid(daemon_pid)
+        socket_path.unlink(missing_ok=True)
 
 
 

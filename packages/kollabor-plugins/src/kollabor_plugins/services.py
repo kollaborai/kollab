@@ -20,7 +20,7 @@ from kollabor_config import proc_ctl
 from kollabor_config.atomic_write import write_text_atomic
 from kollabor_config.file_lock import locked_file, try_lock, unlock
 
-from .packages import _ID, _SERVICE, _read_registry, files_sha256, stop_timeout
+from .packages import _ID, _SERVICE, _read_registry, files_sha256, secret_key, stop_timeout
 from .redaction import redact_sensitive_text
 
 logger = logging.getLogger(__name__)
@@ -933,3 +933,29 @@ async def supervise_services(*, engine_url: str | None = None) -> None:
                 redact_sensitive_text(str(exc)),
             )
         await asyncio.sleep(30)
+
+
+def granted_secret_names(home: Path, plugin_id: str) -> list[str]:
+    """Secret names an approved, installed plugin was granted (#2590)."""
+    _, record = _approved_service_root(home, _read_registry(home / "plugins.json"), plugin_id)
+    return [grant.removeprefix("secret:") for grant in record.get("granted", [])
+            if isinstance(grant, str) and grant.startswith("secret:")]
+
+
+def store_secret(home: Path, plugin_id: str, name: str, value: str, *, replace: bool = True) -> None:
+    """Save one granted secret into the plugin's own slot; shared by the CLI and the engine (#2357, #2590)."""
+    from kollabor_ai.profile_manager import _keyring_get, _keyring_set, _vault_op
+
+    if name not in granted_secret_names(home, plugin_id):
+        raise ValueError(f"{plugin_id} was not granted a secret named {name}")
+    if not value:
+        raise ValueError("No value given; nothing saved")
+    key = secret_key(plugin_id, name)
+    lock_name = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    with locked_file(home / f"plugin-secret-{lock_name}.lock", private=True):
+        if _vault_op(key)[1]:
+            raise ValueError("The secret vault cannot be opened; nothing saved")
+        if not replace and _keyring_get(key) is not None:
+            raise ValueError(f"A value for {name} is already stored; add --replace to overwrite it")
+        if not _keyring_set(key, value):
+            raise ValueError("The secure store did not take the value")
