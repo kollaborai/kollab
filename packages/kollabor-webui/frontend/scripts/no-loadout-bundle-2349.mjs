@@ -194,7 +194,7 @@ function staticExpressionCandidatesFromNode(node, bindings, depth) {
   return [];
 }
 
-function templateMayRenderLoadout(template, bindings) {
+function templateMayRenderLoadout(template, bindings, sourceBefore = "") {
   const body = template.slice(1, -1);
   const quasis = [];
   const expressions = [];
@@ -267,6 +267,7 @@ function templateMayRenderLoadout(template, bindings) {
   chunks.push(quasis.at(-1));
 
   const unknowns = chunks.flatMap((chunk, index) => chunk === null ? [index] : []);
+  const visibleSink = /\b(?:textContent|innerText)\s*=\s*$/.test(sourceBefore);
   const canCompleteTerm = (before, after, term) => {
     for (let leftLength = 0; leftLength < term.length; leftLength += 1) {
       const prefix = term.slice(0, leftLength);
@@ -274,8 +275,8 @@ function templateMayRenderLoadout(template, bindings) {
       const preceding = before.slice(0, before.length - prefix.length);
       if (/[a-z\d_$]$/i.test(preceding)) continue;
       for (let rightLength = 0; rightLength <= term.length - leftLength; rightLength += 1) {
-        if (leftLength + rightLength < 3) continue;
-        if (leftLength === 0 && (!before.length || !/[a-z]/i.test(before))) continue;
+        if (leftLength + rightLength < (visibleSink ? 2 : 3)) continue;
+        if (leftLength === 0 && (!before.length || !/[a-z]/i.test(before)) && !visibleSink) continue;
         const suffix = rightLength ? term.slice(-rightLength) : "";
         if (suffix && !after.toLowerCase().startsWith(suffix)) continue;
         const following = after.slice(suffix.length);
@@ -300,6 +301,23 @@ function templateMayRenderLoadout(template, bindings) {
       }
     }
   }
+
+  // Static template fragments separated by unresolved expressions can still
+  // be assembled into the forbidden word. Treat the expressions as arbitrary
+  // gaps and fail closed when all authored letters fit, in order, in the term.
+  const staticLetters = quasis.join("").replace(/[^a-z]/gi, "").toLowerCase();
+  const fitsInOrder = (letters, term) => {
+    let offset = 0;
+    for (const letter of letters) {
+      offset = term.indexOf(letter, offset);
+      if (offset < 0) return false;
+      offset += 1;
+    }
+    return true;
+  };
+  const possibleTerm = visibleSink
+    && terms.find((term) => staticLetters && fitsInOrder(staticLetters, term));
+  if (possibleTerm) return `template fragments can form ${possibleTerm}`;
   return false;
 }
 
@@ -365,7 +383,9 @@ export function findBundleHits(directory) {
         const isComparedValue = /^loadouts?$/i.test(text)
           && /(?:===|!==|==|!=)\s*$/.test(scanSource.slice(0, literal.index));
         const templateHit = literal[0].startsWith("`")
-          && templateMayRenderLoadout(literal[0], expressionBindings);
+          && templateMayRenderLoadout(
+            literal[0], expressionBindings, scanSource.slice(0, literal.index),
+          );
         if ((hasVisibleLoadoutText(text) || templateHit) && !isComparedValue) {
           const visibleText = typeof templateHit === "string" ? templateHit : text;
           const term = /loadouts?/i.exec(visibleText);
