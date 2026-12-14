@@ -12615,7 +12615,9 @@ class HubPlugin(BasePlugin):
             text,
         )
         mascot_topic = re.search(
-            r"\b(?:mascot|character|avatar|new look)\b|"
+            r"\bmascot\b|"
+            r"\b(?:agent|gem)\b.{0,24}\b(?:character|avatar|new look)\b|"
+            r"\b(?:character|avatar|new look)\b.{0,24}\b(?:agent|gem)\b|"
             r"\b(?:agent|gem)\b.{0,24}\b(?:hat|headwear)\b|"
             r"\b(?:hat|headwear)\b.{0,24}\b(?:agent|gem)\b",
             text,
