@@ -55,7 +55,12 @@ export class PhoneTransport {
   }
 }`,
   ],
-  [`${virtualPrefix}app-shell`, `export function appRelink() { return null; }`],
+  [
+    `${virtualPrefix}app-shell`,
+    `export function appRelink() { return null; }
+export function notifyPhoneAppLinkState() {}
+export function setPhoneAppLinkBridge() {}`,
+  ],
 ]);
 
 const contentTypes = new Map([

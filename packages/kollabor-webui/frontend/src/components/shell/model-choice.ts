@@ -1,10 +1,11 @@
 import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
+import { providerProfileLabel } from "../panels/provider-profile-label.ts";
 
 /** Every typed word is part of the row's profile, model or effort: "codex luna max". */
 export function matchesChoice(choice: ModelChoice, query: string): boolean {
   // A native row with no level is the model's own default; an ACP one keeps the harness's level.
   const effort = choice.effort || (choice.provider === "acp" ? "" : "default");
-  const text = [choice.profile, choice.model, effort].join(" ").toLowerCase();
+  const text = [providerProfileLabel(choice.profile), choice.profile, choice.model, effort].join(" ").toLowerCase();
   return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 

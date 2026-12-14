@@ -222,7 +222,11 @@ class CreateSessionRequest(BaseModel):
     # (KOLLAB_LAUNCH_BRIEF); a bundle's own prompt is untouched.
     launch_brief: Optional[str] = None
     workspace: Optional[str] = None
-    approval_mode: str = "trust_all"
+    # Internal launch override: keep a member in its team's project Hub while
+    # the daemon works in a different workspace.
+    hub_project_root: Optional[str] = None
+    # Omission keeps the daemon's configured mode; callers can still pin one for this session.
+    approval_mode: Optional[str] = None
     mcp_servers: List[str] = []
     metadata: dict = {}
     credentials: Optional[Credentials] = None
@@ -347,6 +351,11 @@ async def create_session(body: CreateSessionRequest, request: Request):
     workspace = (
         await asyncio.to_thread(folder_or_400, body.workspace)
         if body.workspace
+        else None
+    )
+    hub_project_root = (
+        await asyncio.to_thread(folder_or_400, body.hub_project_root)
+        if body.hub_project_root
         else None
     )
 
@@ -575,7 +584,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 EngineSession,
                 session_id=session_id,
                 profile=profile,
-                approval_mode=body.approval_mode,
+                approval_mode=body.approval_mode or "",
                 workspace=workspace,
                 system_prompt=safe_system_prompt,
                 mcp_server_names=effective_mcp_servers,
@@ -587,6 +596,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 # daemon: attachable by this engine, invisible to the mesh.
                 solo=bool(agent_data) and agent_data.get("hub") is False,
                 webui_owned=handover_store is not None,
+                hub_project_root=hub_project_root,
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e

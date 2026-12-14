@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -172,9 +173,11 @@ class EngineSession:
         stop_on_owner_exit: bool = False,
         launch_brief: Optional[str] = None,
         webui_owned: bool = False,
+        hub_project_root: Optional[str] = None,
     ):
         self.session_id = session_id
         self.launch_brief = launch_brief or ""
+        self.hub_project_root = hub_project_root
         self.solo = solo
         self.stop_on_owner_exit = stop_on_owner_exit
         # Only sessions created through the WebUI are detached and reowned
@@ -371,6 +374,11 @@ class EngineSession:
             stop_on_owner_exit=self.stop_on_owner_exit,
             webui_owned=self.webui_owned,
             resume_conversation_id=resume_conversation_id,
+            base_env=(
+                {**os.environ, "KOLLAB_PROJECT_ROOT": self.hub_project_root}
+                if self.hub_project_root
+                else None
+            ),
             model=pick.get("model") or None,
             effort=pick.get("effort") or None,
             clear_effort=bool(pick) and not pick.get("effort"),  # a pick with no level: the model's own default

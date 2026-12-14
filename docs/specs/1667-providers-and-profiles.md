@@ -63,6 +63,11 @@ variable is missing on the engine computer, connection checks and the terminal w
 The approved canvas (v6), one image per board state, in `docs/specs/1667-providers-and-profiles/`.
 Each lane builds to these; "Not built yet" labels mark the non-goals above.
 
+Choosing which catalog models show is built (#2343). Each model in Add Provider's Connect step
+and in a Provider's details has an on and off switch; All On and All Off act on the models the
+search shows. The Provider saves the switched-off names as `hidden_models`, every model picker
+(web and terminal) leaves them out, and the Provider's own default model always shows.
+
 | Image | What it shows |
 |---|---|
 | [providers-page-harness-dark](1667-providers-and-profiles/1667-providers-page-harness-dark.png) | Settings > Providers, a harness selected, Profiles table with job cells |
@@ -82,6 +87,8 @@ Each lane builds to these; "Not built yet" labels mark the non-goals above.
 | [phone-providers-light](1667-providers-and-profiles/1667-phone-providers-light.png) | The same in the light theme |
 | [phone-provider-custom](1667-providers-and-profiles/1667-phone-provider-custom.png) | Phone width: a custom endpoint's details |
 | [phone-provider-harness](1667-providers-and-profiles/1667-phone-provider-harness.png) | Phone width: a harness's details |
+
+The team launch sheet's folder per member control is built (#2346). Members can start in a different folder while remaining on the team's Hub, so their sessions still connect to the team.
 
 ## Surfaces
 
