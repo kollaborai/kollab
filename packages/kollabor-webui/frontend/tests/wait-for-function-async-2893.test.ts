@@ -2,13 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { asyncWaitForFunctionLines } from "./wait-for-function-guard.mjs";
 
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
-
-// Playwright calls a waitForFunction predicate without awaiting it. An async
-// predicate (or one that returns a Promise) is truthy at once, so the wait
-// checks nothing. Poll async page checks with until() and page.evaluate().
-const ASYNC_PREDICATE = /waitForFunction\(\s*(?:async\b|(?:\([^()]*\)|[\w$]+)\s*=>\s*new Promise\b)/g;
 
 function testFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -20,12 +16,11 @@ function testFiles(dir: string): string[] {
 
 describe("waitForFunction predicates (#2893)", () => {
   it("never hands Playwright an async predicate", () => {
-    const offenders = testFiles(testsDir).flatMap((file) => {
-      const text = readFileSync(file, "utf8");
-      return [...text.matchAll(ASYNC_PREDICATE)].map(
-        (match) => `${path.relative(testsDir, file)}:${text.slice(0, match.index).split("\n").length}`,
-      );
-    });
+    const offenders = testFiles(testsDir).flatMap((file) =>
+      asyncWaitForFunctionLines(readFileSync(file, "utf8"), file).map(
+        (line) => `${path.relative(testsDir, file)}:${line}`,
+      ),
+    );
     expect(offenders).toEqual([]);
   });
 });
