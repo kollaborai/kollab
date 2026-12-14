@@ -11,6 +11,7 @@ from plugins.hub.plugin import HubPlugin
         "How do I connect two computers over a network?",
         "How do I connect my laptop and phone to the office network?",
         "How do I configure a private network interface on Ubuntu?",
+        "How do I change my network setup on Ubuntu?",
     ],
 )
 def test_generic_computer_network_questions_are_not_kollab_help(user_text):
