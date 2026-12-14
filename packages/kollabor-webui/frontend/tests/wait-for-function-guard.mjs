@@ -74,19 +74,52 @@ export function asyncWaitForFunctionLines(source, filename = "snippet.mjs") {
     throw new Error(`${filename} does not parse, so the waitForFunction guard cannot check it: ${error.message}`);
   }
   const named = new Map();
-  walk(ast.program, (node) => {
-    if (node.type === "FunctionDeclaration" && node.id) named.set(node.id.name, node);
-    if (node.type === "VariableDeclarator" && name(node.id) && FUNCTIONS.has(node.init?.type)) named.set(node.id.name, node.init);
-  });
+  const scopeParents = new Map();
+  const calls = [];
+  const bind = (scope, id, fn) => {
+    if (!scope || !id) return;
+    let bindings = named.get(scope);
+    if (!bindings) named.set(scope, (bindings = new Map()));
+    bindings.set(id.name, fn);
+  };
+  const collect = (node, scope = null, varScope = null, declarationKind = null) => {
+    if (!node || typeof node.type !== "string") return;
+    let lexicalScope = scope;
+    if (node.type === "Program") {
+      lexicalScope = node;
+      scopeParents.set(node, null);
+      varScope = node;
+    } else if (node.type === "BlockStatement") {
+      lexicalScope = node;
+      scopeParents.set(node, scope);
+    }
+    if (node.type === "FunctionDeclaration") bind(scope, node.id, node);
+    if (node.type === "VariableDeclarator" && FUNCTIONS.has(node.init?.type)) {
+      bind(declarationKind === "var" ? varScope : lexicalScope, node.id, node.init);
+    }
+    if (node.type === "CallExpression" || node.type === "OptionalCallExpression") {
+      const callee = node.callee;
+      const method = callee.type === "Identifier" ? callee.name : !callee.computed ? name(callee.property) : undefined;
+      if (method === "waitForFunction") calls.push({ node, scope: lexicalScope });
+    }
+    const childVarScope = FUNCTIONS.has(node.type) && node.body?.type === "BlockStatement" ? node.body : varScope;
+    for (const key of Object.keys(node)) {
+      if (SKIP.has(key)) continue;
+      for (const child of [node[key]].flat()) {
+        if (!child || typeof child.type !== "string") continue;
+        collect(child, lexicalScope, childVarScope, node.type === "VariableDeclaration" ? node.kind : null);
+      }
+    }
+  };
+  collect(ast.program);
   const lines = [];
-  walk(ast.program, (node) => {
-    if (node.type !== "CallExpression" && node.type !== "OptionalCallExpression") return;
-    const callee = node.callee;
-    const method = callee.type === "Identifier" ? callee.name : !callee.computed ? name(callee.property) : undefined;
-    if (method !== "waitForFunction") return;
+  for (const { node, scope } of calls) {
     const arg = node.arguments[0];
-    const fn = FUNCTIONS.has(arg?.type) ? arg : named.get(name(arg));
+    let fn = FUNCTIONS.has(arg?.type) ? arg : undefined;
+    for (let current = scope; !fn && current; current = scopeParents.get(current)) {
+      fn = named.get(current)?.get(name(arg));
+    }
     if (fn && returnsPromise(fn)) lines.push(node.loc.start.line);
-  });
+  }
   return lines;
 }
