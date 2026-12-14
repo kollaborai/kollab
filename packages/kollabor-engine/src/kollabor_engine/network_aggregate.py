@@ -167,6 +167,7 @@ def _ingest_remote_rows(
     ``computer`` (the device row a joined folder sits under),
     ``agent_type`` (the bundle it runs), a harness agent's ``harness``/``acp_waiting`` and the ``current_tool``
     ({name, type}) the agent runs now, which its sidebar gem acts out.
+    Role ``display_name`` and ``division`` are carried when the peer publishes them.
     Rows from this machine are skipped by stable machine identity. Device names
     are display labels and can collide across computers.
     """
@@ -207,6 +208,10 @@ def _ingest_remote_rows(
             agent["last_seen"] = row["last_seen"]  # "Seen 2h ago" on a row that is not up
         if row.get("agent_type"):
             agent["agent_type"] = str(row["agent_type"])
+        if row.get("display_name"):
+            agent["display_name"] = str(row["display_name"])
+        if row.get("division"):
+            agent["division"] = str(row["division"])
         if row.get("harness"):
             agent["harness"] = str(row["harness"])
             agent["acp_waiting"] = bool(row.get("acp_waiting"))

@@ -30,6 +30,8 @@ export type PromptEntry = {
   bundle: string;
   name: string;
   source: PromptSource;
+  display_name?: string;
+  division?: string;
 };
 
 export type PromptSection = {
@@ -114,12 +116,14 @@ export class PromptsApi {
 
   async listPrompts(): Promise<PromptsIndex> {
     const { bundles } = await this.json<{
-      bundles: { bundle: string; source: string }[];
+      bundles: { bundle: string; source: string; display_name?: string; division?: string }[];
     }>("/prompts");
     return {
       prompts: bundles.map((row) => ({
         bundle: row.bundle,
         name: row.bundle,
+        ...(row.display_name !== undefined ? { display_name: row.display_name } : {}),
+        ...(row.division !== undefined ? { division: row.division } : {}),
         source:
           row.source === "local" || row.source === "global"
             ? row.source

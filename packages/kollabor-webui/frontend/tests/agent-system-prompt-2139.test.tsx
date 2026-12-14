@@ -53,6 +53,7 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   onAgentTypeTab = vi.fn();
   api = {
+    listAgentBundles: vi.fn().mockResolvedValue({ bundles: [] }),
     getAgentDefinition: vi.fn().mockResolvedValue(definition()),
     getAgentType: vi.fn().mockResolvedValue(type),
     updateAgentPrompt: vi.fn().mockResolvedValue({ name: "coder", system_prompt: "Updated role", layer: "project" }),
