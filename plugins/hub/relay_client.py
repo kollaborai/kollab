@@ -166,6 +166,8 @@ def link_binding(first: str, second: str) -> str:
 # Frames a client may send: a burst, then a steady rate (a token bucket on the real clock).
 SEND_BURST = 20.0
 SEND_RATE_PER_SECOND = 8
+# Timer wakeups can land just before the next token is available.
+SEND_WAIT_GRACE_SECONDS = 0.05
 RAW_SEND_ERROR_TTL_SECONDS = 30.0
 MAX_RAW_SEND_ERROR_HANDLERS = 4096
 KNOCK_SEND_ERROR_TTL_SECONDS = 30.0
@@ -1175,6 +1177,7 @@ class RelayClient:
         if len(raw.encode()) > MAX_FRAME:
             raise RelayError("relay frame too large")
         async with self._send_lock:
+            wait_deadline_ns = None
             while True:
                 now = time.monotonic()
                 self._tokens = min(
@@ -1184,8 +1187,17 @@ class RelayClient:
                 self._token_time = now
                 if self._tokens >= 1.0:
                     break
-                # Recheck after each wakeup; timers may return slightly early.
-                await asyncio.sleep((1 - self._tokens) / SEND_RATE_PER_SECOND)
+                wait_for_token = (1 - self._tokens) / SEND_RATE_PER_SECOND
+                if wait_deadline_ns is None:
+                    wait_deadline_ns = time.monotonic_ns() + int(
+                        (wait_for_token + SEND_WAIT_GRACE_SECONDS) * 1_000_000_000
+                    )
+                remaining_ns = wait_deadline_ns - time.monotonic_ns()
+                if remaining_ns <= 0:
+                    raise RelayError("relay send rate limit reached")
+                await asyncio.sleep(
+                    min(wait_for_token, remaining_ns / 1_000_000_000)
+                )
             if self._ws is None or self._ws.closed:
                 raise RelayError("relay is not connected")
             if before_send is not None:

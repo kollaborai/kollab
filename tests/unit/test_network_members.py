@@ -283,30 +283,22 @@ async def test_the_relay_path_and_the_mesh_path_agree_on_who_is_a_member(chain):
 
 
 @pytest.mark.asyncio
-async def test_membership_converges_after_rate_limited_send_refusals(chain, monkeypatch):
-    """The production self-heal retries a relay-refused send on a later tick.
+async def test_membership_converges_through_a_starved_send_budget(chain, monkeypatch):
+    """The production self-heal: a refused send is retried on a later tick, after backoff.
 
-    Model the relay rejection directly so this membership test does not depend on
-    the client's real-time pacing or on a frozen monotonic clock.
+    Every device starts with an empty send bucket on a clock the test owns, so each
+    first send is refused; the lists must still arrive once the bucket refills.
     """
     a, b, c, nodes, _wire = chain
     clock = {"now": 1000.0}
     fake_time = SimpleNamespace(**{**vars(time), "monotonic": lambda: clock["now"]})
     monkeypatch.setattr(network_members, "time", fake_time)
+    monkeypatch.setattr(relay_client, "time", fake_time)
+    monkeypatch.setattr(relay_client, "SEND_BURST", 20.0)
+    monkeypatch.setattr(relay_client, "SEND_RATE_PER_SECOND", 2)
     for node in nodes:
-        send_frame = node.client._send_frame
-
-        async def reject_before_backoff(
-            payload,
-            *,
-            before_send=None,
-            send_frame=send_frame,
-        ):
-            if clock["now"] < 1010.0:
-                raise RelayError("relay send rate limit reached")
-            await send_frame(payload, before_send=before_send)
-
-        monkeypatch.setattr(node.client, "_send_frame", reject_before_backoff)
+        node.client._tokens = 0.0
+        node.client._token_time = clock["now"]
         node.bridge.membership_sync._poll = 10.0
         node.bridge.membership_sync._transport = node.bridge.secure_transport
 
