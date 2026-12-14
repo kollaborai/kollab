@@ -1773,6 +1773,7 @@ async def assistant_transport(
 
     input_source = UserInputSource.WEBUI.value if request is not None else None
     read_context = _request_read_context(request)
+    prompt_context = phone_locale_context_line(read_context)
 
     try:
         from assistant_stream import RunController, create_run
@@ -3196,6 +3197,11 @@ async def assistant_transport(
                             {
                                 "content": item["content"],
                                 "request_id": item["request_id"],
+                                **(
+                                    {"prompt_context": prompt_context}
+                                    if prompt_context is not None
+                                    else {}
+                                ),
                             }
                             for item in force_batch_items
                         ],
@@ -3331,6 +3337,8 @@ async def assistant_transport(
                     kwargs = {"request_id": request_id}
                     if input_source is not None:
                         kwargs["input_source"] = input_source
+                    if prompt_context is not None:
+                        kwargs["prompt_context"] = prompt_context
                     if private_goal:
                         uid = body.state.get("conversationUid") if isinstance(body.state, dict) else None
                         kwargs.update(private_goal_reply=True, goal_conversation_uid=uid)

@@ -4137,6 +4137,7 @@ class LocalStateService(StateService):
                 request_id=item.get("request_id"),
                 thread_id=item.get("thread_id"),
                 input_source=input_source,
+                prompt_context=item.get("prompt_context"),
                 force_next_turn=True,
                 _force_gate_held=True,
                 _force_reservation=reservation,
