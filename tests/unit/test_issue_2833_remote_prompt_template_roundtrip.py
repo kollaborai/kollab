@@ -23,6 +23,7 @@ async def test_remote_prompt_section_can_round_trip_existing_include(tmp_path, m
     monkeypatch.setattr(prompts, "get_store", lambda: Store())
     monkeypatch.setattr(prompts, "_resolve_bundle", lambda *_: None)
     monkeypatch.setattr(prompts, "read_section", lambda *_: {"content": stored})
+    monkeypatch.setattr(device_settings_resources, "_remote_prompt_walker", lambda _workspace: Walker())
 
     result = await device_settings_resources.call_device_resource(
         {
