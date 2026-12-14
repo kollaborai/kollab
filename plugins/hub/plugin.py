@@ -12614,6 +12614,17 @@ class HubPlugin(BasePlugin):
             r"edit|install|generate|want|need|show|add|give|new)\b",
             text,
         )
+        names_external_mascot_target = re.search(
+            r"\bmascot\b.{0,48}\bfor\s+(?:(?:my|our|the|a|an)\s+)?"
+            r"[a-z][\w.-]*\b",
+            text,
+        )
+        has_kollab_mascot_context = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|agent|gem)\b", text
+        )
+        if names_external_mascot_target and not has_kollab_mascot_context:
+            return False
+
         mascot_topic = re.search(
             r"\bmascot\b|"
             r"\b(?:agent|gem)\b.{0,24}\b(?:character|avatar|new look)\b|"
