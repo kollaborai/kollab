@@ -12592,14 +12592,13 @@ class HubPlugin(BasePlugin):
             r"(?:self-hosted|private|own) relay|"
             r"(?:set up|setup) (?:a )?(?:private )?relay|relay (?:setup|server|domain)|"
             r"(?:my|our) own (?:private )?network|"
-            r"(?:my|our|own|self[- ]hosted|independent) network|"
+            r"(?:own|self[- ]hosted|independent) network|"
             r"(?:my|our|own|private|self[- ]hosted) directory|"
-            r"network (?:trust|setup|join)|"
             r"connect (?:the )?agents?|"
             r"agents?\b.{0,24}\b(?:always[- ]on|online)|"
             r"always[- ]on\b.{0,20}\bagents?|"
             r"agents?\b.{0,24}\bnetwork)\b|"
-            r"\bnetwork\b.{0,24}\b(?:agents?|trust|join|setup)\b|"
+            r"\bnetwork\b.{0,24}\bagents?\b|"
             r"\.kollab|/connect",
             text,
         )
