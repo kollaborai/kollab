@@ -55,6 +55,17 @@ def tree(root: Path, release: str = "0.22.1") -> None:
     tauri = root / "desktop/src-tauri/tauri.conf.json"
     tauri.parent.mkdir(parents=True)
     tauri.write_text(f'{{\n  "version": "{release}"\n}}\n', encoding="utf-8")
+    apple = root / "desktop/src-tauri/gen/apple"
+    (apple / "kollab-desktop_iOS").mkdir(parents=True)
+    (apple / "project.yml").write_text(
+        f"    CFBundleShortVersionString: {release}\n    CFBundleVersion: \"{release}\"\n",
+        encoding="utf-8",
+    )
+    (apple / "kollab-desktop_iOS/Info.plist").write_text(
+        f"<key>CFBundleShortVersionString</key>\n<string>{release}</string>\n"
+        f"<key>CFBundleVersion</key>\n<string>{release}</string>\n",
+        encoding="utf-8",
+    )
 
 
 def test_stamping_rewrites_every_version_and_kollabor_constraint(tmp_path):

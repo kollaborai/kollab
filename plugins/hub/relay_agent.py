@@ -696,6 +696,12 @@ class RelayAgentBridge:
                         # The kollab it runs ("" from a peer that does not say, #968).
                         "version": row.get("version") or "",
                         "build": row.get("build") or "",
+                        **(
+                            {"machine_id": row["machine_id"]}
+                            if isinstance(row.get("machine_id"), str)
+                            and ID.fullmatch(row["machine_id"])
+                            else {}
+                        ),
                         # The computer it joined through, by this device's name (#1844).
                         **{key: row[key] for key in ("computer", "workspace") if row.get(key)},
                     }
@@ -3056,7 +3062,6 @@ class RelayAgentBridge:
                     safe = []
                     for row in agents:
                         fields = {
-                            "machine_id",
                             "workspace_id",
                             "agent_id",
                             "name",
@@ -3067,7 +3072,7 @@ class RelayAgentBridge:
                         # older peer has none, and its agents fall back to a
                         # stable per-peer stand-in below.
                         optional_fields = {
-                            "device", "harness", "acp_waiting", "current_tool", "agent_type",
+                            "machine_id", "device", "harness", "acp_waiting", "current_tool", "agent_type",
                             "version", "build",
                         }
                         if not isinstance(row, dict):
@@ -3081,11 +3086,6 @@ class RelayAgentBridge:
                             )
                             continue
                         if (
-                            not isinstance(row["machine_id"], str)
-                            or not ID.fullmatch(row["machine_id"])
-                        ):
-                            field = "machine_id"
-                        elif (
                             not isinstance(row["name"], str)
                             or not 1 <= len(row["name"]) <= 128
                             or not row["name"].isprintable()
@@ -3202,6 +3202,13 @@ class RelayAgentBridge:
                                     key: value
                                     for key, value in row.items()
                                     if key in fields | optional_fields
+                                    and (
+                                        key != "machine_id"
+                                        or (
+                                            isinstance(value, str)
+                                            and ID.fullmatch(value)
+                                        )
+                                    )
                                 },
                                 **self._honored_computer(
                                     row, peer_key, client.state, client.public_key

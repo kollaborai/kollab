@@ -201,6 +201,9 @@ class CreateSessionRequest(BaseModel):
     # None (or the placeholder "default") names no profile: the persona's or the
     # agent's applies, else the active profile, which New Session also starts on.
     profile: Optional[str] = None
+    # The Launch sheet's explicit Default choice also overrides an agent Profile;
+    # its explicit False makes ``profile`` a choice, even a Profile named "default".
+    use_default_profile: Optional[bool] = None
     agent: Optional[str] = None
     identity: Optional[str] = None
     system_prompt: Optional[str] = None
@@ -209,7 +212,11 @@ class CreateSessionRequest(BaseModel):
     # (KOLLAB_LAUNCH_BRIEF); a bundle's own prompt is untouched.
     launch_brief: Optional[str] = None
     workspace: Optional[str] = None
-    approval_mode: str = "trust_all"
+    # Internal launch override: keep a member in its team's project Hub while
+    # the daemon works in a different workspace.
+    hub_project_root: Optional[str] = None
+    # Omission keeps the daemon's configured mode; callers can still pin one for this session.
+    approval_mode: Optional[str] = None
     mcp_servers: List[str] = []
     metadata: dict = {}
     credentials: Optional[Credentials] = None
@@ -217,6 +224,7 @@ class CreateSessionRequest(BaseModel):
     session_id: Optional[str] = (
         None  # caller-supplied ID (proxy pre-generates to enable token injection)
     )
+    resume_conversation_id: Optional[str] = None
 
 
 class SetProfileRequest(BaseModel):
@@ -334,6 +342,24 @@ async def create_session(body: CreateSessionRequest, request: Request):
         if body.workspace
         else None
     )
+    hub_project_root = (
+        await asyncio.to_thread(folder_or_400, body.hub_project_root)
+        if body.hub_project_root
+        else None
+    )
+
+    if body.resume_conversation_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", body.resume_conversation_id):
+            raise HTTPException(status_code=400, detail="Invalid conversation id")
+        from kollabor_config.config_utils import get_project_data_dir
+
+        conversation_dir = get_project_data_dir(Path(workspace or os.getcwd())) / "conversations"
+        conversation_id = body.resume_conversation_id
+        if not (
+            (conversation_dir / f"{conversation_id}.jsonl").is_file()
+            or (conversation_dir / "snapshots" / f"{conversation_id}_snapshot.json").is_file()
+        ):
+            raise HTTPException(status_code=404, detail="Saved conversation not found")
 
     # A persona names its own bundle and profile; what the caller set wins.
     await asyncio.to_thread(apply_persona, body, workspace)
@@ -361,9 +387,15 @@ async def create_session(body: CreateSessionRequest, request: Request):
     # caller's profile wins; agent profile used only when the caller names none.
     # "default" in a bundle's agent.json (coder has it) is no preference, only the
     # built-in auto-detect profile's own name.
-    effective_profile = body.profile
+    effective_profile = None if body.use_default_profile else body.profile
     agent_profile = agent_data.get("profile") if agent_data else None
-    if agent_profile not in (None, "", "default") and body.profile in (None, "default"):
+    chose_profile = body.use_default_profile is False and bool(body.profile)
+    if (
+        not body.use_default_profile
+        and not chose_profile
+        and agent_profile not in (None, "", "default")
+        and body.profile in (None, "default")
+    ):
         effective_profile = agent_profile
 
     # Merge MCP servers: deduplicate, agent's list appended to caller's
@@ -446,8 +478,10 @@ async def create_session(body: CreateSessionRequest, request: Request):
                         raise HTTPException(status_code=503, detail=detail) from e
             return await asyncio.to_thread(attached_session.to_dict)
 
-    # Load profile from credentials or ProfileManager
+    # Load profile from credentials or ProfileManager. Provider connections
+    # take precedence over Profiles (loadouts) with the same name.
     profile: Optional[LLMProfile] = None
+    selected_loadout: Any = None
 
     if body.credentials:
 
@@ -474,8 +508,22 @@ async def create_session(body: CreateSessionRequest, request: Request):
         # folder-scoped read GET /profiles uses; the engine's own folder only
         # when none was named (#972).
         pm = ProfileManager(local_folder=Path(workspace)) if workspace else ProfileManager()
+        if not effective_profile:
+            # No profile from the caller or the agent: the Profile marked
+            # Default in Settings > Providers, else the active connection.
+            selected_loadout = _default_job_loadout(pm)
+            if selected_loadout is not None:
+                effective_profile = selected_loadout.provider_profile
         effective_profile = effective_profile or pm.active_profile_name
         profile = pm.get_profile(effective_profile)
+        if profile is None:
+            from kollabor_ai.loadout_manager import LoadoutManager
+
+            from .loadouts import _get_config
+
+            selected_loadout = LoadoutManager(pm, config=_get_config()).get(effective_profile)
+            if selected_loadout is not None:
+                profile = pm.get_profile(selected_loadout.provider_profile)
         if not profile:
             raise HTTPException(
                 status_code=404, detail=f"Profile '{effective_profile}' not found"
@@ -503,7 +551,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 EngineSession,
                 session_id=session_id,
                 profile=profile,
-                approval_mode=body.approval_mode,
+                approval_mode=body.approval_mode or "",
                 workspace=workspace,
                 system_prompt=safe_system_prompt,
                 mcp_server_names=effective_mcp_servers,
@@ -515,6 +563,7 @@ async def create_session(body: CreateSessionRequest, request: Request):
                 # daemon: attachable by this engine, invisible to the mesh.
                 solo=bool(agent_data) and agent_data.get("hub") is False,
                 webui_owned=handover_store is not None,
+                hub_project_root=hub_project_root,
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
@@ -532,9 +581,20 @@ async def create_session(body: CreateSessionRequest, request: Request):
 
         try:
             if handover_store is None:
-                await session.initialize()
+                if body.resume_conversation_id:
+                    await session.initialize(
+                        resume_conversation_id=body.resume_conversation_id
+                    )
+                else:
+                    await session.initialize()
             else:
-                await session.initialize(on_spawned=persist_spawned)
+                if body.resume_conversation_id:
+                    await session.initialize(
+                        on_spawned=persist_spawned,
+                        resume_conversation_id=body.resume_conversation_id,
+                    )
+                else:
+                    await session.initialize(on_spawned=persist_spawned)
             # Refresh metadata once initialization has a conversation ID and
             # the daemon has had time to publish its session-log path. The first
             # callback above remains the crash-safe early registration.
@@ -561,6 +621,19 @@ async def create_session(body: CreateSessionRequest, request: Request):
             ) from e
 
         registry[session_id] = session
+
+        if selected_loadout is not None:
+            try:
+                await apply_profile_loadout(session, selected_loadout)
+            except Exception as exc:
+                registry.pop(session_id, None)
+                await _shutdown_failed_session(session, session_id)
+                if handover_store is not None:
+                    handover_store.remove_session(session_id)
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Profile '{selected_loadout.name}' could not be applied: {exc}",
+                ) from exc
 
         logger.info("Session %s created", session_id)
         remember_workspace(getattr(session, "workspace", None))
@@ -596,6 +669,7 @@ async def _reap_dead_sessions(handover_store: Any = None) -> None:
         try:
             await session.shutdown()
             if handover_store is not None and session.webui_owned:
+                handover_store.archive_session(session_id)
                 handover_store.remove_session(session_id)
         except Exception as e:
             logger.warning("reaping dead session %s: %s", session_id, e)
@@ -919,7 +993,18 @@ def _offline_agents(
         # A persona of any roster keeps its name, picture and color offline.
         known = persona_in(name, here)
         look = {key: known[key] for key in ("display_name", "avatar", "color", "caste") if known.get(key)}
-        rows.append({"identity": name, "workspace": here, "last_ran": last_ran, **look})
+        conversation_id = (
+            _handover_store.last_conversation(name, here)
+            if _handover_store is not None
+            else ""
+        )
+        rows.append({
+            "identity": name,
+            "workspace": here,
+            "last_ran": last_ran,
+            **({"conversation_id": conversation_id} if conversation_id else {}),
+            **look,
+        })
     return rows
 
 
@@ -1214,6 +1299,40 @@ def _live_model(snapshot: Any, fallback: Optional[str] = None) -> Optional[str]:
     if getattr(snapshot, "provider", "") == "acp":
         return model
     return model or fallback
+
+
+def _default_job_loadout(pm: Any) -> Any:
+    """The Default job's Profile record, or None when unset or unresolvable."""
+    try:
+        from kollabor_ai.jobs import resolve
+
+        from .loadouts import _get_config
+
+        return resolve(_get_config(), pm, "default")
+    except Exception as exc:
+        logger.warning("Could not read the Default job Profile: %s", exc)
+        return None
+
+
+async def apply_profile_loadout(session: Any, loadout: Any) -> None:
+    """Apply a named Profile's model and effort to a started session.
+
+    The session starts on the loadout's provider connection. This second step
+    sets the model and effort once the daemon is available, then mirrors the
+    daemon's resulting active Profile in the engine session list.
+    """
+    snapshot = await session.state.set_active_profile(
+        loadout.provider_profile,
+        model=loadout.model,
+        effort=loadout.effort or None,
+    )
+    apply_profile_mirror(
+        session,
+        loadout.provider_profile,
+        _live_model(snapshot, loadout.model),
+        getattr(snapshot, "effort", None) or loadout.effort or None,
+        snapshot=snapshot,
+    )
 
 
 def apply_profile_mirror(

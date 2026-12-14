@@ -74,9 +74,9 @@ def test_vision_capability_is_explicit_and_provider_scoped():
 
 
 def test_openai_default_model_comes_from_catalog():
-    assert resolve_default_model("openai") == "gpt-5.6-luna"
+    assert resolve_default_model("openai") == "gpt-6-luna"
     config = create_config_from_profile({"provider": "openai", "api_key": "sk-test"})
-    assert config.model == "gpt-5.6-luna"
+    assert config.model == "gpt-6-luna"
 
 
 def test_list_models_for_provider_skips_retired():
