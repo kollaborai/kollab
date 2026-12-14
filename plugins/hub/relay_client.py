@@ -1505,15 +1505,27 @@ class RelayClient:
             on_error or self._log_raw_send_error,
         )
 
+        send_may_have_started = False
+
         async def check_session() -> None:
+            nonlocal send_may_have_started
             if (
                 self._state != "online"
                 or key not in self.state.approvals
                 or key not in self._peers
-                or (expected_local_session is not None and self._session_id != expected_local_session)
-                or (expected_peer_session is not None and self._peers.get(key) != expected_peer_session)
+                or (
+                    expected_local_session is not None
+                    and self._session_id != expected_local_session
+                )
+                or (
+                    expected_peer_session is not None
+                    and self._peers.get(key) != expected_peer_session
+                )
             ):
                 raise RelayError("peer approval or relay session changed before send")
+            # The next step is the transport send, whose await may time out
+            # after the writer accepts bytes. Keep its owner for any rejection.
+            send_may_have_started = True
 
         try:
             await self._send_frame(
@@ -1521,7 +1533,8 @@ class RelayClient:
                 before_send=check_session,
             )
         except BaseException:
-            self._raw_send_error_handlers.pop(msg_id, None)
+            if not send_may_have_started:
+                self._raw_send_error_handlers.pop(msg_id, None)
             raise
 
     @staticmethod

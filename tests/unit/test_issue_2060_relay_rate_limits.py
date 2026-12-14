@@ -274,6 +274,72 @@ async def test_raw_send_rejection_is_delivered_to_its_owner(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_raw_send_rejection_is_correlated_after_an_ambiguous_timeout(
+    tmp_path, monkeypatch
+):
+    client = relay_client.RelayClient(
+        tmp_path / "workspace", state_dir=tmp_path / "state"
+    )
+    client._state = "online"
+    client.state.approvals.append(PEER_KEY)
+    client._peers[PEER_KEY] = "f" * 32
+    message_id = "9" * 32
+    rejected = []
+    transmitted = []
+
+    async def timeout_after_write(payload, *, before_send=None):
+        if before_send is not None:
+            await before_send()
+        transmitted.append(payload)
+        raise TimeoutError("flow-control drain timed out after write")
+
+    monkeypatch.setattr(client, "_send_frame", timeout_after_write)
+
+    with pytest.raises(TimeoutError, match="after write"):
+        await client.send_raw_ciphertext(
+            PEER_KEY,
+            "Y2lwaGVydGV4dA==",
+            message_id=message_id,
+            on_error=rejected.append,
+        )
+
+    assert transmitted[0]["id"] == message_id
+    assert message_id in client._raw_send_error_handlers
+    await client._apply_frame(
+        {"type": "error", "code": "rate_limited", "id": message_id}
+    )
+
+    assert rejected == ["rate_limited"]
+    assert client._counts["unmatched_send_errors"] == 0
+
+
+@pytest.mark.asyncio
+async def test_raw_send_drops_owner_when_transport_send_never_starts(
+    tmp_path, monkeypatch
+):
+    client = relay_client.RelayClient(
+        tmp_path / "workspace", state_dir=tmp_path / "state"
+    )
+    message_id = "a" * 32
+
+    async def fail_before_write(_payload, *, before_send=None):
+        if before_send is not None:
+            await before_send()
+
+    monkeypatch.setattr(client, "_send_frame", fail_before_write)
+
+    with pytest.raises(relay_client.RelayError, match="session changed"):
+        await client.send_raw_ciphertext(
+            PEER_KEY,
+            "Y2lwaGVydGV4dA==",
+            message_id=message_id,
+            on_error=lambda _code: None,
+        )
+
+    assert message_id not in client._raw_send_error_handlers
+
+
+@pytest.mark.asyncio
 async def test_unmatched_rate_limit_error_is_not_classified_as_a_knock(
     tmp_path, monkeypatch
 ):
