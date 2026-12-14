@@ -1331,7 +1331,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string } = {}): Promise<boolean> => {
+  const createSession = async (pick: {
+    identity?: string;
+    agent?: string;
+    workspace?: string;
+    resumeConversationId?: string;
+  } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1354,6 +1359,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
+        resume_conversation_id: pick.resumeConversationId,
         workspace: folder || undefined,
       });
       if (start.model || start.effort) {
@@ -1390,13 +1396,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** Start an agent that ran here before, as itself: its vault brings back what it knew. */
-  const startOffline = (identity: string, workspace: string) => {
+  const startOffline = (identity: string, workspace: string, conversationId?: string) => {
     const bundle =
       identity === "koordinator" ? identity : agents.find((agent) => agent.name === identity)?.agent_type;
     return createSession({
       identity,
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
+      resumeConversationId: conversationId,
     });
   };
 
@@ -2050,7 +2057,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     disabled={busy}
                   >
                     <Routing2Filled className="size-4" />
-                    Guided setup
+                    Guided Setup
                   </Button>
                 </div>
               </div>

@@ -232,11 +232,16 @@ to select a replacement.
 
 In the Web UI, choose a team in Agents > Teams and open Configure & Launch to
 set the workspace, profile, members, lead, and mission. The sheet previews the
-effective reporting tree and saves choices per team and workspace folder. New
+effective reporting tree, showing the lead marker once when the lead's role is
+also `Lead`, and saves choices per team and workspace folder. New
 Session > Launch a Team opens the same sheet with the current workspace and
 profile prefilled. In the effective reporting tree, long member names and roles
 wrap to remain readable on phone-sized screens.
 Each member can also start in a different folder while staying on the team's Hub.
+
+Choose Launch beside a roster agent to open its single-agent sheet. On larger
+screens, this sheet stays close to its contents; on phones, it uses the full
+available height.
 
 ### system_prompt.md
 
