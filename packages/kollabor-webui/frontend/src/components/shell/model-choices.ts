@@ -5,8 +5,8 @@ import type { EngineApi, ModelChoice, Profile } from "@/api";
  * The model picker's list, kept for the whole page instead of one popover. The shell asks for it when it
  * loads (and the engine has been learning it since it started), so the first click shows it complete. Every
  * opening asks again, quietly: the list already held stays up until the new answer replaces it. One list is
- * kept per workspace (the folder whose own profiles a picker lists; empty is the engine's folder), so a picker
- * never shows, and is never overwritten by, the rows another folder's answer carries.
+ * kept per workspace and remote session, so a picker never shows, and is never overwritten by, rows another
+ * folder or daemon's answer carries.
  */
 export type ChoicesView = {
   /** The rows the engine last sent; null until its first answer. */
@@ -42,7 +42,7 @@ type Store = {
   profileSignatures: Map<string, string> | null;
 };
 
-const stores = new WeakMap<EngineApi, Map<string, Store>>();
+const stores = new WeakMap<EngineApi, { workspaces: Map<string, Store>; sessions: Map<string, Store> }>();
 
 /** Profile changes that can alter the engine's model catalog or ACP warm result. */
 export function profileChoicesKey(
@@ -57,14 +57,15 @@ export function profileChoicesKey(
 
 function storeOf(api: EngineApi, workspace = "", session = ""): Store {
   const folder = session ? "" : workspace.trim();
-  // A folder is a path, never "session:…", so the two kinds of list never share a key.
-  const key = session ? `session:${session}` : folder;
-  let byFolder = stores.get(api);
-  if (!byFolder) {
-    byFolder = new Map();
-    stores.set(api, byFolder);
+  let byScope = stores.get(api);
+  if (!byScope) {
+    byScope = { workspaces: new Map(), sessions: new Map() };
+    stores.set(api, byScope);
   }
-  let store = byFolder.get(key);
+  // Workspace paths and session IDs are arbitrary strings, so keep their namespaces separate.
+  const scopedStores = session ? byScope.sessions : byScope.workspaces;
+  const key = session || folder;
+  let store = scopedStores.get(key);
   if (!store) {
     store = {
       workspace: folder,
@@ -75,7 +76,7 @@ function storeOf(api: EngineApi, workspace = "", session = ""): Store {
       retryNext: false,
       profileSignatures: null,
     };
-    byFolder.set(key, store);
+    scopedStores.set(key, store);
   }
   return store;
 }
