@@ -72,7 +72,9 @@ try {
     await page.getByRole("textbox", { name: "Message input" }).waitFor({ state: "visible" });
     const settings = page.locator('[data-sidebar="footer-actions"] button[aria-label="Settings"]').first();
     if (!(await settings.isVisible().catch(() => false))) {
-      await page.locator('[data-sidebar="trigger"]').first().click({ timeout: 4000 });
+      const trigger = page.locator('[data-sidebar="trigger"]').first();
+      await trigger.focus();
+      await page.keyboard.press("Enter");
     }
     await settings.waitFor({ state: "visible", timeout: 12000 });
     await settings.focus();
