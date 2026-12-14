@@ -16,3 +16,16 @@ it("rejects wording assembled through a conditional template binding", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it("rejects conditional wording returned from a called template binding", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "kollab-2349-conditional-call-"));
+  try {
+    writeFileSync(
+      path.join(directory, "app.js"),
+      'const suffix = () => window.flag ? "out" : "x"; document.body.textContent = `Saved ${"load" + suffix()}`;',
+    );
+    expect(() => checkBundle(directory)).toThrow(/loadout/i);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
