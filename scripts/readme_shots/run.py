@@ -542,8 +542,9 @@ def main() -> int:
             '  return pwd.struct_passwd(entry)\n pwd.getpwuid = _sandbox_pwuid\n'
             'except (ImportError, AttributeError):\n pass\n'
             'from kollabor_config import hub_paths\n'
-            'from kollabor_paths import get_config_directory\n'
-            'hub_paths.hub_socket_root = lambda: get_config_directory() / "hub-sockets"\n'
+            # Sockets stay in the scratch folder but off the long state path: macOS
+            # caps a Unix socket path at 104 bytes and koordinator.sock overran it.
+            f'hub_paths.hub_socket_root = lambda: Path({str(work / "hs")!r})\n'
             'socket.gethostname = lambda: "laptop"\n'
             'socket.getfqdn = lambda name="": "laptop"\n'
             'platform.node = lambda: "laptop"\n', encoding="utf-8")
