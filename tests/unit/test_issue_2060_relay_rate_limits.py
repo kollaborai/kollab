@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
 from types import SimpleNamespace
 
 import aiohttp
@@ -17,6 +18,7 @@ from plugins.hub import relay_service as service
 
 ORIGIN = "https://relay.example"
 NODE_ID = "a" * 32
+PEER_KEY = "b" * 64
 
 
 @pytest_asyncio.fixture
@@ -74,6 +76,56 @@ async def test_send_frame_retries_after_an_early_timer_wakeup(tmp_path, monkeypa
     assert len(sleeps) == 3
     assert sleeps[1] > 0
     assert client._tokens < 1.0
+
+
+@pytest.mark.asyncio
+async def test_idle_time_refills_before_sending_the_next_burst(
+    tmp_path, monkeypatch
+):
+    client = relay_client.RelayClient(tmp_path / "workspace", state_dir=tmp_path / "state")
+    sent_at = []
+    now = [105.0]
+    sleep_after_sends = []
+
+    async def send_str(_raw):
+        sent_at.append(now[0])
+
+    async def record_sleep(delay):
+        sleep_after_sends.append(len(sent_at))
+        now[0] += delay
+
+    client._ws = SimpleNamespace(closed=False, send_str=send_str)
+    client._tokens = relay_client.SEND_BURST
+    client._token_time = 100.0
+    monkeypatch.setattr(relay_client.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(relay_client.asyncio, "sleep", record_sleep)
+
+    for index in range(28):
+        await client._send_frame({"type": "ping", "sequence": index})
+
+    assert sleep_after_sends[0] == relay_client.SEND_BURST
+    assert len(sent_at) == 28
+
+
+@pytest.mark.asyncio
+async def test_five_seconds_idle_does_not_double_the_relay_send_burst(
+    relay_server, tmp_path
+):
+    ws = await connect_peer(relay_server)
+    client = relay_client.RelayClient(
+        tmp_path / "workspace", state_dir=tmp_path / "state"
+    )
+    client._ws = ws
+    client._tokens = relay_client.SEND_BURST
+    client._token_time = time.monotonic() - 5.0
+
+    for index in range(28):
+        await client._send_frame({"type": "unknown", "sequence": index})
+
+    errors = [await ws.receive_json() for _ in range(28)]
+    assert all(error == {"type": "error", "code": "invalid_frame"} for error in errors)
+    assert not ws.closed
+    await ws.close()
 
 
 @pytest.mark.asyncio
@@ -190,3 +242,77 @@ async def test_send_frame_wait_remains_cancellable(tmp_path, monkeypatch):
 
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+@pytest.mark.asyncio
+async def test_raw_send_rejection_is_delivered_to_its_owner(tmp_path, monkeypatch):
+    client = relay_client.RelayClient(tmp_path / "workspace", state_dir=tmp_path / "state")
+    message_id = "c" * 32
+    rejected = []
+    knocks = []
+    sent = []
+
+    async def send_frame(payload, *, before_send=None):
+        sent.append(payload)
+
+    monkeypatch.setattr(client, "_send_frame", send_frame)
+    monkeypatch.setattr(client, "_dispatch_knock", knocks.append)
+
+    await client.send_raw_ciphertext(
+        PEER_KEY,
+        "Y2lwaGVydGV4dA==",
+        message_id=message_id,
+        on_error=rejected.append,
+    )
+    await client._apply_frame(
+        {"type": "error", "code": "rate_limited", "id": message_id}
+    )
+
+    assert sent[0]["id"] == message_id
+    assert rejected == ["rate_limited"]
+    assert knocks == []
+
+
+@pytest.mark.asyncio
+async def test_unmatched_rate_limit_error_is_not_classified_as_a_knock(
+    tmp_path, monkeypatch
+):
+    client = relay_client.RelayClient(tmp_path / "workspace", state_dir=tmp_path / "state")
+    knocks = []
+    monkeypatch.setattr(client, "_dispatch_knock", knocks.append)
+
+    await client._apply_frame(
+        {"type": "error", "code": "rate_limited", "id": "d" * 32}
+    )
+
+    assert knocks == []
+    assert client._counts["unmatched_send_errors"] == 1
+
+
+@pytest.mark.parametrize("frame_type", ["knock", "knock_answer"])
+@pytest.mark.asyncio
+async def test_tracked_knock_rate_limit_is_reported_as_busy(
+    frame_type, tmp_path, monkeypatch
+):
+    client = relay_client.RelayClient(tmp_path / "workspace", state_dir=tmp_path / "state")
+    knock_id = "e" * 32
+    sent = []
+    knocks = []
+
+    async def send_frame(payload, *, before_send=None):
+        sent.append(payload)
+
+    monkeypatch.setattr(client, "_send_frame", send_frame)
+    monkeypatch.setattr(client, "_dispatch_knock", knocks.append)
+    if frame_type == "knock":
+        await client.send_knock(PEER_KEY, knock_id, {}, "ciphertext")
+    else:
+        await client.send_knock_answer(knock_id, {}, "ciphertext")
+
+    await client._apply_frame(
+        {"type": "error", "code": "rate_limited", "id": knock_id}
+    )
+
+    assert sent[0]["type"] == frame_type
+    assert knocks == [{"type": "knock_result", "id": knock_id, "result": "busy"}]
+    assert knock_id not in client._knock_send_error_handlers

@@ -602,7 +602,6 @@ class PeerConnection:
 @dataclass(slots=True)
 class AddressRateBucket:
     tokens: float = field(default_factory=lambda: TOKEN_BUCKET_BURST)
-    byte_tokens: float = field(default_factory=lambda: BYTE_BUCKET_BURST)
     last_refill: float = field(default_factory=time.monotonic)
     connections: int = 0
 
@@ -1309,7 +1308,20 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
             except (ValueError, TypeError, KeyError):
                 frame = None
             frame_bytes = len(message.data.encode("utf-8"))
-            if not _consume_rate_token(state, client, frame_bytes):
+            try:
+                admitted = await _consume_rate_token(state, client, frame_bytes)
+            except RelayBackendError:
+                message_id = frame.get("id") if frame is not None else None
+                await _send_error(
+                    client,
+                    "backend_unavailable",
+                    message_id
+                    if isinstance(message_id, str) and _HEX_32.fullmatch(message_id)
+                    else None,
+                )
+                await state.backend_failed()
+                break
+            if not admitted:
                 state.metrics["relay_rate_rejections_total"] += 1
                 message_id = frame.get("id") if frame is not None else None
                 await _send_error(
@@ -1685,7 +1697,7 @@ async def _send_error(
     return await _send_json(client, payload)
 
 
-def _consume_rate_token(
+async def _consume_rate_token(
     state: RelayState, client: PeerConnection, frame_bytes: int
 ) -> bool:
     now = time.monotonic()
@@ -1710,10 +1722,6 @@ def _consume_rate_token(
         address_bucket.tokens
         + address_elapsed * TOKEN_BUCKET_RATE * address_capacity,
     )
-    address_bucket.byte_tokens = min(
-        BYTE_BUCKET_BURST,
-        address_bucket.byte_tokens + address_elapsed * BYTE_BUCKET_RATE,
-    )
     address_bucket.last_refill = now
 
     byte_cost = max(1, frame_bytes)
@@ -1721,15 +1729,18 @@ def _consume_rate_token(
         client.tokens < 1.0
         or client.byte_tokens < byte_cost
         or address_bucket.tokens < 1.0
-        or address_bucket.byte_tokens < byte_cost
     ):
         return False
 
     client.tokens -= 1.0
     client.byte_tokens -= byte_cost
     address_bucket.tokens -= 1.0
-    address_bucket.byte_tokens -= byte_cost
-    return True
+    return await state.backend.consume_source_byte_budget(
+        client.source_ip,
+        byte_cost,
+        capacity=BYTE_BUCKET_BURST,
+        rate=BYTE_BUCKET_RATE,
+    )
 
 
 def _record_rate_limit_strike(client: PeerConnection) -> bool:
