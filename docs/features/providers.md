@@ -36,7 +36,8 @@ Select **Add Provider** to open the three steps:
    paste its API key on the Connect step. Any API the search doesn't list still
    works through **Custom Endpoint**.
 2. **Name**: set the name used in the Provider list, model pickers, config, and
-   terminal.
+   terminal. ChatGPT skips this step and uses the fixed **ChatGPT** label in the
+   Web UI because its sign-in and token refresh use a fixed profile identity.
 3. **Connect**: provide the connection details. Depending on the choice, this
    can be an API key, sign-in, server address, custom endpoint details, or an
    ACP command and environment variables. Use **Check Connection** where
