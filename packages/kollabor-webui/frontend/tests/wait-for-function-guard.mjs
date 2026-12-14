@@ -55,6 +55,7 @@ function plugins(filename) {
 
 /** Line numbers of waitForFunction calls in `source` whose predicate is async or returns a Promise. */
 export function asyncWaitForFunctionLines(source, filename = "snippet.mjs") {
+  if (!source.includes("waitForFunction")) return []; // parsing every test file takes seconds
   let ast;
   try {
     ast = parse(source, {
