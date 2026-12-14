@@ -258,28 +258,45 @@ function templateMayRenderLoadout(template, bindings) {
   if (/^\s*\/[^\s]*\s*$/.test(joined)) return false;
 
   const terms = ["loadout", "loadouts"];
+  const chunks = [];
   for (let index = 0; index < expressions.length; index += 1) {
-    if (staticExpression(expressions[index]) !== null) continue;
-    for (const term of terms) {
-      for (let split = 1; split < term.length; split += 1) {
-        const prefix = term.slice(0, split);
-        const suffix = term.slice(split);
-        const before = resolved[index];
-        const after = quasis[index + 1];
-        const endsWithPrefix = new RegExp(`(?:^|[^a-z\\d_$])${prefix}$`, "i").test(before);
-        const startsWithSuffix = !suffix
-          || new RegExp(`^${suffix}(?=$|[^a-z\\d_$])`, "i").test(after);
-        const beforeWordBoundary = !/[a-z\\d_$]$/i.test(before);
-        const hasVisibleContext = before.length === 0 || /[a-z]/i.test(before);
-        const startsWithStaticSuffix = suffix
-          && suffix.length >= 2
-          && beforeWordBoundary
-          && before.length > 0
-          && hasVisibleContext
-          && new RegExp(`^${suffix}(?=$|[^a-z\\d_$])`, "i").test(after);
-        if ((endsWithPrefix && (startsWithSuffix || !after)) || startsWithStaticSuffix) {
-          return `${prefix}\${...}${suffix}`;
-        }
+    chunks.push(quasis[index]);
+    const value = staticExpression(expressions[index]);
+    chunks.push(value === null ? null : String(value));
+  }
+  chunks.push(quasis.at(-1));
+
+  const unknowns = chunks.flatMap((chunk, index) => chunk === null ? [index] : []);
+  const canCompleteTerm = (before, after, term) => {
+    for (let leftLength = 0; leftLength < term.length; leftLength += 1) {
+      const prefix = term.slice(0, leftLength);
+      if (prefix && !before.toLowerCase().endsWith(prefix)) continue;
+      const preceding = before.slice(0, before.length - prefix.length);
+      if (/[a-z\d_$]$/i.test(preceding)) continue;
+      for (let rightLength = 0; rightLength <= term.length - leftLength; rightLength += 1) {
+        if (leftLength + rightLength < 3) continue;
+        if (leftLength === 0 && (!before.length || !/[a-z]/i.test(before))) continue;
+        const suffix = rightLength ? term.slice(-rightLength) : "";
+        if (suffix && !after.toLowerCase().startsWith(suffix)) continue;
+        const following = after.slice(suffix.length);
+        if (/[a-z\d_$]/i.test(following[0] ?? "")) continue;
+        return `${prefix}\${...}${suffix}`;
+      }
+    }
+    return false;
+  };
+
+  for (let start = 0; start < unknowns.length; start += 1) {
+    const firstUnknown = unknowns[start];
+    const previousUnknown = unknowns[start - 1] ?? -1;
+    const before = chunks.slice(previousUnknown + 1, firstUnknown).join("");
+    for (let end = start; end < unknowns.length; end += 1) {
+      const lastUnknown = unknowns[end];
+      const nextUnknown = unknowns[end + 1] ?? chunks.length;
+      const after = chunks.slice(lastUnknown + 1, nextUnknown).join("");
+      for (const term of terms) {
+        const hit = canCompleteTerm(before, after, term);
+        if (hit) return hit;
       }
     }
   }
