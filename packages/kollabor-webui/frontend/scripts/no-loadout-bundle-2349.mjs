@@ -12,12 +12,19 @@ function hasVisibleLoadoutText(text) {
 }
 
 function staticExpressionBindings(source) {
-  const declarations = [...source.matchAll(/\bconst\s+([\w$]+)\s*=\s*([^;]+);/g)];
+  const declarations = [...source.matchAll(/\b(const|let|var)\s+([\w$]+)\s*=\s*([^;]+);/g)];
   const counts = new Map();
-  for (const [, name] of declarations) counts.set(name, (counts.get(name) ?? 0) + 1);
+  for (const [, , name] of declarations) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const writes = new Map();
+  const writePattern = /(?:(?<![\w$.])([\w$]+)\s*(?:\?\?=|\|\|=|&&=|[+\-*/%&|^]?=(?!=|>)|\+\+|--)|(?:\+\+|--)\s*([\w$]+)(?![\w$]))/g;
+  for (const match of source.matchAll(writePattern)) {
+    const name = match[1] ?? match[2];
+    writes.set(name, (writes.get(name) ?? 0) + 1);
+  }
   const bindings = { values: new Map(), choices: new Map(), functions: new Map() };
-  for (const [, name, expression] of declarations) {
+  for (const [, kind, name, expression] of declarations) {
     if (counts.get(name) !== 1) continue;
+    if (kind !== "const" && writes.get(name) !== 1) continue;
     let initializer;
     try {
       initializer = parseExpression(expression);
@@ -275,7 +282,7 @@ function templateMayRenderLoadout(template, bindings, sourceBefore = "") {
       const preceding = before.slice(0, before.length - prefix.length);
       if (/[a-z\d_$]$/i.test(preceding)) continue;
       for (let rightLength = 0; rightLength <= term.length - leftLength; rightLength += 1) {
-        if (leftLength + rightLength < (visibleSink ? 2 : 3)) continue;
+        if (leftLength + rightLength < (visibleSink ? 1 : 3)) continue;
         if (leftLength === 0 && (!before.length || !/[a-z]/i.test(before)) && !visibleSink) continue;
         const suffix = rightLength ? term.slice(-rightLength) : "";
         if (suffix && !after.toLowerCase().startsWith(suffix)) continue;
