@@ -352,7 +352,8 @@ export function AppSidebar({
   // An offline row wears the persona the engine found for it, else the live pool's entry of that name.
   const offlineLook = (agent: OfflineAgent) => (agent.avatar ? agent : poolByName.get(agent.identity));
   const offlineName = (agent: OfflineAgent) => agentName(agent.identity, offlineLook(agent)?.display_name);
-  const remoteName = (name: string) => agentName(name, poolByName.get(name)?.display_name);
+  const remoteName = (name: string, displayName?: string | null) =>
+    agentName(name, displayName?.trim() ? displayName : poolByName.get(name)?.display_name);
   const visibleSessions = localSessions.filter((session) => !hiddenKeys.has(sessionKey(session)));
   const visibleOffline = offline.filter((agent) => !hiddenKeys.has(offlineKey(agent)));
   // This computer's rows grouped by folder, in the order the engine saved.
@@ -776,15 +777,15 @@ export function AppSidebar({
                           // Not up, or unknown: no local agent answered the network probe.
                           const up = (net.live !== false && network.live !== false) && agent.state !== "offline";
                           const seen = agent.last_seen ? `Seen ${since(agent.last_seen)}` : "";
-                          // NetworkAgent has no bundle type. Never infer one from a local name match.
+                          // A remote glyph uses role metadata reported by its device, never a local name match.
 
                           return (
                           <AgentSidebarRow
                             key={row.key}
-                            name={`${remoteName(agent.name)} on ${agent.device}`}
+                            name={`${remoteName(agent.name, agent.display_name)} on ${agent.device}`}
                             onHide={() => hide({
                               key: sidebarAgentKey({ name: agent.name, device: agent.device || dev.device, workspace: agent.workspace || ws.label, network: agent.network || net.id }),
-                              label: remoteName(agent.name), detail: [agent.device || dev.device, ws.label, net.name].filter(Boolean).join(" · "),
+                              label: remoteName(agent.name, agent.display_name), detail: [agent.device || dev.device, ws.label, net.name].filter(Boolean).join(" · "),
                             })}
                             drag={{ id: row.key, index }}
                           >
@@ -795,7 +796,7 @@ export function AppSidebar({
                                 // Closes the phone menu only once it opened: a refusal shows here.
                                 if (await onSelectRemote(id)) setOpenMobile(false);
                               }}
-                              title={`Open ${remoteName(agent.name)} on ${agent.device}`}
+                              title={`Open ${remoteName(agent.name, agent.display_name)} on ${agent.device}`}
                               className={ROW_CLASS}
                             >
                               <MascotAvatar
@@ -817,7 +818,7 @@ export function AppSidebar({
                               />
                               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                 <span className="flex min-w-0 items-baseline text-sm leading-snug font-medium">
-                                  <span className={ROW_NAME}>{remoteName(agent.name)}</span>
+                                  <span className={ROW_NAME}>{remoteName(agent.name, agent.display_name)}</span>
                                   <AgentTypeGlyph type={agent.agent_type} displayName={agent.display_name} />
                                 </span>
                                 <span className="text-muted-foreground truncate text-[0.8125rem] leading-snug">
