@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { until } from "../learn-browser-acceptance.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const vite = await createServer({ root, configFile: path.join(root, "vite.config.ts"), logLevel: "error",
@@ -97,11 +98,11 @@ try {
   await switchTo("b");
   await page.keyboard.press("Control+s");
   await page.getByRole("button", { name: "Overwrite", exact: true }).click();
-  await page.waitForFunction(async () => {
+  await until(() => page.evaluate(async () => {
     const { useEditorStore } = await import("/src/components/code/editor-store.ts");
     const file = useEditorStore.getState().fileCache.get("/fixture/b.txt");
     return file?.savedContent === "b draft";
-  });
+  }), "b.txt was not saved after Overwrite", 30_000);
   await switchTo("a");
   delayNext = true;
   await page.keyboard.press("Control+s");
@@ -137,10 +138,10 @@ try {
   const unknownResponse = page.waitForResponse((response) => response.url().includes("/code/fs/file") && response.status() === 502);
   releaseDelayed();
   await unknownResponse;
-  await page.waitForFunction(async () => {
+  await until(() => page.evaluate(async () => {
     const { useEditorStore } = await import("/src/components/code/editor-store.ts");
     return Boolean(useEditorStore.getState().fileCache.get("/fixture/a.txt")?.saveNotice);
-  });
+  }), "a.txt shows no save notice after the failed save", 30_000);
   await page.evaluate(async () => {
     const { setEditorOwner } = await import("/src/components/code/workspace-tabs.ts");
     const { mountPane } = await import("/tests/acceptance/overwrite-target.fixture.tsx");

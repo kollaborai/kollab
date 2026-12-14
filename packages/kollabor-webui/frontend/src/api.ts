@@ -307,6 +307,8 @@ export type Profile = {
   acp_adapter?: string;
   /** Names of configured ACP environment variables; values remain engine-side. */
   env_keys?: string[];
+  /** Current sign-in state when proven by a harness check or local OAuth state. */
+  sign_in_status?: "signed_in" | "not_signed_in";
   extra_header_names?: string[];
   temperature?: number;
   effort?: string | null;
@@ -1941,10 +1943,15 @@ export class EngineApi {
 
   /**
    * Choices for `workspace`'s own profiles and loadouts (empty: the engine's folder). `refresh` is the picker's
-   * Retry: the engine probes the harnesses whose list is incomplete again.
+   * Retry: the engine probes the harnesses whose list is incomplete again. `session` is an agent on another
+   * computer: its own daemon lists the choices (#2296).
    */
-  listModelChoices(workspace = "", refresh = false) {
-    const query = [workspace ? `workspace=${encodeURIComponent(workspace)}` : "", refresh ? "refresh=true" : ""]
+  listModelChoices(workspace = "", refresh = false, session = "") {
+    const query = [
+      workspace ? `workspace=${encodeURIComponent(workspace)}` : "",
+      refresh ? "refresh=true" : "",
+      session ? `session=${encodeURIComponent(session)}` : "",
+    ]
       .filter(Boolean)
       .join("&");
     return this.json<{
@@ -1953,8 +1960,12 @@ export class EngineApi {
     }>(query ? `/profiles/choices?${query}` : "/profiles/choices");
   }
 
-  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). */
-  listProfiles(workspace = "") {
+  /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). `session` names an
+   * agent on another computer: its daemon lists its own profiles (#2304). */
+  listProfiles(workspace = "", session = "") {
+    const query = session
+      ? `?session=${encodeURIComponent(session)}`
+      : workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
     return this.json<{
       profiles: Profile[];
       active?: string;
@@ -1964,7 +1975,7 @@ export class EngineApi {
       invalid_profiles?: Record<string, string>;
       /** What New Session starts on; null when no default loadout is set. */
       default_loadout?: DefaultLoadout | null;
-    }>(workspace ? `/profiles?workspace=${encodeURIComponent(workspace)}` : "/profiles");
+    }>(`/profiles${query}`);
   }
 
   listLoadouts() {
@@ -2075,6 +2086,7 @@ export class EngineApi {
     selection?: {
       members?: string[];
       memberProfiles?: Record<string, string>;
+      memberFolders?: Record<string, string>;
       exclude?: string[];
       lead?: string;
       mission?: string;
@@ -2087,6 +2099,7 @@ export class EngineApi {
         ...(profile ? { profile } : {}),
         ...(selection?.members !== undefined ? { members: selection.members } : {}),
         ...(selection?.memberProfiles !== undefined ? { member_profiles: selection.memberProfiles } : {}),
+        ...(selection?.memberFolders !== undefined ? { member_folders: selection.memberFolders } : {}),
         ...(selection?.exclude !== undefined ? { exclude: selection.exclude } : {}),
         ...(selection?.lead ? { lead: selection.lead } : {}),
         ...(selection?.mission !== undefined ? { mission: selection.mission } : {}),
