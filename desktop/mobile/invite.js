@@ -19,10 +19,12 @@ export function parseInvite(text, now) {
   const id = p.get("id") ?? "";
   const room = p.get("room") ?? "";
   const host = p.get("host") ?? "";
+  const review = p.getAll("review");
   if (p.get("v") !== "1" || !ID.test(id) || !KEY.test(room) || !KEY.test(host)) return null;
+  if (review.length > 0 && (review.length !== 1 || review[0] !== "1")) return null;
 
   const expires = Number(p.get("expires"));
-  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + 330) return null;
+  if (!Number.isSafeInteger(expires) || expires <= now || (!review.length && expires > now + 330)) return null;
 
   return { url: url.href, directory: url.origin + PHONE_PATH };
 }
