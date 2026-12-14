@@ -252,7 +252,60 @@ function expressionAlternatives(node, bindings, depth = 0) {
     }
     return alternatives;
   }
+  if (
+    node.type === "CallExpression"
+    && node.callee.type === "MemberExpression"
+    && !node.callee.computed
+    && node.callee.property.name === "join"
+    && node.callee.object.type === "ArrayExpression"
+    && (node.arguments.length === 0 || (node.arguments.length === 1 && node.arguments[0].type === "StringLiteral"))
+  ) {
+    const separator = node.arguments[0]?.value ?? ",";
+    let alternatives = [[]];
+    node.callee.object.elements.forEach((element, index) => {
+      const items = element && element.type !== "SpreadElement"
+        ? expressionAlternatives(element, bindings, depth + 1)
+        : [[null]];
+      alternatives = alternatives.flatMap((prefix) => items.map((parts) => (
+        appendParts(index ? appendParts(prefix, [separator]) : prefix, parts)
+      )));
+    });
+    return alternatives;
+  }
   return [[null]];
+}
+
+function appendParts(left, right) {
+  const combined = [...left];
+  if (typeof combined.at(-1) === "string" && typeof right[0] === "string") {
+    combined[combined.length - 1] += right[0];
+    combined.push(...right.slice(1));
+  } else combined.push(...right);
+  return combined;
+}
+
+// True when text built from `parts` (fixed strings, and null for a runtime value that can be any text)
+// can contain `term` as a whole word, spelled with at least one runtime value and one fixed character.
+function partsCanSpellTerm(parts, term) {
+  const flat = parts.flatMap((part) => part === null ? [null] : [...part.toLowerCase()]);
+  if (flat.length > 4000) return false;
+  const isWord = (char) => typeof char === "string" && /[a-z\d_$]/.test(char);
+  const spell = (from, at, usedValue, usedFixed) => {
+    if (at === term.length) return usedValue && usedFixed && !isWord(flat[from]);
+    if (from >= flat.length) return false;
+    if (flat[from] === null) {
+      for (let take = 0; take <= term.length - at; take += 1) {
+        if (spell(from + 1, at + take, true, usedFixed)) return true;
+      }
+      return false;
+    }
+    return flat[from] === term[at] && spell(from + 1, at + 1, usedValue, true);
+  };
+  for (let start = 0; start < flat.length; start += 1) {
+    if (isWord(flat[start - 1])) continue;
+    if (spell(start, 0, false, false)) return true;
+  }
+  return false;
 }
 
 function visibleSinkExpressionHit(expression, bindings) {
@@ -303,6 +356,9 @@ function visibleSinkExpressionHit(expression, bindings) {
           if (hit) return hit;
         }
       }
+    }
+    for (const term of ["loadout", "loadouts"]) {
+      if (partsCanSpellTerm(parts, term)) return parts.map((part) => part ?? "${...}").join("");
     }
   }
   return false;
