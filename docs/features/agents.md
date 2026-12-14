@@ -109,6 +109,10 @@ with a workspace. Editing a bundled agent creates a copy in that scope, and
 running sessions use the edited prompt after rebuilding through
 `POST /sessions/{id}/system-prompt`.
 
+When the Agent Type tab has no shared types, it explains that the store is
+empty. For a bundled agent, it also shows the bundle name as a read-only role;
+copy the role prompt from Session into a shared type when you want to reuse it.
+
 ### agent.json (Optional)
 
 ```json
