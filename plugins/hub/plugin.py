@@ -5832,6 +5832,18 @@ class HubPlugin(BasePlugin):
         )
         await self.event_bus.register_hook(session_state_hook)
 
+        # This help nudge is independent of the mesh and Crystal stores. Solo
+        # agents should get the same pointer when their active profile has the
+        # operations skill available.
+        skill_nudge_hook = Hook(
+            name="hub_contextual_skill_nudge",
+            plugin_name=self.name,
+            event_type=EventType.USER_INPUT_POST,
+            callback=self._kollabor_skill_nudge_on_input,
+            priority=HookPriority.DISPLAY.value,
+        )
+        await self.event_bus.register_hook(skill_nudge_hook)
+
         # A solo agent serves its host (socket, presence, working/idle state)
         # and nothing else: no relay, roster, <hub_msg>, broadcast or nudges.
         if not self._solo:
@@ -12499,6 +12511,197 @@ class HubPlugin(BasePlugin):
                 await self._deliver_to_agent(peer, msg)
             except Exception as e:
                 logger.debug(f"deliver to {peer.identity}: {e}")
+
+        return data
+
+    @staticmethod
+    def _is_kollabor_harness_help_request(user_content: str) -> bool:
+        """Match Kollab operations and plugin-creation requests."""
+        text = re.sub(r"\s+", " ", user_content.casefold()).strip()
+        if not text:
+            return False
+
+        is_mascot_request = HubPlugin._is_kollabor_mascot_creation_request(text)
+        is_plugin_request = bool(
+            re.search(
+                r"\b(?:build|create|make|add|write|develop|extend|implement|help|"
+                r"how)\b.{0,48}\bplugin\b|"
+                r"\bplugin\b.{0,48}\b(?:build|create|make|add|write|develop|"
+                r"extend|implement|help)\b",
+                text,
+            )
+            and re.search(
+                r"\b(?:kollab(?:or)?|this app|the app|harness)\b|"
+                r"\b(?:custom|new)\b.{0,24}\bplugin\b|"
+                r"\bplugin\b.{0,24}\b(?:custom|new)\b",
+                text,
+            )
+        )
+        if is_plugin_request:
+            has_kollab_context = bool(
+                re.search(r"\b(?:kollab(?:or)?|this app|the app|harness)\b", text)
+            )
+            has_other_product_target = bool(
+                re.search(
+                    r"\b(?:for|in|on)\s+(?:my|the)\s+"
+                    r"(?:[\w.-]+\s+)?(?:server|site|website|game|editor|bot|platform|app)\b",
+                    text,
+                )
+                or re.search(
+                    r"\b(?:for|in|on)\s+(?:(?:my|the|our|your|a|an)\s+)?"
+                    r"(?!kollab(?:or)?\b|agent\b|project\b|workflow\b|"
+                    r"plugin\b|me\b|us\b|you\b|them\b)[a-z][\w.-]*\b",
+                    text,
+                )
+            )
+            if has_kollab_context or not has_other_product_target:
+                return True
+
+        # A mascot task has its own, more specific skill. Keep it out of the
+        # general harness route unless the request also asks about operations.
+        if is_mascot_request and not re.search(
+            r"\b(?:cron|crontab|schedule|network|relay|global|config|service|"
+            r"connect|project state)\b|\.kollab|/connect",
+            text,
+        ):
+            return False
+
+        # Repository implementation and debugging questions have their own
+        # development skill. The plugin-creation case above is intentional.
+        if re.search(
+            r"\b(?:source code|codebase|implementation|implement(?:ed|ing)?|"
+            r"unit tests?|pytest)\b|"
+            r"\bdebug(?:ging)?\b.{0,32}\b(?:source|code|codebase|implementation)\b",
+            text,
+        ):
+            return False
+
+        asks_for_help = re.search(
+            r"\b(?:how|what|where|why|help|explain|configure|configuration|"
+            r"set up|setup|install|connect|join|schedule|cron|find|locate|run|"
+            r"start|keep|show|tell|add|change|edit|enable|disable|which|"
+            r"compare|difference|is|are|do|does|can|could|use|using)\b",
+            text,
+        )
+        asks_about_kollab = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|harness)\b|"
+            r"\b(?:hub[_ -]cron(?:[_ -](?:add|list|delete))?|crontab|"
+            r"cron jobs?|agent (?:cron|schedule|schedules|job|jobs)|"
+            r"global (?:agent|agents|skill|skills|config|state|data|folder|path)|"
+            r"project (?:folder|state)|"
+            r"(?:self-hosted|private|own) relay|"
+            r"(?:set up|setup) (?:a )?(?:private )?relay|relay (?:setup|server|domain)|"
+            r"(?:my|our) own (?:private )?network|"
+            r"(?:own|self[- ]hosted|independent) network|"
+            r"(?:my|our|own|private|self[- ]hosted) directory|"
+            r"connect (?:the )?agents?|"
+            r"agents?\b.{0,24}\b(?:always[- ]on|online)|"
+            r"always[- ]on\b.{0,20}\bagents?|"
+            r"agents?\b.{0,24}\bnetwork)\b|"
+            r"\bnetwork\b.{0,24}\bagents?\b|"
+            r"\.kollab|/connect",
+            text,
+        )
+        return bool(asks_for_help and asks_about_kollab)
+
+    @staticmethod
+    def _is_kollabor_mascot_creation_request(user_content: str) -> bool:
+        """Match requests to create or change an agent mascot."""
+        text = re.sub(r"\s+", " ", user_content.casefold()).strip()
+        asks_for_mascot_work = re.search(
+            r"\b(?:how|help|make|create|build|design|draw|change|customi[sz]e|"
+            r"edit|install|generate|want|need|show|add|give|new)\b",
+            text,
+        )
+        names_external_mascot_target = re.search(
+            r"\bmascot\b.{0,48}\bfor\s+(?:(?:my|our|the|a|an)\s+)?"
+            r"[a-z][\w.-]*\b",
+            text,
+        )
+        has_kollab_mascot_context = re.search(
+            r"\b(?:kollab(?:or)?|this app|the app|agent|gem)\b", text
+        )
+        if names_external_mascot_target and not has_kollab_mascot_context:
+            return False
+
+        mascot_topic = re.search(
+            r"\bmascot\b|"
+            r"\b(?:agent|gem)\b.{0,24}\b(?:character|avatar|new look)\b|"
+            r"\b(?:character|avatar|new look)\b.{0,24}\b(?:agent|gem)\b|"
+            r"\b(?:agent|gem)\b.{0,24}\b(?:hat|headwear)\b|"
+            r"\b(?:hat|headwear)\b.{0,24}\b(?:agent|gem)\b",
+            text,
+        )
+        return bool(asks_for_mascot_work and mascot_topic)
+
+    async def _kollabor_skill_nudge_on_input(self, data, event=None):
+        """Point matching requests to relevant skills in the active catalog."""
+        user_content = content_to_text(data.get("message") or "").strip()
+        if (
+            not user_content
+            or user_content.startswith("/")
+            or user_content.startswith("<sys_msg>")
+        ):
+            return data
+
+        relevant_skill_names = []
+        if self._is_kollabor_harness_help_request(user_content):
+            relevant_skill_names.append("kollabor-harness")
+        if self._is_kollabor_mascot_creation_request(user_content):
+            relevant_skill_names.append("mascot-creation")
+        if not relevant_skill_names:
+            return data
+
+        event_bus = self.event_bus
+        try:
+            state_service = (
+                event_bus.get_service("state_service") if event_bus else None
+            )
+        except Exception:
+            logger.debug("Kollab skill nudge state service unavailable")
+            return data
+        if state_service is None or not hasattr(state_service, "list_skills"):
+            return data
+
+        try:
+            skill_snapshot = await state_service.list_skills()
+        except Exception:
+            logger.debug("Kollab harness help nudge: skill catalog unavailable")
+            return data
+
+        skills = getattr(skill_snapshot, "skills", ()) or ()
+        available_skill_names = {getattr(skill, "name", "") for skill in skills}
+        relevant_skill_names = [
+            name for name in relevant_skill_names if name in available_skill_names
+        ]
+        if not relevant_skill_names:
+            return data
+
+        try:
+            llm_service = event_bus.get_service("llm_service") if event_bus else None
+        except Exception:
+            logger.debug("Kollab skill nudge LLM service unavailable")
+            return data
+        if llm_service is None or not hasattr(llm_service, "inject_system_message"):
+            return data
+
+        skill_names = ", ".join(f"`{name}`" for name in relevant_skill_names)
+        nudge_text = (
+            f"[Kollab help] The active agent has these relevant skills in its "
+            f"available-skills catalog: {skill_names}. Read each skill's listed "
+            "SKILL.md path before answering. Use current runtime checks for live "
+            "state; do not activate skills for unrelated requests."
+        )
+        try:
+            async with self._history_lock:
+                await llm_service.inject_system_message(
+                    nudge_text,
+                    subtype="kollabor_skill_nudge",
+                )
+        except Exception:
+            # Do not log exception details here: upstream errors can carry
+            # conversation context even though this hook only injects a static nudge.
+            logger.debug("Kollab skill nudge injection failed")
 
         return data
 
