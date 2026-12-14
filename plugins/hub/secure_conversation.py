@@ -926,7 +926,7 @@ def _append_and_read_frame(state: _SessionState, plaintext: bytes) -> dict | Non
         raise SecureSessionError("secure session carried trailing application bytes")
     raw = bytes(state.receive_buffer[4:])
     state.receive_buffer.clear()
-    return strict_json(raw, limit=MAX_SECURE_MESSAGE_BYTES)
+    return strict_json(raw, limit=MAX_SECURE_MESSAGE_BYTES, allow_floats=True)
 
 
 def _packet_to_wire(packet: TLSRecordPacket) -> dict:
