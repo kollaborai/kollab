@@ -4388,6 +4388,9 @@ class LLMService:
         request_id = data.get("request_id") or uuid.uuid4().hex
         queue_handoff = data.get("queue_handoff")
         queue_handoff_batch = data.get("queue_handoff_batch")
+        prompt_context = data.get("prompt_context")
+        if not isinstance(prompt_context, str) or not prompt_context or len(prompt_context) > 256:
+            prompt_context = None
         if queue_handoff is not None:
             from .queue_handoff import QueueHandoffContext
 
@@ -4531,6 +4534,7 @@ class LLMService:
                 origin=origin,
                 operator_inputs=tuple(data.get("operator_inputs") or ()),
                 queue_handoff_batch=queue_handoff_batch,
+                prompt_context=prompt_context,
             )
 
         try:
@@ -4538,6 +4542,7 @@ class LLMService:
                 message, request_id=request_id, source=source,
                 thread_id=data.get("thread_id"),
                 origin=origin,
+                **({"prompt_context": prompt_context} if prompt_context else {}),
                 **(
                     {"operator_inputs": data["operator_inputs"]}
                     if data.get("operator_inputs")
@@ -4586,6 +4591,7 @@ class LLMService:
         origin: dict[str, Any],
         operator_inputs: tuple[dict[str, str], ...],
         queue_handoff_batch: object | None = None,
+        prompt_context: str | None = None,
     ) -> Dict[str, Any]:
         """Admit ACP synchronously inside the durable history transaction."""
         from .queue_handoff import QueueHandoffContext
@@ -4633,6 +4639,7 @@ class LLMService:
                     defer_completion=True,
                     defer_turn_history=True,
                     operator_inputs=operator_inputs,
+                    **({"prompt_context": prompt_context} if prompt_context else {}),
                     **({"images": images} if images else {}),
                     queue_handoff=queue_handoff,
                     **(
