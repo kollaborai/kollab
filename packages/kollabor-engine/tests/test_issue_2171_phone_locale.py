@@ -68,3 +68,108 @@ def test_hello_without_locale_still_pairs_and_clears_stale_values(tmp_path):
     assert link.records[PHONE_ID]["key"] == "b" * 64
     assert link.records[PHONE_ID]["timezone"] is None
     assert link.records[PHONE_ID]["language"] is None
+
+
+# The phone app chats through the assistant transport route, so the locale line
+# has to reach that route's single sends and its Send Now batches too.
+from unittest.mock import AsyncMock  # noqa: E402
+
+from kollabor_engine.routes import messages  # noqa: E402
+from kollabor_engine.session_context import SESSION_READ_CONTEXT_SCOPE_KEY  # noqa: E402
+from test_assistant_route import (  # noqa: E402
+    _FakeRegistry,
+    _FakeSession,
+    _install_fake_assistant_stream,
+)
+
+TOKYO_LINE = "The user is on their phone: time zone Asia/Tokyo, language ja-JP."
+
+
+class _PhoneSession(_FakeSession):
+    def subscribe(self, context=None):
+        return super().subscribe()
+
+
+def _phone_request():
+    context = SessionReadContext(
+        owner_id="local", phone_id=PHONE_ID, timezone="Asia/Tokyo", language="ja-JP"
+    )
+    return SimpleNamespace(scope={"state": {SESSION_READ_CONTEXT_SCOPE_KEY: context}})
+
+
+def _chat(*ids):
+    return [
+        {"type": "add-message", "message": {"id": i, "parts": [{"type": "text", "text": i}]}}
+        for i in ids
+    ]
+
+
+def _events(*ids):
+    return [
+        *({"type": "token", "text": i, "request_id": i} for i in ids),
+        {"type": "turn_complete", "request_ids": list(ids)},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("from_phone", [True, False])
+async def test_assistant_transport_send_carries_phone_locale_only_from_phone(
+    monkeypatch, from_phone
+):
+    session = _PhoneSession(_events("phone-a"))
+    monkeypatch.setattr(messages, "get_session_registry", lambda: _FakeRegistry(session))
+    _install_fake_assistant_stream(monkeypatch)
+
+    response = await messages.assistant_transport(
+        session.session_id,
+        messages.AssistantRequest(commands=_chat("phone-a"), state={"messages": []}),
+        _phone_request() if from_phone else None,
+    )
+    async for _chunk in response.stream:
+        pass
+
+    session.send_message.assert_awaited_once()
+    kwargs = session.send_message.await_args.kwargs
+    if from_phone:
+        assert kwargs["prompt_context"] == TOKYO_LINE
+    else:
+        assert "prompt_context" not in kwargs
+
+
+@pytest.mark.asyncio
+async def test_assistant_transport_send_now_batch_carries_phone_locale(monkeypatch):
+    session = _PhoneSession(_events("phone-b", "phone-c"))
+    seen = []
+
+    async def admit_batch(items, *, expected_active_request_ids, on_attempt, on_admission, **_):
+        seen.extend(items)
+        results = [{"accepted": True, "request_id": item["request_id"]} for item in items]
+        for index, result in enumerate(results):
+            on_attempt(index)
+            on_admission(index, result)
+        return {
+            "accepted": True,
+            "complete": True,
+            "accepted_count": len(results),
+            "reason": None,
+            "results": results,
+        }
+
+    session.send_message_batch = AsyncMock(side_effect=admit_batch)
+    monkeypatch.setattr(messages, "get_session_registry", lambda: _FakeRegistry(session))
+    _install_fake_assistant_stream(monkeypatch)
+
+    response = await messages.assistant_transport(
+        session.session_id,
+        messages.AssistantRequest(
+            commands=_chat("phone-b", "phone-c"),
+            state={"messages": []},
+            force_next_turn=True,
+            force_after_request_ids=["active-a"],
+        ),
+        _phone_request(),
+    )
+    async for _chunk in response.stream:
+        pass
+
+    assert [item.get("prompt_context") for item in seen] == [TOKYO_LINE, TOKYO_LINE]
