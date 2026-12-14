@@ -151,7 +151,9 @@ function RosterSection({ roster, folderRoster, folder, onLaunch }: { roster: Ros
       <h3 className="flex flex-wrap items-baseline gap-x-2 px-2 text-sm font-semibold">
         {roster.display_name || titleCase(roster.name)}
         <span className="text-muted-foreground text-xs font-normal">
-          {SOURCES[roster.source]} · {roster.personas.length} Agents{roster.name === folderRoster ? " · Folder Default" : ""}
+          {SOURCES[roster.source]} · {roster.personas.length}{" "}
+          {roster.personas.length === 1 ? "Agent" : "Agents"}
+          {roster.name === folderRoster ? " · Folder Default" : ""}
         </span>
       </h3>
       {roster.description ? <p className="text-muted-foreground mt-0.5 px-2 text-xs">{roster.description}</p> : null}
@@ -172,7 +174,8 @@ function TeamSection({ team, folder, onConfigure, onLaunch }: { team: Team; fold
           <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
             {titleCase(team.name)}
             <span className="text-muted-foreground text-xs font-normal">
-              {SOURCES[team.source]} · {team.members.length} Agents
+              {SOURCES[team.source]} · {team.members.length}{" "}
+              {team.members.length === 1 ? "Agent" : "Agents"}
             </span>
           </h3>
           {team.description ? <p className="text-muted-foreground mt-0.5 text-xs">{team.description}</p> : null}
@@ -484,7 +487,7 @@ export function AgentLibrary({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(48rem,calc(100%-2rem))] [&:has([data-launch-agent-sheet])]:h-[min(48rem,calc(100dvh-2*var(--safe-top)))]">
+      <DialogContent className="flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(48rem,calc(100%-2rem))] max-sm:[&:has([data-launch-agent-sheet])]:h-[min(48rem,calc(100dvh-2*var(--safe-top)))]">
         {/* Mounted per open, so each visit reads the files as they are now. */}
         <LibraryBody
           api={api}

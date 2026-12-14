@@ -114,29 +114,17 @@ def _merge_contacts(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [by_key[key] for key in order]
 
 
-def _own_devices(root: Path) -> Dict[str, set]:
-    """Each network's device names for this computer's folders, by network id (#2299).
-
-    Every folder on a network has its own device name there, kept in its
-    ``workspaces/<digest>/networks/<slug>/state.json``. A folder that joined
-    through this computer keeps that state under ``networks/unjoined/``, so
-    folders match by the network's ``room``; a network id finds its room in the
-    state filed under that id. This engine runs all of this computer's folders,
-    so their agents are the sidebar's local rows. A folder that turned its
-    network off is not on it and names nothing.
-    """
-    room_of: Dict[str, str] = {}
-    names_in: Dict[str, set] = {}
-    for path in root.glob(f"workspaces/*/networks/*/{STATE_NAME}"):
-        state = _read_json(path)
-        room = state.get("room") if isinstance(state, dict) else None
-        if not isinstance(room, str) or not room:
-            continue
-        room_of.setdefault(path.parent.name, room)
-        name = state.get("device_name")
-        if state.get("enabled") is not False and isinstance(name, str) and name:
-            names_in.setdefault(room, set()).add(name)
-    return {slug: names_in.get(room, set()) for slug, room in room_of.items()}
+def _local_machine_id(root: Path) -> Optional[str]:
+    """Read the stable local directory identity without creating one."""
+    try:
+        if (root / "machine-id").stat().st_size > 64:
+            return None
+        value = (root / "machine-id").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    if len(value) != 32 or any(char not in "0123456789abcdef" for char in value):
+        return None
+    return value
 
 
 def _network_block(slug: str, origin: str, name: str) -> Dict[str, Any]:
@@ -170,7 +158,7 @@ def _ingest_remote_rows(
     network_id: str,
     network_name: str,
     device: str,
-    own_devices: Iterable[str] = (),
+    local_machine_id: Optional[str] = None,
 ) -> None:
     """Fold live daemon rows into their network's block, flat-list shaped.
 
@@ -179,8 +167,8 @@ def _ingest_remote_rows(
     ``computer`` (the device row a joined folder sits under),
     ``agent_type`` (the bundle it runs), a harness agent's ``harness``/``acp_waiting`` and the ``current_tool``
     ({name, type}) the agent runs now, which its sidebar gem acts out.
-    This device's own rows are skipped (the sidebar's local group is its own),
-    and so are those of this computer's other folders, ``own_devices`` (#2299).
+    Rows from this machine are skipped by stable machine identity. Device names
+    are display labels and can collide across computers.
     """
     block = next((item for item in blocks if item["id"] == network_id), None)
     if block is None:
@@ -196,7 +184,14 @@ def _ingest_remote_rows(
             continue
         if own is None:
             own = device
-        if target == device or target in own_devices:
+        machine_id = row.get("machine_id")
+        if (
+            local_machine_id
+            and isinstance(machine_id, str)
+            and len(machine_id) == 32
+            and all(char in "0123456789abcdef" for char in machine_id)
+            and machine_id == local_machine_id
+        ):
             continue  # this computer's agents are the sidebar's local rows
         # A folder that joined through its computer sits under that computer (#1844).
         computer = str(row.get("computer") or "")
@@ -414,7 +409,7 @@ def aggregate_network_snapshot(
     """
     root = _root(home)
     blocks = _membership_blocks(home=root, workspace=workspace)
-    own = _own_devices(root)
+    machine_id = _local_machine_id(root)
     live = live or {}
     answers = live.get("networks")
     if not isinstance(answers, list):
@@ -461,7 +456,7 @@ def aggregate_network_snapshot(
             network_id=target["id"],
             network_name=name,
             device=device,
-            own_devices=own.get(target["id"], ()),
+            local_machine_id=machine_id,
         )
     contacts = _merge_contacts(blocks)
     return {"networks": blocks, "contacts": contacts}

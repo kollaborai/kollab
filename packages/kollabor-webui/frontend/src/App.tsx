@@ -1322,7 +1322,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: { identity?: string; agent?: string; workspace?: string } = {}): Promise<boolean> => {
+  const createSession = async (pick: {
+    identity?: string;
+    agent?: string;
+    workspace?: string;
+    resumeConversationId?: string;
+  } = {}): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1345,6 +1350,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
+        resume_conversation_id: pick.resumeConversationId,
         workspace: folder || undefined,
       });
       if (start.model || start.effort) {
@@ -1381,13 +1387,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   /** Start an agent that ran here before, as itself: its vault brings back what it knew. */
-  const startOffline = (identity: string, workspace: string) => {
+  const startOffline = (identity: string, workspace: string, conversationId?: string) => {
     const bundle =
       identity === "koordinator" ? identity : agents.find((agent) => agent.name === identity)?.agent_type;
     return createSession({
       identity,
       agent: bundle && bundles.some((item) => item.name === bundle) ? bundle : undefined,
       workspace,
+      resumeConversationId: conversationId,
     });
   };
 
@@ -1595,6 +1602,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     },
   } : undefined;
 
+  // An agent on another computer: its daemon resolves a profile pick, so its Session settings list its profiles (#2304).
+  const remoteSettingsId = settingsOpen && settingsMode === "agent" && settingsSession?.device ? settingsSession.session_id : "";
+  const [remoteProfiles, setRemoteProfiles] = useState<{ session: string; profiles: Profile[] }>({ session: "", profiles: [] });
+  useEffect(() => {
+    if (!remoteSettingsId) return;
+    let live = true;
+    api.listProfiles("", remoteSettingsId).then(
+      (result) => live && setRemoteProfiles({ session: remoteSettingsId, profiles: result.profiles }),
+      () => live && setRemoteProfiles({ session: remoteSettingsId, profiles: [] }),
+    );
+    return () => { live = false; };
+  }, [remoteSettingsId]);
+  const settingsProfiles = settingsMode === "agent" && settingsSession?.device
+    ? remoteProfiles.session === settingsSession.session_id ? remoteProfiles.profiles : []
+    : profiles;
+
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
@@ -1785,7 +1808,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
             session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
-            profiles={profiles}
+            profiles={settingsProfiles}
             onProfilesChanged={() => void loadProfiles()}
             open={settingsOpen}
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
@@ -2025,7 +2048,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                     disabled={busy}
                   >
                     <Routing2Filled className="size-4" />
-                    Guided setup
+                    Guided Setup
                   </Button>
                 </div>
               </div>

@@ -337,6 +337,7 @@ async def test_remote_agents_row_shape_and_device_fallback_for_older_peers(bridg
     device = default_device_name(right.workspace)
     assert row == {
         "name": "sapphire",
+        "machine_id": right.directory.rows[0].machine_id,
         "device": device,
         "handle": format_handle("sapphire", device),
         "state": "waiting",
