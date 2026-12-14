@@ -8,6 +8,7 @@ import { choiceLabel, matchesChoice, sameChoice, withoutBuiltinDuplicates } from
 import { loadModelChoices, rowsForProfiles, useModelChoices } from "@/components/shell/model-choices";
 import { cliHarness } from "@/utils/cli-harness";
 import { cn } from "@/lib/utils";
+import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 /**
  * "gpt-6-luna · max · codex-cli": the parts after the first in muted text. The level never shrinks: a
@@ -226,7 +227,8 @@ export function ModelPicker({
     }
   };
   const current = profiles.find((profile) => profile.name === value.profile);
-  const label = <ChoiceLabel parts={choiceLabel(value, current)} />;
+  const displayValue = { ...value, profile: providerProfileLabel(value.profile) };
+  const label = <ChoiceLabel parts={choiceLabel(displayValue, current)} />;
   const markKey = markKeyOf(profiles, value.profile, current?.provider || "");
   // The chip wears the brand mark its rows do; the caller's glyph stays for providers without one.
   const mark = markKey ? <ProviderMark id={markKey} decorative className="size-3.5" /> : null;
@@ -263,7 +265,7 @@ export function ModelPicker({
             size="sm"
             disabled={disabled}
             aria-label="Model"
-            aria-description={choiceLabel(value, current).filter(Boolean).join(" · ")}
+            aria-description={choiceLabel(displayValue, current).filter(Boolean).join(" · ")}
             className={cn("w-full min-w-0 justify-start font-normal", className, open && "bg-accent text-accent-foreground")}
           >
             {mark ?? icon}
@@ -299,7 +301,7 @@ export function ModelPicker({
           {railButton(FAVORITES, "Favorites", <Star1Filled className="size-4" />)}
           <span aria-hidden="true" className="h-1.5 shrink-0" />
           {railProfiles.map(([profile, provider]) =>
-            railButton(profile, profile, <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
+            railButton(profile, providerProfileLabel(profile), <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
           )}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -350,7 +352,7 @@ export function ModelPicker({
           ) : null}
           <div ref={list} id={listId} role="listbox" aria-label="Models" className="max-h-80 min-h-24 overflow-y-auto px-1.5 pb-1.5">
             {shownGroups.map(([profile, entries]) => (
-              <div key={profile} role="group" aria-label={profile}>
+              <div key={profile} role="group" aria-label={providerProfileLabel(profile)}>
                 {entries.map(({ choice, index }) => {
                   const isCurrent = sameChoice(choice, value);
                   const isFavorite = favorites.has(keyOf(choice));
@@ -395,7 +397,7 @@ export function ModelPicker({
                         </span>
                         <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
                           <ProfileMark profiles={profiles} profile={choice.profile} provider={choice.provider} className="size-3.5 text-[9px]" />
-                          <span className="truncate">{choice.profile}</span>
+                          <span className="truncate">{providerProfileLabel(choice.profile)}</span>
                         </span>
                       </span>
                       {isCurrent ? (
