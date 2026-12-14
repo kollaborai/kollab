@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from kollabor_config import proc_ctl
+from kollabor_config import get_config_directory, proc_ctl
 
 logger = logging.getLogger(__name__)
 _MAX_JOBS = 32
@@ -144,7 +144,7 @@ class PluginJobs:
 
         if not _ID.fullmatch(plugin_id):
             raise HTTPException(status_code=404, detail="Installed plugin not found")
-        home = Path.home() / ".kollab"
+        home = get_config_directory()
         try:
             record = _read_registry(home / "plugins.json")["plugins"].get(plugin_id)
             if not isinstance(record, dict):
@@ -172,7 +172,7 @@ class PluginJobs:
                 self.jobs.pop(job_id, None)
         if len(self.jobs) + len(self.expired_jobs) >= _MAX_JOBS:
             raise HTTPException(status_code=429, detail="Too many plugin jobs; try again later")
-        home = Path.home() / ".kollab"
+        home = get_config_directory()
         plugins = home / "plugins"
         if plugins.is_symlink():
             raise HTTPException(status_code=409, detail="Plugin directory cannot be a symlink")
@@ -210,7 +210,7 @@ class PluginJobs:
     def _update_preview(cls, job: dict, staged: dict) -> dict:
         from kollabor_plugins.packages import ManifestReviewLimitError, _read_registry, files_sha256
 
-        home = Path.home() / ".kollab"
+        home = get_config_directory()
         plugin_id = job["target_id"]
         if staged["manifest"]["id"] != plugin_id:
             raise ValueError("Updated plugin id does not match the installed plugin")
@@ -415,7 +415,7 @@ class PluginJobs:
 
         from .routes.plugins import _package_context, _with_inactive_runs
 
-        home = Path.home() / ".kollab"
+        home = get_config_directory()
         plugin_id = job["target_id"]
         root = home / "plugins" / plugin_id
         expected = job["expected_record"]

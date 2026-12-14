@@ -154,8 +154,12 @@ Owners: `plugins/hub/device_record.py` (`computer_keys`),
   (`peer_devices[K]`) and `workspace` = `folder`. The key never enters a row.
   A claim that fails is dropped and D shows as its own device. `device` stays
   D's own name, so handles and opening an agent do not change.
-- Engine: `network_aggregate` puts a row with `computer` under that device
-  row (unless it is this device's own name), in folder row `workspace`.
+- Engine: `network_aggregate` filters a local mirror only when the saved local
+  machine ID and the row's valid machine ID match. Device names are labels and
+  never suppress a peer. Rows with missing or malformed machine IDs remain
+  visible; valid IDs also filter offline mirrors from the cached roster.
+  Remaining rows with `computer` are grouped under that device row, in folder
+  row `workspace`.
 
 ## Scenarios
 

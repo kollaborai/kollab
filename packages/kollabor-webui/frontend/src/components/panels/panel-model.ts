@@ -7,6 +7,7 @@ export type SettingsTab =
   | "configuration"
   | "network"
   | "phonelink"
+  | "security"
   | "voice"
   | "plugins"
   | "prompts"
@@ -14,7 +15,7 @@ export type SettingsTab =
   | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "session" | "agent-types" | "providers" | "phonelink" | "plugins" | "cron" | "goals"
+  "session" | "agent-types" | "providers" | "phonelink" | "security" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
   | "agent-types"
@@ -30,8 +31,10 @@ export type SettingsIconKey =
   | "flag";
 
 /** A step to run once the tab is ready: `/connect code`, `/connect knocks`. */
-export type PanelIntent = "new_code" | "knocks" | "halt";
-export type PanelOpenRequest = { tab: SettingsTab; intent?: PanelIntent };
+export type PanelIntent = "new_code" | "knocks" | "halt" | "add_provider";
+/** A screen outside Settings that a slash command opens: the Agents library, the Apps list, What's New. */
+export type AppScreen = "agents" | "apps" | "updates";
+export type PanelOpenRequest = { tab: SettingsTab; intent?: PanelIntent } | { screen: AppScreen };
 
 /** Tab order, labels and the scope line shown under the title. */
 export const SETTINGS_TABS: readonly {
@@ -51,6 +54,7 @@ export const SETTINGS_TABS: readonly {
   },
   { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
   { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
+  { id: "security", label: "Security", scope: "Protect the phone app and command approvals", icon: "key" },
   { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
   { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: "component" },
   {
@@ -73,8 +77,8 @@ export const SETTINGS_TABS: readonly {
   },
 ];
 
-/** Session controls are part of Agent Settings; app areas stay backed by real app content. */
-export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session");
+/** Session controls are part of Agent Settings; phone-only tabs are registered separately. */
+export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session" && item.id !== "security");
 
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
@@ -89,12 +93,23 @@ const TAB_FOR_PANEL: Record<string, SettingsTab> = {
   llm: "providers",
   model: "providers",
   setup: "providers",
+  profiles: "providers",
+  providers: "providers",
+  "add-provider": "providers",
   connect: "network",
   voice: "voice",
   prompts: "prompts",
 };
 
-export const PANEL_COMMAND_NAMES = Object.keys(TAB_FOR_PANEL);
+/** Slash commands that open a screen outside Settings (key == the daemon's `panel`, or the typed command). */
+const SCREEN_FOR_PANEL: Record<string, AppScreen> = {
+  agents: "agents",
+  agent: "agents",
+  apps: "apps",
+  updates: "updates",
+};
+
+export const PANEL_COMMAND_NAMES = [...Object.keys(TAB_FOR_PANEL), ...Object.keys(SCREEN_FOR_PANEL)];
 
 const BARE_COMMAND = /^\/([A-Za-z0-9][A-Za-z0-9_-]*)(?:[ \t]+([A-Za-z]+))?$/;
 
@@ -117,8 +132,11 @@ export function panelCommandRequest(
       command.aliases?.some((alias) => alias.toLowerCase() === word),
   );
   const panel = known?.panel || known?.name.toLowerCase() || word;
+  const screen = SCREEN_FOR_PANEL[panel];
+  if (screen) return arg ? null : { screen };
   const tab = TAB_FOR_PANEL[panel];
   if (!tab) return null;
+  if (panel === "add-provider") return arg ? null : { tab, intent: "add_provider" };
   // /voice alone toggles listening; only /voice config opens the settings.
   if (tab === "voice") return arg === "config" ? { tab } : null;
   if (!arg) return { tab };

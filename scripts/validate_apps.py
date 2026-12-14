@@ -95,8 +95,10 @@ def _app_problems(app: dict) -> list[str]:
                 checks.append(_npm_problem(method["package"]))
             else:
                 checks.append(_pypi_problem(method["package"]))
-    else:
+    elif app["kind"] == "skill":
         checks = [_skill_problem(app["skill"])]
+    else:
+        checks = []  # a mascot ships in bundles/mascots/examples/, nothing to look up online
     return [check for check in checks if check]
 
 
