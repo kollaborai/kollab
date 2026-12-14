@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
+import { waitForPageCondition } from "../helpers/async-page-condition.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const vite = await createServer({ root, configFile: path.join(root, "vite.config.ts"), logLevel: "error",
@@ -97,7 +98,7 @@ try {
   await switchTo("b");
   await page.keyboard.press("Control+s");
   await page.getByRole("button", { name: "Overwrite", exact: true }).click();
-  await page.waitForFunction(async () => {
+  await waitForPageCondition(page, async () => {
     const { useEditorStore } = await import("/src/components/code/editor-store.ts");
     const file = useEditorStore.getState().fileCache.get("/fixture/b.txt");
     return file?.savedContent === "b draft";
@@ -137,7 +138,7 @@ try {
   const unknownResponse = page.waitForResponse((response) => response.url().includes("/code/fs/file") && response.status() === 502);
   releaseDelayed();
   await unknownResponse;
-  await page.waitForFunction(async () => {
+  await waitForPageCondition(page, async () => {
     const { useEditorStore } = await import("/src/components/code/editor-store.ts");
     return Boolean(useEditorStore.getState().fileCache.get("/fixture/a.txt")?.saveNotice);
   });

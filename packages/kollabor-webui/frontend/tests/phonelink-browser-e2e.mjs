@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { waitForPageCondition } from "./helpers/async-page-condition.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../../..");
@@ -173,7 +174,7 @@ try {
     };
   }));
   const waitForSignedPhoneAppChunk = async (fragment) => {
-    await page.waitForFunction((namePart) => new Promise((resolve, reject) => {
+    await waitForPageCondition(page, (namePart) => new Promise((resolve, reject) => {
       const open = indexedDB.open("kollab-phonelink-app", 1);
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
@@ -186,7 +187,7 @@ try {
           resolve(found);
         };
       };
-    }), fragment, { timeout: 30000 });
+    }), { arg: fragment, timeout: 30000 });
     const cache = await readPhoneAppCache();
     const name = cache.cachedFiles.find((file) => file.includes(fragment));
     assert.ok(name, `opening the ${fragment} view must cache its signed chunk`);
