@@ -15,7 +15,7 @@ function staticExpressionBindings(source) {
   const declarations = [...source.matchAll(/\bconst\s+([\w$]+)\s*=\s*([^;]+);/g)];
   const counts = new Map();
   for (const [, name] of declarations) counts.set(name, (counts.get(name) ?? 0) + 1);
-  const bindings = { values: new Map(), functions: new Map() };
+  const bindings = { values: new Map(), choices: new Map(), functions: new Map() };
   for (const [, name, expression] of declarations) {
     if (counts.get(name) !== 1) continue;
     let initializer;
@@ -32,6 +32,10 @@ function staticExpressionBindings(source) {
     else {
       const value = staticExpressionValue(expression, bindings);
       if (value !== null) bindings.values.set(name, value);
+      else {
+        const choices = staticExpressionCandidates(expression, bindings);
+        if (choices.length) bindings.choices.set(name, choices);
+      }
     }
   }
   return bindings;
@@ -99,6 +103,58 @@ function staticExpressionValue(expression, bindings = { values: new Map(), funct
   return typeof result === "string" || Array.isArray(result) ? result : null;
 }
 
+function staticExpressionCandidates(expression, bindings, depth = 0) {
+  if (depth > 12) return [];
+  const value = staticExpressionValue(expression, bindings);
+  if (typeof value === "string") return [value];
+
+  let node;
+  try {
+    node = parseExpression(expression);
+  } catch {
+    return [];
+  }
+
+  const candidates = (part) => staticExpressionCandidatesFromNode(part, bindings, depth + 1);
+  return candidates(node);
+}
+
+function staticExpressionCandidatesFromNode(node, bindings, depth) {
+  if (depth > 12) return [];
+  if (node.type === "StringLiteral") return [node.value];
+  if (node.type === "Identifier") {
+    const choices = bindings.choices?.get(node.name);
+    if (choices) return choices;
+    const value = bindings.values.get(node.name);
+    return typeof value === "string" ? [value] : [];
+  }
+  if (node.type === "ParenthesizedExpression") {
+    return staticExpressionCandidatesFromNode(node.expression, bindings, depth + 1);
+  }
+  if (node.type === "ConditionalExpression") {
+    return [
+      ...staticExpressionCandidatesFromNode(node.consequent, bindings, depth + 1),
+      ...staticExpressionCandidatesFromNode(node.alternate, bindings, depth + 1),
+    ];
+  }
+  if (node.type === "BinaryExpression" && node.operator === "+") {
+    const left = staticExpressionCandidatesFromNode(node.left, bindings, depth + 1);
+    const right = staticExpressionCandidatesFromNode(node.right, bindings, depth + 1);
+    return left.flatMap((prefix) => right.map((suffix) => prefix + suffix));
+  }
+  if (node.type === "TemplateLiteral") {
+    let results = [node.quasis[0].value.cooked ?? node.quasis[0].value.raw];
+    for (let index = 0; index < node.expressions.length; index += 1) {
+      const parts = staticExpressionCandidatesFromNode(node.expressions[index], bindings, depth + 1);
+      if (!parts.length) return [];
+      const quasi = node.quasis[index + 1].value.cooked ?? node.quasis[index + 1].value.raw;
+      results = results.flatMap((prefix) => parts.map((part) => prefix + part + quasi));
+    }
+    return results;
+  }
+  return [];
+}
+
 function templateMayRenderLoadout(template, bindings) {
   const body = template.slice(1, -1);
   const quasis = [];
@@ -143,6 +199,22 @@ function templateMayRenderLoadout(template, bindings) {
   quasis.push(body.slice(start));
 
   const staticExpression = (expression) => staticExpressionValue(expression, bindings);
+  const expressionCandidates = expressions.map((expression) =>
+    staticExpressionCandidates(expression, bindings));
+  if (expressionCandidates.every((choices) => choices.length > 0)) {
+    let renderings = [""];
+    for (let index = 0; index < expressions.length; index += 1) {
+      renderings = renderings.flatMap((prefix) => expressionCandidates[index].map(
+        (choice) => prefix + quasis[index] + choice,
+      ));
+      if (renderings.length > 256) break;
+    }
+    if (renderings.length <= 256) {
+      renderings = renderings.map((rendering) => rendering + quasis.at(-1));
+      const hit = renderings.find(hasVisibleLoadoutText);
+      if (hit) return hit;
+    }
+  }
   const resolved = quasis.map((quasi, index) => quasi + (staticExpression(expressions[index] ?? "") ?? ""));
   const joined = resolved.join("");
   if (hasVisibleLoadoutText(joined)) return joined;
