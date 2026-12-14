@@ -102,6 +102,20 @@ async def test_nudge_names_only_relevant_skills_in_the_active_catalog(
 
 
 @pytest.mark.asyncio
+async def test_unrelated_mascot_request_does_not_get_nudge():
+    plugin, _, state_service, llm_service = _plugin_with_catalog(
+        ["kollabor-harness", "mascot-creation"]
+    )
+
+    await plugin._kollabor_skill_nudge_on_input(
+        {"message": "Create a mascot for my bakery"}
+    )
+
+    state_service.list_skills.assert_not_awaited()
+    llm_service.inject_system_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("message", ["/connect", "<sys_msg>service state</sys_msg>"])
 async def test_slash_commands_and_system_messages_do_not_nudge(message):
     plugin, _, state_service, llm_service = _plugin_with_catalog(
