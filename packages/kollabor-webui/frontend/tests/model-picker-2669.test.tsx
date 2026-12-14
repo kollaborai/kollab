@@ -109,7 +109,11 @@ describe("model picker (#2669)", () => {
   });
 
   it("has no brand mark on the chip for a provider without one", async () => {
-    await open({ profile: "OpenAI", model: "gpt-6", effort: "" });
+    // OpenAI has a mark since #2689; a custom endpoint still has none.
+    await open({ profile: "Local", model: "qwen", effort: "" }, [
+      ...profiles,
+      { name: "Local", provider: "openai_compatible", base_url: "http://localhost:1234/v1" },
+    ]);
     expect(host.querySelector('button[aria-label="Model"] img')).toBeNull();
   });
 

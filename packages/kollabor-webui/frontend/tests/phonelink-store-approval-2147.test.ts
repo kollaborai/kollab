@@ -5,7 +5,7 @@ describe("PhoneLink store pairing approval (#2147)", () => {
   it("keeps the approval code visible after the packaged app starts", () => {
     const source = readFileSync(new URL("../src/phonelink/loader/main.ts", import.meta.url), "utf8");
     const callback = source.match(
-      /const phoneTransport = new PhoneTransport\(identity, \(state, code\) => \{([\s\S]*?)\n    \}\);/,
+      /const phoneTransport = new PhoneTransport\(identity, \(state, code(?:, gate)?\) => \{([\s\S]*?)\n    \}\);/,
     )?.[1];
     expect(callback).toBeTruthy();
 
@@ -25,6 +25,7 @@ describe("PhoneLink store pairing approval (#2147)", () => {
       "shell",
       "banner",
       "fingerprint",
+      "notifyPhoneAppLinkState",
       callback!,
     ) as (
       ...args: unknown[]
@@ -44,6 +45,7 @@ describe("PhoneLink store pairing approval (#2147)", () => {
       { replaceChildren: () => calls.push(["clear-shell"]) },
       (message) => calls.push(["banner", message]),
       "AB12 CD34",
+      () => calls.push(["link-state"]),
     );
 
     expect(root.hidden).toBe(true);
