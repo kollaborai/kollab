@@ -132,9 +132,10 @@ import { useRosters } from "@/hooks/use-rosters";
 import { startingChoice } from "@/components/shell/starting-choice";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { navigateToLearn } from "@/learn/navigation";
-import { inPhoneApp, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
+import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
+import { PhoneAppSecurityBoundary } from "@/phonelink/BiometricLock";
 import {
   decideWhatsNew,
   readWhatsNewSeenRaw,
@@ -468,7 +469,7 @@ function RuntimeShell({
                 locked={locked}
 
                 harness={Boolean(session.harness)}
-                queuePanel={<WebQueuePanelMount />}
+                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
               />
             ) : shown === "trajectory" ? (
               <TrajectoryView api={api} sessionId={session.session_id} refreshSignal={refreshSignal} />
@@ -497,7 +498,7 @@ function RuntimeShell({
               <div className={shown === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
                 <Suspense fallback={<ViewLoading />}>
                   <TerminalView
-                    key={`${session.device ?? ""}:${workspace}`}
+                    key={`${session.session_id}:${session.device ?? ""}:${workspace}`}
                     sessionId={session.session_id}
                     device={session.device ?? ""}
                     workspace={workspace}
@@ -1253,8 +1254,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         // First run: nothing to restore and no dismissal on record.
         setSetupGuideOpen(true);
       }
-      // What's New never competes with a first run's setup guide.
-      if (!firstRun) {
+      // What's New never competes with a first run's setup guide or opens over the store demo.
+      if (!firstRun && !inStoreDemo(window.location.search)) {
         void (async () => {
           const decision = decideWhatsNew({
             result: await loadCanonicalWhatsNew(),
@@ -1344,7 +1345,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ? selectedBundle
             : undefined,
         identity: pick.identity || selectedIdentity || undefined,
-        approval_mode: "trust_all",
         workspace: folder || undefined,
       });
       if (start.model || start.effort) {
@@ -1595,6 +1595,22 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     },
   } : undefined;
 
+  // An agent on another computer: its daemon resolves a profile pick, so its Session settings list its profiles (#2304).
+  const remoteSettingsId = settingsOpen && settingsMode === "agent" && settingsSession?.device ? settingsSession.session_id : "";
+  const [remoteProfiles, setRemoteProfiles] = useState<{ session: string; profiles: Profile[] }>({ session: "", profiles: [] });
+  useEffect(() => {
+    if (!remoteSettingsId) return;
+    let live = true;
+    api.listProfiles("", remoteSettingsId).then(
+      (result) => live && setRemoteProfiles({ session: remoteSettingsId, profiles: result.profiles }),
+      () => live && setRemoteProfiles({ session: remoteSettingsId, profiles: [] }),
+    );
+    return () => { live = false; };
+  }, [remoteSettingsId]);
+  const settingsProfiles = settingsMode === "agent" && settingsSession?.device
+    ? remoteProfiles.session === settingsSession.session_id ? remoteProfiles.profiles : []
+    : profiles;
+
   const handleSessionUpdated = useCallback((updated: Session) => {
     sessionGate.recordApply();
     // The notice for a failed New Session pick describes what the chat ran then. Once it runs anything else (a
@@ -1655,6 +1671,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   );
 
   return (
+    <PhoneAppSecurityBoundary>
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
@@ -1784,7 +1801,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             // A live session, a halt waiter, or sessionless setup (#1114/#1115).
             session={settingsMode === "agent" ? settingsSession ?? host.session ?? { session_id: "", workspace: "" } : host.session ?? { session_id: "", workspace: "" }}
             displayName={agents.find((agent) => agent.name === (settingsMode === "agent" ? settingsSession?.identity : activeSession?.identity))?.display_name}
-            profiles={profiles}
+            profiles={settingsProfiles}
             onProfilesChanged={() => void loadProfiles()}
             open={settingsOpen}
             onOpenChange={(next) => { setSettingsOpen(next); if (!next) { setAgentSettingsFor(null); setAgentSettingsTarget(null); } }}
@@ -2037,5 +2054,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       </MediaImageProvider>
       </AvatarImageProvider>
     </GemAppearanceProvider>
+    </PhoneAppSecurityBoundary>
   );
 }

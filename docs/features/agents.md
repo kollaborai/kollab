@@ -229,6 +229,7 @@ effective reporting tree and saves choices per team and workspace folder. New
 Session > Launch a Team opens the same sheet with the current workspace and
 profile prefilled. In the effective reporting tree, long member names and roles
 wrap to remain readable on phone-sized screens.
+Each member can also start in a different folder while staying on the team's Hub.
 
 ### system_prompt.md
 
