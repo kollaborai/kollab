@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections import defaultdict, deque
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
@@ -81,13 +82,21 @@ def _entry_is_file(entry: os.DirEntry[str]) -> bool:
         raise OSError(f"could not inspect {entry.path}") from exc
 
 
-def _walk_source_files(folder: Path, suffixes: tuple[str, ...]) -> set[Path]:
+def _check_deadline(deadline: float | None) -> None:
+    if deadline is not None and time.perf_counter() >= deadline:
+        raise TimeoutError("local test-tier analysis exceeded its budget")
+
+
+def _walk_source_files(
+    folder: Path, suffixes: tuple[str, ...], *, deadline: float | None = None
+) -> set[Path]:
     paths: set[Path] = set()
 
     def on_error(error: OSError) -> None:
         raise OSError(f"could not scan {error.filename}") from error
 
     for directory, directories, filenames in os.walk(folder, onerror=on_error):
+        _check_deadline(deadline)
         directories.sort()
         paths.update(
             Path(directory) / filename
@@ -97,11 +106,14 @@ def _walk_source_files(folder: Path, suffixes: tuple[str, ...]) -> set[Path]:
     return paths
 
 
-def _python_sources(root: Path) -> tuple[set[Path], list[Path]]:
+def _python_sources(
+    root: Path, *, deadline: float | None = None
+) -> tuple[set[Path], list[Path]]:
     root_directories: dict[str, Path] = {}
     top_level_packages: list[Path] = []
     package_entries: list[os.DirEntry[str]] = []
     for entry in _scan_directory(root):
+        _check_deadline(deadline)
         if not _entry_is_dir(entry):
             continue
         folder = Path(entry.path)
@@ -117,6 +129,7 @@ def _python_sources(root: Path) -> tuple[set[Path], list[Path]]:
     package_src_roots: list[Path] = []
     package_test_roots: list[Path] = []
     for package in package_entries:
+        _check_deadline(deadline)
         if not _entry_is_dir(package):
             continue
         children = {
@@ -142,7 +155,8 @@ def _python_sources(root: Path) -> tuple[set[Path], list[Path]]:
     source_roots.extend(package_test_roots)
     paths: set[Path] = set()
     for folder in sorted(set(source_roots)):
-        paths.update(_walk_source_files(folder, (".py",)))
+        _check_deadline(deadline)
+        paths.update(_walk_source_files(folder, (".py",), deadline=deadline))
     return paths, package_src_roots
 
 
