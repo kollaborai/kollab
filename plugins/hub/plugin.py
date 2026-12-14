@@ -631,6 +631,8 @@ class HubPlugin(BasePlugin):
 
     # The `--as roster/name` the agent was launched with, if any.
     _persona_ref = ""
+    SPAWN_PRESENCE_TIMEOUT_SECONDS = 5.0
+    SPAWN_PRESENCE_POLL_SECONDS = 0.25
 
     def __init__(
         self,
@@ -714,6 +716,7 @@ class HubPlugin(BasePlugin):
 
         # State
         self._roster: List[Dict] = []
+        self._roster_changed_event = asyncio.Event()
         self._acp_hub_token = secrets.token_urlsafe(32)
         self._acp_hub_generation = 1
         self._startup_task: Optional[asyncio.Task] = None
@@ -5536,11 +5539,13 @@ class HubPlugin(BasePlugin):
             spawn_args["llm"] = requested_llm
 
         result = await self._handle_spawn_command(spawn_args)
+        succeeded = result.startswith("Created agent '")
         return ToolExecutionResult(
             tool_id=tool_data.get("id", "unknown"),
             tool_type="hub_spawn",
-            success=True,
-            output=result,
+            success=succeeded,
+            output=result if succeeded else "",
+            error="" if succeeded else result,
         )
 
     async def _handle_hub_queue_tool(self, tool_data: dict):
@@ -6660,6 +6665,7 @@ class HubPlugin(BasePlugin):
             self._roster = [
                 a for a in roster_all if a.get("agent_id") != self._identity.agent_id
             ]
+            self._roster_changed_event.set()
 
             # Start background tasks
             hb_interval = 5
@@ -6977,6 +6983,7 @@ class HubPlugin(BasePlugin):
                     # manager's internal cache for sync callers.
                     await self._presence.discover_agents_async()
                     self._roster = self._presence.get_roster_summary()
+                    self._roster_changed_event.set()
 
                     self._claim_vacant_coordinator()
 
@@ -10214,6 +10221,7 @@ class HubPlugin(BasePlugin):
                     isinstance(a, dict) for a in parsed
                 ):
                     self._roster = parsed
+                    self._roster_changed_event.set()
                 else:
                     logger.warning(
                         f"Ignoring malformed roster_update from "
@@ -15458,6 +15466,35 @@ class HubPlugin(BasePlugin):
             return None
         return f"not allowed on a remote device; ask {target} to do it"
 
+    def _spawn_identity_is_online(self, identity: str) -> bool:
+        """Check the live presence source for a newly spawned identity."""
+        return bool(
+            self._presence
+            and any(
+                peer.identity == identity
+                for peer in self._presence.scan_all_presence()
+            )
+        )
+
+    async def _wait_for_spawn_presence(self, identity: str) -> bool:
+        """Wait for a child to publish presence, waking on roster refreshes."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.SPAWN_PRESENCE_TIMEOUT_SECONDS
+        while True:
+            self._roster_changed_event.clear()
+            if self._spawn_identity_is_online(identity):
+                return True
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(
+                    self._roster_changed_event.wait(),
+                    timeout=min(self.SPAWN_PRESENCE_POLL_SECONDS, remaining),
+                )
+            except asyncio.TimeoutError:
+                continue
+
     async def _handle_spawn_command(self, rest: Any) -> str:
         """Handle /hub spawn <name> <task>.
 
@@ -15851,7 +15888,42 @@ class HubPlugin(BasePlugin):
             **({"harness": True} if harness else {}),
         )
         if not result:
+            if resolved_identity and self._change_feed:
+                self._change_feed.release(
+                    resolved_identity, f"hub_identity:{resolved_identity}"
+                )
             return f"Failed to create agent (identity: {resolved_identity}, type: {effective_agent_type})"
+
+        if not await self._wait_for_spawn_presence(resolved_identity):
+            startup_output = ""
+            capture_output = getattr(orch.orchestrator, "capture_output", None)
+            if callable(capture_output):
+                try:
+                    startup_output = str(capture_output(resolved_identity, 20) or "")
+                except Exception:
+                    logger.exception(
+                        "Could not capture startup output for agent %s", resolved_identity
+                    )
+            startup_detail = "\n".join(startup_output.splitlines()[-8:]).strip()[-2000:]
+            if not startup_detail:
+                startup_detail = "no child startup output was captured"
+            logger.error(
+                "Spawned agent %s (type: %s) did not join the Hub roster. "
+                "Child startup output: %s",
+                resolved_identity,
+                effective_agent_type,
+                startup_detail,
+            )
+            if resolved_identity and self._change_feed:
+                self._change_feed.release(
+                    resolved_identity, f"hub_identity:{resolved_identity}"
+                )
+            return (
+                f"error: agent '{resolved_identity}' (agent type: "
+                f"{effective_agent_type}) did not join the Hub roster within "
+                f"{self.SPAWN_PRESENCE_TIMEOUT_SECONDS:g}s. "
+                f"Startup output: {startup_detail}"
+            )
 
         # --- Build response (identity is known upfront, no discovery needed) ---
         description = f"harness: {resolved_profile}" if harness else f"agent type: {effective_agent_type}"
