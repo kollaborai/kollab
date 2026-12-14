@@ -114,6 +114,9 @@ def environment(home: Path, project: Path, pythonpath: str) -> dict[str, str]:
     ) if key in os.environ}
     env.update({"HOME": str(home), "KOLLAB_PROJECT_ROOT": str(project), "KOLLAB_NO_KEYRING": "1",
                 "KOLLAB_PICKER_WARM": "0", "KOLLAB_WEBUI_NO_BROWSER": "1",
+                # A source checkout runs agents in the dev channel; the engine and UI
+                # must read the same state folder to see their presence.
+                "KOLLAB_RUNTIME_CHANNEL": "dev",
                 "USER": "Alex", "LOGNAME": "Alex",
                 "PYTHONPATH": pythonpath, "PYTHONDONTWRITEBYTECODE": "1"})
     env.pop("KOLLAB_WEBUI_HOSTS", None)
@@ -539,7 +542,8 @@ def main() -> int:
             '  return pwd.struct_passwd(entry)\n pwd.getpwuid = _sandbox_pwuid\n'
             'except (ImportError, AttributeError):\n pass\n'
             'from kollabor_config import hub_paths\n'
-            'hub_paths.hub_socket_root = lambda: Path(os.environ["HOME"]) / ".kollab" / "hub-sockets"\n'
+            'from kollabor_paths import get_config_directory\n'
+            'hub_paths.hub_socket_root = lambda: get_config_directory() / "hub-sockets"\n'
             'socket.gethostname = lambda: "laptop"\n'
             'socket.getfqdn = lambda name="": "laptop"\n'
             'platform.node = lambda: "laptop"\n', encoding="utf-8")
@@ -600,8 +604,8 @@ def main() -> int:
             look = {"hat": "none", "avatar": {"kind": "gem"}, "color": color}
             appearance["gems"][name] = look
             appearance["gems"][f"{name}@{workspace_key}"] = look
-        (home / ".kollab/hub").mkdir(parents=True, exist_ok=True)
-        (home / ".kollab/hub/appearance.json").write_text(
+        (app_config / "hub").mkdir(parents=True, exist_ok=True)
+        (app_config / "hub/appearance.json").write_text(
             json.dumps(appearance, indent=2) + "\n", encoding="utf-8")
         resolved = {}
         for profile, role in (("claude-code", "claude"), ("codex-cli", "codex")):
@@ -644,7 +648,7 @@ def main() -> int:
                 raise RuntimeError(f"could not start demo agent {identity}: {run.stderr[-600:]}")
             print(f"agent ready {identity}", flush=True)
 
-        engine_token = (home / ".kollab/engine.token").read_text(encoding="utf-8").strip()
+        engine_token = (app_config / "engine.token").read_text(encoding="utf-8").strip()
         video_dir = work / "video-raw"
         video_dir.mkdir()
         script_story(ui_port, llm_port, engine_port, engine_token, repo_root, repo, cli_env, video_dir, out)
