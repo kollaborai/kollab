@@ -207,11 +207,8 @@ describe("Add Provider dialog (#2330)", () => {
     await renderDialog({ onOpenChange });
     await click("ChatGPT");
     await click("Next");
-    await fill("Name", "ChatGPT Plan");
-    await click("Next");
     await click("Sign In With ChatGPT");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_start", expect.anything());
-    await click("Back");
     await click("Back");
     await click("Cancel");
     expect(api.panelAction).toHaveBeenCalledWith("", "setup", "oauth_cancel", { flow_id: "flow-1" });

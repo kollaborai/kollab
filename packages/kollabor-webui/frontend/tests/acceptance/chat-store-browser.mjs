@@ -25,6 +25,7 @@ export async function openChatStoreHarness(fixture, options = {}) {
     const {
       search,
       expectedConnection = "live",
+      waitForComposer = true,
       readyTimeoutMs = 30_000,
       navigationTimeoutMs = 30_000,
       ...contextOptions
@@ -45,12 +46,23 @@ export async function openChatStoreHarness(fixture, options = {}) {
       );
     } catch (error) {
       const connection = await page.locator("#connection").textContent().catch(() => null);
-      throw new Error(
-        `${error instanceof Error ? error.message : String(error)}; ` +
-          `connection=${connection ?? "missing"}; page errors=${pageErrors.join(" | ") || "none"}`,
-      );
+      if (connection === null) {
+        await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/${fixture}.html${suffix}`, {
+          waitUntil: "commit",
+          timeout: navigationTimeoutMs,
+        });
+        await page.waitForFunction(
+          (expected) => document.getElementById("connection")?.textContent === expected,
+          expectedConnection,
+        );
+      } else {
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)}; ` +
+            `connection=${connection ?? "missing"}; page errors=${pageErrors.join(" | ") || "none"}`,
+        );
+      }
     }
-    await page.getByRole("textbox", { name: "Message input" }).waitFor();
+    if (waitForComposer) await page.getByRole("textbox", { name: "Message input" }).waitFor();
     await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1);
     return { page, pageErrors };
   };
@@ -70,6 +82,7 @@ export async function openChatStoreHarness(fixture, options = {}) {
       server: { host: "127.0.0.1", port: 0, strictPort: false },
     });
     await vite.listen();
+    await vite.environments.client.depsOptimizer?.scanProcessing;
     address = vite.httpServer?.address();
     assert.ok(address && typeof address !== "string", "Vite did not bind a local port");
     browser = await chromium.launch({

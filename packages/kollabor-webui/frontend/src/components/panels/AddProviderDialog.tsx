@@ -242,7 +242,7 @@ export function AddProviderDialog({
   };
   const keyVariable = profile?.api_key_env || keyVariableFor(name || "provider");
   const save = async (): Promise<string | null> => {
-    if (!validateName()) { setStep("name"); return null; }
+    if (choice.kind !== "signin" && !validateName()) { setStep("name"); return null; }
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
     if (choice.kind === "key" && (!editing || profile?.api_key_env) && !readKeyFromEnv && !apiKey.trim()) { setError("Enter an API key."); return null; }
     const executable = command.trim();
@@ -395,10 +395,10 @@ export function AddProviderDialog({
     <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
       <DialogHeader className="shrink-0 px-6 pt-6 pb-3 text-left">
         <DialogTitle>{editing ? "Edit Provider" : "Add Provider"}</DialogTitle>
-        <DialogDescription className="sr-only">Choose a provider, name it, and connect.</DialogDescription>
+        <DialogDescription className="sr-only">Choose a provider, name it when available, and connect.</DialogDescription>
         <ol aria-label="Add Provider steps" className="flex gap-6 pt-2 text-xs text-muted-foreground">
-          {(["provider", "name", "connect"] as const).map((item, index) => {
-            const complete = (["provider", "name", "connect"] as const).indexOf(step) > index;
+          {(choice.kind === "signin" ? ["provider", "connect"] as const : ["provider", "name", "connect"] as const).map((item, index) => {
+            const complete = step === "connect" || (step === "name" && item === "provider");
             return <li key={item} data-step-complete={complete || undefined} aria-current={step === item ? "step" : undefined} className={`flex items-center gap-1 ${step === item ? "border-b-2 border-highlight pb-2 font-semibold text-foreground" : "pb-2"}`}>{complete ? <TickCircleFilled aria-hidden="true" className="size-3 text-highlight" /> : `${index + 1} `}{item[0].toUpperCase() + item.slice(1)}</li>;
           })}
         </ol>
@@ -442,9 +442,9 @@ export function AddProviderDialog({
         {error && step !== "connect" ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
       </div>
       <DialogFooter className="shrink-0 flex-col-reverse items-stretch justify-between gap-2 border-t bg-muted/30 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? "name" : "provider")}>Back</Button>}</div>
+        <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? (choice.kind === "signin" ? "provider" : "name") : "provider")}>Back</Button>}</div>
         <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" && choice.kind !== "signin" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && !readKeyFromEnv && choice.kind !== "harness" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
-          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep("name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
+          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? DEFAULTS[choice.id]); setStep(choice.kind === "signin" ? "connect" : "name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

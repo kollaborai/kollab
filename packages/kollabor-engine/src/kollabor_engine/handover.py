@@ -151,6 +151,7 @@ class HandoverStore:
                     "shutdown": False,
                 },
                 "sessions": [dict(row) for row in records],
+                "recent": [dict(row) for row in (previous or {}).get("recent", [])],
             }
             self._write()
             self._acquired = True
@@ -247,6 +248,12 @@ class HandoverStore:
         with self._sessions_lock:
             self._require_acquired()
             sessions = self._data["sessions"]
+            for row in sessions:
+                if not process_matches(
+                    int(row.get("daemon_pid", 0) or 0),
+                    float(row.get("daemon_started_at", 0) or 0),
+                ):
+                    self._archive_record(row)
             retained = [
                 row
                 for row in sessions
@@ -279,6 +286,50 @@ class HandoverStore:
                     self._data["sessions"] = sessions
                     raise
             return removed
+
+    def _archive_record(self, record: Dict[str, Any]) -> None:
+        conversation_id = record.get("conversation_id")
+        identity = record.get("identity")
+        workspace = record.get("workspace")
+        if not all(isinstance(value, str) and value for value in (conversation_id, identity, workspace)):
+            return
+        recent = self._data.setdefault("recent", [])
+        key = (identity, _normalized_path(workspace))
+        archived = {
+            "identity": identity,
+            "workspace": workspace,
+            "conversation_id": conversation_id,
+            "created_at": float(record.get("created_at") or time.time()),
+        }
+        self._data["recent"] = [
+            row for row in recent
+            if (row.get("identity"), _normalized_path(row.get("workspace"))) != key
+        ] + [archived]
+
+    def archive_session(self, session_id: str) -> None:
+        """Remember a stopped Web UI chat so its offline agent can resume it."""
+        with self._sessions_lock:
+            self._require_acquired()
+            record = next(
+                (row for row in self._data["sessions"] if row.get("session_id") == session_id),
+                None,
+            )
+            if record is None:
+                return
+            previous = list(self._data.get("recent", []))
+            self._archive_record(record)
+            if self._data["recent"] != previous:
+                self._write()
+
+    def last_conversation(self, identity: str, workspace: str) -> str:
+        """Return the stopped Web UI conversation for an offline agent."""
+        self._require_acquired()
+        folder = _normalized_path(workspace)
+        for row in self._data.get("recent", []):
+            if row.get("identity") == identity and _normalized_path(row.get("workspace")) == folder:
+                conversation_id = row.get("conversation_id")
+                return conversation_id if isinstance(conversation_id, str) else ""
+        return ""
 
     def prepare_handover(self) -> int:
         """Flush the already durable records before an orderly UI restart."""
@@ -423,6 +474,7 @@ class HandoverStore:
             or not isinstance(data.get("port"), int)
             or not isinstance(data.get("owner"), dict)
             or not isinstance(data.get("sessions"), list)
+            or ("recent" in data and not isinstance(data.get("recent"), list))
         ):
             raise HandoverManifestError(f"unsupported or malformed handover manifest: {self.path}")
         owner = data["owner"]
@@ -446,6 +498,16 @@ class HandoverStore:
                 or not isinstance(row.get("profile", {}), dict)
             ):
                 raise HandoverManifestError(f"invalid session row in handover manifest: {self.path}")
+        for row in data.get("recent", []):
+            if (
+                not isinstance(row, dict)
+                or any(
+                    not isinstance(row.get(key), str) or not row[key]
+                    for key in ("identity", "workspace", "conversation_id")
+                )
+                or not isinstance(row.get("created_at"), (int, float))
+            ):
+                raise HandoverManifestError(f"invalid recent conversation row in handover manifest: {self.path}")
         return data
 
     def _write(self) -> None:
