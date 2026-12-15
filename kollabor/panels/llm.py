@@ -192,7 +192,7 @@ def default_max_tokens(model: str) -> int:
 
 def suggest_name(model: str, existing: set, style: str) -> str:
     """Suggested loadout name: bare model id, or ``-custom`` when branching."""
-    base = model or "loadout"
+    base = model or "profile"
     candidate = f"{base}-custom" if style == "custom" else base
     if candidate not in existing:
         return candidate

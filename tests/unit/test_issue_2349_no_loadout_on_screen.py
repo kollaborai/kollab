@@ -1,6 +1,7 @@
 """Keep internal Profile implementation names out of user-facing Python prose."""
 
 import ast
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,15 +11,52 @@ ALLOWLIST = {
 
 
 def _is_user_visible_text(text: str) -> bool:
-    return "loadout" in text.lower() and (
-        any(character.isspace() for character in text) or text in {"Loadout", "Loadouts"}
-    )
+    if "loadout" not in text.lower():
+        return False
+    if any(character.isspace() for character in text):
+        return True
+    if text.startswith("/"):
+        return False
+    return bool(re.fullmatch(r"\W*loadouts?\W*", text, re.IGNORECASE))
 
 
 class _VisibleStringVisitor(ast.NodeVisitor):
     def __init__(self, allowed: set[str]) -> None:
         self.allowed = allowed
         self.hits: list[tuple[int, str]] = []
+        self.parents: dict[ast.AST, ast.AST] = {}
+        self._parent: ast.AST | None = None
+
+    def visit(self, node: ast.AST) -> None:
+        if self._parent is not None:
+            self.parents[node] = self._parent
+        previous = self._parent
+        self._parent = node
+        super().visit(node)
+        self._parent = previous
+
+    def _is_internal_single_word(self, node: ast.Constant) -> bool:
+        if not isinstance(node.value, str) or node.value.lower() not in {"loadout", "loadouts"}:
+            return False
+        parent = self.parents.get(node)
+        if isinstance(parent, (ast.Compare, ast.Set, ast.Subscript)):
+            return True
+        if isinstance(parent, ast.Dict) and node in parent.keys:
+            return True
+        if isinstance(parent, ast.Call):
+            function = parent.func
+            if isinstance(function, ast.Attribute) and function.attr == "get":
+                return True
+        if isinstance(parent, ast.Tuple):
+            grandparent = self.parents.get(parent)
+            if isinstance(grandparent, (ast.For, ast.AsyncFor, ast.Return)):
+                return True
+        if isinstance(parent, ast.List):
+            keyword = self.parents.get(parent)
+            call = self.parents.get(keyword) if keyword is not None else None
+            if isinstance(keyword, ast.keyword) and keyword.arg == "tags" and isinstance(call, ast.Call):
+                return True
+        return False
 
     def _visit_body(self, body: list[ast.stmt]) -> None:
         if body and isinstance(body[0], ast.Expr):
@@ -68,7 +106,7 @@ class _VisibleStringVisitor(ast.NodeVisitor):
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if isinstance(node.value, str) and _is_user_visible_text(node.value):
-            if node.value not in self.allowed:
+            if node.value not in self.allowed and not self._is_internal_single_word(node):
                 self.hits.append((node.lineno, node.value))
 
 
