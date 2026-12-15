@@ -252,8 +252,23 @@ async function main() {
     const carolRow = treePreview.locator("li").filter({ hasText: "Carol" });
     assert.equal(await carolRow.evaluate((node) => node.style.paddingLeft), "1.25rem");
 
-    await page.locator("#team-launch-folder").click();
+    const assertFocusShade = async (control) => {
+      await control.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      const focus = await control.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { visible: node.matches(":focus-visible"), shadow: style.boxShadow, outline: style.outlineStyle };
+      });
+      assert.equal(focus.visible, true);
+      assert.match(focus.shadow, /inset/, "keyboard focus uses surface shading");
+      assert.equal(focus.outline, "none", "keyboard focus has no outline");
+    };
+    await assertFocusShade(page.locator("#team-launch-folder"));
+    await page.keyboard.press("Enter");
+    await assertFocusShade(page.getByRole("textbox", { name: "Folder path" }));
     await page.getByRole("button", { name: /Other demo/ }).click();
+    await assertFocusShade(page.locator("#team-launch-profile"));
     await page.getByRole("checkbox", { name: "Include Dana", exact: true }).waitFor({ state: "visible" });
     assert.equal(await page.getByRole("checkbox", { name: `Include ${longLabel}`, exact: true }).count(), 0);
 
