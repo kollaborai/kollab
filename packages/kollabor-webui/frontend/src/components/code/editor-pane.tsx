@@ -364,7 +364,7 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
                         const path = markdownTargetPath(href, file.path, rootPath);
                         if (!path) return;
                         event.preventDefault();
-                        void openWorkspaceFile(rootPath, path, { pin: true });
+                        void openWorkspaceFile(rootPath, path, { paneId, pin: true });
                       }}
                     >
                       {children}

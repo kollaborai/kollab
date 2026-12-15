@@ -58,3 +58,25 @@ test("clicking a relative Markdown link opens its target in the Code Editor", as
   );
   expect(host.textContent).toContain("Target file");
 });
+
+test("a preview link opens in its own pane when another pane is active", async () => {
+  useEditorStore.setState((state) => ({
+    panes: [...state.panes, { id: "other-pane", openPaths: [], activePath: null }],
+    activePaneId: "other-pane",
+    splitTree: {
+      type: "split", direction: "horizontal", sizePercent: 50,
+      first: { type: "leaf", paneId: "pane-2562" },
+      second: { type: "leaf", paneId: "other-pane" },
+    },
+  }));
+  await act(async () => {
+    root.render(<EditorPane paneId="pane-2562" rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />);
+  });
+
+  const link = host.querySelector<HTMLAnchorElement>('a[href="next.md"]');
+  expect(link).not.toBeNull();
+  await act(async () => link!.click());
+
+  expect(useEditorStore.getState().panes[0]?.activePath).toBe("/work/docs/next.md");
+  expect(useEditorStore.getState().panes[1]?.openPaths).toEqual([]);
+});
