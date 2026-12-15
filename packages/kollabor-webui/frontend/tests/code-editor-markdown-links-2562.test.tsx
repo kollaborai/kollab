@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const codeFetch = vi.fn();
 vi.mock("@/lib/code-fetch", () => ({
@@ -14,8 +14,17 @@ import { useEditorStore } from "@/components/code/editor-store";
 
 let host: HTMLDivElement;
 let root: Root;
+const scrollIntoView = vi.fn();
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+
+afterAll(() => {
+  if (originalScrollIntoView) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalScrollIntoView);
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
 
 beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+  scrollIntoView.mockClear();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   codeFetch.mockReset();
   codeFetch.mockResolvedValue({ ok: true, json: async () => ({ data: { content: "# Target file" } }) });
@@ -111,4 +120,27 @@ test("relative links resolve from directories containing URL delimiters", async 
   expect(link).not.toBeNull();
   await act(async () => link!.click());
   expect(useEditorStore.getState().panes[0]?.activePath).toBe("/work/a#b?c/next.md");
+});
+
+test("section links scroll to headings in the current or newly opened preview", async () => {
+  useEditorStore.getState().updateContent(
+    "/work/docs/guide.md", "# Section\n\n[Here](guide.md#section) [Fragment](#section) [Next](next.md#target-file)",
+  );
+  await act(async () => {
+    root.render(<EditorPane paneId="pane-2562" rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />);
+  });
+
+  for (const href of ["guide.md#section", "#section"]) {
+    const link = host.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
+    expect(link).not.toBeNull();
+    await act(async () => link!.click());
+    expect(host.querySelector("h1")?.id).toBe("section");
+    expect(scrollIntoView).toHaveBeenCalled();
+    scrollIntoView.mockClear();
+  }
+
+  const next = host.querySelector<HTMLAnchorElement>('a[href="next.md#target-file"]');
+  await act(async () => next!.click());
+  expect(host.querySelector("h1")?.id).toBe("target-file");
+  expect(scrollIntoView).toHaveBeenCalled();
 });
