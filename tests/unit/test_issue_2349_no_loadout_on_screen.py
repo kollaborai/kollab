@@ -89,3 +89,7 @@ def test_python_has_no_user_visible_loadout_text() -> None:
             )
 
     assert not hits, "User-visible loadout text found:\n" + "\n".join(hits)
+
+
+def test_standalone_lowercase_label_is_user_visible() -> None:
+    assert _is_user_visible_text("loadout")
