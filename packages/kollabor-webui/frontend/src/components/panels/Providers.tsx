@@ -160,8 +160,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         await api.updateProfile(name, { hidden_models: hidden });
         setChoices(listOf((await api.listModelChoices())?.choices));
       } catch (reason) {
-        setError(messageOf(reason));
         await reload();
+        setError(messageOf(reason));
       }
     });
   };
@@ -173,8 +173,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         await api.updateProfile(name, { model, ...(remaining.length !== hidden.length ? { hidden_models: remaining } : {}) });
         setChoices(listOf((await api.listModelChoices())?.choices));
       } catch (reason) {
-        setError(messageOf(reason));
         await reload();
+        setError(messageOf(reason));
       }
     });
   };
