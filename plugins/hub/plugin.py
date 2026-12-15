@@ -2010,15 +2010,21 @@ class HubPlugin(BasePlugin):
         #     → explicit identity under an ACP harness
         def _extract_hub_spawn(m):
             attrs = tag_attrs(m.group(1))
+            body = (m.group(2) or "").strip()
             return {
                 "name": attrs.get("name", "").strip(),
                 "identity": attrs.get("identity", "").strip(),
                 "agent_type_override": attrs.get("type", "").strip(),
                 "llm": attrs.get("llm", "").strip(),
-                "task": m.group(2).strip(),
+                "task": body or attrs.get("task", "").strip(),
             }
 
-        spawn_pat = tag_pattern("hub_spawn", required={"name": "some"})
+        # Accept the body form (``<hub_spawn name="coder">task</hub_spawn>``)
+        # and the self-closing attribute form (``<hub_spawn name="coder"
+        # task="..."/>``) that OpenRouter models write. A pattern that only
+        # matched the body form left the self-closing tag on screen as raw
+        # text and never ran the spawn (#2931).
+        spawn_pat = tag_pattern("hub_spawn", required={"name": "some"}, end="body/>")
         response_parser.register_plugin_tag(
             "hub_spawn", spawn_pat, "hub_spawn", _extract_hub_spawn
         )
