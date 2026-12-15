@@ -55,6 +55,7 @@ export type PromptSectionContent = {
 export type PromptPreview = {
   rendered: string;
   tokens: number;
+  storedOnly?: boolean;
 };
 
 export type PromptsIndex = { prompts: PromptEntry[] };
@@ -168,10 +169,10 @@ export class PromptsApi {
 
   async preview(bundle: string, variant?: string): Promise<PromptPreview> {
     const query = variant ? `?variant=${encodeURIComponent(variant)}` : "";
-    const { prompt, tokens } = await this.json<{ prompt: string; tokens: number }>(
+    const { prompt, tokens, stored_only } = await this.json<{ prompt: string; tokens: number; stored_only?: boolean }>(
       `/prompts/${encodeURIComponent(bundle)}/preview${query}`,
     );
-    return { rendered: prompt, tokens };
+    return { rendered: prompt, tokens, storedOnly: stored_only };
   }
 
   listLibraries(): Promise<PromptLibraries> {

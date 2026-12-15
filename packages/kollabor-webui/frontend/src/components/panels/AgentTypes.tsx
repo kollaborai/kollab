@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowCircleLeftFilled, ArrowDown1Filled, ArrowUp3Filled, BriefcaseFilled, Edit2Filled, LampChargeFilled, MagicStarFilled, RotateLeftFilled } from "@aliimam/icons";
-import type { AgentType, AgentTypeEntry, AgentTypeSection, EngineApi } from "@/api";
+import type { AgentType, AgentTypeEntry, AgentTypeSection, AgentSettingsApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
@@ -114,7 +114,7 @@ export function AgentTypeFields({ draft, onChange, providers, tools, skills, bef
   </></TooltipProvider>;
 }
 
-export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?: string }) {
+export function AgentTypes({ api, workspace = "", readOnly = false }: { api: AgentSettingsApi; workspace?: string; readOnly?: boolean }) {
   const [types, setTypes] = useState<AgentTypeEntry[]>([]);
   const [selected, setSelected] = useState<AgentType | null>(null);
   const [draft, setDraft] = useState<Editable | null>(null);
@@ -240,7 +240,7 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="text-muted-foreground text-sm">Reusable defaults for agents in any project</p>
-        <Button type="button" size="sm" onClick={startNew}>New Agent Type</Button>
+        <Button type="button" size="sm" disabled={readOnly} onClick={startNew}>New Agent Type</Button>
       </div>
       {error ? (
         <div className="flex flex-col items-start gap-3">
@@ -273,11 +273,11 @@ export function AgentTypes({ api, workspace = "" }: { api: EngineApi; workspace?
         </div>
         <AgentTypeFields key={`${newType ? "new" : selected?.slug}#${loadEpoch}`} draft={draft} onChange={update} onEdit={() => { editRevision.current += 1; }} resetSectionEdit={sectionReset} providers={profileProviders} tools={tools} skills={skills} beforeSections={<div className="mt-1 flex flex-wrap items-center justify-between gap-3">
           {!newType ? <span className="text-muted-foreground text-xs">Version {selected?.version}</span> : <span />}
-          <Button type="button" size="sm" disabled={saving || restoring} onClick={() => void save()}>{saving ? "Saving…" : "Save Agent Type"}</Button>
+          <Button type="button" size="sm" disabled={saving || restoring || readOnly} onClick={() => void save()}>{saving ? "Saving…" : "Save Agent Type"}</Button>
         </div>} />
       </section>
       {!newType ? <section className="pt-4"><div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Version History</h2><p className="text-muted-foreground mt-1 text-xs">Restore a saved version to this editor.</p></div><span className="text-muted-foreground text-xs">{versions.length} version{versions.length === 1 ? "" : "s"}</span></div>
-        {versions.map((item) => <div key={item.version} className="bg-background/70 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 last:mb-0"><span className="text-sm font-medium">Version {item.version}{item.version === selected?.version ? " · Current" : ""}</span>{item.version !== selected?.version ? <Button type="button" size="xs" variant="secondary" disabled={restoring} onClick={() => void restore(item.version)}><RotateLeftFilled className="size-3" /> Restore</Button> : null}</div>)}
+        {versions.map((item) => <div key={item.version} className="bg-background/70 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 last:mb-0"><span className="text-sm font-medium">Version {item.version}{item.version === selected?.version ? " · Current" : ""}</span>{item.version !== selected?.version ? <Button type="button" size="xs" variant="secondary" disabled={restoring || readOnly} onClick={() => void restore(item.version)}><RotateLeftFilled className="size-3" /> Restore</Button> : null}</div>)}
       </section> : null}
     </div>
   );

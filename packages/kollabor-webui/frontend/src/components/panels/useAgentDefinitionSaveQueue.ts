@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import type { EngineApi } from "@/api";
+import type { AgentSettingsApi } from "@/api";
 
 export function messageOf(error: unknown) {
   if (error && typeof error === "object" && "body" in error) {
@@ -21,7 +21,7 @@ export function useAgentDefinitionSaveQueue({
   read,
   setError,
 }: {
-  api: EngineApi;
+  api: AgentSettingsApi;
   agent: string;
   workspace: string;
   target: string;
