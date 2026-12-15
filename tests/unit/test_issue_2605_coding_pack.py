@@ -71,11 +71,8 @@ def _section_hashes(role):
             content = next(inline)
         else:
             path = Path(section.source_path)
-            if path == PACK:
-                # Its include targets are checked separately; it has no prompt text.
-                continue
             content = path.read_text(encoding="utf-8")
-            if path == BASE:
+            if path in (BASE, PACK):
                 # The wrapper's include tags move; its own prompt text must not.
                 content = "".join(
                     line
@@ -113,17 +110,27 @@ def test_section_contents_match_the_issue_base(role):
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_coding_sections_follow_output_formatting_in_order(role):
+def test_coding_sections_keep_their_original_positions(role):
     sources = []
     for section in PromptSectionWalker().walk(role):
         if section.source_path is not None:
             source = Path(section.source_path)
             if source.is_relative_to(SECTIONS):
                 sources.append(source.relative_to(SECTIONS).as_posix())
-    output_index = sources.index("meta/output-formatting.md")
-    assert sources[output_index + 1 : output_index + 1 + len(CODING_SECTIONS)] == (
-        CODING_SECTIONS
-    )
+    expected = [
+        "protocols/response-patterns.md",
+        "protocols/code-review.md",
+        "protocols/task-planning.md",
+        "meta/quality-assurance.md",
+        "meta/thoroughness-mandate.md",
+        "meta/resource-limits.md",
+        "practices/engineering-discipline.md",
+        "practices/error-handling.md",
+        *CODING_SECTIONS[3:],
+        "practices/dirty-worktree.md",
+    ]
+    positions = [sources.index(path) for path in expected]
+    assert positions == sorted(positions)
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -141,23 +148,18 @@ def test_coding_sections_render_once(role):
 def test_base_and_engineering_pack_include_the_expected_sections():
     base_includes = INCLUDE_RE.findall(BASE.read_text(encoding="utf-8"))
     assert not set(base_includes).intersection(f"sections/{p}" for p in CODING_SECTIONS)
-    assert PACK.is_file(), "the engineering pack must exist"
-    pack_text = PACK.read_text(encoding="utf-8")
-    assert pack_text.splitlines() == [
-        f'<trender type="include" path="../sections/{path}" />'
-        for path in CODING_SECTIONS
-    ]
+    pack_includes = INCLUDE_RE.findall(PACK.read_text(encoding="utf-8"))
+    coding = [f"../sections/{path}" for path in CODING_SECTIONS]
+    assert [path for path in pack_includes if path in coding] == coding
+    # The pack supplies the original interleaved wrapper for coding roles.
+    assert [path.replace("../sections/", "sections/") for path in pack_includes if path not in coding] == base_includes
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_role_includes_engineering_immediately_after_the_base(role):
+def test_role_includes_engineering_pack(role):
     lines = (BUNDLES / role / "system_prompt.md").read_text(encoding="utf-8").splitlines()
-    base = '<trender type="include" path="../_base/base_prompt.md" />'
-    if base in lines:
-        index = lines.index(base)
-        assert lines[index + 1 : index + 2] == [
-            '<trender type="include" path="../_base/packs/engineering.md" />'
-        ]
+    assert lines.count('<trender type="include" path="../_base/packs/engineering.md" />') == 1
+    assert '<trender type="include" path="../_base/base_prompt.md" />' not in lines
 
 
 if __name__ == "__main__" and os.environ.get("KOLLAB_GENERATE_2605_BASELINE") == "1":
