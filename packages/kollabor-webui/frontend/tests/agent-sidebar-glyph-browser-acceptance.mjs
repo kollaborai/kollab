@@ -91,15 +91,18 @@ function sidebarFixtures() {
     last_seen: 2,
   };
   // A device that reports the bundle its agent runs (#662).
-  const remoteTypedAgent = {
-    name: "remote-typed-agent",
+  // Keep the remote agent and role IDs stable while the row shows its role title.
+  const remoteClaimsAgent = {
+    name: "claims-agent",
     device: "remote-build",
     network: "learn-test",
     workspace: "/remote/demo",
     handle: "remote-session-3",
     state: "idle",
     last_seen: 3,
-    agent_type: "research",
+    agent_type: "claims-agent",
+    display_name: "Claims Specialist",
+    division: "Claims",
   };
   const offlineWithoutType = {
     identity: "offline-without-type",
@@ -114,7 +117,7 @@ function sidebarFixtures() {
     sessions,
     offline,
     additionalOfflineAgents: [offlineWithoutType],
-    additionalRemoteAgents: [remoteOnlyAgent, remoteTypedAgent],
+    additionalRemoteAgents: [remoteOnlyAgent, remoteClaimsAgent],
   });
 }
 
@@ -157,12 +160,22 @@ async function main() {
           await trigger.click();
         }
         await glyphsLocator.first().waitFor({ state: "visible" });
-        const expectedTypes = agentTypes;
+        const expectedTypes = agentTypes.map(displayName);
         await view.page.waitForFunction((expected) => {
           const labels = Array.from(document.querySelectorAll("[data-agent-type-glyph]"))
             .map((glyph) => glyph.getAttribute("aria-label"));
           return expected.every((type) => labels.includes(type));
         }, expectedTypes);
+        const claimsGlyph = view.page.locator('[data-agent-type-glyph][aria-label="Claims Specialist"]');
+        await claimsGlyph.waitFor({ state: "visible" });
+        const claimsRowLabel = await claimsGlyph.evaluate((glyph) =>
+          glyph.parentElement?.querySelector(":scope > span")?.textContent?.trim() ?? "",
+        );
+        assert.equal(
+          claimsRowLabel,
+          "Claims Specialist",
+          "the remote row visibly uses its role display name while retaining the claims-agent ID",
+        );
 
         const glyphs = await glyphsLocator.evaluateAll((nodes) => nodes.map((node) => ({
           type: node.getAttribute("aria-label"),
@@ -207,7 +220,7 @@ async function main() {
           [
             "Open Remote Coordinator on remote-build",
             "Open Remote Only Agent on remote-build",
-            "Open Remote Typed Agent on remote-build",
+            "Open Claims Specialist on remote-build",
           ].sort(),
           "the colliding, remote-only and typed remote rows should be present",
         );
@@ -216,9 +229,9 @@ async function main() {
           {
             "Open Remote Coordinator on remote-build": null,
             "Open Remote Only Agent on remote-build": null,
-            "Open Remote Typed Agent on remote-build": "research",
+            "Open Claims Specialist on remote-build": "Claims Specialist",
           },
-          "a remote row shows the type its device reported and never one inferred from local roster names",
+          "a remote row shows the role title its device reported and never one inferred from local roster names",
         );
 
         const untypedOfflineRows = view.page
@@ -260,6 +273,7 @@ async function main() {
           documentWidth: document.documentElement.scrollWidth,
         }));
         assert.ok(dimensions.documentWidth <= dimensions.width + 1, `horizontal overflow at ${capture.width}px`);
+        await claimsGlyph.scrollIntoViewIfNeeded();
         await view.page.evaluate(async () => {
           await document.fonts.ready;
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));

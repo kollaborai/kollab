@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDownFilled, FlashFilled } from "@aliimam/icons";
 import {
   errorText,
+  type AgentBundleEntry,
   type EngineApi,
   type LibraryProblem,
   type Loadout,
@@ -22,7 +23,8 @@ import {
   writeTeamSelectionPreferences,
   type TeamSelectionPreference,
 } from "@/components/agents/team-preferences";
-import { bundleName, titleCase } from "@/components/panels/panel-model";
+import { roleNameFromBundles, titleCase } from "@/components/panels/panel-model";
+import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { WorkspacePicker } from "@/components/shell/WorkspacePicker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -56,6 +58,7 @@ function PersonaRow({
   lead = false,
   seat,
   size = 40,
+  bundles,
   onLaunch,
 }: {
   persona: Persona;
@@ -64,6 +67,7 @@ function PersonaRow({
   lead?: boolean;
   seat?: TeamMember;
   size?: number;
+  bundles: readonly AgentBundleEntry[];
   onLaunch?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -72,7 +76,7 @@ function PersonaRow({
   const role = named === persona.display_name ? "" : named;
   const duplicateLeadRole = lead && named.trim().toLowerCase() === "lead";
   const subtitle = duplicateLeadRole ? "" : role || persona.personality || titleCase(persona.caste);
-  const bundle = bundleName(seat?.agent || persona.agent);
+  const bundle = roleNameFromBundles(seat?.agent || persona.agent, bundles);
   const prompt = persona.prompt.trim();
   return (
     <li style={indent ? { paddingLeft: `${indent * 1.5}rem` } : undefined}>
@@ -147,26 +151,28 @@ function PersonaRow({
   );
 }
 
-function RosterSection({ roster, folderRoster, folder, onLaunch }: { roster: Roster; folderRoster: string; folder: string; onLaunch: (persona: Persona) => void }) {
+function RosterSection({ roster, folderRoster, folder, bundles, onLaunch }: { roster: Roster; folderRoster: string; folder: string; bundles: readonly AgentBundleEntry[]; onLaunch: (persona: Persona) => void }) {
   return (
     <section aria-label={roster.display_name || roster.name}>
       <h3 className="flex flex-wrap items-baseline gap-x-2 px-2 text-sm font-semibold">
         {roster.display_name || titleCase(roster.name)}
         <span className="text-muted-foreground text-xs font-normal">
-          {SOURCES[roster.source]} · {roster.personas.length} Agents{roster.name === folderRoster ? " · Folder Default" : ""}
+          {SOURCES[roster.source]} · {roster.personas.length}{" "}
+          {roster.personas.length === 1 ? "Agent" : "Agents"}
+          {roster.name === folderRoster ? " · Folder Default" : ""}
         </span>
       </h3>
       {roster.description ? <p className="text-muted-foreground mt-0.5 px-2 text-xs">{roster.description}</p> : null}
       <ul className="mt-1.5 flex flex-col">
         {roster.personas.map((persona) => (
-          <PersonaRow key={persona.name} persona={persona} folder={folder} onLaunch={() => onLaunch(persona)} />
+          <PersonaRow key={persona.name} persona={persona} folder={folder} bundles={bundles} onLaunch={() => onLaunch(persona)} />
         ))}
       </ul>
     </section>
   );
 }
 
-function TeamSection({ team, folder, onConfigure, onLaunch }: { team: Team; folder: string; onConfigure: () => void; onLaunch: (persona: Persona) => void }) {
+function TeamSection({ team, folder, bundles, onConfigure, onLaunch }: { team: Team; folder: string; bundles: readonly AgentBundleEntry[]; onConfigure: () => void; onLaunch: (persona: Persona) => void }) {
   return (
     <section aria-label={titleCase(team.name)}>
       <div className="flex flex-col items-start gap-3 px-2 sm:flex-row sm:justify-between">
@@ -174,7 +180,8 @@ function TeamSection({ team, folder, onConfigure, onLaunch }: { team: Team; fold
           <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
             {titleCase(team.name)}
             <span className="text-muted-foreground text-xs font-normal">
-              {SOURCES[team.source]} · {team.members.length} Agents
+              {SOURCES[team.source]} · {team.members.length}{" "}
+              {team.members.length === 1 ? "Agent" : "Agents"}
             </span>
           </h3>
           {team.description ? <p className="text-muted-foreground mt-0.5 text-xs">{team.description}</p> : null}
@@ -190,6 +197,7 @@ function TeamSection({ team, folder, onConfigure, onLaunch }: { team: Team; fold
             key={row.member.persona.name}
             persona={row.member.persona}
             folder={folder}
+            bundles={bundles}
             indent={row.depth}
             lead={row.lead}
             seat={row.member}
@@ -256,6 +264,7 @@ function LibraryBody({
   onLaunchOpen?: () => void;
 }) {
   const [folder, setFolder] = useState(workspace);
+  const bundles = useRoleBundles(api, folder);
   const [rosters, setRosters] = useState<RostersResponse | null>(null);
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [problems, setProblems] = useState<LibraryProblem[]>([]);
@@ -397,7 +406,13 @@ function LibraryBody({
         <Label htmlFor="agents-folder" className="text-muted-foreground text-xs font-normal">
           Folder
         </Label>
-        <WorkspacePicker id="agents-folder" api={api} value={folder} onChange={setFolder} />
+        <WorkspacePicker
+          id="agents-folder"
+          api={api}
+          value={folder}
+          onChange={setFolder}
+          className="bg-transparent shadow-none hover:bg-transparent dark:bg-transparent dark:hover:bg-transparent"
+        />
       </div>
       <div role="tablist" aria-label="Agents" className="flex gap-4 px-5">
         <Tab active={tab === "rosters"} onClick={() => setTab("rosters")}>
@@ -424,6 +439,7 @@ function LibraryBody({
                 roster={roster}
                 folderRoster={rosters.default}
                 folder={folder}
+                bundles={bundles}
                 onLaunch={(persona) => {
                   setLaunchFolder(folder);
                   setActivePersona(persona);
@@ -439,6 +455,7 @@ function LibraryBody({
               key={team.name}
               team={team}
               folder={folder}
+              bundles={bundles}
               onConfigure={() => {
                 onLaunchOpen?.();
                 setLaunchFolder(folder);
@@ -486,7 +503,7 @@ export function AgentLibrary({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(48rem,calc(100%-2rem))] [&:has([data-launch-agent-sheet])]:h-[min(48rem,calc(100dvh-2*var(--safe-top)))]">
+      <DialogContent className="flex max-h-[min(92vh,calc(100dvh-2*var(--safe-top)))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(48rem,calc(100%-2rem))] max-sm:[&:has([data-launch-agent-sheet])]:h-[min(48rem,calc(100dvh-2*var(--safe-top)))]">
         {/* Mounted per open, so each visit reads the files as they are now. */}
         <LibraryBody
           api={api}

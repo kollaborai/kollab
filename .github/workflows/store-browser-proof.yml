@@ -36,7 +36,7 @@ jobs:
         with:
           python-version: "3.14"
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-suffix: store-browser-proof
 
@@ -54,7 +54,7 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Cache pinned Playwright Chromium
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ms-playwright
           key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('packages/kollabor-webui/frontend/package-lock.json') }}
