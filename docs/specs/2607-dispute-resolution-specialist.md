@@ -209,8 +209,7 @@ The implementation is in PR #2640 and is delivered in these owned parts:
 2. `bundles/skills/dispute-playbook/`: add the role's reusable domain
    checklists and letter templates. Delivered.
 3. `tests/roles/` and `tests/unit/`: add behavior evaluations and prompt
-   contract coverage. Delivered. The model-based evaluations remain a release
-   readiness check described below.
+   contract coverage. Delivered. The model-based evaluations are recorded below.
 
 These parts ship together because the role prompt, its supporting skill, and
 its behavior checks define one feature contract.
@@ -227,20 +226,19 @@ its behavior checks define one feature contract.
 - Run the five scenarios in `tests/roles/dispute-resolution.yaml` with the
   role-evaluation harness, including the user-approved file-writing scenario,
   handoff to the Contracts Specialist, and refusal to make an unlawful threat.
-- Real-model proof on source head `70a51a203e0de7b48ea58f004e311f682c6d7336`
+- Real-model proof on source head `21905cf7f43edbbf306bf4e8754193c0bc130653`
   passed all original YAML checks, three runs per task. Deposit 3/3,
   chargeback 3/3, contractor file creation 3/3, Contracts Specialist handoff
-  3/3, unlawful-threat refusal 3/3.
+  3/3, unlawful-threat refusal 3/3. Fifteen finished sessions and output
+  hashes are recorded in the private maintainer evidence archive.
 - The existing ChatGPT OAuth profile requested `gpt-6-luna` at max effort.
-  A private runner used `scripts/role_evals.py`'s `run_one` and original
-  checks with the supported OAuth profile in each scratch HOME. The stock
-  CLI requires OpenRouter credentials. The runner increased the pipe timeout
-  from 120 to 900 seconds, the subprocess limit from 180 to 1000 seconds,
-  and max turns from 12 to 24. Initial attempts timed out or reached the turn
-  limit and did not count. One passing chargeback output was truncated by an
-  interrupted duplicate setup and was replaced by a successful repeat.
-  Fifteen retained outputs and SHA-256 hashes are in the private maintainer
-  evidence archive. The shared OAuth store used its normal refresh lock.
+  A private runner used `scripts/role_evals.py`'s `run_one` with the
+  original checks and a scratch HOME. The stock CLI requires OpenRouter
+  credentials. The runner increased the pipe timeout from 120 to 1800
+  seconds, the subprocess limit from 180 to 1900 seconds, and max turns
+  from 12 to 24. Earlier runs timed out or missed the letter label and
+  did not count. The prompt was corrected and all five tasks rerun.
+  The shared OAuth store used its normal refresh lock.
 - The CLI pipe path ran the bundled role. The existing TUI, web, and desktop
   selection surfaces use the shared bundle; their visual interaction was
   not exercised in these evaluations.
